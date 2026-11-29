@@ -12,12 +12,12 @@ import (
 	"strings"
 )
 
-//go:embed index.md report.md approve.md runtime.md onboarding.md logs.md request_lines.md user_id.md playbooks/*.md threats/*.md
+//go:embed index.md report.md approve.md runtime.md onboarding.md logs.md request_lines.md user_id.md ip_ranges.md playbooks/*.md threats/*.md
 var files embed.FS
 
 // Topic は文書 1 つ。
 type Topic struct {
-	Name string // "ai" / "ai report" / "ai approve" / "ai runtime" / "ai onboarding" / "ai logs" / "ai request_lines" / "ai user_id" / "ai playbook" / "ai playbook <check>" / "ai threats" / "ai threats <id>"
+	Name string // "ai" / "ai report" / "ai approve" / "ai runtime" / "ai onboarding" / "ai logs" / "ai request_lines" / "ai user_id" / "ai ip_ranges" / "ai playbook" / "ai playbook <check>" / "ai threats" / "ai threats <id>"
 	File string // 空なら埋め込んだ文書から作る一覧 (gen)
 	gen  func() string
 }
@@ -32,6 +32,7 @@ var Topics = []Topic{
 	{Name: "ai logs", File: "logs.md"},
 	{Name: "ai request_lines", File: "request_lines.md"},
 	{Name: "ai user_id", File: "user_id.md"},
+	{Name: "ai ip_ranges", File: "ip_ranges.md"},
 	{Name: "ai playbook", gen: playbookIndex},
 	{Name: "ai threats", gen: threatIndex},
 }
@@ -110,7 +111,7 @@ type Doc struct {
 	Sections      []Section `json:"sections"`
 }
 
-// Lookup は sub ("" / "report" / "approve" / "runtime" / "onboarding" / "logs" / "request_lines" / "user_id" / "playbook" / "playbook <check>" / "threats" / "threats <id>") の文書を返す。
+// Lookup は sub ("" / "report" / "approve" / "runtime" / "onboarding" / "logs" / "request_lines" / "user_id" / "ip_ranges" / "playbook" / "playbook <check>" / "threats" / "threats <id>") の文書を返す。
 func Lookup(sub string) (Topic, error) {
 	if id, ok := strings.CutPrefix(strings.TrimSpace(sub), "threats "); ok {
 		id = strings.TrimSpace(id)

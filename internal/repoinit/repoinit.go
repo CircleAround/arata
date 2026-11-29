@@ -251,11 +251,15 @@ type generatedFile struct {
 // collectWorkflow は、--collect-every を付けたときだけ書き出す取得のワークフロー (ADR 0078)。
 var collectWorkflow = generatedFile{"workflows/arata-collect.yml", ".github/workflows/arata-collect.yml", 0o644}
 
+// IPRangesFile は、arata-ipranges.yml が書くクラウドの事業者の範囲の一覧 (リポジトリの直下。ADR 0095)。
+const IPRangesFile = "ip-ranges.tsv"
+
 // 生成物の一覧 (いつも書き出すもの)。
 var generated = []generatedFile{
 	{"workflows/arata-audit.yml", ".github/workflows/arata-audit.yml", 0o644},
 	{"workflows/arata-triage.yml", ".github/workflows/arata-triage.yml", 0o644},
 	{"workflows/arata-notify-test.yml", ".github/workflows/arata-notify-test.yml", 0o644},
+	{"workflows/arata-ipranges.yml", ".github/workflows/arata-ipranges.yml", 0o644},
 	{"workflows/arata-check.yml", ".github/workflows/arata-check.yml", 0o644},
 	{"github/main.tf", "github/main.tf", 0o644},
 	{"github/terraform.lock.hcl", "github/.terraform.lock.hcl", 0o644},
@@ -432,6 +436,8 @@ func Files(p Params, reg *checks.Registry, today time.Time) ([]File, error) {
 		files = append(files,
 			File{Path: dir + "arata.yaml", Mode: 0o644, Kind: Seed, Body: scaffold.GenerateWith(reg, scaffold.Options{
 				AuditAccount: p.AuditAccount, Name: a, Store: "s3://" + p.StoreBucket + "/" + a, Region: p.Region, Profile: AuditProfile,
+				IPRangesPath: "../../" + IPRangesFile,
+				IPRangesNote: "arata-ipranges.yml が月に 1 度このリポジトリの直下の " + IPRangesFile + " を取り直し、Issue で知らせる。最初の PR をマージした後に、次の行のコメントを外す (手順: arata help ai ip_ranges)。",
 			})},
 			aratamSeed(p, a),
 		)

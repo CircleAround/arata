@@ -10,6 +10,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
 )
@@ -31,6 +32,8 @@ import (
 //   - user_sources を書いたときだけ http_user も引かせる (OptionalNeeds)。ユーザー ID が取れない run でも、429 の報告は止めない (Needs は http_access だけ)
 type RateLimitedIP struct {
 	Config config.RateLimitedIP
+	// Ranges はクラウドの事業者の範囲 (Registry.SetCloudRanges。ADR 0095)。nil なら data に cloud を添えない。
+	Ranges *ipranges.Table
 }
 
 const rateLimitedIPName = "rate_limited_ip"
@@ -132,6 +135,7 @@ func (c RateLimitedIP) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 		if len(reasons) > 0 {
 			data["reasons"] = reasons
 		}
+		summary = addCloud(c.Ranges, data, ip, summary)
 		obs = append(obs, Observation{Check: c.Name(), Key: ip, Severity: Low, Summary: summary,
 			Fingerprint: fingerprint(Low, nil, strings.Join(reasons, ",")), Data: data})
 	}

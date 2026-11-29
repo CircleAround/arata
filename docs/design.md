@@ -618,6 +618,31 @@ auth result=success|failure|impersonate kind=user id=42|none [via=password|remem
 - 未確認 (実データで確かめる): request_lines の ip と ALB の client の IP が同じ値か (doctor の `ip_users` の行)、U3 の 2 段目の中間の結果の大きさの上限 (1 日分)、
   既定のしきい値 (`min_count` 20・`suggest_min_users` 10。ADR 0094 は仮の値)
 
+### 2-9. クラウドの事業者の IP の範囲 (`ip_ranges`。ADR 0095)
+
+`rate_limited_ip`・`login_bruteforce` の data に、IP がクラウドの事業者 (AWS・Google Cloud・Azure・OCI) の範囲かを添える。収集・権限・AWS の API の呼び出しは増えない。
+手順と読み方は `arata help ai ip_ranges`。例の値は架空。
+
+- arata は一覧を同梱せず、実行中に取りにも行かない (ADR 0095 の 2・6 節)。利用者が公開の一覧を取り、`arata ipranges build --aws F --gcp F --azure F --oci F --out FILE` で 1 つのファイルにまとめ、
+  設定の `ip_ranges: <パス>` (設定のファイルからの相対) で読ませる。書かなければ引かない (ADR 0014)。雛形には書かず、コメントで手順を示す
+- まとめたファイル (`internal/ipranges`): 1 行目 `# arata ip_ranges 1`、事業者ごとに `#source<TAB><事業者><TAB><元の版><TAB><版の日><TAB><元のファイル名><TAB><SHA-256>`、
+  範囲は `<事業者><TAB><リージョン><TAB><CIDR>`
+  - 決定: 範囲は (事業者, リージョン) ごとにまとめる (含まれる範囲を落とし、隣り合う範囲を 1 つにする)。事業者全体でまとめるとリージョンが失われる (開発リードの判断)
+  - 決定: Azure の版の日は、ファイルの名前 `ServiceTags_Public_YYYYMMDD.json` から取る (一覧の中に日付が無い)。名前が違えば build を止める (開発リードの判断)
+  - 決定: build の時刻は書かない。同じ一覧からは同じバイト列になり、取り直しで差分が無ければ PR が要らない
+  - 決定: 読めない一覧が 1 つでもあれば、何も書かずに止める (取れない事業者を黙って落とさない。前のファイルは残す)
+  - 読むファイルは利用者のリポジトリの物 (信用できない入力)。CIDR は正規の形 (netip の String と同じ・ホスト部 0) だけ、事業者は 4 つのどれか、リージョンは英数字と `. _ -` だけ、
+    範囲の行の前にその事業者の `#source` の行が要る。32MB まで。形が違えば CONFIG_INVALID (run・doctor・config check)。ファズ: `FuzzParse`・`FuzzBuild`
+- 引き方: IP を、ファイルの範囲のうち最も狭く当たるもので引く (範囲の長さごとの表を、長い順に引く)。同じ広さなら事業者の名前の順、同じ事業者ならリージョンの順。IPv4 に写した IPv6 は IPv4 として引く
+- 出し方: 当たったときだけ data に `cloud: {"provider", "region"}` を足し、見出しに「(クラウド: <事業者> <リージョン>)」を添える。重大度・理由・Fingerprint は変えない
+  (cloud を Fingerprint に入れないので、一覧の入れ替えで当たり方が変わっても changed にならない)
+- 版: run の stats の `ip_ranges` と report.json の `coverage.ip_ranges` (事業者ごとの `provider`・`version`・`date`・`file`・`sha256`) に出す。書いていなければ出さない
+  (「クラウドではない」と「引いていない」を分ける)
+- doctor: `ip_ranges` の行に事業者ごとの版の日。一番古い版が 90 日 (仮の値) より前なら warn。
+  決定: 書いていないときは、rate_limited_ip か login_bruteforce が動く設定でだけ、その旨と手順の頁を ok の行で示す (任意の項目なので `config init --diff` には出さない。状態の語彙は閉じているので info を足さない。開発リードの判断)
+- config check: `ip_ranges` の形と版 (ok / ng)。`shared_sources` の範囲がクラウドの範囲と重なれば warn (6-1)
+- 監査のリポジトリ: `arata repo init` の一式の `arata-ipranges.yml` が月に 1 度取り直し、差分があれば枝に push して Issue で知らせる (9 章)
+
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
 **ここは提案。** (第 1 段の plain・既定の項目は実環境で確かめた。9 章の「記録の集め方」の決定) 案の比較 (S3 を直接読む、Athena、S3 Select)・費用の見積もり・出典は ADR 0046 (状態: 提案)。実際のログで確かめて採用を決めたら、この節を仕様に書き直す。
@@ -1107,6 +1132,9 @@ shared_sources:                  # NAT の内側に多くの利用者がいる�
   run は広すぎる範囲も受け付ける (手で書いたものを止めない)。`approve --shared` は広すぎる範囲・`source_ips` と重なる範囲・ネットワークの形でない値を書かない
 - `approve <id> --shared` (rate_limited_ip・login_bruteforce の、まだ shared でない IP の finding) で追記できる。既定は IP そのもの (/32、IPv6 は /128)、
   `--shared-cidr` で IP を含む範囲、`--expires` で期限 (過去の日付は拒む)。review の `approve_shared` に既定の範囲を出す。LLM は実行しない (人が判断する)
+- 決定 (ADR 0095 の 5 節の実装): 設定に `ip_ranges` があれば、`config check` は `shared_sources` の範囲がクラウドの事業者の範囲と重なる項目を warn にする (VPN・プロキシの出口はありうるので ng にしない)。
+  `approve --shared` は、足す範囲 (IP そのものか `--shared-cidr`) がクラウドの範囲と重なれば、重なる範囲を示して止め、`--allow-cloud` を付けたときだけ足す。
+  見るのは IP でなく足す範囲 (広い範囲の一部がクラウドでも気づけるように。config check と同じ規則)
 
 決定: `allowlist.yaml` が無い場合は空のリストとして扱う (init 直後の運用を許す)。主体 ARN の突合は完全一致。AssumedRole 主体はセッション ARN ではなくロール ARN (`sessionContext.sessionIssuer.arn`) に正規化してから突合する (セッション名に個人名やメールが入るため)。
 決定 (ADR 0041): userIdentity の種類が知らないものでも、ARN がセッションの形 (`arn:aws:sts::<アカウント>:assumed-role/<ロール>/<セッション>`) ならロール ARN に寄せる。アカウントの欄が無い壊れた ARN は寄せない。
@@ -1750,6 +1778,8 @@ arata help ai [report|approve|runtime|onboarding|logs|playbook [check]|threats [
 arata schema [名前]            # 機械が読む出力の JSON Schema (引数なしで名前の一覧。arata help schema も同じ。ADR 0054)
 arata prune     [--dry-run]
 arata rebuild   [--from-scratch [--baseline]] [--format text|json]   # raw JSONL から SQLite を再構築 (5-4、ADR 0033)
+arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.json] [--oci F] --out FILE
+                               # 手元に取ったクラウドの事業者の一覧を、設定の ip_ranges が読む 1 つのファイルにまとめる (2-9、ADR 0095。取りには行かない)
                 # --format json のある出力 (doctor・profiles・rebuild・help ai・ack / snooze / resolve) は、最上位に schema / schema_version を持つ (arata schema <名前>)
 ```
 
@@ -2020,6 +2050,12 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   secrets の渡し方・バイナリの取得と照合・版は監査の見本と同じにし、テストで固定する。
   ログは監査と同じ方針 (`level`・`code`・`source` だけ) に、bot トークンの方式の Slack の error コード (`not_in_channel` など) だけを足す。
   このコードは aratam が形を確かめた値 (`[a-z0-9_]` で 64 字まで。`docs/aratam.md` 4-1 章) で、何を直せばよいかがこれで決まる。エラーの文・チャンネル ID・Webhook の応答の本文は出さない
+- 決定 (クラウドの事業者の範囲の取り直し。ADR 0095 の 7 節): 一式に `arata-ipranges.yml` を、いつも書き出す (月に 1 度・数分で、AWS の認証も秘密も使わない)。
+  毎月 1 日の 03:17 UTC と `workflow_dispatch` で、4 つの公開の一覧を curl で取り (https だけ・TLS 1.2 以上・64MB まで。Azure は頁から URL を 1 つだけ拾う)、
+  `arata ipranges build --out ip-ranges.tsv` (リポジトリの直下。各 `arata.yaml` から `../../ip-ranges.tsv`) を流す。差分があれば枝 `arata-ipranges/update` に上書きで push し、
+  題「[arata-ipranges] IP の範囲の一覧の更新」・ラベル `arata-ipranges` の Issue に PR を作る URL を書く (同じ題の Issue が開いていればコメント。ラベルが無ければ作る)。
+  権限は `contents: write` と `issues: write` だけ。PR は人が作り、人がマージする (GITHUB_TOKEN が作った PR では必須のチェックが動かず、Actions に PR を作らせる設定は承認も許す)。
+  取れない事業者があれば何も push せずに失敗する。既定の枝の上でだけ動く。取得するのは arata だけ (aratam は使わないので取らない)。取得の再試行と照合・版は監査の見本と同じにし、テストで固定する
 aratam は arata の失敗後も動かす (`if: always()`)。実行環境が毎回消えるので report.json が無く、`max_age` を待たずに緊急用に届く。`waf-proposals.md` は実行環境と一緒に消えるのでストアの `reports/` に置く。artifacts はリポジトリを読める人に見えるので使わない。
 
 LLM 要約は `arata help ai report` (バイナリに埋め込んだ手順) に従い、`report.json` を入力に「新規 / 変化 / 再発 / 解消 / 未対応 / 取れなかったもの」の順で書く。

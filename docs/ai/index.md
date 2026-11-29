@@ -46,8 +46,8 @@ LLM の役割は「危険の判定を代行する」ことではなく「人が�
 | `arata repo check … [--github] [--format json]` | 監査を回すリポジトリ (`arata repo init` の一式) が揃っているか。`--github` で environment と秘密の名前も読む (GET だけ。値は読まない)。足りない秘密の登録のコマンドを出す | よい (読むだけ)。出たコマンド (`gh secret set`) は人が打つ |
 | `arata help ai onboarding` | 導入の流れ (init の後、最初の run の指摘を通知の前に片付ける手順。ack / snooze / resolve の使い分け。チェックやソースを後から足すときの順番、設定の値の決め方) | よい (読み取りのみ) |
 | `arata help ai logs` | 記録の集め方 (どの記録があればどのチェックが動くか、ログの出し方、doctor の読み方) | よい (読み取りのみ) |
-| `arata help ai request_lines` | 1 リクエストが複数行のアプリのログ (Rails の既定のログなど) を `format: request_lines` で読む設定の書き方と確かめ方 | よい (読み取りのみ) |
-| `arata help ai user_id` | ユーザー ID の要るチェックのために、アプリへ足す 2 種類の行 (actor / auth) の形・出し方と、`request.user_id` / `request.auth` の書き方 | よい (読み取りのみ) |
+| `arata help ai request_lines` / `arata help ai user_id` | 1 リクエストが複数行のアプリのログ (Rails の既定のログなど) を `format: request_lines` で読む設定の書き方と確かめ方 / ユーザー ID の要るチェックのために、アプリへ足す 2 種類の行 (actor / auth) の形・出し方と、`request.user_id` / `request.auth` の書き方 | よい (読み取りのみ) |
+| `arata ipranges build --aws F --gcp F --azure F --oci F --out FILE` / `arata help ai ip_ranges` | 手元に取ったクラウドの事業者の公開の一覧を、設定の `ip_ranges` が読む 1 つのファイルにまとめる (取りには行かない) / 一覧の取り方・置き方・読み方 | よい (ファイルを書くだけ。PR は人) |
 | `arata help ai playbook [<check>]` / `arata help ai threats [<id>]` | チェックごとの対処手順 / 公開された攻撃の事例と、arata で見えるもの・見えないものの対応表 | よい (読み取りのみ) |
 | `arata help ai runtime` | GitHub Actions で動かす環境 (リポジトリの設定・OIDC の信頼・secrets) のチェックリストと、`context_file` の下書きの手順。リポジトリの一式を書き出す `arata repo init` と、この版の一式と比べる `arata repo init … --diff --format json` (読み取りのみ。スキーマは `arata schema repo-diff`) の使い方もここ | よい (読み取りのみ) |
 
@@ -138,8 +138,8 @@ shared_sources: [{ cidr: 198.51.100.0/24, note: 試験の会場, approved_by: al
 - `arata help ai approve`: 承認判断の基準
 - `arata help ai onboarding`: 導入の流れ。init の後の最初の run は通知せずに流し、review で 1 件ずつ片付けてから定時の通知を始める。チェックやソースを後から足すとき、設定の値 (`failure_statuses` など) を決めるときにも読む
 - `arata help ai logs`: 記録の集め方。チェックが skip される・解釈率が低い・ロググループが無いときに読む (チェックと記録の対応表、ALB・WAF・nginx・アプリのログの出し方)
-- `arata help ai request_lines`: 複数行のアプリのログ (Rails の既定のログなど) をリクエスト単位にまとめて読む設定。見本の行から `request:` を書くとき、`requests` が `FORMAT_MISMATCH` のときに読む
-- `arata help ai user_id`: アプリにユーザー ID の行 (actor / auth) を足して読む。足す行の形と出し方 (種類と内部の ID だけ)、`request.user_id` / `request.auth` の書き方、doctor の `requests` の行にユーザー ID の warn が出たときに読む
+- `arata help ai request_lines`: 複数行のアプリのログ (Rails の既定のログなど) をリクエスト単位にまとめて読む設定。見本の行から `request:` を書くとき、`requests` が `FORMAT_MISMATCH` のときに読む。`arata help ai user_id`: アプリにユーザー ID の行 (actor / auth) を足して読む。足す行の形と出し方 (種類と内部の ID だけ)、`request.user_id` / `request.auth` の書き方、doctor の `requests` の行にユーザー ID の warn が出たときに読む
+- `arata help ai ip_ranges`: クラウドの事業者の IP の範囲の一覧 (`ip_ranges`) を取って置く手順と、finding の data の `cloud` の読み方。doctor の `ip_ranges` の行が出たときに読む
 - `arata help ai playbook <check>`: チェックごとの対処手順 (確かめる順番・判断の分かれ目・対処の選択肢)。一覧は `arata help ai playbook`
 - `arata help ai runtime`: 利用者の環境 (GitHub Actions で動かすリポジトリ) を作る・見直すときのチェックリスト。環境を作るときは、aratam の `llm.context_file` (監査対象の前提) の下書きまで行う (手順は同じ文書。マージは人)
 - `arata help ai threats`: 公開された攻撃の事例と、その段階ごとに arata のどのチェックで何が見えるか・見えないかの対応表。チェックを入れるか迷うとき、指摘の背景を説明するときに読む (本文は `arata help ai threats <id>`)

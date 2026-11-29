@@ -18,6 +18,7 @@ func TestSections(t *testing.T) {
 		"ai logs":          {"使い方", "チェックと記録の対応", "記録ごとの集め方", "保存期間と費用", "設定の書き方", "確かめ方", "よく詰まる点", "外部の拠り所"},
 		"ai request_lines": {"使い方", "見本 (Rails の既定のログ)", "書き方の決まり", "鍵 (request.id) の書き方", "ステータスの行が複数あるリクエスト (Devise のログインの失敗)", "ユーザー ID と auth の行 (アプリに足す行)", "確かめ方", "送る側が選べる値", "数え方"},
 		"ai user_id":       {"使い方", "アプリに足す行", "出す時点と読み方 (Rails + Devise の例)", "設定の書き方", "入口のアクセスログと並べる (yields: http_user)", "パスの型 (path_ids)", "利用者ごとのチェック (user_denied・user_id_enumeration・user_path_breadth)", "debug_sql (消えうる取り方)", "確かめ方と出る場所"},
+		"ai ip_ranges":     {"使い方", "取る一覧と取り出す範囲", "手で取る", "監査のリポジトリで取り直す", "設定の書き方", "読み方", "確かめ方と古さ"},
 		"ai playbook":      {"使い方", "一覧"},
 		"ai threats":       {"使い方", "事例の一覧", "チェックごとの事例", "保守の決まり"},
 	}
@@ -43,7 +44,7 @@ func TestSections(t *testing.T) {
 }
 
 func TestLookup(t *testing.T) {
-	for _, sub := range []string{"", "report", "approve", "runtime", "onboarding", "logs", "request_lines", "user_id", "playbook", "playbook root_usage", "threats", "threats wfx-loot-2026-11"} {
+	for _, sub := range []string{"", "report", "approve", "runtime", "onboarding", "logs", "request_lines", "user_id", "ip_ranges", "playbook", "playbook root_usage", "threats", "threats wfx-loot-2026-11"} {
 		if _, err := Lookup(sub); err != nil {
 			t.Fatal(err)
 		}

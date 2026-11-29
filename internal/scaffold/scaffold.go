@@ -257,6 +257,10 @@ type Options struct {
 	Store        string // store (s3://バケット/prefix)。書くと、dir:// の例の行は出さない
 	Region       string // aws.region
 	Profile      string // aws.profile
+	// IPRangesPath と IPRangesNote は、ip_ranges (ADR 0095) のコメントの例のパスと、手順の 1 行。空なら ip-ranges.tsv と config init の手順
+	// (監査のリポジトリでは、直下のファイルと、取り直すワークフローの案内。repo init)。ip_ranges は書かない (書かなければ引かない)
+	IPRangesPath string
+	IPRangesNote string
 }
 
 // GenerateWith は Options の値を埋めた雛形を返す。値は呼び出し側が形を確かめてから渡す (ここでは引用も検査もしない)。
@@ -451,6 +455,18 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 		}
 		cm(fmt.Sprintf("    %s: %s", p.Key, flow(p.Value)), paramComments[p.Check+"."+p.Key])
 	}
+
+	// クラウドの事業者の範囲 (ADR 0095)。任意の項目なので書かず、コメントで手順を示す (ADR 0014)
+	rangesPath, rangesNote := o.IPRangesPath, o.IPRangesNote
+	if rangesPath == "" {
+		rangesPath = "ip-ranges.tsv"
+	}
+	if rangesNote == "" {
+		rangesNote = "公開の一覧を手元に取り、arata ipranges build --out " + rangesPath + " でまとめてから、次の行のコメントを外す (手順: arata help ai ip_ranges)。"
+	}
+	w("\n# クラウドの事業者の IP の範囲 (ADR 0095)。書けば rate_limited_ip・login_bruteforce の data に cloud (事業者とリージョン) を添える (重大度は変えない)。\n")
+	w("# 一覧は arata に同梱しない。書かなければ引かない。%s\n", rangesNote)
+	w("# ip_ranges: %s\n", rangesPath)
 
 	// 怪しい IP の一覧 (ADR 0069)。消せば一覧を作らない
 	w("\n# 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ (報告・通知には IP を出さない)。消せば作らない。\n")

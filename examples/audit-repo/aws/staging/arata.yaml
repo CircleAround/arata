@@ -350,6 +350,10 @@ checks:
     kinds: []                                    # 数える種類: secret_aws_access_key / secret_slack_token / secret_private_key / presigned_url_long_term_key / presigned_url / unfiltered_param / debug_sql。集計条件
     param_fields: []                             # unfiltered_param が見る送信項目の名前 (例 [name, address, tel]。1〜64 字の英数字・_・-、32 個まで)。集計条件
 
+# クラウドの事業者の IP の範囲 (ADR 0095)。書けば rate_limited_ip・login_bruteforce の data に cloud (事業者とリージョン) を添える (重大度は変えない)。
+# 一覧は arata に同梱しない。書かなければ引かない。arata-ipranges.yml が月に 1 度このリポジトリの直下の ip-ranges.tsv を取り直し、Issue で知らせる。最初の PR をマージした後に、次の行のコメントを外す (手順: arata help ai ip_ranges)。
+# ip_ranges: ../../ip-ranges.tsv
+
 # 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ (報告・通知には IP を出さない)。消せば作らない。
 # 書いた理由だけで載せる。allowlist の source_ips の IP は載せない。下の値はこの版の既定値。
 ip_list:

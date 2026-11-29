@@ -213,6 +213,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "ip_ranges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IPRangesSource"
+          }
         }
       },
       "required": [
@@ -386,6 +392,39 @@
         "match_rate",
         "expected",
         "bytes_scanned"
+      ]
+    },
+    "IPRangesSource": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "aws",
+            "azure",
+            "gcp",
+            "oci"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "version",
+        "date",
+        "file",
+        "sha256"
       ]
     },
     "Proposal": {

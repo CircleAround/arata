@@ -64,6 +64,16 @@ func (e *Engine) approveShared(ctx context.Context, f *store.Finding, o ApproveO
 	if allowlist.SharedCIDRTooBroad(cidr) {
 		return nil, e.configErr(fmt.Errorf("--shared-cidr %s is broader than /%d (IPv4) or /%d (IPv6): narrow it to the network of the school or venue", cidr, allowlist.SharedMinPrefixV4, allowlist.SharedMinPrefixV6))
 	}
+	// 決定 (ADR 0095 の 5 節): 足す範囲がクラウドの事業者の範囲と重なれば、そのことを示し、--allow-cloud が無ければ止める。
+	// 学校・会場の回線がクラウドの範囲にあることはまず無いが、VPN・プロキシの出口はありうるので禁止はしない (足すかどうかは人が決める)。
+	// 見るのは IP そのものでなく足す範囲 (--shared-cidr の広い範囲の一部がクラウドでも気づけるように。config check の warn と同じ規則)
+	if over := e.ranges.Overlapping(netip.MustParsePrefix(cidr)); len(over) > 0 {
+		msg := fmt.Sprintf("%s is in a cloud provider's range (%s): a school or venue network is rarely there; a VPN or proxy exit may be", cidr, cloudOverlapText(over))
+		if !o.AllowCloud {
+			return nil, e.configErr(fmt.Errorf("finding %s: %s. Add --allow-cloud to add it anyway", f.ID, msg))
+		}
+		e.log.Info(msg+"; adding it because of --allow-cloud", "finding", f.ID)
+	}
 	now := e.deps.Now()
 	s := allowlist.NewSharedSource{CIDR: cidr, Note: o.Note, ApprovedAt: now.UTC().Format(record.DateLayout), ApprovedBy: e.approvedBy(o)}
 	if s.Expires, err = e.approveExpires(o.Expires, now); err != nil {

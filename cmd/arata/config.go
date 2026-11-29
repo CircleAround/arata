@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/engine"
+	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/scaffold"
 	"github.com/CircleAround/arata/internal/subcmd"
 )
@@ -183,7 +185,7 @@ type configCheckOutput struct {
 
 type configCheckRow struct {
 	Status  string `json:"status" jsonschema:"enum=ok|warn|ng|skip" desc:"ng が 1 つでもあれば終了コード 2"`
-	Item    string `json:"item" desc:"検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い)。開いた語彙"`
+	Item    string `json:"item" desc:"検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧)。開いた語彙"`
 	Path    string `json:"path,omitempty" desc:"その行が指すファイル (カレントディレクトリの下なら相対パス)。検査していない行 (skip) には無い"`
 	Line    int    `json:"line,omitempty" desc:"ファイルの中の行 (分かるときだけ)"`
 	Message string `json:"message" desc:"人向けの文。文言は固定しない (機械で読まない)"`
@@ -205,6 +207,8 @@ AWS にもストアにも繋がず、認証も要らない。PR の CI で allow
               secrets_access の主体 (principal / principal_pattern のどれか 1 つ。principal_pattern はロールの ARN で、
               ワイルドカードは CloudFormation が付ける末尾の乱数の分の、末尾の -* だけ。ADR 0079)、
               bulk: exempt の項目の note・ロールの主体・secrets の glob の広さ (ADR 0073)
+              shared_sources の範囲がクラウドの事業者の範囲 (ip_ranges) と重なれば warn (学校・会場の回線ではありえない。ADR 0095)
+  - ip_ranges クラウドの事業者の範囲の一覧 (arata ipranges build の出力) の形と、事業者ごとの版。書いたのに読めなければ ng (run も止まる)
 
 行ごとに ok / warn / ng / skip を出す。分かるときは「ファイル:行」を添える。ng が 1 つでもあれば終了コード 2 (warn だけなら 0)。
 権限・ロググループ・ログの形式は見ない (arata doctor)。雛形との差分は見ない (arata config init --diff)。
@@ -278,6 +282,17 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 			} else {
 				row("ok", "config", abs, 0, fmt.Sprintf("name %s, sources %d, profiles %d", cfg.Name, len(cfg.Sources), len(cfg.Profiles)))
 			}
+			// 決定 (ADR 0095 の 2 節): ip_ranges は書いたときだけ見る (書かなければ行も出さない。引かないのが既定)
+			var ranges *ipranges.Table
+			if cfg.IPRanges != "" {
+				rp := displayPath(cfg.IPRanges)
+				if t, err := engine.LoadIPRanges(cfg); err != nil {
+					row("ng", "ip_ranges", rp, 0, err.Error())
+				} else {
+					ranges = t
+					row("ok", "ip_ranges", rp, 0, ipRangesSummary(t))
+				}
+			}
 			b, err := os.ReadFile(cfg.Allowlist)
 			alPath := displayPath(cfg.Allowlist)
 			var list *allowlist.List // 読めた既知リスト (無ければ空として audit_account と突き合わせる)
@@ -303,6 +318,19 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 					row(status, "allowlist", alPath, p.Line, p.Msg)
 				}
 				list, alOK = l, l != nil
+				if l != nil && ranges != nil {
+					// 決定 (ADR 0095 の 5 節): 人の多い送信元として登録した範囲が、実はクラウドの範囲だった、に気づけるように warn (VPN・プロキシの出口はありうるので ng にしない)
+					lines := allowlist.SharedSourceLines(b)
+					for i, e := range l.SharedSources {
+						p, err := netip.ParsePrefix(e.CIDR)
+						if err != nil {
+							continue
+						}
+						if over := ranges.Overlapping(p.Masked()); len(over) > 0 {
+							row("warn", "allowlist", alPath, lines[i], fmt.Sprintf("shared_sources[%d]: %s overlaps a cloud provider's range (%s): a school or venue network is rarely there; keep it only if it is a VPN or proxy exit you checked", i, e.CIDR, engine.CloudOverlapText(over)))
+						}
+					}
+				}
 				if l != nil {
 					row("ok", "allowlist", alPath, 0, fmt.Sprintf("principals %d, source_ips %d, admin_users %d, secrets_access %d, assume_destinations %d, oidc_subjects %d, shared_sources %d", len(l.Principals), len(l.SourceIPs), len(l.AdminUsers), len(l.SecretsAccess), len(l.AssumeDestinations), len(l.OIDCSubjects), len(l.SharedSources)))
 				}

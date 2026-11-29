@@ -1,0 +1,188 @@
+# クラウドの事業者の IP の範囲の一覧 (ip-ranges.tsv) を、月に 1 度取り直す (ADR 0095)。
+# 4 つの事業者 (AWS・Google Cloud・Azure・OCI) の公開の一覧を curl で取り、arata ipranges build でまとめ、
+# 差分があれば枝 arata-ipranges/update に push して、PR を作る URL を書いた Issue を立てる (同じ題の Issue が開いていればコメントを足す)。
+# PR は人が作り、人がマージする。人が作った PR では、必須のチェック (arata-check.yml の check) も動く。
+# 取れない事業者が 1 つでもあれば、何も push せずに失敗する (一部の事業者だけが古いままの一覧を作らない)。
+# arata repo init が書き出したファイル (ADR 0059・0060)。手で直さない: 版を上げる・アカウントを足すときは、
+# 同じ引数で arata repo init --force を流して書き直し、PR の差分で確かめる (このリポジトリの README.md)。
+# 一覧の意味と手で取る手順は arata help ai ip_ranges。
+#
+# AWS にも Slack にも繋がない。秘密も OIDC も使わない。権限は、枝の push (contents: write) と Issue (issues: write) だけ。
+# PR を作る権限 (pull-requests: write) は持たない (GITHUB_TOKEN が作った PR では必須のチェックが動かず、Actions に PR を作らせる設定は承認も許してしまう)。
+# 開いている Issue は gh issue list --label arata-ipranges --state open で拾える。
+name: arata-ipranges
+
+on:
+  schedule:
+    # 毎月 1 日の 03:17 UTC (ちょうどの時刻を避ける)
+    - cron: '17 3 1 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash     # -eo pipefail で動く
+
+env:
+  ARATA_VERSION: v0.15.0       # arata-audit.yml と同じ版 (PR の検査 arata-check.yml が揃っていることを確かめる)
+  RANGES_FILE: ip-ranges.tsv           # aws/<アカウント>/arata.yaml の ip_ranges: ../../ip-ranges.tsv が指すファイル
+  BRANCH: arata-ipranges/update
+  ISSUE_TITLE: '[arata-ipranges] IP の範囲の一覧の更新'
+  ISSUE_LABEL: arata-ipranges
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # 手で動かしたのと定時が重なっても、順に動かす (同じ枝に push する)
+    concurrency:
+      group: arata-ipranges
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write   # 枝 arata-ipranges/update の push (main には push しない。main は PR 必須のルールセットで守る)
+      issues: write     # Issue とラベルの作成、コメント
+    steps:
+      # 既定の枝の上でだけ動かす (ほかの枝から手で動かすと、その枝の中身で一覧の PR の元を作ってしまう)。
+      # 既定の枝の名前は API から読む (イベントの中身は種類で違う)。形を確かめてから後の step に渡す
+      - id: validate
+        name: 既定の枝で動いていることを確かめる
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          default="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
+          if ! [[ "$default" =~ ^[A-Za-z0-9._/-]{1,100}$ ]]; then
+            echo "::error::既定の枝の名前を読めない"
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/$default" ]; then
+            echo "::error::既定の枝 ($default) から動かす"
+            exit 1
+          fi
+          echo "DEFAULT_BRANCH=$default" >>"$GITHUB_ENV"
+
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 照合の SHA256SUMS は同じリリースのものなので、壊れた取得は防げるがリリース自体のすり替えは防げない。
+      # 公開リポジトリのリリースなら gh attestation verify で来歴も確かめられる (arata の 説明書「来歴の検証」)。
+      # arata だけを使うので、aratam は取らない (監査の見本の install から aratam を外したもの)
+      - id: install
+        name: arata を取得する
+        env:
+          # arata のリポジトリは公開なので、Release は github.token で読める (ほかのトークンは要らない)
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/arata-bin"
+          mkdir -p "$dir"
+          # Release の取得は、一時的な失敗 (公開した直後の release not found など) があるので、5・10・15 秒の間を空けて 4 回まで試す。
+          # 照合 (SHA256SUMS) は取得の後に 1 回だけ行うので、再試行で弱めない。途中まで落ちたファイルは --clobber で上書きする
+          for attempt in 1 2 3 4; do
+            if gh release download "$ARATA_VERSION" -R CircleAround/arata -D "$dir" --clobber \
+              -p arata-linux-amd64 -p SHA256SUMS; then
+              break
+            fi
+            if [ "$attempt" = 4 ]; then
+              echo "::error::arata の Release ($ARATA_VERSION) を 4 回とも取得できませんでした"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          cd "$dir"
+          grep " arata-linux-amd64\$" SHA256SUMS | sha256sum --check --strict --quiet -
+          install -m 0755 arata-linux-amd64 arata
+          echo "$dir" >>"$GITHUB_PATH"
+
+      # 公開の一覧を取る (URL は各事業者の公式の文書に書かれたもの。arata help ai ip_ranges)。
+      # https だけ (転送先も)、TLS 1.2 以上、1 つ 64MB まで。失敗は 3 回まで試し、それでも取れなければ止める。
+      # Azure はファイルの URL が版ごとに変わるので、ダウンロードセンターの頁から ServiceTags_Public_<日付>.json の URL を 1 つだけ拾う
+      # (0 個・2 個以上なら頁の形が変わったので止める)。ファイルは配布の名前のまま置く (arata ipranges build が名前から版の日付を取る)。
+      - id: fetch
+        name: 事業者の一覧を取る
+        run: |
+          dir="$RUNNER_TEMP/ipranges"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          get() {
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
+              --retry 3 --retry-delay 5 --max-time 120 --max-filesize 67108864 -o "$1" "$2"
+          }
+          get "$dir/ip-ranges.json" https://ip-ranges.amazonaws.com/ip-ranges.json || { echo "::error::AWS の一覧を取れない"; exit 1; }
+          get "$dir/cloud.json" https://www.gstatic.com/ipranges/cloud.json || { echo "::error::Google Cloud の一覧を取れない"; exit 1; }
+          get "$dir/public_ip_ranges.json" https://docs.oracle.com/iaas/tools/public_ip_ranges.json || { echo "::error::OCI の一覧を取れない"; exit 1; }
+          get "$dir/azure-page.html" 'https://www.microsoft.com/download/details.aspx?id=56519' || { echo "::error::Azure のダウンロードの頁を取れない"; exit 1; }
+          mapfile -t urls < <(grep -oE 'https://download\.microsoft\.com/download/[A-Za-z0-9/._-]+/ServiceTags_Public_[0-9]{8}\.json' "$dir/azure-page.html" | sort -u)
+          if [ "${#urls[@]}" -ne 1 ]; then
+            echo "::error::Azure の頁から ServiceTags_Public_<日付>.json の URL を 1 つに決められない (${#urls[@]} 個。頁の形が変わった。arata help ai ip_ranges)"
+            exit 1
+          fi
+          name="${urls[0]##*/}"
+          get "$dir/$name" "${urls[0]}" || { echo "::error::Azure の一覧を取れない"; exit 1; }
+          echo "azure=$dir/$name" >>"$GITHUB_OUTPUT"
+          echo "dir=$dir" >>"$GITHUB_OUTPUT"
+
+      # 4 つをまとめる。読めない一覧があれば、何も書かずに止まる (arata ipranges build)
+      - id: build
+        name: arata ipranges build
+        env:
+          DIR: ${{ steps.fetch.outputs.dir }}
+          AZURE: ${{ steps.fetch.outputs.azure }}
+        run: |
+          arata ipranges build --aws "$DIR/ip-ranges.json" --gcp "$DIR/cloud.json" --azure "$AZURE" --oci "$DIR/public_ip_ranges.json" --out "$RANGES_FILE" </dev/null
+          if [ -z "$(git status --porcelain -- "$RANGES_FILE")" ]; then
+            echo "一覧に差分はありません"
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      # 差分があれば、既定の枝の上に 1 つのコミットを作り、枝 arata-ipranges/update に上書きで push する (毎月同じ枝。開いている PR があれば中身が新しくなる)
+      - id: push
+        name: 枝に push する
+        if: steps.build.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$RANGES_FILE"
+          git commit --quiet -m "クラウドの事業者の IP の範囲の一覧を取り直す (arata ipranges build)"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --force --quiet origin "HEAD:refs/heads/$BRANCH"
+
+      # PR を作る URL を書いた Issue を立てる。同じ題の Issue が開いていれば、新しく立てずにコメントを足す。ラベルが無ければ作る
+      - id: issue
+        name: Issue で知らせる
+        if: steps.build.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          compare="https://github.com/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$BRANCH?expand=1"
+          body="$RUNNER_TEMP/issue-body.md"
+          {
+            echo "$(date -u +%Y-%m-%d) に取り直した IP の範囲の一覧 (\`$RANGES_FILE\`) に差分があります。"
+            echo
+            echo "1. [PR を作る]($compare) (枝 \`$BRANCH\`)"
+            echo "2. 差分 (事業者ごとの版と範囲の増減) を見て、マージする"
+            echo
+            echo "事業者ごとの元の版:"
+            echo
+            echo '```'
+            grep '^#source' "$RANGES_FILE" | cut -f2-4
+            echo '```'
+            echo
+            echo "このワークフロー: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (arata help ai ip_ranges)"
+          } >"$body"
+          if ! gh label list --limit 200 --json name --jq '.[].name' | grep -qxF "$ISSUE_LABEL"; then
+            gh label create "$ISSUE_LABEL" --description 'arata: IP の範囲の一覧の更新' --color 0e8a16
+          fi
+          number="$(gh issue list --state open --search "\"$ISSUE_TITLE\" in:title" --limit 50 --json number,title \
+            --jq "map(select(.title == env.ISSUE_TITLE)) | .[0].number // empty")"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file "$body"
+            echo "Issue #$number にコメントを足しました"
+          else
+            gh issue create --title "$ISSUE_TITLE" --label "$ISSUE_LABEL" --body-file "$body"
+          fi

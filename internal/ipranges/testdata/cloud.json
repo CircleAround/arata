@@ -1,0 +1,17 @@
+{
+  "syncToken": "1700000002000",
+  "creationTime": "2026-11-21T04:05:06.123456",
+  "prefixes": [{
+    "ipv4Prefix": "203.0.113.64/27",
+    "service": "Google Cloud",
+    "scope": "asia-northeast1"
+  }, {
+    "ipv4Prefix": "203.0.113.96/27",
+    "service": "Google Cloud",
+    "scope": "asia-northeast1"
+  }, {
+    "ipv6Prefix": "2001:db8:b::/48",
+    "service": "Google Cloud",
+    "scope": "us-central1"
+  }]
+}
