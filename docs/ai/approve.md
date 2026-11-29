@@ -75,7 +75,8 @@ assume_destinations:                # principals とは別の節。account: の�
 - **人が判断して実行する** (ほかの approve と同じ)。LLM は自分で approve も allowlist の編集もせず、材料を添えて人に提案するだけにする
 - 人が実行するコマンド: `arata approve <id> --shared --note "<なぜ人が多いのか>" [--shared-cidr <CIDR>] [--expires YYYY-MM-DD] [--by <承認者>]`。使えるのは rate_limited_ip と login_bruteforce の、まだ shared でない IP の finding だけ (`arata review --format json` の `approve_shared` に既定の範囲が出る)。既定は IP そのもの (/32、IPv6 は /128)。`--shared-cidr` は IP を含むネットワークの形だけで、IPv4 は /24、IPv6 は /48 より広い範囲と `source_ips` に重なる範囲は書かない。過去の `--expires` は拒む。PR で直す運用では `shared_sources` の末尾に `cidr`・`note` (必須)・`approved_by`・`approved_at`・`expires` (任意) の項目を足す
 - **提案してよい目安**: rate_limited_ip の `suggest_shared` (同じ IP からログインできた利用者が多い) で、利用者の側の心当たり (試験・講習・一斉の申し込み) をアプリの運用者が確かめた。1 日だけの催しなら `expires` を付ける。範囲は運用者が分かる回線の範囲まで (分からなければ IP そのもの)
-- **提案してはいけないもの**: `few_users` の IP、`sign_in_failures` だけが多い IP、逆引きのドメイン名 (PTR) が学校らしいだけの IP (持ち主が自由に書ける)、広い範囲 (クラウドの事業者の範囲など)。「429 が多いから」だけを理由にしない
+- **提案してはいけないもの**: `few_users` の IP、`sign_in_failures` だけが多い IP、逆引きのドメイン名 (PTR) が学校らしいだけの IP (持ち主が自由に書ける)、広い範囲 (クラウドの事業者の範囲など)。「429 が多いから」だけを理由にしない。
+  data に `cloud` のある IP (クラウドの事業者の範囲。ADR 0095) は、学校・会場の回線ではない。VPN・プロキシの出口だと運用者が確かめたときだけ提案する。足す範囲がクラウドの範囲と重なると approve は止まり、人が `--allow-cloud` を付けて足す (`arata config check` もその項目を warn にする)
 - **残るリスク** (提案に書き添える): その回線からの総当たり (乗っ取った端末、内部の利用者) は高い下限を超えるまで報告されず、login_bruteforce はその IP の「最多 IP が初出」も報告しない。催しが終わったら項目を消す (`arata config check` は期限切れを warn にする)
 
 ## 監査する側のアカウント (audit_account)
