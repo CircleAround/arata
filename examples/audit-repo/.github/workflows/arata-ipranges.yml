@@ -69,8 +69,9 @@ jobs:
 
       # 照合の SHA256SUMS は同じリリースのものなので、壊れた取得は防げるがリリース自体のすり替えは防げない。
       # 公開リポジトリのリリースなら gh attestation verify で来歴も確かめられる (arata の 説明書「来歴の検証」)。
+      # arata だけを使うので、aratam は取らない (監査の見本の install から aratam を外したもの)
       - id: install
-        name: arata と aratam を取得する
+        name: arata を取得する
         env:
           # arata のリポジトリは公開なので、Release は github.token で読める (ほかのトークンは要らない)
           GH_TOKEN: ${{ github.token }}
@@ -81,7 +82,7 @@ jobs:
           # 照合 (SHA256SUMS) は取得の後に 1 回だけ行うので、再試行で弱めない。途中まで落ちたファイルは --clobber で上書きする
           for attempt in 1 2 3 4; do
             if gh release download "$ARATA_VERSION" -R CircleAround/arata -D "$dir" --clobber \
-              -p arata-linux-amd64 -p aratam-linux-amd64 -p SHA256SUMS; then
+              -p arata-linux-amd64 -p SHA256SUMS; then
               break
             fi
             if [ "$attempt" = 4 ]; then
@@ -91,10 +92,8 @@ jobs:
             sleep $((attempt * 5))
           done
           cd "$dir"
-          for name in arata aratam; do
-            grep " ${name}-linux-amd64\$" SHA256SUMS | sha256sum --check --strict --quiet -
-            install -m 0755 "${name}-linux-amd64" "$name"
-          done
+          grep " arata-linux-amd64\$" SHA256SUMS | sha256sum --check --strict --quiet -
+          install -m 0755 arata-linux-amd64 arata
           echo "$dir" >>"$GITHUB_PATH"
 
       # 公開の一覧を取る (URL は各事業者の公式の文書に書かれたもの。arata help ai ip_ranges)。

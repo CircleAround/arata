@@ -58,11 +58,29 @@ func TestIPRangesTriggerAndPermissions(t *testing.T) {
 func TestIPRangesSharesStepsWithAudit(t *testing.T) {
 	audit, _ := load(t, multiFile)
 	w, _ := load(t, iprangesFile)
-	for _, id := range []string{"checkout", "install"} {
-		x, _ := yaml.Marshal(stepByID(t, audit, id))
-		y, _ := yaml.Marshal(stepByID(t, w, id))
-		if string(x) != string(y) {
-			t.Errorf("step %q differs from %s", id, multiFile)
+	x, _ := yaml.Marshal(stepByID(t, audit, "checkout"))
+	y, _ := yaml.Marshal(stepByID(t, w, "checkout"))
+	if string(x) != string(y) {
+		t.Errorf("step checkout differs from %s", multiFile)
+	}
+	// install は監査の見本と同じ再試行と照合 (TestInstallRetriesTheDownload) で、arata だけを取る (要らない物を取らない)
+	script := stepByID(t, w, "install").Run
+	if strings.Contains(script, "aratam") {
+		t.Fatalf("install must not fetch aratam:\n%s", script)
+	}
+	out, code, tmp := runStep(t, script, fakeGH(t, sumLine("fake-arata", "arata-linux-amd64")))
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if st, err := os.Stat(filepath.Join(tmp, "arata-bin", "arata")); err != nil || st.Mode()&0o100 == 0 {
+		t.Fatalf("arata must be installed and executable: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "arata-bin", "aratam")); err == nil {
+		t.Fatal("aratam must not be installed")
+	}
+	for name, sums := range map[string]string{"tampered": sumLine("evil", "arata-linux-amd64"), "missing line": sumLine("other", "arata-linux-arm64")} {
+		if out, code, _ := runStep(t, script, fakeGH(t, sums)); code == 0 {
+			t.Errorf("%s: must fail\n%s", name, out)
 		}
 	}
 }

@@ -2055,7 +2055,7 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   `arata ipranges build --out ip-ranges.tsv` (リポジトリの直下。各 `arata.yaml` から `../../ip-ranges.tsv`) を流す。差分があれば枝 `arata-ipranges/update` に上書きで push し、
   題「[arata-ipranges] IP の範囲の一覧の更新」・ラベル `arata-ipranges` の Issue に PR を作る URL を書く (同じ題の Issue が開いていればコメント。ラベルが無ければ作る)。
   権限は `contents: write` と `issues: write` だけ。PR は人が作り、人がマージする (GITHUB_TOKEN が作った PR では必須のチェックが動かず、Actions に PR を作らせる設定は承認も許す)。
-  取れない事業者があれば何も push せずに失敗する。既定の枝の上でだけ動く。バイナリの取得と照合・版は監査の見本と同じにし、テストで固定する
+  取れない事業者があれば何も push せずに失敗する。既定の枝の上でだけ動く。取得するのは arata だけ (aratam は使わないので取らない)。取得の再試行と照合・版は監査の見本と同じにし、テストで固定する
 aratam は arata の失敗後も動かす (`if: always()`)。実行環境が毎回消えるので report.json が無く、`max_age` を待たずに緊急用に届く。`waf-proposals.md` は実行環境と一緒に消えるのでストアの `reports/` に置く。artifacts はリポジトリを読める人に見えるので使わない。
 
 LLM 要約は `arata help ai report` (バイナリに埋め込んだ手順) に従い、`report.json` を入力に「新規 / 変化 / 再発 / 解消 / 未対応 / 取れなかったもの」の順で書く。

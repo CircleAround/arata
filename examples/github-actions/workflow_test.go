@@ -578,7 +578,7 @@ cat >"$dir/SHA256SUMS" <<'SUMS'
 
 // Release の取得は、一時的な失敗 (release not found など) を短い間隔で数回まで再試行する。照合は再試行の後も同じ。
 func TestInstallRetriesTheDownload(t *testing.T) {
-	// audit・triage・check・notify-test の取得の step は同じ形 (どれも同じ再試行と照合)
+	// どの見本の取得の step も同じ再試行と照合 (arata-ipranges.yml は aratam を取らない)
 	for _, f := range allFiles {
 		t.Run(f, func(t *testing.T) {
 			w, text := load(t, f)
@@ -603,7 +603,8 @@ func testInstallRetriesTheDownload(t *testing.T, w *workflow, text string) {
 		if got := read(tmp, "gh-calls"); got != "3" {
 			t.Errorf("gh calls: %s", got)
 		}
-		if _, err := os.Stat(filepath.Join(tmp, "arata-bin", "aratam")); err != nil {
+		// arata はどの見本も取る (arata-ipranges.yml は aratam を取らない)
+		if _, err := os.Stat(filepath.Join(tmp, "arata-bin", "arata")); err != nil {
 			t.Errorf("must be installed after the retry: %v", err)
 		}
 		// 途中まで落ちたファイルが残っていても上書きできるように --clobber を付ける
