@@ -8,6 +8,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
 )
@@ -20,6 +21,8 @@ import (
 // source_ips とも当たる IP は source_ips を優先する (対象外)。
 type LoginBruteforce struct {
 	Config config.LoginBruteforce
+	// Ranges はクラウドの事業者の範囲 (Registry.SetCloudRanges。ADR 0095)。nil なら data に cloud を添えない。
+	Ranges *ipranges.Table
 }
 
 func (LoginBruteforce) Name() string         { return "login_bruteforce" }
@@ -44,6 +47,7 @@ func (c LoginBruteforce) Evaluate(ctx context.Context, q store.Query, w collect.
 			summary += "。人の多い送信元 (shared_sources) の下限で判定"
 			addShared(data, e)
 		}
+		summary = addCloud(c.Ranges, data, sp.Key, summary)
 		obs = append(obs, Observation{Check: c.Name(), Key: sp.Key, Severity: Medium, Summary: summary,
 			Fingerprint: fingerprint(Medium, nil, sp.Reason), Data: data})
 	}

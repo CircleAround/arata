@@ -361,6 +361,9 @@ type ApproveOptions struct {
 	// SharedCIDR を付けると、その範囲 (finding の IP を含むネットワーク) で書く (付ければ Shared も指定したものとして扱う)。
 	Shared     bool
 	SharedCIDR string
+	// AllowCloud は、--shared で足す範囲がクラウドの事業者の範囲 (設定の ip_ranges) と重なっても足す (ADR 0095 の 5 節)。
+	// VPN・プロキシの出口がクラウドにあることがあるので禁止はしないが、付けなければ止める。--shared と一緒にだけ使える。
+	AllowCloud bool
 }
 
 // ApproveResult は approve の結果。
@@ -424,6 +427,9 @@ func (e *Engine) Approve(ctx context.Context, id string, o ApproveOptions) (*App
 	}
 	if o.Shared || o.SharedCIDR != "" {
 		return e.approveShared(ctx, f, o)
+	}
+	if o.AllowCloud {
+		return nil, e.configErr(errors.New("--allow-cloud is only for --shared"))
 	}
 	var target *ApproveTarget
 	switch {

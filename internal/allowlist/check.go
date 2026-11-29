@@ -131,6 +131,9 @@ func Check(b []byte, at time.Time) (*List, []Problem) {
 	return l, out
 }
 
+// SharedSourceLines は shared_sources の項目の番号 → 行 (config check がクラウドの範囲との重なりの行を示すのに使う。ADR 0095)。
+func SharedSourceLines(b []byte) map[int]int { return entryLines(b, "shared_sources") }
+
 // entryLines は節 (principals など) の項目の番号 → 行。取れなければ空 (引くと 0)。
 func entryLines(b []byte, section string) map[int]int {
 	out := map[int]int{}

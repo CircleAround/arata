@@ -179,6 +179,22 @@ type Coverage struct {
 	// Notes は「取れていたか」についての注記 (人が読む文)。試しの実行が、見た範囲が定時の実行より狭いことと、
 	// 日次集計を使うチェックが評価しなかった日、チェックが判定しなかった記録 (以前の版で集めた記録など。checks.Noter) を書く。注記が無ければ出さない (omitempty)。
 	Notes []string `json:"notes,omitempty"`
+	// IPRanges はこの run が引いたクラウドの事業者の範囲の一覧 (設定の ip_ranges。ADR 0095) の、事業者ごとの元の版。
+	// 設定に書いていなければ出さない (omitempty)。項目があるのに finding の data に cloud が無い IP は「この版の一覧に無い」。
+	// 項目が無い報告では引いていない (cloud が無いことは「クラウドではない」を意味しない)。
+	IPRanges []IPRangesSource `json:"ip_ranges,omitempty"`
+}
+
+// IPRangesSource は、まとめた範囲の一覧の、事業者 1 つの元の版 (`arata ipranges build` がファイルの頭に書いたもの)。
+type IPRangesSource struct {
+	Provider string `json:"provider" jsonschema:"enum=aws|azure|gcp|oci"`
+	// Version は元の一覧の版 (AWS は syncToken と createDate、Google Cloud は syncToken と creationTime、Azure は changeNumber、
+	// OCI は last_updated_timestamp。key=value を空白で区切る)。
+	Version string `json:"version"`
+	// Date は元の一覧の版の日 (UTC、YYYY-MM-DD。Azure はファイルの名前の日付)。
+	Date   string `json:"date"`
+	File   string `json:"file"`
+	SHA256 string `json:"sha256"`
 }
 
 // FormatCoverage はソース 1 つの解釈率。match_rate は行が無ければ null。

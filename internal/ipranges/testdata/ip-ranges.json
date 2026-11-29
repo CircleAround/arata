@@ -1,0 +1,15 @@
+{
+  "syncToken": "1700000001",
+  "createDate": "2026-11-20-01-02-03",
+  "prefixes": [
+    {"ip_prefix": "192.0.2.0/25", "region": "ap-northeast-1", "service": "AMAZON", "network_border_group": "ap-northeast-1"},
+    {"ip_prefix": "192.0.2.128/25", "region": "ap-northeast-1", "service": "AMAZON", "network_border_group": "ap-northeast-1"},
+    {"ip_prefix": "192.0.2.64/26", "region": "ap-northeast-1", "service": "EC2", "network_border_group": "ap-northeast-1"},
+    {"ip_prefix": "198.51.100.0/24", "region": "GLOBAL", "service": "AMAZON", "network_border_group": "GLOBAL"},
+    {"ip_prefix": "198.51.100.0/28", "region": "us-east-1", "service": "AMAZON", "network_border_group": "us-east-1"},
+    {"ip_prefix": "203.0.113.0/26", "region": "eu-west-1", "service": "S3", "network_border_group": "eu-west-1"}
+  ],
+  "ipv6_prefixes": [
+    {"ipv6_prefix": "2001:db8:a::/48", "region": "ap-northeast-1", "service": "AMAZON", "network_border_group": "ap-northeast-1"}
+  ]
+}

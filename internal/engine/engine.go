@@ -42,6 +42,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect/cloudtrail"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/report"
 	"github.com/CircleAround/arata/internal/report/schema"
@@ -225,7 +226,9 @@ type Engine struct {
 	deps Deps
 	st   store.Store
 	al   *allowlist.List
-	log  *slog.Logger
+	// ranges はクラウドの事業者の範囲 (設定の ip_ranges。ADR 0095)。書いていなければ nil (引かない)。
+	ranges *ipranges.Table
+	log    *slog.Logger
 	// runID / runProfile は実行中の run (finding_events に残す)。
 	runID, runProfile string
 	// scratch はストアの複製を開いている (試しの実行。ADR 0049)。書き込みは複製に対してだけで、Close で捨てる。
@@ -350,7 +353,13 @@ func open(ctx context.Context, cfg *config.Config, deps Deps, mode openMode) (*E
 		deps.Logger.Error("invalid allowlist", "code", CodeConfigInvalid, "path", cfg.Allowlist, "error", err.Error())
 		return nil, &ExitError{Code: CodeConfigInvalid, Exit: ExitConfig, Err: err}
 	}
-	return &Engine{cfg: cfg, deps: deps, st: st, al: al, log: deps.Logger, scratch: mode == openScratch}, nil
+	ranges, err := LoadIPRanges(cfg)
+	if err != nil {
+		st.Close()
+		deps.Logger.Error("invalid ip_ranges", "code", CodeConfigInvalid, "path", cfg.IPRanges, "error", err.Error())
+		return nil, &ExitError{Code: CodeConfigInvalid, Exit: ExitConfig, Err: err}
+	}
+	return &Engine{cfg: cfg, deps: deps, st: st, al: al, ranges: ranges, log: deps.Logger, scratch: mode == openScratch}, nil
 }
 
 const lostDatabaseAction = "arata rebuild --from-scratch builds it from raw, or restore the previous version if the bucket has versioning"
@@ -1041,6 +1050,7 @@ func (e *Engine) registry(profileName string) *checks.Registry {
 	r.SetAuditLogGroups(e.cfg.AuditLogGroups())
 	r.SetUnusedRegionSources(e.cfg.UnusedRegionSources())
 	r.SetPathIDSources(e.cfg.PathIDSources())
+	r.SetCloudRanges(e.ranges)
 	return r
 }
 
@@ -1415,6 +1425,9 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 		stats[catchupStat] = timesText(cu.from)
 	}
 	addFormatStats(stats, cr.Formats)
+	if src := e.ipRangesSources(); src != nil {
+		stats["ip_ranges"] = src
+	}
 	if e.cfg.HasSourceKind(config.KindCloudTrailUnusedRegions) {
 		stats["unused_region_events"] = cr.UnusedRegionEvents
 		stats["unused_regions_scanned"] = strings.Join(cr.UnusedRegionsScanned, ",")
@@ -1613,6 +1626,7 @@ func (e *Engine) buildReport(profileName, runID string, w collect.Window, now ti
 	})
 	// 決定 (ADR 0055): チェックが判定しなかった記録 (以前の版で集めた記録など) は、黙って捨てずに coverage.notes に出す
 	rep.Coverage.Notes = append(rep.Coverage.Notes, ev.CoverageNotes...)
+	rep.Coverage.IPRanges = e.ipRangesSources()
 	return rep
 }
 

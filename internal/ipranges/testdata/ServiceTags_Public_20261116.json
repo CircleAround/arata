@@ -1,0 +1,12 @@
+{
+  "changeNumber": 400,
+  "cloud": "Public",
+  "values": [
+    {"name": "AzureCloud", "id": "AzureCloud", "properties": {"changeNumber": 300, "region": "", "regionId": 0, "platform": "Azure", "systemService": "",
+      "addressPrefixes": ["203.0.113.128/26", "203.0.113.192/26", "198.51.100.0/27", "2001:db8:c::/48"]}},
+    {"name": "AzureCloud.japaneast", "id": "AzureCloud.japaneast", "properties": {"changeNumber": 10, "region": "japaneast", "regionId": 1, "platform": "Azure", "systemService": "",
+      "addressPrefixes": ["203.0.113.128/26", "2001:db8:c::/48"]}},
+    {"name": "AzureStorage", "id": "AzureStorage", "properties": {"changeNumber": 5, "region": "", "regionId": 0, "platform": "Azure", "systemService": "AzureStorage",
+      "addressPrefixes": ["192.0.2.0/24"]}}
+  ]
+}

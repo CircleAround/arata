@@ -14,7 +14,8 @@ AWS のログを [arata](https://github.com/CircleAround/arata) で定時に監�
 
 | 場所 | 中身 | 直し方 |
 |---|---|---|
-| `.github/workflows/` | 定時の監査、finding の片付け、試しの通知、PR の検査 (`--collect-every` を付けたときは、取得だけの定時も。下の 9) | 手で直さない (下の「版を上げる・アカウントを足す」) |
+| `.github/workflows/` | 定時の監査、finding の片付け、試しの通知、PR の検査、クラウドの事業者の IP の範囲の取り直し (下の「クラウドの事業者の IP の範囲」。`--collect-every` を付けたときは、取得だけの定時も。下の 9) | 手で直さない (下の「版を上げる・アカウントを足す」) |
+| `ip-ranges.tsv` | クラウドの事業者の IP の範囲の一覧 (`arata-ipranges.yml` が作る。最初は無い) | 手で直さない。取り直しの PR で入れる |
 | `github/` | GitHub の設定の Terraform (非公開、fork の禁止、main の保護、Actions の許可、environment `audit`)。秘密には触れない | 同上 |
 | `aws/<アカウント>/` | アカウントごとの `arata.yaml`・`allowlist.yaml`・`aratam.yaml` | **PR で育てる** (`arata repo init` は、既にあるものを書き直さない) |
 
@@ -211,6 +212,19 @@ Actions の画面から手動で実行します (どちらも main で)。
   daily の時間が戻って `max_collect` に当たれば、daily の通知に「一部だけ」と出ます
 - GitHub Actions の時間が増えます。1 回ごとに分へ切り上げるので、`1h` ならアカウントごとに 30 日で少なくとも 720 分です。抑えたいときは間隔を長くします
 @@FLASH_README@@
+## クラウドの事業者の IP の範囲
+
+`rate_limited_ip`・`login_bruteforce` の指摘に、その IP がクラウドの事業者 (AWS・Google Cloud・Azure・OCI) の範囲かを添えられます (ADR 0095。重大度は変えません)。
+arata は一覧を同梱しないので、このリポジトリの直下の `ip-ranges.tsv` に置き、`aws/<アカウント>/arata.yaml` の `ip_ranges: ../../ip-ranges.tsv` で読ませます。
+
+- `arata-ipranges.yml` が毎月 1 日 (03:17 UTC) に 4 つの公開の一覧を取り、`arata ipranges build` でまとめます。差分があれば枝 `arata-ipranges/update` に push し、
+  題「[arata-ipranges] IP の範囲の一覧の更新」・ラベル `arata-ipranges` の Issue に、PR を作る URL を書きます (開いていればコメントを足します)
+- PR は人が作り、差分を見てマージします (Actions には PR を作らせません。人が作った PR では、必須のチェックも動きます)
+- 開いている Issue は `gh issue list --label arata-ipranges --state open` で拾えます
+- 取れない事業者が 1 つでもあれば、何も push せずに失敗します (Actions の画面で赤になります)。Azure の頁の形が変わったときも止まります
+- 始めるときは、Actions の画面から `arata-ipranges` を手で動かし、できた PR をマージしてから、`arata.yaml` の `# ip_ranges:` の行のコメントを外して PR で入れます
+- `arata doctor` は、一覧の一番古い版が 90 日より前なら warn にします。手順と一覧の意味は `arata help ai ip_ranges` にあります
+
 ## チャンネルを変える
 
 通知のチャンネル ID は、`aws/<アカウント>/aratam.yaml` だけが持っています (`arata repo init` は、既にある `aratam.yaml` を書き直しません)。

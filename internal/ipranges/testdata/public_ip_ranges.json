@@ -1,0 +1,16 @@
+{
+    "last_updated_timestamp": "2026-11-22T07:08:09.654321",
+    "regions": [
+        {
+            "region": "ap-tokyo-1",
+            "cidrs": [
+                {"cidr": "192.0.2.0/27", "tags": ["OCI"]},
+                {"cidr": "192.0.2.32/27", "tags": ["OSN"]}
+            ],
+            "ipv6_cidrs": [
+                {"cidr": "2001:db8:d::/48", "tags": ["OCI"]},
+                {"cidr": "2001:db8:e::/48", "tags": ["OBJECT_STORAGE"]}
+            ]
+        }
+    ]
+}

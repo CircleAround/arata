@@ -34,6 +34,9 @@ type Config struct {
 	Retention    Retention          `yaml:"retention"`
 	// IPList は怪しい IP の一覧 (ADR 0069)。nil なら一覧を作らない。
 	IPList *IPList `yaml:"ip_list"`
+	// IPRanges はクラウドの事業者の IP の範囲をまとめたファイル (`arata ipranges build` の出力。ADR 0095)。設定のファイルからの相対。
+	// 空なら引かない (rate_limited_ip・login_bruteforce の data に cloud を添えない。ADR 0014)。ファイルの形は run の起動時と config check が確かめる。
+	IPRanges string `yaml:"ip_ranges"`
 	// Checks はアプリ層チェックのパス・閾値 (省略時は既定値)。
 	Checks Checks `yaml:"checks"`
 	// checksRaw は既定値を埋める前の checks: (パラメータの由来の判定に使う)。
@@ -249,6 +252,9 @@ func (c *Config) applyDefaults() error {
 	}
 	if !filepath.IsAbs(c.Allowlist) {
 		c.Allowlist = filepath.Join(filepath.Dir(c.Path), c.Allowlist)
+	}
+	if c.IPRanges != "" && !filepath.IsAbs(c.IPRanges) {
+		c.IPRanges = filepath.Join(filepath.Dir(c.Path), c.IPRanges)
 	}
 	for i := range c.Sources {
 		s := &c.Sources[i]

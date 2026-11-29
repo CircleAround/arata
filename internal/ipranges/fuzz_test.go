@@ -1,0 +1,105 @@
+package ipranges
+
+import (
+	"bytes"
+	"net/netip"
+	"strings"
+	"testing"
+)
+
+// checkTable は読めた・作れた Table が守る規則を確かめる。
+//   - 事業者は 4 つのどれかで、版の行がある。リージョンは決まった字だけ。範囲は正規の形 (ホスト部 0、IPv4 に写した IPv6 でない)
+//   - 書き出したものを読み直すと、同じバイト列に戻る (config check が通るファイルだけを書く)
+//   - 範囲の先頭のアドレスを引くと、その範囲と同じか狭い範囲で、引いた IP を含むものが返る
+func checkTable(t *testing.T, tb *Table) {
+	t.Helper()
+	providers := map[string]bool{}
+	for _, s := range tb.Sources() {
+		if err := validSource(s); err != nil {
+			t.Fatalf("source %+v: %v", s, err)
+		}
+		providers[s.Provider] = true
+	}
+	for _, r := range tb.Ranges() {
+		if !providers[r.Provider] || !ValidRegion(r.Region) || r.Prefix != r.Prefix.Masked() || r.Prefix.Addr().Is4In6() || strings.ContainsAny(r.Region, "\t\n\r") {
+			t.Fatalf("range %+v", r)
+		}
+		got, ok := tb.Lookup(r.Prefix.Addr())
+		if !ok || !got.Prefix.Contains(r.Prefix.Addr()) || got.Prefix.Bits() < r.Prefix.Bits() {
+			t.Fatalf("lookup %s: %+v %v", r.Prefix.Addr(), got, ok)
+		}
+	}
+	var buf bytes.Buffer
+	if err := tb.Write(&buf); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Parse(bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		t.Fatalf("written file does not parse: %v\n%s", err, buf.String())
+	}
+	var buf2 bytes.Buffer
+	_ = again.Write(&buf2)
+	if buf2.String() != buf.String() {
+		t.Fatalf("round trip differs")
+	}
+}
+
+// FuzzParse: まとめたファイルは利用者のリポジトリの物 (信用できない入力。ADR 0041)。守る規則は checkTable と、
+// 任意の IP を引いた結果がその IP を含むこと。
+func FuzzParse(f *testing.F) {
+	sha := strings.Repeat("a", 64)
+	f.Add(Header+"\n#source\taws\tsyncToken=1\t2026-11-20\tip-ranges.json\t"+sha+"\naws\tap-northeast-1\t192.0.2.0/24\naws\t\t2001:db8::/32\n", "192.0.2.9")
+	f.Add(Header+"\n#source\tgcp\tsyncToken=1\t2026-11-20\tcloud.json\t"+sha+"\ngcp\tus-central1\t0.0.0.0/0\n", "::ffff:198.51.100.1")
+	f.Add(Header+"\n#source\toci\tx\t2026-11-20\tx.json\t"+sha+"\noci\tr\t::/0\n", "fe80::1%eth0")
+	f.Add("", "")
+	f.Fuzz(func(t *testing.T, body, ip string) {
+		tb, err := Parse(strings.NewReader(body))
+		if err != nil {
+			if tb != nil {
+				t.Fatal("error with a table")
+			}
+			return
+		}
+		checkTable(t, tb)
+		if a, err := netip.ParseAddr(ip); err == nil {
+			if r, ok := tb.Lookup(a); ok && !r.Prefix.Contains(a.Unmap()) {
+				t.Fatalf("lookup %s returned %v", ip, r)
+			}
+		}
+	})
+}
+
+// FuzzBuild: 事業者の一覧は利用者が取ったファイル (信用できない入力)。守る規則は checkTable と、
+// まとめた範囲が同じ事業者・同じリージョンの中で重ならず、隣り合う同じ長さの組 (まとめられる組) が残らないこと。
+func FuzzBuild(f *testing.F) {
+	f.Add(AWS, "ip-ranges.json", `{"syncToken":"1","createDate":"2026-11-20-01-02-03","prefixes":[{"ip_prefix":"192.0.2.0/25","region":"x","service":"AMAZON"},{"ip_prefix":"192.0.2.128/25","region":"x","service":"AMAZON"}]}`)
+	f.Add(GCP, "cloud.json", `{"syncToken":"1","creationTime":"2026-11-21T04:05:06.1","prefixes":[{"ipv6Prefix":"2001:db8::/33","scope":"a"},{"ipv6Prefix":"2001:db8:8000::/33","scope":"a"}]}`)
+	f.Add(Azure, "ServiceTags_Public_20261116.json", `{"changeNumber":1,"values":[{"name":"AzureCloud","properties":{"addressPrefixes":["192.0.2.0/24"]}},{"name":"AzureCloud.r","properties":{"region":"r","addressPrefixes":["192.0.2.0/23"]}}]}`)
+	f.Add(OCI, "x.json", `{"last_updated_timestamp":"2026-11-22T07:08:09","regions":[{"region":"r","cidrs":[{"cidr":"192.0.2.1/24","tags":["OCI"]}]}]}`)
+	f.Fuzz(func(t *testing.T, provider, name, data string) {
+		tb, err := Build([]Input{{Provider: provider, Name: name, Data: []byte(data)}})
+		if err != nil {
+			return
+		}
+		checkTable(t, tb)
+		byRegion := map[string][]netip.Prefix{}
+		for _, r := range tb.Ranges() {
+			if r.Provider != provider {
+				t.Fatalf("provider %q, want %q", r.Provider, provider)
+			}
+			byRegion[r.Region] = append(byRegion[r.Region], r.Prefix)
+		}
+		for _, ps := range byRegion {
+			for i := range ps {
+				for j := i + 1; j < len(ps); j++ {
+					if ps[i].Overlaps(ps[j]) {
+						t.Fatalf("overlap %s %s", ps[i], ps[j])
+					}
+					if _, ok := siblings(ps[i], ps[j]); ok {
+						t.Fatalf("not merged %s %s", ps[i], ps[j])
+					}
+				}
+			}
+		}
+	})
+}

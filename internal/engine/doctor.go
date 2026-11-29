@@ -47,7 +47,7 @@ const (
 type DoctorRow struct {
 	Source string `json:"source"`
 	Kind   string `json:"kind"`
-	Item   string `json:"item"` // config / audit_account / permission / log_group / match_rate / requests / records / queries / check
+	Item   string `json:"item"` // config / ip_ranges / audit_account / permission / log_group / match_rate / requests / records / queries / check
 	Status string `json:"status" jsonschema:"enum=ok|warn|ng|skip"`
 	Code   string `json:"code,omitempty"`
 	Detail string `json:"detail"`
@@ -111,6 +111,7 @@ func Doctor(ctx context.Context, cfg *config.Config, deps Deps, window time.Dura
 	d.auditAccount(ctx, al)
 	d.assumeDestinations(ctx, al)
 	d.store(ctx)
+	d.ipRanges()
 	actions := map[string]bool{}
 	for _, src := range cfg.Sources {
 		switch src.Kind {
@@ -160,6 +161,48 @@ func Doctor(ctx context.Context, cfg *config.Config, deps Deps, window time.Dura
 		}
 	}
 	return d.res
+}
+
+// ipRanges は設定の ip_ranges (ADR 0095) を読み、事業者ごとの版を出す。一番古い版が IPRangesStaleDays 日より前なら warn
+// (取り直しを忘れている。新しい範囲が「クラウドではない」と出る)。書いていなければ行を出さない。
+func (d *doctor) ipRanges() {
+	if d.cfg.IPRanges == "" {
+		// 決定 (ADR 0095 の実装。開発リードの判断): ip_ranges は既定値ではなく任意の項目なので --diff には出さず、
+		// 添え書きの効くチェックが動くときだけ、書いていないことと手順の場所を ok の行で示す (状態の語彙は閉じているので info を足さない)
+		if d.cloudChecksUsed() {
+			d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "ip_ranges", Status: DoctorOK,
+				Detail: "書いていない: rate_limited_ip・login_bruteforce の data に cloud (クラウドの事業者とリージョン) を添えない。添えるなら arata help ai ip_ranges の手順で一覧を作り、ip_ranges に書く"})
+		}
+		return
+	}
+	t, err := LoadIPRanges(d.cfg)
+	if err != nil {
+		d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "ip_ranges", Status: DoctorNG, Code: CodeConfigInvalid, Detail: err.Error()})
+		return
+	}
+	var parts []string
+	for _, s := range t.Sources() {
+		parts = append(parts, s.Provider+" "+s.Date)
+	}
+	if s, stale := IPRangesStale(t, d.now); stale {
+		d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "ip_ranges", Status: DoctorWarn,
+			Detail: fmt.Sprintf("一番古い版 (%s %s) が %d 日より前。新しい範囲は「クラウドではない」と出る。一覧を取り直して arata ipranges build を流す (arata help ai ip_ranges)", s.Provider, s.Date, IPRangesStaleDays)})
+		return
+	}
+	d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "ip_ranges", Status: DoctorOK, Detail: strings.Join(parts, ", ")})
+}
+
+// cloudChecksUsed は rate_limited_ip か login_bruteforce が、どれかのプロファイルで動くか。
+func (d *doctor) cloudChecksUsed() bool {
+	reg := checks.NewRegistryFor(d.cfg.Checks)
+	for _, p := range d.cfg.Profiles {
+		for _, c := range p.ExpandChecks(reg.Defaults()) {
+			if c == "rate_limited_ip" || c == "login_bruteforce" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // DoctorOptions は doctor の任意の動き。

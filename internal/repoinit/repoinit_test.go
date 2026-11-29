@@ -187,7 +187,7 @@ func parseWorkflow(t testing.TB, f File) workflowDoc {
 
 var workflowPaths = []string{
 	".github/workflows/arata-audit.yml", ".github/workflows/arata-triage.yml",
-	".github/workflows/arata-notify-test.yml", ".github/workflows/arata-check.yml",
+	".github/workflows/arata-notify-test.yml", ".github/workflows/arata-check.yml", ".github/workflows/arata-ipranges.yml",
 }
 
 // TestFilesFillInTheArguments は、引数の値が決まった場所に入ることと、印 (@@…@@) が残らないことを確かめる。
@@ -205,7 +205,7 @@ func TestFilesFillInTheArguments(t *testing.T) {
 		}
 	}
 	want := []string{
-		".github/workflows/arata-audit.yml", ".github/workflows/arata-check.yml", ".github/workflows/arata-collect.yml", ".github/workflows/arata-notify-test.yml", ".github/workflows/arata-triage.yml",
+		".github/workflows/arata-audit.yml", ".github/workflows/arata-check.yml", ".github/workflows/arata-collect.yml", ".github/workflows/arata-ipranges.yml", ".github/workflows/arata-notify-test.yml", ".github/workflows/arata-triage.yml",
 		".gitignore", "README.md",
 		"aws/prod/allowlist.yaml", "aws/prod/arata.yaml", "aws/prod/aratam.yaml",
 		"aws/staging/allowlist.yaml", "aws/staging/arata.yaml", "aws/staging/aratam.yaml",
