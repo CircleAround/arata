@@ -70,11 +70,28 @@ func TestIPRangesSharesStepsWithAudit(t *testing.T) {
 func TestIPRangesRunsOnlyOnTheDefaultBranch(t *testing.T) {
 	w, _ := load(t, iprangesFile)
 	script := stepByID(t, w, "validate").Run
-	if out, code, _ := runStep(t, script, t.TempDir(), "GITHUB_REF=refs/heads/main", "DEFAULT_BRANCH=main"); code != 0 {
+	gh := func(name string) string { return fakeBin(t, "gh", "printf '%s\\n' "+name+"\n") }
+	out, code, tmp := runStep(t, script, gh("main"), "GITHUB_REF=refs/heads/main", "GITHUB_REPOSITORY=example-org/example-audit")
+	if code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
-	if out, code, _ := runStep(t, script, t.TempDir(), "GITHUB_REF=refs/heads/topic", "DEFAULT_BRANCH=main"); code != 1 || !strings.Contains(out, "::error::") {
-		t.Fatalf("other branch must fail: exit %d\n%s", code, out)
+	if b, _ := os.ReadFile(filepath.Join(tmp, "github_env")); string(b) != "DEFAULT_BRANCH=main\n" {
+		t.Fatalf("github_env: %q", b)
+	}
+	for name, tc := range map[string]struct{ ref, def string }{
+		"other branch":   {"refs/heads/topic", "main"},
+		"tag":            {"refs/tags/v1", "main"},
+		"odd name":       {"refs/heads/main", "'main x'"},
+		"newline inject": {"refs/heads/main", "'main\nGH_TOKEN=x'"},
+		"empty":          {"refs/heads/main", "''"},
+	} {
+		out, code, tmp := runStep(t, script, gh(tc.def), "GITHUB_REF="+tc.ref, "GITHUB_REPOSITORY=example-org/example-audit")
+		if code != 1 || !strings.Contains(out, "::error::") {
+			t.Errorf("%s: must fail: exit %d\n%s", name, code, out)
+		}
+		if b, _ := os.ReadFile(filepath.Join(tmp, "github_env")); len(b) != 0 {
+			t.Errorf("%s: must not write github_env: %q", name, b)
+		}
 	}
 }
 

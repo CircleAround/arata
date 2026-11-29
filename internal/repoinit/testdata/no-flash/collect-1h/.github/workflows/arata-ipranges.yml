@@ -43,17 +43,24 @@ jobs:
     permissions:
       contents: write   # 枝 arata-ipranges/update の push (main には push しない。main は PR 必須のルールセットで守る)
       issues: write     # Issue とラベルの作成、コメント
-    env:
-      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
-      # 既定の枝の上でだけ動かす (ほかの枝から手で動かすと、その枝の中身で一覧の PR の元を作ってしまう)
+      # 既定の枝の上でだけ動かす (ほかの枝から手で動かすと、その枝の中身で一覧の PR の元を作ってしまう)。
+      # 既定の枝の名前は API から読む (イベントの中身は種類で違う)。形を確かめてから後の step に渡す
       - id: validate
         name: 既定の枝で動いていることを確かめる
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
-            echo "::error::既定の枝 ($DEFAULT_BRANCH) から動かす"
+          default="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
+          if ! [[ "$default" =~ ^[A-Za-z0-9._/-]{1,100}$ ]]; then
+            echo "::error::既定の枝の名前を読めない"
             exit 1
           fi
+          if [ "$GITHUB_REF" != "refs/heads/$default" ]; then
+            echo "::error::既定の枝 ($default) から動かす"
+            exit 1
+          fi
+          echo "DEFAULT_BRANCH=$default" >>"$GITHUB_ENV"
 
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
