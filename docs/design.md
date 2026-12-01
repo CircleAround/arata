@@ -2054,6 +2054,7 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   毎月 1 日の 03:17 UTC と `workflow_dispatch` で、4 つの公開の一覧を curl で取り (https だけ・TLS 1.2 以上・64MB まで。Azure は頁から URL を 1 つだけ拾う)、
   `arata ipranges build --out ip-ranges.tsv` (リポジトリの直下。各 `arata.yaml` から `../../ip-ranges.tsv`) を流す。差分があれば枝 `arata-ipranges/update` に上書きで push し、
   題「[arata-ipranges] IP の範囲の一覧の更新」・ラベル `arata-ipranges` の Issue に PR を作る URL を書く (同じ題の Issue が開いていればコメント。ラベルが無ければ作る)。
+  決定: リポジトリの Issue が無効なら、PR を作る URL をエラーに書いて失敗にする。知らせが届かないまま成功で終わらせないため (Issue の無効な監査のリポジトリがあった。2026-12)。
   権限は `contents: write` と `issues: write` だけ。PR は人が作り、人がマージする (GITHUB_TOKEN が作った PR では必須のチェックが動かず、Actions に PR を作らせる設定は承認も許す)。
   取れない事業者があれば何も push せずに失敗する。既定の枝の上でだけ動く。取得するのは arata だけ (aratam は使わないので取らない)。取得の再試行と照合・版は監査の見本と同じにし、テストで固定する
 aratam は arata の失敗後も動かす (`if: always()`)。実行環境が毎回消えるので report.json が無く、`max_age` を待たずに緊急用に届く。`waf-proposals.md` は実行環境と一緒に消えるのでストアの `reports/` に置く。artifacts はリポジトリを読める人に見えるので使わない。

@@ -47,7 +47,8 @@ arata ipranges build --aws ipranges/ip-ranges.json --gcp ipranges/cloud.json \
 
 - 毎月 1 日の 03:17 UTC (と手で動かしたとき) に上の手順を流し、差分があれば枝 `arata-ipranges/update` に push する
 - 題「[arata-ipranges] IP の範囲の一覧の更新」・ラベル `arata-ipranges` の Issue に、PR を作る URL を書く (同じ題の Issue が開いていればコメントを足す)。
-  開いている Issue は `gh issue list --label arata-ipranges --state open` で拾える
+  開いている Issue は `gh issue list --label arata-ipranges --state open` で拾える。
+  リポジトリの Issue が無効なら、push の後に、PR を作る URL をエラーに書いて失敗にする (Actions の画面で赤になる。知らせが届かないまま成功にしない)
 - PR は人が作り、差分 (事業者ごとの版と範囲の増減) を見てマージする。Actions に PR を作らせない (`GITHUB_TOKEN` が作った PR では必須のチェックが動かず、作らせる設定は承認も許す)
 - 取れない事業者があれば、何も push せずに失敗する (Actions の画面で赤になる)。Azure の頁の形が変わったときも止まる。そのときは手で取って確かめる
 - 始めるときは、手で 1 度動かして最初の PR をマージしてから、`aws/<アカウント>/arata.yaml` の `# ip_ranges: ../../ip-ranges.tsv` のコメントを外す
