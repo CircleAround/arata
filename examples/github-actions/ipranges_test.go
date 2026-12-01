@@ -254,6 +254,7 @@ func TestIPRangesBuildDetectsChanges(t *testing.T) {
 }
 
 // issue: 同じ題の開いた Issue があればコメント、無ければ label を付けて作る。label が無ければ作る。
+// リポジトリの Issue が無効なら、label も Issue も触らずに、PR を作る URL を書いて失敗にする (知らせが届かないまま成功にしない)。
 func TestIPRangesIssue(t *testing.T) {
 	w, _ := load(t, iprangesFile)
 	script := stepByID(t, w, "issue").Run
@@ -266,6 +267,7 @@ func TestIPRangesIssue(t *testing.T) {
 	// 偽の gh: 呼ばれた引数を記録し、label list と issue list は環境変数の値を返す
 	gh := fakeBin(t, "gh", `printf '%s\n' "$*" >>"$RUNNER_TEMP/gh-calls"
 case "$1 $2" in
+  "api repos/example-org/example-audit") printf '%s\n' "$FAKE_HAS_ISSUES" ;;
   "label list") printf '%s' "$FAKE_LABELS" ;;
   "issue list") printf '%s' "$FAKE_ISSUE" ;;
   "issue create"|"issue comment") for a in "$@"; do [ -f "$a" ] && cp "$a" "$RUNNER_TEMP/issue-body-copy"; done ;;
@@ -276,7 +278,7 @@ esac
 		return string(b)
 	}
 	// 開いた Issue も label も無い
-	out, code, tmp := runStepIn(t, repo, script, gh, append(env, "FAKE_LABELS=security\n", "FAKE_ISSUE=")...)
+	out, code, tmp := runStepIn(t, repo, script, gh, append(env, "FAKE_HAS_ISSUES=true", "FAKE_LABELS=security\n", "FAKE_ISSUE=")...)
 	if code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
@@ -291,7 +293,7 @@ esac
 		}
 	}
 	// 開いた Issue があればコメント。label があれば作らない
-	out, code, tmp = runStepIn(t, repo, script, gh, append(env, "FAKE_LABELS=arata-ipranges\n", "FAKE_ISSUE=12")...)
+	out, code, tmp = runStepIn(t, repo, script, gh, append(env, "FAKE_HAS_ISSUES=true", "FAKE_LABELS=arata-ipranges\n", "FAKE_ISSUE=12")...)
 	if code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
@@ -301,6 +303,18 @@ esac
 	}
 	if !strings.Contains(script, "map(select(.title == env.ISSUE_TITLE))") {
 		t.Fatal("the open issue must be matched by the exact title")
+	}
+	// Issue が無効: 失敗にし、PR を作る URL を出す。label・Issue には触らない
+	out, code, tmp = runStepIn(t, repo, script, gh, append(env, "FAKE_HAS_ISSUES=false", "FAKE_LABELS=", "FAKE_ISSUE=")...)
+	if code == 0 {
+		t.Fatalf("must fail when issues are disabled\n%s", out)
+	}
+	if !strings.Contains(out, "::error::") || !strings.Contains(out, "https://github.com/example-org/example-audit/compare/main...arata-ipranges/update?expand=1") {
+		t.Fatalf("must print an error with the compare URL:\n%s", out)
+	}
+	c = calls(tmp)
+	if strings.Contains(c, "label ") || strings.Contains(c, "issue ") {
+		t.Fatalf("must not touch labels or issues:\n%s", c)
 	}
 }
 

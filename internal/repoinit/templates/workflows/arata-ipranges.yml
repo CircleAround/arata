@@ -152,7 +152,8 @@ jobs:
           git commit --quiet -m "クラウドの事業者の IP の範囲の一覧を取り直す (arata ipranges build)"
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --force --quiet origin "HEAD:refs/heads/$BRANCH"
 
-      # PR を作る URL を書いた Issue を立てる。同じ題の Issue が開いていれば、新しく立てずにコメントを足す。ラベルが無ければ作る
+      # PR を作る URL を書いた Issue を立てる。同じ題の Issue が開いていれば、新しく立てずにコメントを足す。ラベルが無ければ作る。
+      # リポジトリの Issue が無効なら知らせられないので、PR を作る URL を書いて失敗にする (枝への push は済んでいる)
       - id: issue
         name: Issue で知らせる
         if: steps.build.outputs.changed == 'true'
@@ -160,6 +161,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           compare="https://github.com/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$BRANCH?expand=1"
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_issues)" != "true" ]; then
+            echo "::error::一覧に差分があり、枝 $BRANCH に push しました。このリポジトリは Issue が無効なので知らせられません。PR を作ってください: $compare (arata help ai ip_ranges)"
+            exit 1
+          fi
           body="$RUNNER_TEMP/issue-body.md"
           {
             echo "$(date -u +%Y-%m-%d) に取り直した IP の範囲の一覧 (\`$RANGES_FILE\`) に差分があります。"
