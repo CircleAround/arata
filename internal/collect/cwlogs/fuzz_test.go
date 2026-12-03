@@ -320,3 +320,54 @@ func FuzzMismatchSamples(f *testing.F) {
 		}
 	})
 }
+
+// FuzzBrokenDay: 日ごとの解釈率の判定 (ADR 0096) は Insights の結果 (信用できない入力) の day・lines_total・lines_matched を読む。
+// 規則: パニックしない。返した日は解釈率が閾値を下回り、それより前の日はどれも下回らない (行の無い日は判定しない)。
+// rowsBefore が返す行は、どれも返した日より前の日の行で、元の行のうちその日より前の行を全部含む。
+func FuzzBrokenDay(f *testing.F) {
+	f.Add("2026-10-21 23:00:00.000", "100", "95", "2026-10-22 00:00:00.000", "300", "0")
+	f.Add("2026-10-22", "NaN", "1", "x", "-1", "1e308")
+	f.Add("", "0", "0", "2026-10-21 00:00:00.000", "1", "2")
+	f.Fuzz(func(t *testing.T, d1, t1, m1, d2, t2, m2 string) {
+		rows := []map[string]string{
+			{"day": d1, MetricLinesTotal: t1, MetricLinesMatched: m1},
+			{"day": d2, MetricLinesTotal: t2, MetricLinesMatched: m2},
+		}
+		c := &Collector{src: config.Source{ExpectedMatchRate: 0.8}}
+		lines := linesByDay(rows)
+		day, ok := c.brokenDay(lines)
+		rate := func(d string) (float64, bool) {
+			return collect.FormatStats{Total: int64(lines[d][MetricLinesTotal]), Matched: int64(lines[d][MetricLinesMatched])}.Rate()
+		}
+		for _, d := range sortedDays(lines) {
+			r, has := rate(d)
+			if ok && d == day {
+				if !has || r >= 0.8 {
+					t.Fatalf("brokenDay = %s, but its rate is %v (%v)", day, r, has)
+				}
+				break
+			}
+			if has && r < 0.8 {
+				t.Fatalf("day %s is below the rate (%v) but brokenDay = %q, %v", d, r, day, ok)
+			}
+		}
+		if !ok {
+			return
+		}
+		before := rowsBefore(rows, day)
+		want := 0
+		for _, r := range rows {
+			if d, ok := parseDay(r["day"]); ok && d < day {
+				want++
+			}
+		}
+		if len(before) != want {
+			t.Fatalf("rowsBefore(%s) = %d rows, want %d", day, len(before), want)
+		}
+		for _, r := range before {
+			if d, ok := parseDay(r["day"]); !ok || d >= day {
+				t.Fatalf("rowsBefore(%s) returned a row of %q", day, r["day"])
+			}
+		}
+	})
+}

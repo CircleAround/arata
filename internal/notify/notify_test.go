@@ -554,3 +554,14 @@ func FuzzSendErrorAttrs(f *testing.F) {
 		}
 	})
 }
+
+// 決定 (ADR 0096): 新しい日だけで FORMAT_MISMATCH になったソースは、前の日の値で評価した。通知は「取れた期間なし」と書かず、
+// evaluated_until (機械が読む値) から、それより前は評価済み・それから後は未評価と書く。
+func TestCoverageLinesEvaluatedUntil(t *testing.T) {
+	r := &schema.Report{}
+	r.Coverage.SourcesFailed = []schema.SourceFailure{{Source: "web", Code: "FORMAT_MISMATCH", EvaluatedUntil: "2026-10-22T00:00:00Z"}}
+	got := strings.Join(runCoverageLines(r, Zone{}), "\n")
+	if !strings.Contains(got, "より前の値で評価、それから後は未評価") || strings.Contains(got, "取れた期間なし") {
+		t.Fatalf("lines: %s", got)
+	}
+}

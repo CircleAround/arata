@@ -118,3 +118,4 @@
 | [0093](0093-slack-thread-details.md) | aratam は 1 通目に一番伝えたいこと (まず対応・取れていないもの・件数) と確認推奨の概要を、1 通目のスレッドへの返信 (3 通まで) に詳細を送る (`slack.details: thread`。bot の方式だけ。書かなければ今の 1 通)。`ts` は同じ run の中だけで使い、run をまたぐ状態は持たない | 採用 |
 | [0094](0094-shared-sources-rate-limited.md) | 人の多い送信元 (学校・会場の NAT) を allowlist の `shared_sources` に置き、丸ごと外さず別のしきい値で見る。429 の集まった IP を、同じ IP からログインできた利用者の数を添えて low で報告する (`rate_limited_ip`)。IP の素性はクラウドの事業者 → 国・AS の順に同梱のデータで引き、逆引きは既定で引かない | 採用 |
 | [0095](0095-cloud-provider-ranges.md) | クラウドの事業者の IP の範囲 (AWS・Google Cloud・Azure・OCI) は、利用者が公開の一覧を取り、`arata ipranges build` でまとめたファイルを監査のリポジトリに置いて `ip_ranges` で読ませる (arata には同梱しない。実行中に取らない)。`rate_limited_ip`・`login_bruteforce` の data に事業者とリージョンを添える。重大度は変えない。取り直しは監査のリポジトリのワークフローが月に 1 度、枝と Issue で知らせる (PR は人が作る) | 採用 |
+| [0096](0096-hourly-match-rate-per-day.md) | 時の単位で読むソースの解釈率は日ごとに判定し、新しい日だけが崩れたときは前の日の値でチェックを評価する | 採用 |

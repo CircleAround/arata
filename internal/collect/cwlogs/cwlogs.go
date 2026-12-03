@@ -325,6 +325,12 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 }
 
 // collectFormat は形式プロファイルの集計 (解釈率と日次の metric)。
+//
+// 決定 (ADR 0096): 時の単位で読むソース (ADR 0065) は、解釈率を UTC の日ごとに、その日の頭から読み終えた時までの部分の行で判定する。
+// 閾値を下回った日があれば、その日から後の値を出さず、位置もその日の頭より先に進めず、止めた所 (collect.Error の HeldFrom) を添えて
+// FORMAT_MISMATCH を返す。それより前の日は判定を通ったので、値を出して位置をその日の頭まで進める (engine は、新しい日だけが止まったなら、
+// 前の日の値でチェックを評価する)。範囲をまとめて測ると、新しい日の崩れが前の日の行に薄められて気づけない。
+// 日の頭から読み直すソースは今までどおり範囲全体で判定する (ADR 0096 の残す課題)。
 func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink collect.RecordSink) error {
 	from, to := DayStart(w.Start()), w.To
 	c.coveredTo, c.limited = time.Time{}, false
@@ -348,6 +354,11 @@ func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink co
 		c.coveredTo = to
 		return nil
 	}
+	if c.hourly() {
+		if err := c.probeHeld(ctx, qs[0], from, to); err != nil {
+			return err
+		}
+	}
 	// request_lines の解釈率のクエリは 1 日ずつ流す (request_id の無い行の組が範囲の最初の日に寄らないように。request.go)
 	linesRows, err := c.fetch(ctx, qs[0], from, to, c.dayAlign(), c.prof.req != nil)
 	if err != nil {
@@ -357,20 +368,35 @@ func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink co
 		rs := requestStats(linesRows, c.src.ExpectedCompleteRate, c.prof.req)
 		c.stats.Requests = &rs
 	}
-	lines := dayCounts{}
-	for _, r := range linesRows {
-		day, ok := parseDay(r["day"])
-		if !ok {
-			continue
+	lines := linesByDay(linesRows)
+	// held は値を出すのを止めた日の頭 (ゼロなら止めていない)。heldLines はその日の行数
+	var held time.Time
+	var heldLines map[string]float64
+	heldTo := to
+	if c.hourly() {
+		if day, ok := c.brokenDay(lines); ok {
+			held, _ = time.Parse(record.DateLayout, day)
+			heldLines = lines[day]
+			if !held.After(DayStart(from)) {
+				// 読み始めの日が崩れている: 何も出さない
+				c.setStats(heldLines)
+				return c.mismatch(ctx, laterOf(from, held), to, held)
+			}
+			// 崩れた日より前の日だけを出す
+			to, linesRows = held, rowsBefore(linesRows, day)
+			for d := range lines {
+				if d >= day {
+					delete(lines, d)
+				}
+			}
 		}
-		total, matched := num(r[MetricLinesTotal]), num(r[MetricLinesMatched])
-		c.stats.Total += int64(total)
-		c.stats.Matched += int64(matched)
-		lines.add(day, MetricLinesTotal, total)
-		lines.add(day, MetricLinesMatched, matched)
+	}
+	for _, day := range sortedDays(lines) {
+		c.stats.Total += int64(lines[day][MetricLinesTotal])
+		c.stats.Matched += int64(lines[day][MetricLinesMatched])
 	}
 	if rate, ok := c.stats.Rate(); ok && rate < c.src.ExpectedMatchRate {
-		return c.mismatch(ctx, from, to, rate)
+		return c.mismatch(ctx, from, to, time.Time{})
 	}
 	// request_lines: まとめられた割合と鍵の取り違えの検査。行の解釈率と同じく、通らなければ metrics を出さない (平常帯を汚さない)
 	if c.stats.Requests != nil {
@@ -382,6 +408,17 @@ func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink co
 		}
 		c.warnUsers()
 	}
+	if err := c.emitFormat(ctx, qs, lines, linesRows, from, to, sink); err != nil || held.IsZero() {
+		return err
+	}
+	// 前の日までは出して、位置を崩れた日の頭まで進めた。崩れた日を FORMAT_MISMATCH にする (報告の解釈率はその日の値)
+	c.setStats(heldLines)
+	return c.mismatch(ctx, held, heldTo, held)
+}
+
+// emitFormat は解釈率を通った行から日次の metric を出し、残りの集計のクエリを流す。時の単位で読むソースは位置を to まで進める。
+func (c *Collector) emitFormat(ctx context.Context, qs []MergedQuery, lines dayCounts, linesRows []map[string]string, from, to time.Time, sink collect.RecordSink) error {
+	var err error
 	if c.stats.Total == 0 {
 		c.Logger.Warn("no log lines in window; check log_group / stream_prefix", "code", codes.NoLogLines, "source", c.src.ID, "log_group", c.src.LogGroup,
 			"from", from.Format(time.RFC3339), "to", to.Format(time.RFC3339))
@@ -415,6 +452,94 @@ func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink co
 		c.coveredTo = to
 	}
 	return err
+}
+
+// linesByDay は解釈率の行を日ごとの lines_total・lines_matched にする。
+func linesByDay(rows []map[string]string) dayCounts {
+	lines := dayCounts{}
+	for _, r := range rows {
+		day, ok := parseDay(r["day"])
+		if !ok {
+			continue
+		}
+		lines.add(day, MetricLinesTotal, num(r[MetricLinesTotal]))
+		lines.add(day, MetricLinesMatched, num(r[MetricLinesMatched]))
+	}
+	return lines
+}
+
+// brokenDay は解釈率が expected_match_rate を下回った最初の日 (行が無い日は判定しない)。
+func (c *Collector) brokenDay(lines dayCounts) (string, bool) {
+	for _, day := range sortedDays(lines) {
+		st := collect.FormatStats{Total: int64(lines[day][MetricLinesTotal]), Matched: int64(lines[day][MetricLinesMatched])}
+		if rate, ok := st.Rate(); ok && rate < c.src.ExpectedMatchRate {
+			return day, true
+		}
+	}
+	return "", false
+}
+
+// setStats は報告する解釈率の行数を、1 日分の lines_total・lines_matched にする。
+func (c *Collector) setStats(day map[string]float64) {
+	c.stats.Total, c.stats.Matched = int64(day[MetricLinesTotal]), int64(day[MetricLinesMatched])
+}
+
+// rowsBefore は day より前の日の行。
+func rowsBefore(rows []map[string]string, day string) []map[string]string {
+	out := rows[:0:0]
+	for _, r := range rows {
+		if d, ok := parseDay(r["day"]); ok && d < day {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// probeHeld は、前の回に読んで残した部分の行が位置より先にある (FORMAT_MISMATCH で止めた) とき、まだ読んでいない時だけを流して判定する。
+// 下回れば、日の頭から読み直さずに FORMAT_MISMATCH を返す。通れば nil (呼び出し側が日の頭から読み直し、その日全体で判定する)。
+//
+// 決定 (ADR 0096): 崩れが続く間、毎時の回が位置 (崩れた日の頭) から読み直すと、読み取り量が 1 時間ずつ増える (1 日続けば 1 + 2 + … + 24 = 300 時間分)。
+// 新しい時だけで判定すれば、1 回の読み取りは新しい時の分だけになる。設定を直した (stream_prefix など) ときは、新しい時が直した設定で読めて通るので、
+// 日の頭から読み直して、直した設定の行でその日を作り直す。通った回だけ、新しい時を 2 度読む。
+func (c *Collector) probeHeld(ctx context.Context, q MergedQuery, from, to time.Time) error {
+	_, n, err := c.Parts.Parts(ctx, c.src.ID, q.Name, from, to)
+	if err != nil || n == 0 {
+		return err
+	}
+	p := from.Add(time.Duration(n) * time.Hour)
+	if !p.Before(to) {
+		return nil
+	}
+	if err := c.fetchHours(ctx, q, p, to); err != nil {
+		return err
+	}
+	rows, _, err := c.Parts.Parts(ctx, c.src.ID, q.Name, p, to)
+	if err != nil {
+		return err
+	}
+	var st map[string]float64
+	for _, day := range linesByDay(rows) {
+		if st == nil {
+			st = map[string]float64{}
+		}
+		for k, v := range day {
+			st[k] += v
+		}
+	}
+	probe := collect.FormatStats{Total: int64(st[MetricLinesTotal]), Matched: int64(st[MetricLinesMatched])}
+	if rate, ok := probe.Rate(); !ok || rate >= c.src.ExpectedMatchRate {
+		return nil
+	}
+	c.Logger.Info("source is still below expected_match_rate; reading only the new hours", "source", c.src.ID, "from", p.Format(time.RFC3339), "to", to.Format(time.RFC3339))
+	c.setStats(st)
+	return c.mismatch(ctx, p, to, DayStart(from))
 }
 
 // collectHTTP は http_access のまとめた集計から sign_in_failures / probe_hits / rate_limited / probe_paths と endpoint_abuse の metric を出す。
@@ -614,7 +739,9 @@ func (c *Collector) metric(day, name, key string, v float64) record.Metric {
 	return record.Metric{Date: day, Source: c.src.ID, From: c.prof.Yields, Metric: name, Key: key, Value: v}
 }
 
-func (c *Collector) mismatch(ctx context.Context, from, to time.Time, rate float64) error {
+// mismatch は FORMAT_MISMATCH を返す (解釈率は c.stats)。from〜to はサンプル行を引く範囲、held は値を出すのを止めた所 (collect.Error の HeldFrom)。
+func (c *Collector) mismatch(ctx context.Context, from, to, held time.Time) error {
+	rate, _ := c.stats.Rate()
 	details := map[string]any{
 		"log_group": c.src.LogGroup, "format": c.src.Format, "match_rate": round(rate), "expected": c.src.ExpectedMatchRate,
 		"total": c.stats.Total, "matched": c.stats.Matched,
@@ -631,7 +758,10 @@ func (c *Collector) mismatch(ctx context.Context, from, to time.Time, rate float
 		}
 		details["samples"] = samples
 	}
-	return &collect.Error{Code: collect.CodeFormatMismatch, Source: c.src.ID, Details: details,
+	if !held.IsZero() {
+		details["held_from"] = held.UTC().Format(time.RFC3339)
+	}
+	return &collect.Error{Code: collect.CodeFormatMismatch, Source: c.src.ID, Details: details, HeldFrom: held,
 		Err: fmt.Errorf("match rate %.2f is below expected_match_rate %.2f (format %s, %d/%d lines)", rate, c.src.ExpectedMatchRate, c.src.Format, c.stats.Matched, c.stats.Total)}
 }
 

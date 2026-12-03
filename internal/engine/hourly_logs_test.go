@@ -2,11 +2,13 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // startOf は lines_total のクエリの StartTime (秒)。
@@ -77,5 +79,121 @@ func TestIncrementalScanStats(t *testing.T) {
 	}
 	if !strings.Contains(h.stderr.String(), `"msg":"collect ok","source":"web"`) || !strings.Contains(h.stderr.String(), `"bytes_scanned":`) {
 		t.Fatalf("collect ok must carry bytes_scanned: %s", h.stderr.String())
+	}
+}
+
+// hoursRows は day の 0〜23 時に、時ごとに total 行のうち matched 行を読めた解釈率の行。
+func hoursRows(day time.Time, total, matched int) cwlogstest.Response {
+	var rows []map[string]string
+	for h := 0; h < 24; h++ {
+		rows = append(rows, cwlogstest.Rows("day", day.Add(time.Duration(h)*time.Hour).Format("2006-01-02 15:04:05.000"),
+			"lines_total", fmt.Sprint(total), "lines_matched", fmt.Sprint(matched)))
+	}
+	return cwlogstest.Response{Rows: rows}
+}
+
+// 決定 (ADR 0096): 毎時の収集が前の日を読み終えた後、新しい日の最初の 1 時間で行が読めなくなったら、daily は FORMAT_MISMATCH を
+// ERROR・partial (終了コード 3) で出すが、前の日の値で評価する (http_access を要るチェックを skip しない)。
+// 評価した値の終わりは coverage.sources_failed[].evaluated_until に機械が読める値で出す。位置は新しい日の頭のまま。
+func TestHourlyMismatchOnNewDayKeepsPreviousDayChecks(t *testing.T) {
+	h := newHarnessWith(t, nginxSource+"    collect: hourly\n", "")
+	ctx := context.Background()
+	prev := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
+	day := prev.Add(24 * time.Hour)
+	h.logs.On("as lines_total", hoursRows(prev, 100, 95))
+	e := h.open(t)
+	h.now = day.Add(10 * time.Minute)
+	if _, err := e.CollectIncremental(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// 新しい日の 00:00 は、残りの (nginx でない) 行だけが届き、1 行も読めない
+	h.logs.On("as lines_total", hoursRows(day, 300, 0))
+	h.now = day.Add(69 * time.Minute)
+	r, err := e.Run(ctx, "daily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Exit != ExitPartial {
+		t.Fatalf("exit %d", r.Exit)
+	}
+	sf := r.Report.Coverage.SourcesFailed
+	if len(sf) != 1 || sf[0].Source != "web" || sf[0].Code != "FORMAT_MISMATCH" || sf[0].EvaluatedUntil != day.Format(time.RFC3339) {
+		t.Fatalf("sources_failed: %+v", sf)
+	}
+	if fc := r.Report.Coverage.Formats; len(fc) != 1 || fc[0].Code != "FORMAT_MISMATCH" || *fc[0].MatchRate != 0 {
+		t.Fatalf("formats: %+v", fc)
+	}
+	for _, s := range r.Report.Coverage.ChecksSkipped {
+		if strings.Contains(s.Reason, "web") {
+			t.Fatalf("checks on the previous day must run: %+v", s)
+		}
+	}
+	h.logLine(t, "FORMAT_MISMATCH")
+	// 位置は新しい日の頭のまま (直った後に、その日の頭から読み直す)
+	runs, _ := e.Store().RecentRuns(ctx, 1)
+	if got := runs[0].Stats[sourceCoveredStat].(map[string]any)["web"]; got != day.Format(time.RFC3339) {
+		t.Fatalf("covered: %v", got)
+	}
+}
+
+// 決定 (ADR 0096): 前の日が崩れていれば (読み始めの日で閾値を下回った)、今までどおりソースの失敗で、その値を要るチェックは skip する。
+func TestHourlyMismatchOnPreviousDaySkipsChecks(t *testing.T) {
+	h := newHarnessWith(t, nginxSource+"    collect: hourly\n", "")
+	ctx := context.Background()
+	prev := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
+	day := prev.Add(24 * time.Hour)
+	h.logs.On("as lines_total", hoursRows(prev, 100, 0))
+	e := h.open(t)
+	h.now = day.Add(69 * time.Minute)
+	r, err := e.Run(ctx, "daily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sf := r.Report.Coverage.SourcesFailed
+	if len(sf) != 1 || sf[0].Code != "FORMAT_MISMATCH" || sf[0].EvaluatedUntil != "" {
+		t.Fatalf("sources_failed: %+v", sf)
+	}
+	skipped := false
+	for _, s := range r.Report.Coverage.ChecksSkipped {
+		skipped = skipped || strings.Contains(s.Reason, "source web failed")
+	}
+	if !skipped {
+		t.Fatalf("checks on a broken day must be skipped: %+v", r.Report.Coverage.ChecksSkipped)
+	}
+}
+
+// 決定 (ADR 0096): 位置が前の日の途中なら、daily は前の日の残りと新しい日を読み、日ごとに判定する。前の日は出し、位置を新しい日の頭まで進める
+// (失敗したソースは位置を進めない、の例外)。新しい日の崩れは、前の日の行に薄められずに FORMAT_MISMATCH になる。
+func TestHourlyMismatchAdvancesToBrokenDay(t *testing.T) {
+	h := newHarnessWith(t, nginxSource+"    collect: hourly\n", "")
+	ctx := context.Background()
+	prev := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
+	day := prev.Add(24 * time.Hour)
+	h.logs.On("as lines_total", hoursRows(prev, 100, 95))
+	e := h.open(t)
+	h.now = prev.Add(22*time.Hour + 10*time.Minute)
+	if _, err := e.CollectIncremental(ctx); err != nil {
+		t.Fatal(err)
+	}
+	broken := hoursRows(day, 100, 0)
+	broken.Rows = append(hoursRows(prev, 100, 95).Rows, broken.Rows...)
+	h.logs.On("as lines_total", broken)
+	h.now = day.Add(69 * time.Minute)
+	r, err := e.Run(ctx, "daily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sf := r.Report.Coverage.SourcesFailed; len(sf) != 1 || sf[0].EvaluatedUntil != day.Format(time.RFC3339) {
+		t.Fatalf("sources_failed: %+v", sf)
+	}
+	runs, _ := e.Store().RecentRuns(ctx, 1)
+	if got := runs[0].Stats[sourceCoveredStat].(map[string]any)["web"]; got != day.Format(time.RFC3339) {
+		t.Fatalf("covered: %v, want the start of the broken day", got)
+	}
+	ms, _ := e.Store().Metrics(ctx, store.MetricFilter{Metric: "lines_total"})
+	for _, m := range ms {
+		if m.Date == day.Format("2006-01-02") {
+			t.Fatalf("the broken day must not be stored: %+v", m)
+		}
 	}
 }

@@ -510,6 +510,12 @@ type CollectResult struct {
 	coveredTo map[string]time.Time
 	// ipList は作り直した怪しい IP の一覧の数 (ADR 0069。ip_list: が無ければ空)。
 	ipList ipListStats
+	// held は FORMAT_MISMATCH で値を出すのを止めた時の単位のソースと、止めた所 (UTC の日の頭。ADR 0096)。失敗したソースだが、
+	// 止めた所より前の日の値は出してあるので、位置は読み終えた時 (coveredTo) まで進める。
+	held map[string]time.Time
+	// evaluated は held のうち、止めたのが run の終わりの日 (新しい日) だけのソース。前の日の値はそろっているので、
+	// その種類を要るチェックを skip しない (coverage.sources_failed[].evaluated_until)。
+	evaluated map[string]bool
 }
 
 func (r CollectResult) partial() bool {
@@ -554,7 +560,8 @@ func (e *Engine) Collect(ctx context.Context, w collect.Window, o CollectOptions
 	}
 	res := CollectResult{SourcesOK: []string{}, SourcesFailed: []string{}, Errors: []report.CollectError{}, Formats: []report.FormatCoverage{},
 		yielded: map[string][]record.Kind{}, attempted: map[string]bool{}, unavailable: map[record.Kind]string{}, outOfRange: map[string]string{},
-		scanFrom: map[string]time.Time{}, scanTo: map[string]time.Time{}, coveredTo: map[string]time.Time{}, ipList: ipListStats{}}
+		scanFrom: map[string]time.Time{}, scanTo: map[string]time.Time{}, coveredTo: map[string]time.Time{}, ipList: ipListStats{},
+		held: map[string]time.Time{}, evaluated: map[string]bool{}}
 	denied := map[string]bool{}
 	for _, c := range e.cfg.Checks.AccessDenied.ErrorCodes {
 		denied[c] = true
@@ -714,6 +721,15 @@ func (e *Engine) Collect(ctx context.Context, w collect.Window, o CollectOptions
 				msg = ce.Action + ": " + msg
 			}
 			re := report.CollectError{Source: src.ID, Code: ce.Code, Action: ce.Action, Message: msg}
+			// 決定 (ADR 0096): 時の単位で読むソースが、新しい日 (run の終わりの日) だけで解釈率を下回ったなら、前の日の値でチェックを評価する。
+			// 評価した値の終わりを evaluated_until に出す (機械が読む値。この時刻から後の値はこの報告に入っていない)
+			if ce.Code == collect.CodeFormatMismatch && !ce.HeldFrom.IsZero() {
+				res.held[src.ID] = ce.HeldFrom
+				if !ce.HeldFrom.Before(cwlogs.DayStart(w.To)) {
+					res.evaluated[src.ID] = true
+					re.EvaluatedUntil = ce.HeldFrom.UTC().Format(time.RFC3339)
+				}
+			}
 			if !ce.CoveredFrom.IsZero() {
 				re.CoveredFrom, re.CoveredUntil = ce.CoveredFrom.UTC().Format(time.RFC3339), ce.CoveredUntil.UTC().Format(time.RFC3339)
 				e.log.Info("partial data kept for failed source", "source", src.ID, "covered_from", re.CoveredFrom, "covered_until", re.CoveredUntil)
@@ -1110,7 +1126,7 @@ func (e *Engine) availableKinds(cr *CollectResult) (map[record.Kind]bool, map[re
 		if kinds == nil {
 			kinds = kindsOf(e.cfg, src)
 		}
-		ok := cr == nil || contains(cr.SourcesOK, src.ID)
+		ok := cr == nil || contains(cr.SourcesOK, src.ID) || cr.evaluated[src.ID]
 		for _, k := range kinds {
 			if ok {
 				available[k] = true
@@ -1394,6 +1410,7 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 		return nil, err
 	}
 	rep.Coverage.Notes = append(rep.Coverage.Notes, limitedNotes(cr)...)
+	rep.Coverage.Notes = append(rep.Coverage.Notes, heldNotes(cr)...)
 	if dry != nil {
 		rep.DryRun = true
 		rep.Coverage.Notes = append(e.dryRunNotes(prof, w, dry, ev), rep.Coverage.Notes...)

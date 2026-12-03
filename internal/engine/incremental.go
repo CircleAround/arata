@@ -92,6 +92,21 @@ func limitedNotes(cr CollectResult) []string {
 	return out
 }
 
+// heldNotes は、新しい日だけで FORMAT_MISMATCH になり、前の日の値で評価したソースの注記 (人が読む文。機械は coverage.sources_failed[].evaluated_until を読む)。
+func heldNotes(cr CollectResult) []string {
+	ids := make([]string, 0, len(cr.evaluated))
+	for id := range cr.evaluated {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []string
+	for _, id := range ids {
+		out = append(out, fmt.Sprintf("%s は %s からの行の解釈率が閾値を下回った (FORMAT_MISMATCH)。それより前の値でチェックを評価した。%s から後の値はこの報告に入っておらず、直った後の run が評価する",
+			id, cr.held[id].UTC().Format(time.RFC3339), cr.held[id].UTC().Format(time.RFC3339)))
+	}
+	return out
+}
+
 func collectWindow(from, to time.Time) collect.Window { return collect.Window{From: from, To: to} }
 
 // CollectIncremental は収集だけの run (`arata collect --incremental`)。評価も報告もせず、共有の位置から続きだけを集める。

@@ -413,3 +413,144 @@ func TestHourlyLongCollectKeepsParts(t *testing.T) {
 		}
 	}
 }
+
+// linesHour は WAF の解釈率のクエリが時 h に返す行 (total 行のうち matched 行を読めた)。
+func linesHour(h time.Time, total, matched int) map[string]string {
+	return row("day", h.Format("2006-01-02 15:04:05.000"), "acl", "prod-waf", "rule", "Default_Action", "action", "ALLOW",
+		"lines_total", strconv.Itoa(total), "lines_matched", strconv.Itoa(matched))
+}
+
+// hourlyWAF は時の単位で読む WAF のソースの collector (部分の行の置き場所は parts、今は at)。解釈率のクエリは lines を返し、ほかは空。
+func hourlyWAF(t *testing.T, parts *memParts, at time.Time, lines ...map[string]string) (*Collector, *cwlogstest.Fake) {
+	t.Helper()
+	f := &cwlogstest.Fake{}
+	f.On("as lines_total", cwlogstest.Response{Rows: lines})
+	f.On("as waf_actions", cwlogstest.Response{})
+	f.On("as waf_rule_count_match", cwlogstest.Response{})
+	f.On("as k by acl", cwlogstest.Response{})
+	src := wafSource()
+	src.Collect, src.IngestDelay = config.CollectHourlyMode, 5*time.Minute
+	c, err := New(src, wafEquivChecks(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Sleep = func(context.Context, time.Duration) error { return nil }
+	c.Parts = parts
+	c.Now = func() time.Time { return at }
+	return c, f
+}
+
+// linesStartHours は解釈率のクエリを流した時 (StartTime)。
+func linesStartHours(f *cwlogstest.Fake) []time.Time {
+	var out []time.Time
+	for _, in := range f.Started {
+		if strings.Contains(aws.ToString(in.QueryString), "as lines_total") {
+			out = append(out, time.Unix(aws.ToInt64(in.StartTime), 0).UTC())
+		}
+	}
+	return out
+}
+
+func heldFrom(t *testing.T, err error) time.Time {
+	t.Helper()
+	ce, ok := err.(*collect.Error)
+	if !ok || ce.Code != collect.CodeFormatMismatch {
+		t.Fatalf("want FORMAT_MISMATCH, got %v", err)
+	}
+	return ce.HeldFrom
+}
+
+// 決定 (ADR 0096): 時の単位で読むソースは、解釈率を UTC の日ごとに判定する。前の日を読み終えた後に、新しい日の最初の 1 時間で
+// 行が読めなくなった (ストリームの名前が変わり、stream_prefix の外に移った) ら、その 1 時間で FORMAT_MISMATCH にする (遅れなく気づく)。
+// 値は出さず、位置も進めない。前の日の値は出してあるので、止めた所 (HeldFrom) は新しい日の頭。
+func TestHourlyMismatchOnNewDayHoldsFromThatDay(t *testing.T) {
+	day := DayStart(now).Add(24 * time.Hour) // 新しい日 (10-22) の 0 時
+	parts := &memParts{}
+	c, _ := hourlyWAF(t, parts, day.Add(69*time.Minute), linesHour(day, 300, 0))
+	// 前の日は毎時の収集が読み終えている (部分の行が 24 時間分ある)
+	for h := day.Add(-24 * time.Hour); h.Before(day); h = h.Add(time.Hour) {
+		if err := parts.PutParts(context.Background(), "waf", wafLines, h, []map[string]string{linesHour(h, 100, 95)}, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sink := &sinkRecorder{}
+	err := c.Collect(context.Background(), collect.Window{From: day, To: day.Add(69 * time.Minute)}, sink)
+	if got := heldFrom(t, err); !got.Equal(day) {
+		t.Fatalf("held from %v, want %v", got, day)
+	}
+	if len(sink.recs) != 0 || !c.CoveredTo().IsZero() {
+		t.Fatalf("a broken day must not emit metrics nor move the position: %d records, covered to %v", len(sink.recs), c.CoveredTo())
+	}
+	if st := c.FormatStats(); st.Total != 300 || st.Matched != 0 {
+		t.Fatalf("the rate reported is the broken day's: %+v", st)
+	}
+}
+
+// 決定 (ADR 0096): 読む範囲が日をまたぐときは、日ごとに判定する。前の日が閾値を通れば、その日の値は出して位置を新しい日の頭まで進め、
+// 新しい日から後だけを止める。まとめて測ると、新しい日の崩れが前の日の行に薄められて気づけない (前の版はこの例で通っていた)。
+func TestHourlyMismatchJudgedPerDay(t *testing.T) {
+	day := DayStart(now).Add(24 * time.Hour)
+	parts := &memParts{}
+	prev := day.Add(-24 * time.Hour)
+	for h := prev; h.Before(day.Add(-2 * time.Hour)); h = h.Add(time.Hour) {
+		if err := parts.PutParts(context.Background(), "waf", wafLines, h, []map[string]string{linesHour(h, 100, 95)}, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 位置は前の日の 22:00。22:00・23:00 は読める行、新しい日の 00:00 は読めない行
+	c, _ := hourlyWAF(t, parts, day.Add(69*time.Minute), linesHour(day.Add(-2*time.Hour), 100, 95), linesHour(day.Add(-time.Hour), 100, 95), linesHour(day, 100, 0))
+	sink := &sinkRecorder{}
+	err := c.Collect(context.Background(), collect.Window{From: day.Add(-2 * time.Hour), To: day.Add(69 * time.Minute)}, sink)
+	if got := heldFrom(t, err); !got.Equal(day) {
+		t.Fatalf("held from %v, want %v", got, day)
+	}
+	if !c.CoveredTo().Equal(day) {
+		t.Fatalf("covered to %v, want the start of the broken day", c.CoveredTo())
+	}
+	m := sink.metrics()
+	if m[prev.Format(record.DateLayout)+"|"+MetricLinesTotal+"|"] != 2400 {
+		t.Fatalf("the previous day must be emitted whole: %v", m)
+	}
+	for k := range m {
+		if strings.HasPrefix(k, day.Format(record.DateLayout)) {
+			t.Fatalf("the broken day must not be emitted: %s", k)
+		}
+	}
+}
+
+// 決定 (ADR 0096): 崩れが続く間は、前の回に読んで残した時を読み直さず、新しい時だけで判定する (読み取り量が 1 時間ずつ増えない)。
+// 新しい時が閾値を通ったら (設定を直した・揺れだった)、日の頭から読み直して、その日全体で判定する。
+func TestHourlyMismatchProbesOnlyNewHours(t *testing.T) {
+	day := DayStart(now).Add(24 * time.Hour)
+	parts := &memParts{}
+	for h := day.Add(-24 * time.Hour); h.Before(day); h = h.Add(time.Hour) {
+		if err := parts.PutParts(context.Background(), "waf", wafLines, h, []map[string]string{linesHour(h, 100, 95)}, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, _ := hourlyWAF(t, parts, day.Add(69*time.Minute), linesHour(day, 300, 0))
+	if err := c.Collect(context.Background(), collect.Window{From: day, To: day.Add(69 * time.Minute)}, &sinkRecorder{}); err == nil {
+		t.Fatal("want FORMAT_MISMATCH")
+	}
+	// 2 回目: 01:00 も読めない。01:00 だけを流して止める
+	c, f := hourlyWAF(t, parts, day.Add(129*time.Minute), linesHour(day.Add(time.Hour), 300, 0))
+	err := c.Collect(context.Background(), collect.Window{From: day, To: day.Add(129 * time.Minute)}, &sinkRecorder{})
+	if got := heldFrom(t, err); !got.Equal(day) {
+		t.Fatalf("held from %v", got)
+	}
+	if s := linesStartHours(f); len(s) != 1 || !s[0].Equal(day.Add(time.Hour)) {
+		t.Fatalf("while still broken, only the new hour is read: %v", s)
+	}
+	// 3 回目: 直った (02:00 も 00:00・01:00 も読める)。02:00 で確かめた後、日の頭から読み直して値を出し、位置を進める
+	c, f = hourlyWAF(t, parts, day.Add(189*time.Minute), linesHour(day, 100, 95), linesHour(day.Add(time.Hour), 100, 95), linesHour(day.Add(2*time.Hour), 100, 95))
+	sink := &sinkRecorder{}
+	if err := c.Collect(context.Background(), collect.Window{From: day, To: day.Add(189 * time.Minute)}, sink); err != nil {
+		t.Fatal(err)
+	}
+	if s := linesStartHours(f); len(s) != 4 || !s[0].Equal(day.Add(2*time.Hour)) || !s[1].Equal(day) {
+		t.Fatalf("after recovery, the day is read again from its start: %v", s)
+	}
+	if !c.CoveredTo().Equal(day.Add(3*time.Hour)) || sink.metrics()[day.Format(record.DateLayout)+"|"+MetricLinesTotal+"|"] != 300 {
+		t.Fatalf("covered to %v, metrics %v", c.CoveredTo(), sink.metrics())
+	}
+}

@@ -118,6 +118,9 @@ type CollectError struct {
 	Message      string `json:"message"`
 	CoveredFrom  string `json:"covered_from,omitempty"`
 	CoveredUntil string `json:"covered_until,omitempty"`
+	// EvaluatedUntil は、失敗したソースのうち、この時刻より前の値でチェックを評価したもの (RFC3339)。この時刻から後の値はこの報告に入っておらず、
+	// 次の run が評価する。空なら、このソースの値を要るチェックは skip した (ADR 0096。FORMAT_MISMATCH が新しい UTC の日だけで起きたとき)。
+	EvaluatedUntil string `json:"evaluated_until,omitempty"`
 }
 
 // SourceFailure は coverage.sources_failed の 1 件。
@@ -128,6 +131,8 @@ type SourceFailure struct {
 	Partial      bool   `json:"partial,omitempty"`
 	CoveredFrom  string `json:"covered_from,omitempty"`
 	CoveredUntil string `json:"covered_until,omitempty"`
+	// EvaluatedUntil は CollectError と同じ。
+	EvaluatedUntil string `json:"evaluated_until,omitempty"`
 }
 
 // Findings は差分クラスごとの一覧。

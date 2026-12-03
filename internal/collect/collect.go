@@ -88,6 +88,9 @@ type Error struct {
 	// LookupEvents は新しい順に返すので、取りこぼすのは CoveredFrom より古い側。ゼロ値なら何も取れていない。
 	CoveredFrom  time.Time
 	CoveredUntil time.Time
+	// HeldFrom は FORMAT_MISMATCH で値を出すのを止めた所 (UTC の日の頭)。時の単位で読む cloudwatch-logs (ADR 0065) は解釈率を日ごとに判定し、
+	// 閾値を下回った日から後の値を出さない。これより前の日の値は判定を通って出してある (ADR 0096)。ゼロ値なら、ソースの値を何も出していない。
+	HeldFrom time.Time
 	// Details は標準エラーの JSON ログに添える属性 (FORMAT_MISMATCH の match_rate / expected / samples など)。
 	// レポートには出さない (サンプル行はマスク済みでも個人情報を含み得るため)。
 	Details map[string]any

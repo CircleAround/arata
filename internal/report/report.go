@@ -141,7 +141,7 @@ func Build(in Input) *Report {
 func failures(errs []CollectError) []SourceFailure {
 	out := []SourceFailure{}
 	for _, e := range errs {
-		out = append(out, SourceFailure{Source: e.Source, Code: e.Code, Action: e.Action, Partial: e.Partial, CoveredFrom: e.CoveredFrom, CoveredUntil: e.CoveredUntil})
+		out = append(out, SourceFailure{Source: e.Source, Code: e.Code, Action: e.Action, Partial: e.Partial, CoveredFrom: e.CoveredFrom, CoveredUntil: e.CoveredUntil, EvaluatedUntil: e.EvaluatedUntil})
 	}
 	return out
 }
