@@ -167,6 +167,9 @@
         },
         "covered_until": {
           "type": "string"
+        },
+        "evaluated_until": {
+          "type": "string"
         }
       },
       "required": [
@@ -734,6 +737,9 @@
           "type": "string"
         },
         "covered_until": {
+          "type": "string"
+        },
+        "evaluated_until": {
           "type": "string"
         }
       },

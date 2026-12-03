@@ -65,7 +65,7 @@ LLM の役割は「危険の判定を代行する」ことではなく「人が�
 |---|---|---|
 | `ACCESS_DENIED` | IAM 権限不足 (`action` に不足した action) | 読み取りロールに action を足す。`arata doctor` の表の最後に必要な action が出る。1 つのロググループの `logs:StartQuery` だけなら、ロールの `AllowedLogGroupNames` (読ませる一覧) に無いか、`DeniedLogGroupNames` (読ませない一覧) にある。前者なら、人がロググループの中身の種類を確かめたうえで `arata config role-params` の値でスタックを更新する。後者なら、そのソースを設定から外す |
 | `LOG_GROUP_MISSING` | ロググループが無い / 名前変更 | config.yaml の `log_group` を直す |
-| `FORMAT_MISMATCH` | 解釈率が閾値未満 (そのソースは失敗扱い) | `samples` を見て `format` / `fields` / `regex` / `stream_prefix` を直す。混在ストリームなら `expected_match_rate` を下げる。`request_lines` で `reason` が `request_id` / `complete_rate` なら `request.id` と最初の行の正規表現を直す (`arata help ai request_lines`) |
+| `FORMAT_MISMATCH` | 解釈率が閾値未満 (そのソースは失敗扱い)。`collect: hourly` のソースは UTC の日ごとに判定し、新しい日だけが下回ったなら前の日の値でチェックを評価する (`coverage.sources_failed[].evaluated_until`。ログの `held_from` から後の値は出していない) | `samples` を見て `format` / `fields` / `regex` / `stream_prefix` を直す。一致が急に 0 近くになったら、送る側でストリームの名前が変わり、行が `stream_prefix` の外に移っていないか確かめる。混在ストリームなら `expected_match_rate` を下げる。`request_lines` で `reason` が `request_id` / `complete_rate` なら `request.id` と最初の行の正規表現を直す (`arata help ai request_lines`) |
 | `FORMAT_DRIFT` | 解釈率が直近平均から急落 (警告) | アプリのデプロイでログ形式が変わっていないか確認する |
 | `QUERY_LIMIT` | Insights の同時実行・スキャン上限、LookupEvents のスロットル | 時間を置いて再実行。`max_scan_gb` を見直す |
 | `QUERY_INVALID` | クエリ / 設定の不備 (Insights の構文エラーなど) | `arata doctor` の `queries` 行を見る |

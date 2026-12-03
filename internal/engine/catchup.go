@@ -168,7 +168,14 @@ func (c *catchup) advance(cr CollectResult, base, to time.Time) (covered, from m
 	for id, t := range c.coveredFrom {
 		outFrom[id] = t
 	}
-	for _, id := range cr.SourcesOK {
+	// 決定 (ADR 0096): FORMAT_MISMATCH で止めた時の単位のソースも、止めた日より前の日は出してあるので、読み終えた時 (止めた日の頭) まで進める
+	ids := append([]string{}, cr.SourcesOK...)
+	for id := range cr.held {
+		if _, ok := cr.coveredTo[id]; ok {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range ids {
 		if t, ok := cr.coveredTo[id]; ok {
 			// 時の単位で読むソース (ADR 0065): 読み終えた時まで進める。読む時が無かったら前の位置のまま
 			if t.IsZero() {

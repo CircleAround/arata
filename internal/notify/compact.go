@@ -175,6 +175,8 @@ func runCoverageLines(r *schema.Report, z Zone) []string {
 			switch {
 			case f.Partial:
 				l += " 一部の項目だけ取れず"
+			case f.EvaluatedUntil != "":
+				l += fmt.Sprintf(" %s より前の値で評価、それから後は未評価", Escape(z.Stamp(f.EvaluatedUntil)))
 			case f.CoveredFrom != "":
 				l += fmt.Sprintf(" 取れた期間 %s 〜 %s", Escape(z.Stamp(f.CoveredFrom)), Escape(z.Stamp(f.CoveredUntil)))
 			default:

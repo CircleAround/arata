@@ -82,18 +82,26 @@ func (c *Collector) fetch(ctx context.Context, q MergedQuery, from, to time.Time
 	if !c.hourly() {
 		return c.splitQuery(ctx, q, from, to, align, perDay)
 	}
-	for h := from; h.Before(to); h = h.Add(time.Hour) {
-		r, err := c.queryHour(ctx, q, h)
-		if err != nil {
-			return nil, err
-		}
-		// 流した時の外の行 (時の軸が読めない・別の時) は捨てる (Insights の結果は信用できない入力。ADR 0037)
-		if err := c.putHours(ctx, q.Name, r, h, h.Add(time.Hour)); err != nil {
-			return nil, err
-		}
+	if err := c.fetchHours(ctx, q, from, to); err != nil {
+		return nil, err
 	}
 	all, _, err := c.Parts.Parts(ctx, c.src.ID, q.Name, DayStart(from), to)
 	return all, err
+}
+
+// fetchHours は q を [from, to) に 1 時間ずつ流し、時ごとに部分の行として残す。
+func (c *Collector) fetchHours(ctx context.Context, q MergedQuery, from, to time.Time) error {
+	for h := from; h.Before(to); h = h.Add(time.Hour) {
+		r, err := c.queryHour(ctx, q, h)
+		if err != nil {
+			return err
+		}
+		// 流した時の外の行 (時の軸が読めない・別の時) は捨てる (Insights の結果は信用できない入力。ADR 0037)
+		if err := c.putHours(ctx, q.Name, r, h, h.Add(time.Hour)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // queryHour は q を 1 時間 [h, h+1h) に流す。

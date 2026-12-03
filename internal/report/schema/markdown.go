@@ -60,6 +60,10 @@ func (r *Report) Markdown() string {
 				b.WriteString("    - 一部の項目だけ取れなかった (取れた項目で評価し、取れなかった項目は前回の状態を維持)\n")
 				continue
 			}
+			if e.EvaluatedUntil != "" {
+				fmt.Fprintf(&b, "    - %s より前の値で評価した (それから後の値はこの報告に入っていない)\n", e.EvaluatedUntil)
+				continue
+			}
 			if e.CoveredFrom != "" {
 				fmt.Fprintf(&b, "    - 取得できた期間: %s 〜 %s (それより古い側は未取得)\n", e.CoveredFrom, e.CoveredUntil)
 			} else {

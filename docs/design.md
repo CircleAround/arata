@@ -331,6 +331,11 @@ aratam の `slack_error`。スキーマは `arata schema log` (`schemas/log.sche
 - 解釈率は `stats count(*) as lines_total, count(<判定フィールド>) as lines_matched by bin(1d)` で測る。判定フィールドは `http_access` が `path`、`waf_action` が `action`。
 - 解釈率を**先に**測り (決定: ADR 0031 で、最初のクエリは解釈率と集計 1 種を兼ねる。そのクエリの集計も、`FORMAT_MISMATCH` なら保存しない)、`FORMAT_MISMATCH` なら残りの集計クエリを流さず metrics も保存しない (誤った集計で平常帯を汚さず、スキャン費用も抑える)。そのソースは失敗扱い (`coverage.sources_failed`、終了コード 3)。
 - 窓内に 1 行も無いときは解釈率を判定せず (`match_rate: null`)、WARN ログ (code なし) を出す。ロググループや `stream_prefix` の誤りの手がかり。
+- 決定 (ADR 0096): `collect: hourly` のソースは、解釈率を UTC の日ごとに、その日の頭から読み終えた時までの部分の行で判定する (日をまたぐ範囲をまとめて測らない)。
+  下回った最初の日から後は値を出さず、位置をその日の頭より先に進めない。それより前の日は出して、位置をその日の頭まで進める。`FORMAT_MISMATCH` のログに `held_from` (止めた日の頭) を添える。
+  止めた日が run の終わりの日 (新しい日) なら、engine は前の日の値でチェックを評価し (skip しない)、`coverage.sources_failed[].evaluated_until` に止めた日の頭を出す。
+  `FORMAT_MISMATCH` の ERROR・partial (終了コード 3) は変えない。崩れが続く間は、前の回に残した時を読み直さず、新しい時だけを流して判定する (通れば日の頭から読み直す)。
+  報告の `match_rate` は下回った日 (崩れが続く間は新しい時) の値
 - `FORMAT_DRIFT` の平均は、このソースの解釈率を記録した直近 7 回の run (`runs.stats.match_rates`) から取る。過去の計測が 3 回未満なら判定しない。警告のみで終了コードは変えない。
 - サンプル行は標準エラーの `FORMAT_MISMATCH` ログにだけ添え、report.json / report.md には出さない (マスク済みでも氏名などは検出できないため)。マスクはメールアドレス (URL エンコード形を含む) を `<email>` に置き換えてから 200 文字に切る。metrics の key (パスなど) にも同じマスクをかける。
 - Insights の方言の注意 (本番の doctor で確認): 前処理 (`parse` / `fields ... as`) で定義したフィールドを後段の `fields` で列挙し直すと
@@ -769,6 +774,9 @@ sources:
   この引き直しで 1 回に約 31.8 GB を読んだ (v0.16.0、max_scan_gb 30 で QUERY_LIMIT)。`collect: hourly` にすると、この引き直しは無くなる
 - 対象外: `request_lines` (request_id で行をまとめるので、時の境目をまたぐリクエストが割れる)、`text` (日次の集計が無い)。endpoint_abuse の時間幅は 1 時間を割り切る値に限る
 - `arata collect --incremental` は `collect: hourly` のソースも集める (日の頭から読み直すソースは集めない)
+- 決定 (ADR 0096): 解釈率は日ごとに判定し、新しい日だけが崩れたときは前の日の値でチェックを評価する (2-2 の解釈率の決定)。
+  前の版は「範囲の始まりの日の頭から」の行で判定したので、毎時の収集が前の日を読み終えた後の daily は新しい日の 1 時間だけで判定し、下回るとソースの失敗として
+  前の日のチェックまで skip した。崩れが続く間の読み取りは新しい時の分だけ (前の版は、位置が止まった日の頭から毎時読み直し、1 時間ずつ増えた)
 - 既定にする道筋: 最初の版はソースごとの opt-in。実データで日の値が同じこと (レート以外) と読み取り量を確かめた後の版で既定にし、`collect` の項目を要らなくする。
   そのとき `collect --incremental` の「CloudTrail と collect: hourly の cloudwatch-logs だけ」という区別も無くし、利用者が決めるのは収集の間隔だけにする (オーナーの意向)。
   request_lines は時の単位にできないので、その形式だけは日の頭から読む読み方が残る (種類で違いが残る唯一の理由)
