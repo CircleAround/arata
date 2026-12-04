@@ -411,6 +411,18 @@ func (c *Config) MaxIngestDelay() time.Duration {
 	return max
 }
 
+// MaxTrailIngestDelay は CloudTrail の記録を引くソース (cloudtrail-lookup・cloudtrail-s3) の ingest_delay の最大。
+// secret_access が、窓の終わりの bulk: exempt の読み取りを発行の記録の到着まで待たせる幅 (ADR 0076 の追記)。
+func (c *Config) MaxTrailIngestDelay() time.Duration {
+	var max time.Duration
+	for _, s := range c.Sources {
+		if (s.Kind == KindCloudTrailLookup || s.Kind == KindCloudTrailS3) && s.IngestDelay > max {
+			max = s.IngestDelay
+		}
+	}
+	return max
+}
+
 // Validate は設定の整合性を検証する。
 func (c *Config) Validate() error {
 	if c.Name == "" {

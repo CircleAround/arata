@@ -1404,6 +1404,8 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 	// 決定 (ADR 0064): CloudTrail は時の頭から引き直すので、評価もその時の頭まで遡る。遅れて届いたものは「このプロファイルの前回の評価の後に
 	// 保存したもの」(どの run が拾ったものでも、このプロファイルが 1 回だけ評価する)
 	w.ScanFrom, w.CollectedAt = w.From.Add(-e.cfg.MaxIngestDelay()).Truncate(time.Hour), now
+	// ADR 0076 の追記: secret_access は窓の終わりからこの幅の bulk: exempt の読み取りを、ECS の発行の記録の到着まで次の run に待たせる
+	w.TrailIngestDelay = e.cfg.MaxTrailIngestDelay()
 	if !o.DryRun {
 		last, err := e.st.LastRun(ctx, profileName, []string{"ok", "partial"})
 		if err != nil {

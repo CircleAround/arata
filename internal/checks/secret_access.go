@@ -40,6 +40,12 @@ import (
 //     平常帯の側は突き合わせによらず外す (外せない読み取りが平常帯に入って閾値を上げないため)。
 //     外せない読み取りが 1 つでもあれば、閾値を超えなくても medium (Key は BulkExemptUnmatchedKeyPrefix + 主体。理由ごとの件数を data に)。
 //     一括読み出しの high のときは medium を重ねず、high の data に同じ項目を載せる
+//   - 決定 (ADR 0076 の追記、2026-12-05): 窓の終わりから TrailIngestDelay の内の読み取りで、外せない理由が no_issuance のものは、
+//     その run では決めない (発行の記録が読み取りより遅れて届く)。数えず、medium も出さず、data の bulk_exempt_pending に件数を出す。
+//     次の run は [From - TrailIngestDelay, From) の、前の評価の前に保存した読み取りのうち、前の run から見えた発行 (前の評価の前に保存し、
+//     時刻が From + bulkExemptSkew より前) と突き合わせると no_issuance になるもの (= 前の run が待たせたもの) だけを突き合わせ直す。外せれば外し、外せなければ今の規則で数える
+//     (理由は今の突き合わせのもの。data の bulk_exempt_rechecked に件数)。前の run で決めた読み取り (外せた・no_key・outside_window) は数え直さない。
+//     待たせるのは高々 1 回の run (発行の無いまま次の run になれば鳴る)
 type SecretAccess struct {
 	Config config.SecretAccess
 }
@@ -76,12 +82,31 @@ const (
 	// bulkExemptSkew は発行より前に見える読み取りを許す幅 (記録の時刻は秒の単位で、STS と読み取りの記録の時刻は別に付く)。
 	bulkExemptSkew  = 5 * time.Second
 	ecsTasksService = "ecs-tasks.amazonaws.com"
+	// bulkExemptLookback は、読み取りと突き合わせる発行の古さの上限 (STS の一時的な認証情報は最長 12 時間で切れる)。
+	// 決定 (ADR 0076 の追記): 発行を引く範囲を読み取りごとに固定する。窓の最初の読み取りから引くと、同じ読み取りの理由
+	// (outside_window / no_issuance) がほかの読み取りの有無で変わり、次の run の突き合わせ直しで二重に数えうるため
+	bulkExemptLookback = 12 * time.Hour
 )
 
 // issuance は ECS が AssumeRole で発行した認証情報 1 つ (ADR 0076)。
 type issuance struct {
-	role string
-	at   time.Time
+	role      string
+	at        time.Time
+	collected time.Time // 保存した時刻 (前の評価の時点で保存済みだったかの判定。ADR 0076 の追記)
+}
+
+// issuedBefore は、前の run が突き合わせた発行だけを返す: collected_at が collectedBefore より前で、発行の時刻が prevTo + bulkExemptSkew より前
+// (前の run は窓の終わりの後の発行を引かない)。
+func issuedBefore(iss map[string][]issuance, collectedBefore, prevTo time.Time) map[string][]issuance {
+	out := map[string][]issuance{}
+	for h, l := range iss {
+		for _, is := range l {
+			if is.collected.Before(collectedBefore) && is.at.Before(prevTo.Add(bulkExemptSkew)) {
+				out[h] = append(out[h], is)
+			}
+		}
+	}
+	return out
 }
 
 // ecsIssuances は [from, to) に ECS が発行した認証情報を、キーのハッシュごとに返す。
@@ -96,7 +121,7 @@ func ecsIssuances(ctx context.Context, q store.Query, from, to time.Time) (map[s
 		if e.Name != "AssumeRole" || e.EventSource != "sts.amazonaws.com" || e.ErrorCode != "" || e.PrincipalARN != ecsTasksService || h == "" || r == "" {
 			continue
 		}
-		out[h] = append(out[h], issuance{role: r, at: e.Time})
+		out[h] = append(out[h], issuance{role: r, at: e.Time, collected: e.CollectedAt})
 	}
 	return out, nil
 }
@@ -114,6 +139,9 @@ func sessionMatch(e record.TrailEvent, arn string, iss map[string][]issuance, wi
 			continue
 		}
 		d := e.Time.Sub(is.at)
+		if d > bulkExemptLookback {
+			continue
+		}
 		if d >= -bulkExemptSkew && d <= within {
 			return true, "", hash, max(d, 0)
 		}
@@ -125,6 +153,25 @@ func sessionMatch(e record.TrailEvent, arn string, iss map[string][]issuance, wi
 		return false, unmatchedNoIssuance, hash, 0
 	}
 	return false, unmatchedOutsideWindow, hash, best
+}
+
+// bulkExemptHits は、読み取り e が読んだ (復号した) 秘匿値のうち、e の主体の bulk: exempt の項目に一致するもの。
+func bulkExemptHits(al *allowlist.List, e record.TrailEvent) []string {
+	var hit []string
+	for _, r := range secretsOf(e, true) {
+		if _, ok := al.SecretBulkExempt(e.PrincipalARN, secretName(r.key)); ok {
+			hit = append(hit, r.key)
+		}
+	}
+	return hit
+}
+
+// recheckedRead は、前の run が発行待ちにして、この run でも外せなかった読み取り (ADR 0076 の追記)。
+type recheckedRead struct {
+	e      record.TrailEvent
+	reason string
+	delay  time.Duration
+	hit    []string // 一致した bulk: exempt の秘匿値
 }
 
 func absDur(d time.Duration) time.Duration {
@@ -231,6 +278,8 @@ func (c SecretAccess) Evaluate(ctx context.Context, q store.Query, w collect.Win
 		secrets map[string]bool
 		paths   map[string]bool
 		reads   []record.TrailEvent // 窓の読み取り (bulk: exempt の突き合わせ。ADR 0076)
+		// rechecked は、前の run が発行待ちにして、この run でも外せなかった読み取り (ADR 0076 の追記)
+		rechecked []recheckedRead
 	}
 	var firstRead time.Time
 	byP := map[string]*cur{}
@@ -259,21 +308,81 @@ func (c SecretAccess) Evaluate(ctx context.Context, q store.Query, w collect.Win
 			}
 		}
 	}
-	if len(byP) == 0 {
-		return nil, nil
-	}
-
 	b := c.Config
 	day0 := dayOf(w.From)
-	bds := baseDates(day0.Format(record.DateLayout), b.BaselineDays)
-	withData, err := collectedDays(ctx, q, bds)
-	if err != nil {
-		return nil, err
-	}
 	// 履歴: 一括読み出しの平常帯は [day0 - baseline_days, day0) の日ごと、初出は [From - baseline_days, From)
 	histFrom := day0.AddDate(0, 0, -b.BaselineDays)
 	if t := w.From.AddDate(0, 0, -b.BaselineDays); t.Before(histFrom) {
 		histFrom = t
+	}
+	var serviceRoles map[string]bool
+	var issued map[string][]issuance
+	within := b.BulkExemptWithinDuration()
+	// pendingFrom: 窓の終わりから TrailIngestDelay の内は、発行の記録がまだ届いていないことがある (ADR 0076 の追記)
+	var pendingFrom time.Time
+	if al.HasBulkExempt() {
+		var prev []record.TrailEvent // 前の run の終わりの TrailIngestDelay の内の、前の評価の前に保存した読み取り
+		if w.TrailIngestDelay > 0 && !w.LateSince().IsZero() {
+			pendingFrom = w.To.Add(-w.TrailIngestDelay)
+			pe, err := q.Events(ctx, w.From.Add(-w.TrailIngestDelay), w.From, f)
+			if err != nil {
+				return nil, err
+			}
+			for _, e := range pe {
+				if secretTarget(e) && e.CollectedAt.Before(w.LateSince()) && len(bulkExemptHits(al, e)) > 0 {
+					prev = append(prev, e)
+					if firstRead.IsZero() || e.Time.Before(firstRead) {
+						firstRead = e.Time
+					}
+				}
+			}
+		}
+		if len(byP) > 0 || len(prev) > 0 {
+			if serviceRoles, err = serviceAssumedRoles(ctx, q, histFrom, w.To); err != nil {
+				return nil, err
+			}
+			// 発行の記録は窓に限らず引く (窓の始まりの前の発行と、窓の中の読み取りを組ませる)
+			if issued, err = ecsIssuances(ctx, q, firstRead.Add(-bulkExemptLookback), w.To.Add(bulkExemptSkew)); err != nil {
+				return nil, err
+			}
+		}
+		if len(prev) > 0 {
+			// 前の run が待たせた読み取り (前の評価の時点の発行で no_issuance) を突き合わせ直す。外せなければ今の規則で数える
+			before := issuedBefore(issued, w.LateSince(), w.From)
+			for _, e := range prev {
+				arn := e.PrincipalARN
+				if !serviceRoles[arn] {
+					continue
+				}
+				hit := bulkExemptHits(al, e)
+				if ok, reason, _, _ := sessionMatch(e, arn, before, within); ok || reason != unmatchedNoIssuance {
+					continue // 前の run で決めた (外せた・no_key・outside_window)
+				}
+				ok, reason, _, d := sessionMatch(e, arn, issued, within)
+				if ok {
+					continue
+				}
+				p, has := byP[arn]
+				if !has {
+					p = &cur{agg: newEventAgg(), kind: e.PrincipalKind, secrets: map[string]bool{}, paths: map[string]bool{}}
+					byP[arn] = p
+				}
+				p.agg.add(e.Time, e.Name, e.IP)
+				for _, k := range hit {
+					p.secrets[k] = true
+				}
+				p.rechecked = append(p.rechecked, recheckedRead{e: e, reason: reason, delay: d, hit: hit})
+			}
+		}
+	}
+	if len(byP) == 0 {
+		return nil, nil
+	}
+
+	bds := baseDates(day0.Format(record.DateLayout), b.BaselineDays)
+	withData, err := collectedDays(ctx, q, bds)
+	if err != nil {
+		return nil, err
 	}
 	past, err := q.Events(ctx, histFrom, w.From, f)
 	if err != nil {
@@ -321,19 +430,6 @@ func (c SecretAccess) Evaluate(ctx context.Context, q store.Query, w collect.Win
 	if err != nil {
 		return nil, err
 	}
-	var serviceRoles map[string]bool
-	var issued map[string][]issuance
-	within := b.BulkExemptWithinDuration()
-	if al.HasBulkExempt() {
-		if serviceRoles, err = serviceAssumedRoles(ctx, q, histFrom, w.To); err != nil {
-			return nil, err
-		}
-		// 発行の記録は窓に限らず引く (窓の始まりの前の発行と、窓の中の読み取りを組ませる)
-		if issued, err = ecsIssuances(ctx, q, firstRead.Add(-within), w.To.Add(bulkExemptSkew)); err != nil {
-			return nil, err
-		}
-	}
-
 	// principal_pattern (ADR 0079 の 4 節): 主体ごとに一致した pattern と、同じ pattern に一致した窓の主体の数
 	principalPats := map[string][]string{}
 	for arn := range byP {
@@ -377,15 +473,11 @@ func (c SecretAccess) Evaluate(ctx context.Context, q store.Query, w collect.Win
 		reasons := map[string]int{}    // 外せない読み取りの数の理由ごとの内訳
 		sessions := map[string]bool{}  // 突き合わせた発行 (キーのハッシュ)
 		var maxDelay, maxLate time.Duration
+		pending := 0 // 発行待ちの読み取りの数 (ADR 0076 の追記)
 		unAgg := newEventAgg()
 		if applyExempt && patMatched > 0 {
 			for _, e := range p.reads {
-				var hit []string
-				for _, r := range secretsOf(e, true) {
-					if _, ok := al.SecretBulkExempt(arn, secretName(r.key)); ok {
-						hit = append(hit, r.key)
-					}
-				}
+				hit := bulkExemptHits(al, e)
 				if len(hit) == 0 {
 					continue
 				}
@@ -393,6 +485,10 @@ func (c SecretAccess) Evaluate(ctx context.Context, q store.Query, w collect.Win
 				if ok {
 					sessions[hash] = true
 					maxDelay = max(maxDelay, d)
+					continue
+				}
+				if reason == unmatchedNoIssuance && !pendingFrom.IsZero() && !e.Time.Before(pendingFrom) {
+					pending++ // 発行の記録がまだ届いていないかもしれない。次の run で突き合わせ直す
 					continue
 				}
 				reasons[reason]++
@@ -403,6 +499,24 @@ func (c SecretAccess) Evaluate(ctx context.Context, q store.Query, w collect.Win
 				for _, k := range hit {
 					unmatched[k] = true
 				}
+			}
+			for _, r := range p.rechecked {
+				reasons[r.reason]++
+				if r.reason == unmatchedOutsideWindow {
+					maxLate = max(maxLate, r.delay)
+				}
+				unAgg.add(r.e.Time, r.e.Name, r.e.IP)
+				for _, k := range r.hit {
+					unmatched[k] = true
+				}
+			}
+		}
+		pendingData := func(d map[string]any) {
+			if pending > 0 {
+				d["bulk_exempt_pending"] = pending
+			}
+			if len(p.rechecked) > 0 {
+				d["bulk_exempt_rechecked"] = len(p.rechecked)
 			}
 		}
 		exempted := patMatched - len(unmatched)
@@ -445,6 +559,7 @@ func (c SecretAccess) Evaluate(ctx context.Context, q store.Query, w collect.Win
 			unAgg.extra["bulk_exempted"] = exempted
 			unAgg.extra["bulk_counted"] = counted
 			unmatchedData(unAgg.extra)
+			pendingData(unAgg.extra)
 			patternData(unAgg.extra, arn)
 			markAccountOnly(unAgg.extra, "principal_identity", arn, p.kind)
 			rs := make([]string, 0, len(reasons))
@@ -489,12 +604,17 @@ func (c SecretAccess) Evaluate(ctx context.Context, q store.Query, w collect.Win
 				a.extra["bulk_exempt_patterns"] = sortedKeys(exemptPats)
 				a.extra["bulk_exempt_sessions"] = len(sessions)
 				a.extra["bulk_exempt_max_delay_seconds"] = int(maxDelay / time.Second)
+				pendingData(a.extra)
 				patternData(a.extra, arn)
 				markAccountOnly(a.extra, "principal_identity", arn, p.kind)
+				note := ""
+				if pending > 0 {
+					note = fmt.Sprintf("。窓の終わりの %d 件の読み取りは ECS の発行の記録が届いていないので、次の run で突き合わせる", pending)
+				}
 				// 決定: Fingerprint は固定 (読んだ顔ぶれや回数は起動のたびに変わるので、入れると毎回 changed になる)
 				obs[k] = Observation{Check: c.Name(), Key: k, Severity: Info,
-					Summary: fmt.Sprintf("秘匿値の読み取り: %s が、一括読み出しから外すと書いた秘匿値 %d 個を読んだ (allowlist の bulk: exempt。一括読み出しに数えていない)",
-						record.PrincipalLabel(arn, p.kind), exempted),
+					Summary: fmt.Sprintf("秘匿値の読み取り: %s が、一括読み出しから外すと書いた秘匿値 %d 個を読んだ (allowlist の bulk: exempt。一括読み出しに数えていない%s)",
+						record.PrincipalLabel(arn, p.kind), exempted, note),
 					Data: a.data(), Fingerprint: fingerprint(Info, nil, "bulk-exempt")}
 			}
 			continue
@@ -523,6 +643,7 @@ func (c SecretAccess) Evaluate(ctx context.Context, q store.Query, w collect.Win
 					a.extra["bulk_exempt_ignored"] = bulkExemptIgnoredSessionUnmatched
 					unmatchedData(a.extra)
 				}
+				pendingData(a.extra)
 			} else {
 				a.extra["bulk_exempt_ignored"] = bulkExemptIgnoredNotServiceRole
 			}

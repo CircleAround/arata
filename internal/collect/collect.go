@@ -29,6 +29,10 @@ type Window struct {
 	// 決定 (ADR 0064): 遅れて届いたイベントは「前回の評価の後に保存したもの」。別のプロファイルの run や収集だけの run が先に拾ったものも、
 	// このプロファイルが 1 回だけ評価する (CollectedAt だけでは、この run が拾ったものしか見ない)。
 	EvaluatedSince time.Time
+	// TrailIngestDelay は CloudTrail のソースの ingest_delay の最大 (cloudtrail-lookup・cloudtrail-s3)。ゼロなら使わない (evaluate だけのとき)。
+	// 決定 (ADR 0076 の追記): secret_access は、窓の終わりからこの時間の内の bulk: exempt の読み取りで ECS の発行がまだ届いていないものを、
+	// 次の run まで待たせる (次の run は [From - TrailIngestDelay, From) を突き合わせ直す)。
+	TrailIngestDelay time.Duration
 }
 
 // LateSince は、遅れて届いたイベントとして評価する collected_at の下限。
