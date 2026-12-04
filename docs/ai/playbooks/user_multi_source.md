@@ -1,0 +1,80 @@
+# user_multi_source: 同じ利用者が 1 時間に多数の広い送り元から使われた
+
+## この指摘の意味
+
+同じ利用者 (actor の行の `<kind>:<id>`) の要求が、UTC の 1 時間の中に、多数の**広い送り元** (IPv4 の /16・IPv6 の /32。回線の事業者のおおよその塊) から来た (hourly と daily)。
+ログインの cookie や token を、数分ごとに別の回線 (別の国・別の事業者) から使い回す形の疑いとして扱う。IP ごとの要求は少なく、IP 単位の閾値 (login_bruteforce・rate_limited_ip) には届かない形 (ADR 0099)。
+
+- **high**: その日の最も多い時の広い送り元の数が `checks.user_multi_source.high_wide` (既定 5) 以上
+- **critical**: `critical_wide` (既定 4) 以上で、その id に次の印のどれかがある (`reasons`)
+  - `state`: その日に、アプリが actor の行に `state=` を付けた要求がある (退会済み・停止など。user_inactive_access の S)
+  - `new_id`: その時の終わりから `new_within` (既定 24h) の中に登録 (signup の行) がある。signup の行を読まないソースでは使わない
+    (coverage.notes に出る。最後の活動の記録が無いだけの id は、久しぶりに戻った正規の利用者と区別できないので使わない)
+  - `takeover_mark`: その日に user_inactive_access の印 R (再設定の後の利用)・N (認証の行なしの復帰)・D (休眠) のどれかがある (`signals`)。同じソースを user_inactive_access も読むときだけ
+- 下限より下は報告しない。平常帯は持たない (利用者ごとの送り元の履歴を持たない)。閾値は全体の分布から決める (下の「閾値の見直し」)
+- 数え方:
+  - 数える単位は広い送り元 (IPv4 の /16・IPv6 の /32)。IP と /24・/48 は、モバイルの回線の切り替わり (CGNAT の出口の付け替え) で正規の利用者と重なるので、data に参考として出すだけ
+  - 窓は UTC の正時から 1 時間の箱。正時をまたいだ使い回しは 2 つの時に割れる。`wide_sources_2h` (隣の時と合わせた数) で割れを見る (判定には使わない)
+  - `state` の付いた要求も数える (退会済みのアカウントの使い回しが、この指摘の主な形)。拒まれた要求も送り元に数える
+  - 代わりにログインした操作 (`by` の付いた要求) は数えない。allowlist の `source_ips` の送り元は数えない
+- クラウドの事業者の範囲 (`ip_ranges`) と怪しい IP の一覧 (`ip_list`) は、送り元の data に添えるだけで、重大度を変えない (VPN の出口と重なる)
+- 数えるのは `checks.user_multi_source.sources` に書いた request_lines のソース (request.user_id に `user_state` を書いたもの)。既定は空で、書かなければ読まない
+- Key は `<kind>:<id>|<日>` (利用者ごと・日ごとに 1 つ。同じ利用者が 2 つのソースに出たら、広い送り元の多い方)
+- 材料は Logs Insights のクエリ (user_activity。user_inactive_access・signup_burst と同じもの) を時の単位で続きから読んで作る。このチェックのためにクエリは増えない
+- data: `user`、`date`、`source`、`wide_sources` (広い送り元の数)、`hour` (その時の始まり。RFC 3339)、`wide_sources_2h`、`ips` (IP の数)、`narrow_sources` (/24・/48 の数)、
+  `sources` (送り元の並び。最初の時刻の順に最大 20: `ip`・`wide`・`first_at`・`requests`・`passed`・`cloud` (当たるときだけ `{provider, region}`)・`ip_list` (当たるときだけ一覧に載った理由))。
+  critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`created_at` (`new_id` のとき。登録の時刻)、
+  `state` があれば `related: [user_inactive_access]`
+
+## まず確かめること
+
+1. **critical なら、先にその利用者のセッションと token を失効させることをアプリの管理者に提案する** (確かめるより先に止める)。人が判断して実行する
+2. `sources` の並びを見る。数分ごとに別の広い送り元に替わり、各送り元の要求が少ないなら使い回しの形。Wi-Fi とモバイルの回線の行き来 (2 つの広い送り元を行き来する) は普通にある
+3. `hour` の前後のその利用者の要求をアプリのログで見る。CloudWatch Logs Insights で、時間を絞り、actor の行の ID で引く。
+   例 `fields @timestamp, @message | filter @message like "actor kind=user id=<ID> " | sort @timestamp asc | limit 200` (Insights はスキャン量で課金されるので期間を絞る)。
+   同じ request_id の行で、パス・メソッド・ステータスを見る
+4. 通った要求 (`passed`) が何をしたか (読んだだけか、送信・変更があったか) をアプリの管理者に確かめてもらう。利用者の特定はアプリの側で行い、レポートや通知に個人を書かない
+5. 同じ利用者・同じ日の user_inactive_access (`related`)、同じ送り元の signup_burst・login_bruteforce を `arata review --format json` で探す
+6. `cloud` や `ip_list` の当たる送り元が多いなら、プロキシやクラウドの出口を回している形。少ないなら、VPN の入り切りを繰り返す正規の利用者のこともある
+
+## 判断の分かれ目
+
+- **要対応**: critical (有効でない・作ったばかり・乗っ取りの印のある id)。high で、送信・変更の要求が通っている、各送り元の要求が数件で替わり続ける
+- **正規の利用の可能性**: VPN の出口の国を何度も替える利用者、社内のバッチが同じ身元を多くの実行環境から使う、など。要求の中身と時間帯で判断する。
+  続けて同じ利用者が出るなら、その利用者の使い方をアプリの側で確かめる
+- **閾値の見直し**: report の日の値 `multi_source_dist` (`arata metrics` で読める。単位 `ip`・`p24`・`wide4`・`wide6`・`wide` ごとの p50・p99・p999・max と、その数以上の時がある利用者の数 `ge3`〜`ge8`) を見て、
+  正規の利用者が 1 日に何人 high に当たるかを確かめてから `high_wide`・`critical_wide` を決める
+
+## 対処の選択肢
+
+緊急度の順。セッションの失効や WAF の変更は**人が判断して実行する**。LLM は提案まで。
+
+1. **封じ込め**: その利用者のセッション・token の失効。使い回された送り元を止めるなら、WAF の IP の集合に **/32 (IPv6 は /128) だけ**を足す。範囲 (/24・/16) では止めない
+   (使い回す側は送り元を数分ごとに替える。範囲で止めると同じ範囲の正規の利用者を巻き込み、効き目は短い)
+2. **承認**: 対象外
+3. **expected_denied**: 対象外
+4. **片付け**: 片付けは下の「片付け」の節
+5. **設定の修正**: 閾値は `checks.user_multi_source.high_wide`・`critical_wide` (判定だけ。overrides で変えられる)。`sources`・`new_within` は全体の checks: でだけ変えられる
+
+## 片付け
+
+| 重大度 | 上がる余地 | 許す操作 |
+|---|---|---|
+| critical・high | なし | snooze・resolve |
+
+上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。
+
+- resolve: 確かめて片付いた (セッションを失効させた、正規の利用と確かめた)。Key に日が入るので、次の日の使い回しは新規として報告される
+- 表で許さない ack は arata が止める (`ACK_REFUSED`)。終わった出来事だと確かめたうえでどうしても ack するなら、人が `--force --reason "<理由>"` を付ける (記録に force が残り、週次の報告に出る)。LLM は `--force` を提案しない
+
+## やってはいけないこと
+
+- 利用者のメールアドレス・氏名・利用者名を要約や通知に書かない (`<kind>:<id>` と IP だけ)
+- 送り元の範囲 (/24・/16) を止める案を出さない (/32 だけ)
+- 国を推測して書かない (arata は国を引かない。広い送り元とクラウドの事業者だけ)
+- IP を外部の検索・評判のサービスに送らない (利用者の IP を外に出す)
+- セッションの失効や WAF の変更を LLM が実行しない
+
+## 関連する事例
+
+対応する公開の事例はまだ無い (`arata help ai threats`)。

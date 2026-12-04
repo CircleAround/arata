@@ -745,6 +745,29 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 未確認 (実データで確かめる): Insights が A を受理するか (2〜3 引数の coalesce、`concat` と passed の正規表現、auth の列の `concat`・`parse`、2 段目の `min(rl_first)`・`max(rl_first)` が数で返ること)、
   A の 1 時間の読み取り量と行の数 (1 時間に活動する利用者の数と、成功の auth の行の数)、アプリの state の値、組ごとの 1 日の数 (R・N+D など。組み合わせを決め直す材料)
 
+### 2-12. 同じ利用者の 1 時間の多数の広い送り元 (`http_user_activity`。A。ADR 0099)
+
+`user_multi_source` の材料。2-11 のクエリ **A** の行 (時, 送り元, 利用者, …) を、同じ時の部品からそのまま数える。**クエリは増えない**。例の値は架空。
+
+- A を流すソースに `checks.user_multi_source.sources` も足す (`user_state` と ip・method・status を取り出すソース。`config check` が確かめる)
+- 決定 (数え方): (時, 利用者) ごとに、IP・狭い送り元 (IPv4 の /24・IPv6 の /48)・広い送り元 (IPv4 の /16・IPv6 の /32) の異なりの数。IPv4 を写した IPv6 は IPv4 に戻す。
+  `by` の付いた要求は A が外している。state の付いた要求・拒まれた要求も数える。利用者・時ごとに IP は 256 まで (それより多い IP は数えない)
+- 決定 (日の値。From は `http_user_activity`): `multi_source_wide` (key = `<kind>:<id>`。その日の最も多い時の広い送り元の数)、`multi_source_detail` (key = `…|hour`・`…|ips`・`…|narrow`・`…|wide_2h`。
+  `wide_2h` は前後の時と合わせた 2 時間の多い方)、`multi_source_ips`・`multi_source_ip_requests`・`multi_source_ip_passed` (key = `…|<ip>`。その時の IP を最初の時刻の順に 20 まで)、
+  `multi_source_marks` (key = `…|state`・`…|new_id`・`…|R`・`…|N`・`…|D`)、`multi_source_states`、`multi_source_dropped`、`multi_source_no_signup`。
+  広い送り元が 3 以上の利用者だけを、日ごとに多い順に 500 まで残す
+- 決定 (分布): `multi_source_dist` (key = `<単位>|<統計>`。単位は `ip`・`p24`・`wide4`・`wide6`・`wide`、統計は `p50`・`p99`・`p999`・`max` と `ge3`〜`ge8` (その数以上の時がある利用者の数))。
+  閾値を実データで決め直す材料として、報告しない日も残す
+- 決定 (作ったばかりの id): その時の終わりから `new_within` の中に登録 (signup の行) があれば `new_id` (値は登録の時刻)。A を `new_within` だけ前から読む。
+  signup の行を読まないソースでは `new_id` を使わず、読んだ日ごとに `multi_source_no_signup` を出す (チェックが coverage.notes に出す)。
+  `user_last_seen` の記録が無いだけの id は `new_id` にしない (導入から `dormant_days` の間は、久しぶりに戻った正規の利用者も記録が無い。#210 のレビュー、開発リードの判断)
+- 決定 (0098 の印): R・N・D は user_inactive_access と同じ組み立て (`userSignals`) で決める。user_inactive_access がそのソースを読まないときは付けない
+- 決定 (チェック): その日の最も多い時の広い送り元が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・new_id・R・N・D) があれば critical。
+  2 つのソースは足さずに多い方。allowlist の `source_ips` の送り元は、残した IP が全部のときだけ数え直して除く。クラウドの範囲と怪しい IP の一覧は `sources[]` に添えるだけ。
+  `high_wide`・`critical_wide` は判定だけのパラメータ (overrides で変えられる)、`sources`・`new_within` は集計条件
+- doctor: `activity_cost` の行に user_multi_source も入る (A は 1 本のまま)
+- 未確認 (実データで確かめる): 正規の利用者の広い送り元の分布 (`multi_source_dist`)、`high_wide`・`critical_wide` の値 (仮の値)、`new_within` の長さ、IP の 256・残す利用者の 500 で足りるか
+
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
 **ここは提案。** (第 1 段の plain・既定の項目は実環境で確かめた。9 章の「記録の集め方」の決定) 案の比較 (S3 を直接読む、Athena、S3 Select)・費用の見積もり・出典は ADR 0046 (状態: 提案)。実際のログで確かめて採用を決めたら、この節を仕様に書き直す。
@@ -1486,6 +1509,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | rate_limited_ip | daily | http_access (+ `user_sources` を書けば http_user) | アプリの回数の制限 (既定 429) が 1 日に `min_count` (既定 20) 以上返った IP。同じ IP からログインできた利用者の数 (`ip_users`) を添える。平常帯は持たない。決定: ADR 0094 の 2 節 | low |
 | signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0098 の 3 節 | high |
 | user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節 | critical |
+| user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。hourly と daily の両方に入る。決定: ADR 0099 | critical |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
 | admin_ops_unknown | daily | regex (admin) | 実行ユーザーが admin_users に無い | high |
@@ -1533,6 +1557,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | user_denied / user_id_enumeration / user_path_breadth | event | `<kind>:<id>` | 重大度 + 理由 (user_id_enumeration は型ごとの理由) | 材料は 2-7 の日の値。1 日の値が下限以上で、本人の平常帯 (`baseline_days` 日の中央値 × `factor`) とアプリの平常帯 (記録のある日の、その日いちばん多かった利用者の値の中央値 × `app_factor`) を超える。user_denied と user_id_enumeration は窓 (`window` 日の和) でも判定する |
 | signup_burst | event | `<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
 | user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
+| user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば同じ Key のまま critical に上がる |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 
 - 決定: `sources` が空なら Disabled (skip し、理由を出す)。Disabled のチェックの要る記録は run も doctor も引かない (default-daily に入っても、sources を書くまでユーザー ID のソースを引かない。ADR 0014)

@@ -196,6 +196,10 @@
         "reason": "checks.user_inactive_access.sources is empty (nothing to read; see `arata help ai playbook user_inactive_access`)"
       },
       {
+        "check": "user_multi_source",
+        "reason": "checks.user_multi_source.sources is empty (nothing to read; see `arata help ai playbook user_multi_source`)"
+      },
+      {
         "check": "user_path_breadth",
         "reason": "checks.user_path_breadth.sources is empty (nothing to read; see `arata help ai playbook user_path_breadth`)"
       },

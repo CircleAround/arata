@@ -144,7 +144,7 @@ func (c *Config) validateUserLastSeen() error {
 	return nil
 }
 
-// validateInactiveSources は user_inactive_access.sources と signup_burst.sources が、A を流せる request_lines のソースかを確かめる。
+// validateInactiveSources は user_inactive_access.sources・user_multi_source.sources・signup_burst.sources が、A を流せる request_lines のソースかを確かめる。
 func (c *Config) validateInactiveSources() error {
 	byID := map[string]Source{}
 	for _, s := range c.Sources {
@@ -178,6 +178,21 @@ func (c *Config) validateInactiveSources() error {
 		for _, f := range []string{"method", "status"} {
 			if !s.extractsField(f) {
 				return fmt.Errorf("does not extract %s (a request passed when it got 2xx, or 3xx for a method other than GET and HEAD)", f)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// user_multi_source は A の利用者の行 (state を読む設定でだけ、ふつうの利用者も行になる) と送り元を使う (ADR 0099 の 1 節)
+	err = check("user_multi_source", c.Checks.UserMultiSource.Sources, func(s Source) error {
+		if g, _ := s.Request.UserGroups(); !containsString(g, "user_state") {
+			return fmt.Errorf("does not capture user_state in request.user_id.regex (query A has user rows only then; add (?: state=(?P<user_state>[a-z_]{1,32}))?)")
+		}
+		for _, f := range []string{"ip", "method", "status"} {
+			if !s.extractsField(f) {
+				return fmt.Errorf("does not extract %s", f)
 			}
 		}
 		return nil

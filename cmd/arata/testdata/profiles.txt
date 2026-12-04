@@ -23,6 +23,7 @@ profile daily (window 24h, max_catchup 7d)
   user_denied             daily    event  default-daily
   user_id_enumeration     daily    event  default-daily
   user_inactive_access    hourly   event  explicit
+  user_multi_source       hourly   event  explicit
   user_path_breadth       daily    event  default-daily
   waf_block_trend         daily    event  default-daily
   PARAM                                        ORIGIN     VALUE
@@ -151,6 +152,10 @@ profile daily (window 24h, max_catchup 7d)
   user_inactive_access.return_gap              既定値     24h
   user_inactive_access.suspect_ip_reasons      既定値     []
   user_inactive_access.cloud_ranges            既定値     false
+  user_multi_source.sources                    既定値     []
+  user_multi_source.high_wide                  既定値     5
+  user_multi_source.critical_wide              既定値     4
+  user_multi_source.new_within                 既定値     24h
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA

@@ -98,6 +98,8 @@ var triageTable = map[string][]TriageRow{
 	// unknown_state (state の値ごと) は上がる余地が無いので ack できない (片付けは states か ignore_states に書いて resolve)。
 	// 印の組 (R+D・R+X・N+D+X) の high も ack できない (high 以上の ack は止める。ADR 0068。S の medium と重なれば high に上がる)
 	"user_inactive_access": {row(false, noAck, Critical, High), keyRow(unknownStateKeyPrefix, noAck, Medium), row(true, withAck, Medium)},
+	// user_multi_source (ADR 0099): high と critical だけ。ack は止める (ADR 0068)
+	"user_multi_source": {row(false, noAck, Critical, High)},
 }
 
 // TriageChecks は表のあるチェック (名前順)。

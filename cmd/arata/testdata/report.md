@@ -70,5 +70,6 @@
   - user_denied: checks.user_denied.sources is empty (nothing to read; see `arata help ai playbook user_denied`)
   - user_id_enumeration: checks.user_id_enumeration.sources is empty (nothing to read; see `arata help ai playbook user_id_enumeration`)
   - user_inactive_access: checks.user_inactive_access.sources is empty (nothing to read; see `arata help ai playbook user_inactive_access`)
+  - user_multi_source: checks.user_multi_source.sources is empty (nothing to read; see `arata help ai playbook user_multi_source`)
   - user_path_breadth: checks.user_path_breadth.sources is empty (nothing to read; see `arata help ai playbook user_path_breadth`)
   - waf_block_trend: no waf_action source
