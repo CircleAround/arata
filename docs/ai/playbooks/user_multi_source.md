@@ -8,7 +8,8 @@
 - **high**: その日の最も多い時の広い送り元の数が `checks.user_multi_source.high_wide` (既定 5) 以上
 - **critical**: `critical_wide` (既定 4) 以上で、その id に次の印のどれかがある (`reasons`)
   - `state`: その日に、アプリが actor の行に `state=` を付けた要求がある (退会済み・停止など。user_inactive_access の S)
-  - `new_id`: その時の終わりから `new_within` (既定 24h) の中に登録 (signup の行) がある。登録の行の無いアプリでは、利用者の最後の活動の記録が無い id (記録の始まりから 2 日が過ぎた後)
+  - `new_id`: その時の終わりから `new_within` (既定 24h) の中に登録 (signup の行) がある。signup の行を読まないソースでは使わない
+    (coverage.notes に出る。最後の活動の記録が無いだけの id は、久しぶりに戻った正規の利用者と区別できないので使わない)
   - `takeover_mark`: その日に user_inactive_access の印 R (再設定の後の利用)・N (認証の行なしの復帰)・D (休眠) のどれかがある (`signals`)。同じソースを user_inactive_access も読むときだけ
 - 下限より下は報告しない。平常帯は持たない (利用者ごとの送り元の履歴を持たない)。閾値は全体の分布から決める (下の「閾値の見直し」)
 - 数え方:
@@ -22,7 +23,7 @@
 - 材料は Logs Insights のクエリ (user_activity。user_inactive_access・signup_burst と同じもの) を時の単位で続きから読んで作る。このチェックのためにクエリは増えない
 - data: `user`、`date`、`source`、`wide_sources` (広い送り元の数)、`hour` (その時の始まり。RFC 3339)、`wide_sources_2h`、`ips` (IP の数)、`narrow_sources` (/24・/48 の数)、
   `sources` (送り元の並び。最初の時刻の順に最大 20: `ip`・`wide`・`first_at`・`requests`・`passed`・`cloud` (当たるときだけ `{provider, region}`)・`ip_list` (当たるときだけ一覧に載った理由))。
-  critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`created_at` (登録の時刻。分かるときだけ)、
+  critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`created_at` (`new_id` のとき。登録の時刻)、
   `state` があれば `related: [user_inactive_access]`
 
 ## まず確かめること

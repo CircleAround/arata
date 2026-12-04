@@ -754,12 +754,13 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `by` の付いた要求は A が外している。state の付いた要求・拒まれた要求も数える。利用者・時ごとに IP は 256 まで (それより多い IP は数えない)
 - 決定 (日の値。From は `http_user_activity`): `multi_source_wide` (key = `<kind>:<id>`。その日の最も多い時の広い送り元の数)、`multi_source_detail` (key = `…|hour`・`…|ips`・`…|narrow`・`…|wide_2h`。
   `wide_2h` は前後の時と合わせた 2 時間の多い方)、`multi_source_ips`・`multi_source_ip_requests`・`multi_source_ip_passed` (key = `…|<ip>`。その時の IP を最初の時刻の順に 20 まで)、
-  `multi_source_marks` (key = `…|state`・`…|new_id`・`…|R`・`…|N`・`…|D`)、`multi_source_states`、`multi_source_dropped`。
+  `multi_source_marks` (key = `…|state`・`…|new_id`・`…|R`・`…|N`・`…|D`)、`multi_source_states`、`multi_source_dropped`、`multi_source_no_signup`。
   広い送り元が 3 以上の利用者だけを、日ごとに多い順に 500 まで残す
 - 決定 (分布): `multi_source_dist` (key = `<単位>|<統計>`。単位は `ip`・`p24`・`wide4`・`wide6`・`wide`、統計は `p50`・`p99`・`p999`・`max` と `ge3`〜`ge8` (その数以上の時がある利用者の数))。
   閾値を実データで決め直す材料として、報告しない日も残す
 - 決定 (作ったばかりの id): その時の終わりから `new_within` の中に登録 (signup の行) があれば `new_id` (値は登録の時刻)。A を `new_within` だけ前から読む。
-  登録の行を出さないアプリのため、`user_last_seen` の記録が無く、始まりの日から 2 日が過ぎた id も `new_id` (値は 0) にする
+  signup の行を読まないソースでは `new_id` を使わず、読んだ日ごとに `multi_source_no_signup` を出す (チェックが coverage.notes に出す)。
+  `user_last_seen` の記録が無いだけの id は `new_id` にしない (導入から `dormant_days` の間は、久しぶりに戻った正規の利用者も記録が無い。#210 のレビュー、開発リードの判断)
 - 決定 (0098 の印): R・N・D は user_inactive_access と同じ組み立て (`userSignals`) で決める。user_inactive_access がそのソースを読まないときは付けない
 - 決定 (チェック): その日の最も多い時の広い送り元が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・new_id・R・N・D) があれば critical。
   2 つのソースは足さずに多い方。allowlist の `source_ips` の送り元は、残した IP が全部のときだけ数え直して除く。クラウドの範囲と怪しい IP の一覧は `sources[]` に添えるだけ。

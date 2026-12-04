@@ -20,29 +20,31 @@ import (
 //   - 日の値に残すのは、その日のどれかの時の広い送り元が MultiSourceStoreMin (3) 以上の利用者だけ。数の多い順に multiStoreTop まで (超えた数は multi_source_dropped)。
 //     利用者ごとに、広い送り元の最も多い時 (同じ数なら早い時) の値を残す
 //   - 隣の時と合わせた 2 時間の数 (wide_2h) も残す (正時をまたぐ割れを見る。判定には使わない。2 節)
-//   - 印 (critical の材料。4 節): state (その日に state の付いた要求)、new_id (その時の終わりから new_within の中の登録。読んだ行の中だけ。
-//     登録の行の無いアプリでは、user_last_seen の始まりから 2 日が過ぎた後で、その日より前の活動の記録が無い id を値 0 で)、R・N・D (user_inactive_access も同じソースを読むときだけ)
+//   - 印 (critical の材料。4 節): state (その日に state の付いた要求)、new_id (その時の終わりから new_within の中の登録。読んだ行の中の signup の行だけ)、
+//     R・N・D (user_inactive_access も同じソースを読むときだけ)
+//   - 決定 (new_id は signup の行だけ。#210 のレビュー、開発リードの判断): user_last_seen の記録が無いだけの id は new_id にしない。
+//     記録は導入の日から始まるので、導入から dormant_days の間は久しぶりに戻った正規の利用者も記録が無い (0098 の D の「分からない」と同じ考え)。
+//     signup の行を読まないソースでは new_id を使わず、読んだ日ごとに multi_source_no_signup を出す (チェックが coverage.notes に出す)
 //   - 分布 (multi_source_dist) は、その日の (利用者, 時) の数の p50・p99・p999・最大と、その数以上の時がある利用者の数 (ge3〜ge8)。閾値を実データで決め直す材料 (8 節)
-//   - 「記録の無い id」は、0098 の D (記録なしは休眠) とも重なる。どちらも critical の印なので、両方を残す
 const (
 	MetricMultiWide       = "multi_source_wide"        // key = <kind>:<id>。その日の 1 時間の広い送り元の数の最大
 	MetricMultiDetail     = "multi_source_detail"      // key = <kind>:<id>|<名前>。hour (その時の頭の UNIX 秒)・ips・narrow (/24・/48)・wide_2h
 	MetricMultiIPs        = "multi_source_ips"         // key = <kind>:<id>|<IP>。その時の送り元ごとの最初の要求の時刻 (UNIX 秒。最初の時刻の順に multiIPsTop まで)
 	MetricMultiIPRequests = "multi_source_ip_requests" // 同じ key の要求の数
 	MetricMultiIPPassed   = "multi_source_ip_passed"   // 同じ key の通った要求の数
-	MetricMultiMarks      = "multi_source_marks"       // key = <kind>:<id>|<印>。state (要求の数)・new_id (登録の時刻。記録なしは 0)・R・N・D (1)
+	MetricMultiMarks      = "multi_source_marks"       // key = <kind>:<id>|<印>。state (要求の数)・new_id (登録の時刻)・R・N・D (1)
 	MetricMultiStates     = "multi_source_states"      // key = <kind>:<id>|<state>。その日の state ごとの要求の数
 	MetricMultiDist       = "multi_source_dist"        // key = <単位>|<統計>。単位は ip・p24・wide4・wide6・wide、統計は p50・p99・p999・max・ge3〜ge8
 	MetricMultiDropped    = "multi_source_dropped"     // key なし。multiStoreTop を超えて残さなかった利用者の数
+	MetricMultiNoSignup   = "multi_source_no_signup"   // key なし。値 1。signup の行を読まないソースの、読んだ日 (new_id を使わない)
 )
 
 const (
-	multiStoreTop  = 500
-	multiIPsTop    = 20
-	maxMultiIPs    = 256 // 利用者・時ごとに数える IP の数の上限 (ログ由来の値で増やさない)
-	multiGEFrom    = 3
-	multiGETo      = 8
-	newIDSinceDays = 2 // 記録の無い id を「作ったばかり」とみなすのは、user_last_seen の始まりからこの日数が過ぎた後
+	multiStoreTop = 500
+	multiIPsTop   = 20
+	maxMultiIPs   = 256 // 利用者・時ごとに数える IP の数の上限 (ログ由来の値で増やさない)
+	multiGEFrom   = 3
+	multiGETo     = 8
 )
 
 // widePrefix は広い送り元 (IPv4 の /16・IPv6 の /32)。narrowPrefix は送り元 (IPv4 の /24・IPv6 の /48。principal_new_source と同じ)。
@@ -173,6 +175,11 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 			continue // 読んでいない日は値を出さない (0 と取り違えない)
 		}
 		day := d.Format(record.DateLayout)
+		if c.prof.req == nil || len(c.prof.req.signupFields) == 0 {
+			if err := emit(day, MetricMultiNoSignup, "", 1); err != nil {
+				return err
+			}
+		}
 		// 分布と、利用者ごとの最も多い時
 		units := []string{"ip", "p24", "wide4", "wide6", "wide"}
 		values := map[string][]int{}
@@ -318,12 +325,6 @@ func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b multi
 	if t, ok := in.created[user]; ok && t.Before(end) && !t.Before(end.Add(-newWithin)) {
 		if err := emit(day, MetricMultiMarks, user+"|new_id", float64(t.Unix())); err != nil {
 			return err
-		}
-	} else if a != nil {
-		if prev, ok := a.users[user]; ok && prev == "" && a.since != "" && a.since <= d0.AddDate(0, 0, -newIDSinceDays).Format(record.DateLayout) {
-			if err := emit(day, MetricMultiMarks, user+"|new_id", 0); err != nil {
-				return err
-			}
 		}
 	}
 	if inactive && a != nil {

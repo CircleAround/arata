@@ -47,20 +47,19 @@ func TestUserMultiSource(t *testing.T) {
 	h := func(hh int) time.Time { return time.Date(2026, 10, 21, hh, 0, 0, 0, time.UTC) }
 	six := []string{"192.0.2.10", "198.51.100.2", "192.168.0.4", "10.1.0.5", "172.16.0.6", "2001:db8::1"}
 	four := six[:4]
-	putMulti(m, d, "app", "user:80", multiSeed{wide: 6, hour: h(2), ips: six})                                             // high
-	putMulti(m, d, "app", "user:81", multiSeed{wide: 4, hour: h(3), ips: four, marks: map[string]float64{"state": 4}})     // critical (state)
-	m.put(d, "app", cwlogs.MetricMultiStates, "user:81|withdrawn", 4)                                                      //
-	putMulti(m, d, "app", "user:82", multiSeed{wide: 4, hour: h(4), ips: four, marks: map[string]float64{"new_id": 0}})    // critical (記録の無い id)
-	putMulti(m, d, "app", "user:83", multiSeed{wide: 4, hour: h(5), ips: four, marks: map[string]float64{"D": 1, "R": 1}}) // critical (0098 の印)
-	putMulti(m, d, "app", "user:84", multiSeed{wide: 4, hour: h(6), ips: four})                                            // 印が無い: 報告しない
-	putMulti(m, d, "app", "user:85", multiSeed{wide: 3, hour: h(7), ips: six[:3], marks: map[string]float64{"state": 1}})  // critical_wide に届かない
-	putMulti(m, d, "other", "user:86", multiSeed{wide: 9, hour: h(8), ips: six})                                           // sources に無いソース
+	putMulti(m, d, "app", "user:80", multiSeed{wide: 6, hour: h(2), ips: six})                                                             // high
+	putMulti(m, d, "app", "user:81", multiSeed{wide: 4, hour: h(3), ips: four, marks: map[string]float64{"state": 4}})                     // critical (state)
+	m.put(d, "app", cwlogs.MetricMultiStates, "user:81|withdrawn", 4)                                                                      //
+	putMulti(m, d, "app", "user:82", multiSeed{wide: 4, hour: h(4), ips: four, marks: map[string]float64{"new_id": float64(h(3).Unix())}}) // critical (登録の時刻)
+	putMulti(m, d, "app", "user:83", multiSeed{wide: 4, hour: h(5), ips: four, marks: map[string]float64{"D": 1, "R": 1}})                 // critical (0098 の印)
+	putMulti(m, d, "app", "user:84", multiSeed{wide: 4, hour: h(6), ips: four})                                                            // 印が無い: 報告しない
+	putMulti(m, d, "app", "user:85", multiSeed{wide: 3, hour: h(7), ips: six[:3], marks: map[string]float64{"state": 1}})                  // critical_wide に届かない
+	putMulti(m, d, "other", "user:86", multiSeed{wide: 9, hour: h(8), ips: six})                                                           // sources に無いソース
 	// source_ips の送り元は数えない: 5 つのうち 1 つが source_ips なので 4 (印が無いので報告しない)
 	putMulti(m, d, "app", "user:87", multiSeed{wide: 5, hour: h(9), ips: []string{"203.0.113.5", "198.51.100.2", "192.168.0.4", "10.1.0.5", "172.16.0.6"}})
 	// 2 つのソースに出た利用者は、多い方
 	putMulti(m, "2026-10-20", "app", "user:88", multiSeed{wide: 3, hour: h(1).AddDate(0, 0, -1), ips: six[:3]})
 	putMulti(m, "2026-10-20", "app2", "user:88", multiSeed{wide: 5, hour: h(2).AddDate(0, 0, -1), ips: six[:5]})
-	m.put(d, "app", cwlogs.MetricMultiMarks, "user:82|new_id", float64(h(3).Unix())) // 登録の時刻があれば、それを使う (0 より後の値)
 	list := &config.IPList{Active: 7 * 24 * time.Hour}
 	if err := st.ReplaceIPListDay(t.Context(), "app", "2026-10-20", []store.IPListRow{{Date: "2026-10-20", Source: "app", Reason: "sign_in_failure", IP: "192.168.0.4", Count: 40}}, ""); err != nil {
 		t.Fatal(err)
@@ -122,5 +121,26 @@ func TestUserMultiSourceDisabled(t *testing.T) {
 	}
 	if r := (UserMultiSource{Config: multiConfig("app")}).Disabled(); r != "" {
 		t.Fatal(r)
+	}
+}
+
+// signup の行を読まないソースでは new_id を使わない。そのことを coverage.notes に出す (#210 のレビュー)。
+func TestUserMultiSourceNoSignupNote(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	m.put("2026-10-21", "app", cwlogs.MetricMultiNoSignup, "", 1)
+	m.put("2026-10-21", "other", cwlogs.MetricMultiNoSignup, "", 1) // sources に無いソース
+	_, notes, err := UserMultiSource{Config: multiConfig("app")}.EvaluateWithNotes(t.Context(), st, appWindow, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, n := range notes {
+		if strings.Contains(n, "signup") {
+			got = append(got, n)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "app") || !strings.Contains(got[0], "new_id") {
+		t.Fatalf("%q", notes)
 	}
 }

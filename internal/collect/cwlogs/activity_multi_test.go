@@ -64,11 +64,14 @@ func multiEvents() []cwlogstest.Event {
 
 func multiCollector(t *testing.T, checks config.Checks, ls *memLastSeen) (*Collector, *sinkRecorder) {
 	t.Helper()
+	return multiCollectorSrc(t, activitySource(), checks, ls)
+}
+
+func multiCollectorSrc(t *testing.T, src config.Source, checks config.Checks, ls *memLastSeen) (*Collector, *sinkRecorder) {
+	t.Helper()
 	sim := &cwlogstest.Sim{Events: multiEvents()}
 	f := &cwlogstest.Fake{}
 	f.On("as "+activityHits, sim.Response(nil))
-	src := activitySource()
-	src.Request.Signup = &config.RequestSignup{Regex: signupRegex}
 	col, err := New(src, checks, f)
 	if err != nil {
 		t.Fatal(err)
@@ -138,7 +141,7 @@ func TestCollectMultiSource(t *testing.T) {
 	}
 }
 
-// user_inactive_access も同じソースを読むとき、印 D・R・N と「記録の無い id」(作ったばかり) を添える (ADR 0099 の 4 節の (b)・(c))。
+// user_inactive_access も同じソースを読むとき、印 D・R・N を添える (ADR 0099 の 4 節の (c))。作ったばかり (b) は signup の行の登録の時刻だけ。
 func TestCollectMultiSourceMarks(t *testing.T) {
 	ls := &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{"user:80": "2026-05-01", "user:84": "2026-10-20"}}
 	_, sink := multiCollector(t, multiChecks(true), ls)
@@ -156,19 +159,31 @@ func TestCollectMultiSourceMarks(t *testing.T) {
 	}
 }
 
-// 記録の無い id (表の始まりから 2 日が過ぎた後で、その日より前の活動が無い) は作ったばかりとみなす。値は 0 (登録の時刻が分からない)。
-func TestCollectMultiSourceNoRecord(t *testing.T) {
+// 作ったばかり (new_id) は signup の行の登録の時刻があるときだけ。user_last_seen の記録が無いだけの id は new_id にしない
+// (導入から dormant_days の間は、久しぶりに戻った正規の利用者も記録が無い。0098 の D と同じ考え)。
+// signup の行を読まないソースでは new_id を使わず、日ごとに multi_source_no_signup を出す (チェックが coverage.notes に出す)。
+func TestCollectMultiSourceNewIDOnlyFromSignup(t *testing.T) {
 	ls := &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{"user:84": "2026-10-20"}}
 	_, sink := multiCollector(t, multiChecks(true), ls)
 	m := sink.metrics()
-	if got, ok := m["2026-10-21|"+MetricMultiMarks+"|user:80|new_id"]; !ok || got != 0 {
-		t.Errorf("80 は記録が無い: %v %v", got, ok)
+	if got, ok := m["2026-10-21|"+MetricMultiMarks+"|user:80|new_id"]; ok {
+		t.Errorf("80 は記録が無いだけ (登録の行が無い): %v", got)
 	}
-	// 表の始まりから 2 日が過ぎていなければ、記録が無くても作ったばかりにしない
-	ls = &memLastSeen{since: "2026-10-20", prev: map[string]string{}, last: map[string]string{}}
-	_, sink = multiCollector(t, multiChecks(true), ls)
-	if _, ok := sink.metrics()["2026-10-21|"+MetricMultiMarks+"|user:80|new_id"]; ok {
-		t.Error("始まりの日の近くでは new_id にしない")
+	if _, ok := m["2026-10-21|"+MetricMultiNoSignup+"|"]; ok {
+		t.Error("signup の行を読むソースでは出さない")
+	}
+	src := activitySource()
+	src.Request.Signup = nil
+	_, sink = multiCollectorSrc(t, src, multiChecks(true), ls)
+	m = sink.metrics()
+	if got := m["2026-10-21|"+MetricMultiNoSignup+"|"]; got != 1 {
+		t.Errorf("no_signup: %v", got)
+	}
+	if _, ok := m["2026-10-21|"+MetricMultiMarks+"|user:82|new_id"]; ok {
+		t.Error("signup の行を読まないソースでは new_id を使わない")
+	}
+	if got := m["2026-10-21|"+MetricMultiWide+"|user:80"]; got != 6 {
+		t.Errorf("数えることは変わらない: %v", got)
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 //
 // 決定 (ADR 0099 の 4 節・6 節):
 //   - 学習しない。その日の最も多い時の広い送り元の数が high_wide 以上で high、critical_wide 以上で id に印 (state・作ったばかり・0098 の R・N・D) があれば critical。
+//     作ったばかり (new_id) は signup の行の登録の時刻があるときだけ。signup の行を読まないソースでは使わず、coverage.notes に出す
 //     下限より下は報告しない (medium・low は持たない)
 //   - finding は (利用者, 日) ごとに 1 つ (key は `<kind>:<id>|<日>`)。同じ利用者が 2 つのソースに出たら、広い送り元の多い方の値を使う
 //   - allowlist の source_ips の送り元は数えない。収集は IP を最大 20 まで残すので、IP の数がそれ以下 (全部残っている) のときだけ数え直す
@@ -76,7 +77,8 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 	}
 	per := map[string]map[string]map[string]*multiUser{} // 日 → 利用者 → ソース → 値
 	var notes []string
-	for _, name := range []string{cwlogs.MetricMultiWide, cwlogs.MetricMultiDetail, cwlogs.MetricMultiIPs, cwlogs.MetricMultiIPRequests, cwlogs.MetricMultiIPPassed,
+	noSignup := map[string]bool{}
+	for _, name := range []string{cwlogs.MetricMultiNoSignup, cwlogs.MetricMultiWide, cwlogs.MetricMultiDetail, cwlogs.MetricMultiIPs, cwlogs.MetricMultiIPRequests, cwlogs.MetricMultiIPPassed,
 		cwlogs.MetricMultiMarks, cwlogs.MetricMultiStates, cwlogs.MetricMultiDropped, cwlogs.MetricActivityTruncated} {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
 		if err != nil {
@@ -87,6 +89,9 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 				continue
 			}
 			switch name {
+			case cwlogs.MetricMultiNoSignup:
+				noSignup[m.Source] = true
+				continue
 			case cwlogs.MetricMultiDropped:
 				notes = append(notes, fmt.Sprintf("user_multi_source: %s の %s は、広い送り元の多い利用者が %.0f 人多く、残していない", m.Source, m.Date, m.Value))
 				continue
@@ -158,6 +163,9 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 				obs = append(obs, o)
 			}
 		}
+	}
+	for _, src := range sortedMapKeys(noSignup) {
+		notes = append(notes, fmt.Sprintf("user_multi_source: %s は signup の行を読まないので、作ったばかりの id (new_id) の印を使わない", src))
 	}
 	sort.Strings(notes)
 	if c.IPList == nil {
