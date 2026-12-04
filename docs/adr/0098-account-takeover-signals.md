@@ -1,7 +1,7 @@
 # 0098. 有効でない利用者の要求・パスワードの再設定の後の利用・登録の集中を見る (`user_inactive_access`・`signup_burst`)。アプリの行に `state=`・`via` の 7 つの値・`signup` の行を足し (ADR 0052 の追補)、利用者の最後の活動の日をストアに持ち、この 2 つのクエリだけを時の単位で続きから読む
 
 - 日付: 2026-12-04
-- 状態: 提案
+- 状態: 採用 (2026-12-04、開発リードの判断)
 
 ADR 0052 の追補。0052 は書き換えない。0052 の 1 節は「項目を足すときは、この ADR を置き換える」と決めているので、**0052 の 1 節の行の形 (actor の項目と auth の `via` の値) と 4 節の値の表は、この ADR の 1 節で置き換える**。0052 のほかの節はそのまま。
 例の値はすべて架空 (利用者は `user:42`、パスは `/api/password_reset`・`/users`、送り元は `203.0.113.x`)。
@@ -64,7 +64,7 @@ signup result=success kind=user id=44 via=staff by=staff:5
 
 #### auth の `via` の値
 
-- `via` に `password`・`remember`・`otp`・`oauth`・`app`・`reset`・`other` の **7 つ**を受ける。アプリは知らない手段を `other` に丸める。arata は 7 つに無い値を「手段なしの成功」として数える (今のまま)。key の数の上限 (`maxUserKeys`) は今のまま
+- `via` に `password`・`remember`・`otp`・`oauth`・`app`・`reset`・`other` の **7 つ**を受ける。アプリは知らない手段を `other` に丸める。arata は、形 (`[a-z_]{1,32}`) に合うが 7 つに無い値 (アプリが 8 つ目の値を足した日など) を、`other` の key に寄せて数え、数を `auth_via_unknown` にも残す (doctor が warn)。行ごと落とさない (下の「設定」)。key の数の上限 (`maxUserKeys`) は今のまま
 - 意味: `otp` (1 回だけのコード・マジックリンク)・`oauth` (外部の ID で入った)・`app` (アプリの token を新しく出した。モバイルのアプリのログインなど)・`reset` (パスワードの再設定の token を受け付けた)
 - 決定 (**`reset` は、再設定の token を受け付けてパスワードを変えた要求で 1 行出す**。その後にログインさせるかどうかを問わない): 再設定の token はメールを読めることの証明で、それ自体が資格情報。
   再設定の後に自動でログインさせない作りでも、乗っ取る側は続けて `via=password` でログインする。どちらも「再設定の後の利用」として 2 節で拾える。
@@ -90,7 +90,7 @@ signup result=success kind=user id=44 via=staff by=staff:5
         from: app_line
         regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: state=(?P<user_state>[a-z_]{1,32}))?(?: by=(?P<by_kind>[a-z_]{1,32}):(?P<by_id>[A-Za-z0-9_-]{1,64}))?$'
       auth:
-        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>password|remember|otp|oauth|app|reset|other))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$'
+        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$'
       signup:
         regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] signup result=(?P<signup_result>success) kind=(?P<signup_kind>[a-z_]{1,32}) id=(?P<signup_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<signup_via>[a-z_]{1,32}))?(?: by=(?P<signup_by_kind>[a-z_]{1,32}):(?P<signup_by_id>[A-Za-z0-9_-]{1,64}))?$'
 ```
@@ -103,14 +103,20 @@ signup result=success kind=user id=44 via=staff by=staff:5
   | 項目 | 形 |
   |---|---|
   | `user_state`・`signup_via` | `[a-z_]{1,32}` |
-  | `auth_via` | `password`・`remember`・`otp`・`oauth`・`app`・`reset`・`other` |
+  | `auth_via` | 形は `[a-z_]{1,32}`。数えるときの key は `password`・`remember`・`otp`・`oauth`・`app`・`reset`・`other` の 7 つで、形に合うがほかの値は `other` に寄せる |
   | `signup_result` | `success` |
   | `signup_kind`・`signup_by_kind` | `[a-z_]{1,32}` |
   | `signup_id`・`signup_by_id` | `[A-Za-z0-9_-]{1,64}` |
 
   合わない値は捨てて数だけ残す (`user_id_invalid`・`auth_invalid` に並べて `signup_invalid`)。守る規則はテストとファズテストに書く (ADR 0041。今の `FuzzUserValues` に足す)
+- 決定 (**`via` は、見本の正規表現でもクエリの中の突き合わせでも、値の一覧ではなく形で受ける**): 正規表現は `$` まで固定しているので、見本に値の一覧 (`password|remember|…`) を書くと、
+  アプリが一覧に無い値を出した日に auth の行が丸ごと当たらなくなり、捨てた数にも入らない (1 節の `state` で避けたのと同じ「新しい値の日に黙って見えなくなる」穴)。
+  クエリの中の突き合わせ (`valuePatterns` の `auth_via`。今は `password|remember`) も `[a-z_]{1,32}` に変え、形に合う値はすべて 1 段目より後ろに渡す。
+  7 つへの寄せ (ほかは `other`、数を `auth_via_unknown`) は、結果を読む Go の側 (`readUserRow`) で行う。形に合わない値 (大文字・記号) は今のとおり手段なしの成功に数える
 - **入れる順番は arata の設定が先、アプリが後**。今の正規表現は `state=` の付いた actor の行にも、`via=reset` などの auth の行にも当たらない (`$` まで固定しているので、行ごと読まれず、捨てた数にも入らない)。
   アプリが先に出すと、いちばん見たい行 (退会した人・再設定) だけが消える。`docs/ai/user_id.md` と導入の手順に書く
+- **今の設定の直し方**: 0052 の見本 (`via=(?P<auth_via>password|remember)`) をそのまま使っている設定は、アプリが `reset` などを出すと、その auth の行を丸ごと落とす (実データのアプリで既に起きていた)。
+  `(?: via=(?P<auth_via>[a-z_]{1,32}))?` に直す。`docs/ai/user_id.md` の見本も同じ形に直し、直す前後の doctor の「行の種類」の auth の数で確かめる手順を書く
 - 取り違えの備え: 解釈率のクエリ (本数を増やさない) で、`actor kind=`・`auth result=`・`signup result=` を含む行の数を緩い形で数え、設定の正規表現に当たった数と並べて doctor の「行の種類」に出す。
   緩い形の数が当たった数より目立って多い日は warn (行の形が変わったのに設定が追いついていない)。緩い形は利用者の入力にも当たるので、数を出すだけで判定には使わない
 - 日の値 (From は `http_user`。解釈率のクエリの 2 段目の軸に足す。0052 の 6 節と同じ流し方): `user_requests_state` (key = state)、`signup_success` (key = via)、`signup_by`、`signup_invalid`。`auth_success` の key に 7 つの手段が並ぶ
@@ -295,13 +301,25 @@ retention:
 ## 結果 (良い点・引き受けるコスト)
 
 - 良い点: 背景の 2 つ (退会済みのアカウントの利用、同じ送り元からの登録の集中) が、アプリが行を出していれば critical・high で、時の単位で (最大で約 2 時間の遅れで) 届く
+- **アプリの変更が無ければ、背景の乗っ取りで出るのは `signup_burst` (パスで数える形) だけ**。再設定の API の経路が auth の行を書かず、actor に `state` も無いので、S も R も出ない。
+  D も導入から `dormant_days` が過ぎるまでは分からない。乗っ取りそのものを見るには、1 節のアプリの変更 (`state=` を全経路で、token を出す全経路の auth の行) が前提
 - 良い点: 再設定・休眠・認証の行なしの復帰は単独では鳴らさず、数を日の値に残すので、実データを見て組み合わせを決め直せる
 - 良い点: 時の単位で続きから読むので、日の頭から読み直す形より読む量が少ない。監査の行を別のロググループに出せば、さらに小さい
 - 引き受けるコスト: アプリの変更が要る (`state=` を全経路で、認証を拒んだ利用者にも。token を出す全経路の auth の行。`signup` の行)。arata の設定を先に直す順番の手間
 - 引き受けるコスト: `request_lines` のソースに、クエリが 1 本 (A。パスで数えるなら B も) 増える。この 2 本だけが時の部品で、ほかのクエリと読み方が違う (設計書に書く)
-- 引き受けるコスト: `user_last_seen` が利用者の数だけ大きくなる。始めてから `dormant_days` の間は休眠を判定できない
+- 引き受けるコスト: `user_last_seen` が利用者の数だけ大きくなる
+- 引き受けるコスト: 導入から `dormant_days` (雛形 90 日) の間は D が「分からない」で、**R+D と N+D+X は出ない** (R+X と S は出る)。`user_last_seen` は raw や過ぎた日の部品から作り直せないので、さかのぼってためることもできない。
+  雛形の値を 30 日などに短くしないのは、月に 1 度ほど使う正規の利用者が休眠に入り、その人たちの正規の再設定 (1 日 10 件台) が R+D の high になるため。休眠の長さの散らばりは `user_last_seen` がたまってから見直す
 - 引き受けるコスト: アプリが `states` の状態の利用者にも通す作りなら、critical の誤報が出る (`ignore_states` に移す手間)
 - 引き受けるコスト: `state` の付いた要求を 0071・0089・0094 の利用者の数から外す (それらの数がわずかに変わる)
+
+## 実装の順番
+
+段ごとに PR を分ける。
+
+1. **`signup_burst` のパスで数える形 (B) と、クエリごとの時の部品の仕組み** (5 節)。アプリの変更なしに、背景の「30 秒に 4 件の登録」を拾える。いちばん早く効く
+2. **行の拡張 (`state`・`via`・`signup`。1 節) と `user_inactive_access` の S**。アプリが `state` を出せば critical が届く。signup の行で数える `signup_burst` (A の上) もこの段
+3. **`user_last_seen` (4 節) と R・N・D・X**。D は導入から `dormant_days` の後に働き始める
 
 ## 手間の見積もり
 

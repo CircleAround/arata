@@ -120,4 +120,4 @@
 | [0095](0095-cloud-provider-ranges.md) | クラウドの事業者の IP の範囲 (AWS・Google Cloud・Azure・OCI) は、利用者が公開の一覧を取り、`arata ipranges build` でまとめたファイルを監査のリポジトリに置いて `ip_ranges` で読ませる (arata には同梱しない。実行中に取らない)。`rate_limited_ip`・`login_bruteforce` の data に事業者とリージョンを添える。重大度は変えない。取り直しは監査のリポジトリのワークフローが月に 1 度、枝と Issue で知らせる (PR は人が作る) | 採用 |
 | [0096](0096-hourly-match-rate-per-day.md) | 時の単位で読むソースの解釈率は日ごとに判定し、新しい日だけが崩れたときは前の日の値でチェックを評価する | 採用 |
 | [0097](0097-stream-prefix-outside.md) | `stream_prefix` のあるソースは、解釈率のクエリだけ filter をやめて接頭辞の行に印を付け、外のストリームに出た形式の行を数える (本数も読む量も変えない)。日ごとに下限を超えたら `STREAM_PREFIX_OUTSIDE` (WARN・report.json・aratam)。doctor は外の接頭辞を名前で示す | 採用 |
-| [0098](0098-account-takeover-signals.md) | 有効でない利用者の要求・パスワードの再設定の後の利用・登録の集中を見る (`user_inactive_access`・`signup_burst`)。actor の `state=`・`via` の 7 つの値・`signup` の行を足し、利用者の最後の活動の日を持ち、この 2 つのクエリだけを時の単位で続きから読む | 提案 |
+| [0098](0098-account-takeover-signals.md) | 有効でない利用者の要求・パスワードの再設定の後の利用・登録の集中を見る (`user_inactive_access`・`signup_burst`)。actor の `state=`・`via` の 7 つの値・`signup` の行を足し、利用者の最後の活動の日を持ち、この 2 つのクエリだけを時の単位で続きから読む | 採用 |
