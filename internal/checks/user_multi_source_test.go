@@ -1,0 +1,126 @@
+package checks
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/store"
+)
+
+// user_multi_source (同じ利用者の 1 時間の多数の広い送り元。ADR 0099)。値はすべて架空。窓は appWindow (評価する日は 10-20 と 10-21)。
+// cloudTable: 192.0.2.0/25 は aws、198.51.100.0/24 は azure。appAllowlist: 203.0.113.0/24 は source_ips。
+
+func multiConfig(sources ...string) config.UserMultiSource {
+	return config.UserMultiSource{Sources: sources, HighWide: 5, CriticalWide: 4, NewWithin: "24h"}
+}
+
+type multiSeed struct {
+	wide  float64
+	hour  time.Time
+	ips   []string // 最初の時刻は hour から 1 分ずつ
+	marks map[string]float64
+}
+
+func putMulti(m metricSeed, date, source, user string, s multiSeed) {
+	m.put(date, source, cwlogs.MetricMultiWide, user, s.wide)
+	m.put(date, source, cwlogs.MetricMultiDetail, user+"|hour", float64(s.hour.Unix()))
+	m.put(date, source, cwlogs.MetricMultiDetail, user+"|ips", float64(len(s.ips)))
+	m.put(date, source, cwlogs.MetricMultiDetail, user+"|narrow", float64(len(s.ips)))
+	m.put(date, source, cwlogs.MetricMultiDetail, user+"|wide_2h", s.wide+1)
+	for i, ip := range s.ips {
+		m.put(date, source, cwlogs.MetricMultiIPs, user+"|"+ip, float64(s.hour.Add(time.Duration(i)*time.Minute).Unix()))
+		m.put(date, source, cwlogs.MetricMultiIPRequests, user+"|"+ip, 3)
+		m.put(date, source, cwlogs.MetricMultiIPPassed, user+"|"+ip, 2)
+	}
+	for k, v := range s.marks {
+		m.put(date, source, cwlogs.MetricMultiMarks, user+"|"+k, v)
+	}
+}
+
+func TestUserMultiSource(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	h := func(hh int) time.Time { return time.Date(2026, 10, 21, hh, 0, 0, 0, time.UTC) }
+	six := []string{"192.0.2.10", "198.51.100.2", "192.168.0.4", "10.1.0.5", "172.16.0.6", "2001:db8::1"}
+	four := six[:4]
+	putMulti(m, d, "app", "user:80", multiSeed{wide: 6, hour: h(2), ips: six})                                             // high
+	putMulti(m, d, "app", "user:81", multiSeed{wide: 4, hour: h(3), ips: four, marks: map[string]float64{"state": 4}})     // critical (state)
+	m.put(d, "app", cwlogs.MetricMultiStates, "user:81|withdrawn", 4)                                                      //
+	putMulti(m, d, "app", "user:82", multiSeed{wide: 4, hour: h(4), ips: four, marks: map[string]float64{"new_id": 0}})    // critical (記録の無い id)
+	putMulti(m, d, "app", "user:83", multiSeed{wide: 4, hour: h(5), ips: four, marks: map[string]float64{"D": 1, "R": 1}}) // critical (0098 の印)
+	putMulti(m, d, "app", "user:84", multiSeed{wide: 4, hour: h(6), ips: four})                                            // 印が無い: 報告しない
+	putMulti(m, d, "app", "user:85", multiSeed{wide: 3, hour: h(7), ips: six[:3], marks: map[string]float64{"state": 1}})  // critical_wide に届かない
+	putMulti(m, d, "other", "user:86", multiSeed{wide: 9, hour: h(8), ips: six})                                           // sources に無いソース
+	// source_ips の送り元は数えない: 5 つのうち 1 つが source_ips なので 4 (印が無いので報告しない)
+	putMulti(m, d, "app", "user:87", multiSeed{wide: 5, hour: h(9), ips: []string{"203.0.113.5", "198.51.100.2", "192.168.0.4", "10.1.0.5", "172.16.0.6"}})
+	// 2 つのソースに出た利用者は、多い方
+	putMulti(m, "2026-10-20", "app", "user:88", multiSeed{wide: 3, hour: h(1).AddDate(0, 0, -1), ips: six[:3]})
+	putMulti(m, "2026-10-20", "app2", "user:88", multiSeed{wide: 5, hour: h(2).AddDate(0, 0, -1), ips: six[:5]})
+	m.put(d, "app", cwlogs.MetricMultiMarks, "user:82|new_id", float64(h(3).Unix())) // 登録の時刻があれば、それを使う (0 より後の値)
+	list := &config.IPList{Active: 7 * 24 * time.Hour}
+	if err := st.ReplaceIPListDay(t.Context(), "app", "2026-10-20", []store.IPListRow{{Date: "2026-10-20", Source: "app", Reason: "sign_in_failure", IP: "192.168.0.4", Count: 40}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	c := UserMultiSource{Config: multiConfig("app", "app2"), IPList: list, Ranges: cloudTable(t)}
+	obs := evaluate(t, c, st, appAllowlist(t))
+	if got := keysOf(obs); got != "user:80|2026-10-21,user:81|2026-10-21,user:82|2026-10-21,user:83|2026-10-21,user:88|2026-10-20" {
+		t.Fatalf("obs: %s", got)
+	}
+	o := obs["user:80|2026-10-21"]
+	if o.Severity != High || o.Data["wide_sources"] != 6 || o.Data["hour"] != "2026-10-21T02:00:00Z" || o.Data["wide_sources_2h"] != 7.0 || o.Data["ips"] != 6.0 || o.Data["narrow_sources"] != 6.0 {
+		t.Fatalf("%+v", o.Data)
+	}
+	srcs := o.Data["sources"].([]map[string]any)
+	if len(srcs) != 6 || srcs[0]["ip"] != "192.0.2.10" || srcs[3]["wide"] != "10.1.0.0/16" || srcs[0]["first_at"] != "2026-10-21T02:00:00Z" || srcs[0]["requests"] != 3.0 || srcs[0]["passed"] != 2.0 {
+		t.Fatalf("%+v", srcs)
+	}
+	// クラウドの範囲と怪しい IP の一覧は添えるだけ (重大度を変えない。6 節)
+	if !equalCloud(srcs[0]["cloud"], "aws", "ap-northeast-1") || srcs[1]["cloud"] == nil || srcs[2]["ip_list"] == nil || srcs[3]["cloud"] != nil || srcs[5]["wide"] != "2001:db8::/32" {
+		t.Fatalf("%+v", srcs)
+	}
+	if !strings.Contains(o.Summary, "user:80") || !strings.Contains(o.Summary, "6") {
+		t.Fatalf("summary: %s", o.Summary)
+	}
+	if o := obs["user:81|2026-10-21"]; o.Severity != Critical || strings.Join(o.Data["reasons"].([]string), ",") != "state" || strings.Join(o.Data["states"].([]string), ",") != "withdrawn" ||
+		strings.Join(o.Data["related"].([]string), ",") != "user_inactive_access" {
+		t.Fatalf("%+v", o)
+	}
+	if o := obs["user:82|2026-10-21"]; o.Severity != Critical || strings.Join(o.Data["reasons"].([]string), ",") != "new_id" || o.Data["created_at"] != "2026-10-21T03:00:00Z" {
+		t.Fatalf("%+v", o.Data)
+	}
+	if o := obs["user:83|2026-10-21"]; o.Severity != Critical || strings.Join(o.Data["reasons"].([]string), ",") != "takeover_mark" || strings.Join(o.Data["signals"].([]string), ",") != "R,D" {
+		t.Fatalf("%+v", o.Data)
+	}
+	if o := obs["user:88|2026-10-20"]; o.Severity != High || o.Data["wide_sources"] != 5 || o.Data["source"] != "app2" {
+		t.Fatalf("%+v", o.Data)
+	}
+	// 数が増えても changed にしない。critical と high は別の fingerprint
+	if strings.Contains(obs["user:80|2026-10-21"].Fingerprint, "6") || obs["user:80|2026-10-21"].Fingerprint == obs["user:81|2026-10-21"].Fingerprint {
+		t.Fatalf("fingerprint")
+	}
+}
+
+// 閾値は判定だけのパラメータ (overrides で変えられる)。
+func TestUserMultiSourceThresholds(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	putMulti(m, "2026-10-21", "app", "user:80", multiSeed{wide: 4, hour: time.Date(2026, 10, 21, 2, 0, 0, 0, time.UTC), ips: []string{"192.0.2.10", "198.51.100.2", "192.168.0.4", "10.1.0.5"}})
+	cfg := multiConfig("app")
+	cfg.HighWide, cfg.CriticalWide = 4, 3
+	if o := evaluate(t, UserMultiSource{Config: cfg}, st, nil)["user:80|2026-10-21"]; o.Severity != High {
+		t.Fatalf("%+v", o)
+	}
+}
+
+func TestUserMultiSourceDisabled(t *testing.T) {
+	if r := (UserMultiSource{}).Disabled(); !strings.Contains(r, "sources") {
+		t.Fatalf("sources が空なら読まない: %q", r)
+	}
+	if r := (UserMultiSource{Config: multiConfig("app")}).Disabled(); r != "" {
+		t.Fatal(r)
+	}
+}

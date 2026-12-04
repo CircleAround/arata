@@ -146,9 +146,10 @@ sources:
 #   rate_limited_ip         daily   event  http_access     アプリの回数の制限 (429) が 1 日に集まった IP。user_sources を書けば、同じ IP からログインできた利用者の数を添える (low)
 #   signup_burst            hourly  event  http_signup     同じ送り元から短い時間 (window) に集まった登録の成功。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む (high)
 #   user_inactive_access    hourly  event  http_user_activity  有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)
+#   user_multi_source       hourly  event  http_user_activity  同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
 profiles:
-  hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access は時の単位で続きから読む)
+  hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source は時の単位で続きから読む)
     window: 1h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
     min_severity: high                           # この重大度より下の観測は、この run では記録も報告もしない (次の daily が新規として報告する。ADR 0082)。event 型のチェックだけを入れられる
@@ -159,6 +160,7 @@ profiles:
       - oidc_assume_role        # OIDC でのロールの引き受け (GitHub Actions など) を allowlist の oidc_subjects と比べる。既知のロールに知らない入り口から (high)、知らないロール (medium)、既知の入り口の回数が平常帯超え (low / medium)
       - signup_burst            # 同じ送り元から短い時間 (window) に集まった登録の成功。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む (high)
       - user_inactive_access    # 有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)
+      - user_multi_source       # 同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)
   daily:                                         # 前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる
     window: 24h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
@@ -169,6 +171,7 @@ profiles:
       - oidc_assume_role        # OIDC でのロールの引き受け (GitHub Actions など) を allowlist の oidc_subjects と比べる。既知のロールに知らない入り口から (high)、知らないロール (medium)、既知の入り口の回数が平常帯超え (low / medium)
       - signup_burst            # 同じ送り元から短い時間 (window) に集まった登録の成功。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む (high)
       - user_inactive_access    # 有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)
+      - user_multi_source       # 同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)
       - new_principal           # allowlist にもベースラインにも無い主体 (medium)
       - iam_changes             # IAM の変更。deploy タグの主体なら info。アクセスキーの作成と、外の主体を信頼する信頼ポリシーは deploy タグでも下げない。誰でも (*) を信頼する形は high (medium / high)
       - access_denied           # 拒否された API 呼び出しの急増。種類が多ければ権限の列挙の兆候 (medium / high)
@@ -368,6 +371,11 @@ checks:
     return_gap: 24h                              # 印 N の「間を空けて」(日の単位。1d〜dormant_days)。前の活動の日がその日 − 1 日 − この日数より前で、戻った最初の要求の前の reset_window に auth の成功が無い。集計条件
     suspect_ip_reasons: [sign_in_failure]        # 怪しい送り元 (印 X) に使う、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない
     cloud_ranges: true                           # 怪しい送り元 (印 X) にクラウドの事業者の範囲 (ip_ranges) を使う。ip_ranges が無ければ使わない (coverage に出す)
+  user_multi_source:
+    sources: []                                  # 同じ利用者の送り元を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件
+    high_wide: 5                                 # 1 時間の広い送り元 (/16・/32) がこれ以上で high (1 つのアプリの実データで、正規の利用者は 4 日で計 2 人。ほかのアプリでは日の値 multi_source_dist で見直す)
+    critical_wide: 4                             # これ以上で、id に印 (state・作ってから new_within 以内・user_inactive_access の R・N・D) があれば critical (3〜high_wide)
+    new_within: 24h                              # 作ったばかりの id (登録の時刻からの長さ。1h〜7d)。集計条件
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:

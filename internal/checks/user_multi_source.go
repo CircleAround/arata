@@ -1,0 +1,314 @@
+package checks
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/CircleAround/arata/internal/allowlist"
+	"github.com/CircleAround/arata/internal/collect"
+	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/ipranges"
+	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
+)
+
+// UserMultiSource は、同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われたことを報告する (ADR 0099)。
+// 材料は cwlogs の multi_source_* (http_user_activity。A を時の単位で続きから読んで作る日の値)。
+//
+// 決定 (ADR 0099 の 4 節・6 節):
+//   - 学習しない。その日の最も多い時の広い送り元の数が high_wide 以上で high、critical_wide 以上で id に印 (state・作ったばかり・0098 の R・N・D) があれば critical。
+//     下限より下は報告しない (medium・low は持たない)
+//   - finding は (利用者, 日) ごとに 1 つ (key は `<kind>:<id>|<日>`)。同じ利用者が 2 つのソースに出たら、広い送り元の多い方の値を使う
+//   - allowlist の source_ips の送り元は数えない。収集は IP を最大 20 まで残すので、IP の数がそれ以下 (全部残っている) のときだけ数え直す
+//   - クラウドの事業者の範囲 (ip_ranges) と怪しい IP の一覧 (ip_list) は送り元の data に添えるだけで、重大度を変えない (VPN の出口と重なる)
+//   - 片付け: high 以上は ack できない (ADR 0068。triage.go)
+//   - hourly と daily の両方に入る
+type UserMultiSource struct {
+	Config config.UserMultiSource
+	// IPList は怪しい IP の一覧の設定 (ADR 0069)、Ranges はクラウドの事業者の範囲 (ADR 0095)。どちらも nil なら添えない。
+	IPList *config.IPList
+	Ranges *ipranges.Table
+}
+
+const userMultiSourceName = "user_multi_source"
+
+func (UserMultiSource) Name() string         { return userMultiSourceName }
+func (UserMultiSource) Cadence() Cadence     { return Hourly }
+func (UserMultiSource) Mode() Mode           { return ModeEvent }
+func (UserMultiSource) Needs() []record.Kind { return []record.Kind{record.KindHTTPUserActivity} }
+
+// Disabled は、数えるソースが無いとき (既定) に理由を返す (Insights も流さない。ADR 0014)。
+func (c UserMultiSource) Disabled() string {
+	if len(c.Config.Sources) == 0 {
+		return "checks." + userMultiSourceName + ".sources is empty (nothing to read; see `arata help ai playbook " + userMultiSourceName + "`)"
+	}
+	return ""
+}
+
+// multiUser は利用者 1 人・1 つのソースの、ある日の値。
+type multiUser struct {
+	source         string
+	wide           float64
+	hour           float64
+	ips, narrow    float64
+	wide2h         float64
+	first          map[string]float64
+	requests, pass map[string]float64
+	marks          map[string]float64
+	states         map[string]bool
+}
+
+func (c UserMultiSource) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
+	obs, _, err := c.EvaluateWithNotes(ctx, q, w, al)
+	return obs, err
+}
+
+// EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (A が行の上限に当たった日、残さなかった利用者の数) を添えて返す (Noter)。
+func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
+	dates := windowDates(w)
+	if len(dates) == 0 {
+		return nil, nil, nil
+	}
+	per := map[string]map[string]map[string]*multiUser{} // 日 → 利用者 → ソース → 値
+	var notes []string
+	for _, name := range []string{cwlogs.MetricMultiWide, cwlogs.MetricMultiDetail, cwlogs.MetricMultiIPs, cwlogs.MetricMultiIPRequests, cwlogs.MetricMultiIPPassed,
+		cwlogs.MetricMultiMarks, cwlogs.MetricMultiStates, cwlogs.MetricMultiDropped, cwlogs.MetricActivityTruncated} {
+		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, m := range ms {
+			if !c.Config.Covers(m.Source) {
+				continue
+			}
+			switch name {
+			case cwlogs.MetricMultiDropped:
+				notes = append(notes, fmt.Sprintf("user_multi_source: %s の %s は、広い送り元の多い利用者が %.0f 人多く、残していない", m.Source, m.Date, m.Value))
+				continue
+			case cwlogs.MetricActivityTruncated:
+				notes = append(notes, fmt.Sprintf("user_multi_source: %s の %s は A が行の上限に当たった時が %.0f つあり、送り元を少なめに数えている", m.Source, m.Date, m.Value))
+				continue
+			}
+			user, rest, _ := strings.Cut(m.Key, "|")
+			v := per[m.Date][user][m.Source]
+			if v == nil {
+				if name != cwlogs.MetricMultiWide {
+					continue // 利用者の行 (multi_source_wide) を先に読む。それが無い値は読まない
+				}
+				if per[m.Date] == nil {
+					per[m.Date] = map[string]map[string]*multiUser{}
+				}
+				if per[m.Date][user] == nil {
+					per[m.Date][user] = map[string]*multiUser{}
+				}
+				v = &multiUser{source: m.Source, first: map[string]float64{}, requests: map[string]float64{}, pass: map[string]float64{}, marks: map[string]float64{}, states: map[string]bool{}}
+				per[m.Date][user][m.Source] = v
+			}
+			switch name {
+			case cwlogs.MetricMultiWide:
+				v.wide = m.Value
+			case cwlogs.MetricMultiDetail:
+				switch rest {
+				case "hour":
+					v.hour = m.Value
+				case "ips":
+					v.ips = m.Value
+				case "narrow":
+					v.narrow = m.Value
+				case "wide_2h":
+					v.wide2h = m.Value
+				}
+			case cwlogs.MetricMultiIPs:
+				v.first[rest] = m.Value
+			case cwlogs.MetricMultiIPRequests:
+				v.requests[rest] = m.Value
+			case cwlogs.MetricMultiIPPassed:
+				v.pass[rest] = m.Value
+			case cwlogs.MetricMultiMarks:
+				v.marks[rest] = m.Value
+			case cwlogs.MetricMultiStates:
+				v.states[rest] = true
+			}
+		}
+	}
+	suspect, err := c.suspectIPs(ctx, q, al, dates)
+	if err != nil {
+		return nil, nil, err
+	}
+	var obs []Observation
+	for _, date := range dates {
+		for _, user := range sortedMapKeys(per[date]) {
+			var best *multiUser
+			bestN := 0
+			for _, src := range sortedMapKeys(per[date][user]) {
+				v := per[date][user][src]
+				if n := c.wideCount(v, al); best == nil || n > bestN {
+					best, bestN = v, n
+				}
+			}
+			if best == nil {
+				continue
+			}
+			if o, ok := c.observe(user, date, best, bestN, al, suspect[date]); ok {
+				obs = append(obs, o)
+			}
+		}
+	}
+	sort.Strings(notes)
+	if c.IPList == nil {
+		notes = append(notes, "user_multi_source: ip_list が無いので、送り元に怪しい IP の一覧を添えていない")
+	}
+	return obs, notes, nil
+}
+
+// wideCount は、allowlist の source_ips の送り元を除いた広い送り元の数。残した IP が全部 (IP の数 ≦ 残した数) のときだけ数え直し、そうでなければ収集の値のまま。
+func (c UserMultiSource) wideCount(v *multiUser, al *allowlist.List) int {
+	if al == nil || len(v.first) == 0 || float64(len(v.first)) < v.ips {
+		return int(v.wide)
+	}
+	wide := map[netip.Prefix]bool{}
+	allowed := false
+	for ip := range v.first {
+		a, err := netip.ParseAddr(ip)
+		if err != nil {
+			continue
+		}
+		if al.SourceIPAllowed(ip) {
+			allowed = true
+			continue
+		}
+		wide[widePrefix(a.Unmap())] = true
+	}
+	if !allowed {
+		return int(v.wide)
+	}
+	return len(wide)
+}
+
+// widePrefix は広い送り元 (IPv4 の /16・IPv6 の /32。ADR 0099 の 3 節)。収集 (cwlogs) と同じ。
+func widePrefix(a netip.Addr) netip.Prefix {
+	bits := 32
+	if a.Is4() {
+		bits = 16
+	}
+	p, _ := a.Prefix(bits)
+	return p
+}
+
+// suspectIPs は怪しい IP の一覧のうち、日ごとにアクティブな IP と理由 (一覧に載った理由のすべて。添えるだけ)。
+func (c UserMultiSource) suspectIPs(ctx context.Context, q store.Query, al *allowlist.List, dates []string) (map[string]map[string][]string, error) {
+	out := map[string]map[string][]string{}
+	if c.IPList == nil {
+		return out, nil
+	}
+	n := c.IPList.ActiveDays()
+	for _, date := range dates {
+		d, err := time.Parse(record.DateLayout, date)
+		if err != nil {
+			continue
+		}
+		from := d.AddDate(0, 0, -(n - 1)).Format(record.DateLayout)
+		rows, err := q.IPListDays(ctx, from, date)
+		if err != nil {
+			return nil, err
+		}
+		reasons := map[string]map[string]bool{}
+		for _, r := range rows {
+			if r.Date < from || r.Date > date || al != nil && al.SourceIPAllowed(r.IP) {
+				continue
+			}
+			if reasons[r.IP] == nil {
+				reasons[r.IP] = map[string]bool{}
+			}
+			reasons[r.IP][r.Reason] = true
+		}
+		out[date] = map[string][]string{}
+		for ip, rs := range reasons {
+			out[date][ip] = sortedMapKeys(rs)
+		}
+	}
+	return out, nil
+}
+
+func (c UserMultiSource) observe(user, date string, v *multiUser, n int, al *allowlist.List, suspect map[string][]string) (Observation, bool) {
+	var reasons, signals []string
+	if v.marks["state"] > 0 {
+		reasons = append(reasons, "state")
+	}
+	if _, ok := v.marks["new_id"]; ok {
+		reasons = append(reasons, "new_id")
+	}
+	for _, s := range []string{"R", "N", "D"} {
+		if v.marks[s] > 0 {
+			signals = append(signals, s)
+		}
+	}
+	if len(signals) > 0 {
+		reasons = append(reasons, "takeover_mark")
+	}
+	var sev Severity
+	switch {
+	case n >= c.Config.CriticalWide && len(reasons) > 0:
+		sev = Critical
+	case n >= c.Config.HighWide:
+		sev = High
+	default:
+		return Observation{}, false
+	}
+	hour := time.Unix(int64(v.hour), 0).UTC()
+	data := map[string]any{"user": user, "date": date, "source": v.source, "wide_sources": n, "hour": hour.Format(time.RFC3339),
+		"wide_sources_2h": v.wide2h, "ips": v.ips, "narrow_sources": v.narrow}
+	ips := sortedMapKeys(v.first)
+	sort.SliceStable(ips, func(i, j int) bool { return v.first[ips[i]] < v.first[ips[j]] })
+	var srcs []map[string]any
+	for _, ip := range ips {
+		a, err := netip.ParseAddr(ip)
+		if err != nil || al != nil && al.SourceIPAllowed(ip) {
+			continue
+		}
+		s := map[string]any{"ip": ip, "wide": widePrefix(a.Unmap()).String(), "first_at": rfc3339(v.first[ip]), "requests": v.requests[ip], "passed": v.pass[ip]}
+		if c.Ranges != nil {
+			if e, ok := c.Ranges.LookupString(ip); ok {
+				s["cloud"] = map[string]any{"provider": e.Provider, "region": e.Region}
+			}
+		}
+		if r := suspect[ip]; len(r) > 0 {
+			s["ip_list"] = r
+		}
+		srcs = append(srcs, s)
+	}
+	data["sources"] = srcs
+	if sev == Critical {
+		data["reasons"] = reasons
+	}
+	if len(v.states) > 0 {
+		data["states"] = sortedMapKeys(v.states)
+	}
+	if len(signals) > 0 {
+		data["signals"] = signals
+	}
+	if t, ok := v.marks["new_id"]; ok && t > 0 {
+		data["created_at"] = rfc3339(t)
+	}
+	if v.marks["state"] > 0 {
+		data["related"] = []string{userInactiveAccessName}
+	}
+	when := hour.Format("2006-01-02 15:04Z")
+	summary := fmt.Sprintf("同じ利用者 %s が、1 時間 (%s から) に %d の広い送り元 (/16・/32) から使われた (IP %.0f)", user, when, n, v.ips)
+	if sev == Critical {
+		var why []string
+		for _, r := range reasons {
+			why = append(why, multiReasonLabels[r])
+		}
+		summary = fmt.Sprintf("%s の利用者 %s が、1 時間 (%s から) に %d の広い送り元 (/16・/32) から使われた (IP %.0f)", strings.Join(why, "・"), user, when, n, v.ips)
+	}
+	fp := fingerprint(sev, nil, strings.Join(reasons, ","))
+	return Observation{Check: c.Name(), Key: user + "|" + date, Severity: sev, Summary: summary, Fingerprint: fp, Data: data}, true
+}
+
+var multiReasonLabels = map[string]string{"state": "有効でない", "new_id": "作ったばかり", "takeover_mark": "乗っ取りの印のある"}

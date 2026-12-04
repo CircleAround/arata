@@ -487,9 +487,9 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	if src.Yields == config.YieldsHTTPAccess && d.cfg.Checks.SignupBurst.CountsPaths(src.ID) {
 		d.signupCost(src)
 	}
-	// A (user_activity。ADR 0098 の 5 節): user_inactive_access か、signup の行で数える signup_burst のソース
-	if d.cfg.Checks.UserInactiveAccess.Covers(src.ID) || d.cfg.Checks.SignupBurst.CountsLines(src.ID) {
-		d.partCost(src, "activity_cost", "user_activity (user_inactive_access・signup_burst の signup の行)", record.KindHTTPUserActivity, record.KindHTTPSignup)
+	// A (user_activity。ADR 0098 の 5 節): user_inactive_access・user_multi_source (ADR 0099) か、signup の行で数える signup_burst のソース
+	if d.cfg.Checks.UserInactiveAccess.Covers(src.ID) || d.cfg.Checks.UserMultiSource.Covers(src.ID) || d.cfg.Checks.SignupBurst.CountsLines(src.ID) {
+		d.partCost(src, "activity_cost", "user_activity (user_inactive_access・user_multi_source・signup_burst の signup の行)", record.KindHTTPUserActivity, record.KindHTTPSignup)
 	}
 }
 

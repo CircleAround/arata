@@ -56,6 +56,16 @@ func (in *signalInput) addAuth(r activityRow) {
 	}
 }
 
+// addCreated は読む日より前の行の登録を、作った ID の最初の登録として覚える (user_multi_source の new_id。ADR 0099)。
+func (in *signalInput) addCreated(r activityRow) {
+	if r.signup == "" {
+		return
+	}
+	if t, ok := in.created[r.signup]; (ok || len(in.created) < maxActivityUsers) && (!ok || r.t.Before(t)) {
+		in.created[r.signup] = r.t
+	}
+}
+
 func (in *signalInput) add(r activityRow) {
 	in.addAuth(r)
 	sp := signalSpan{r.t, r.tLast, r.ip}
@@ -63,9 +73,7 @@ func (in *signalInput) add(r activityRow) {
 		appendSpan(in.resets, r.auth, sp)
 	}
 	if r.signup != "" {
-		if t, ok := in.created[r.signup]; (ok || len(in.created) < maxActivityUsers) && (!ok || r.t.Before(t)) {
-			in.created[r.signup] = r.t
-		}
+		in.addCreated(r)
 		return
 	}
 	if r.user != "" && r.authVia != "reset" {
@@ -212,6 +220,7 @@ const maxResetIPs = 100
 
 // signalCand は X をチェックの側で決める候補 1 人。
 type signalCand struct {
+	flags       []string
 	user, combo string
 	at          time.Time
 	ips         []signalIP
@@ -219,10 +228,54 @@ type signalCand struct {
 	d           bool
 }
 
+func (c signalCand) has(f string) bool {
+	for _, x := range c.flags {
+		if x == f {
+			return true
+		}
+	}
+	return false
+}
+
 type signalIP struct {
 	role string // reset か use
 	ip   netip.Addr
 	at   time.Time
+}
+
+// userSignals は、その日にふつうの活動をした利用者 1 人の印 R・N・D を決める (ADR 0098 の 2 節)。
+// ok = false は作ったばかりの ID (読んだ行の中の登録。D・N にしない)。known = false は D が分からない。
+func (c *Collector) userSignals(user, prev, since, day string, d0 time.Time, in *signalInput) (flags []string, cand signalCand, known, ok bool) {
+	if in.fresh(user, d0.AddDate(0, 0, 1)) {
+		return nil, signalCand{}, true, false
+	}
+	cfg := c.checks.UserInactiveAccess
+	w, gap := cfg.ResetWindowDuration(), cfg.ReturnGapDays()
+	isD, known := dormant(day, prev, since, cfg.DormantDays)
+	cand = signalCand{user: user, prev: prev, d: isD}
+	r, isR := in.r(user, d0, w)
+	if isR {
+		flags = append(flags, "R")
+		cand.at = r.reset.from
+		cand.ips = append(cand.ips, signalIP{"reset", r.reset.ip, r.reset.from}, signalIP{"use", r.use.ip, r.at})
+	}
+	// auth の列の無い設定 (auth の相手を読まない) では、auth の成功が無いことを言えないので N にしない
+	if g, gk := dormant(day, prev, since, gap); g && gk && gap > 0 && activityAuth(c.prof) {
+		if t0, ips := in.firstUse(user, d0, w); !t0.IsZero() && !in.authNear(user, t0, w) {
+			flags = append(flags, "N")
+			if !isR {
+				cand.at = t0
+			}
+			for _, s := range ips {
+				cand.ips = append(cand.ips, signalIP{"use", s.ip, s.from})
+			}
+		}
+	}
+	if isD {
+		flags = append(flags, "D")
+	}
+	cand.flags = flags
+	return flags, cand, known, true
 }
 
 // emitSignals は印の組の数 (inactive_signals)、X を決める候補、再設定の多い送り元、D の分からない数、始まりの日、行の上限に当たった時の数を出す。
@@ -241,8 +294,7 @@ func (c *Collector) emitSignals(day string, a *activityDay, in *signalInput, emi
 			return err
 		}
 	}
-	cfg := c.checks.UserInactiveAccess
-	w, gap := cfg.ResetWindowDuration(), cfg.ReturnGapDays()
+	w := c.checks.UserInactiveAccess.ResetWindowDuration()
 	d0, err := time.Parse(record.DateLayout, day)
 	if err != nil {
 		return nil
@@ -251,41 +303,17 @@ func (c *Collector) emitSignals(day string, a *activityDay, in *signalInput, emi
 	var unknown float64
 	var cands []signalCand
 	for user, prev := range a.users {
-		if in.fresh(user, d0.AddDate(0, 0, 1)) {
+		flags, cand, known, ok := c.userSignals(user, prev, a.since, day, d0, in)
+		if !ok {
 			continue
 		}
-		isD, known := dormant(day, prev, a.since, cfg.DormantDays)
 		if !known {
 			unknown++
-		}
-		var flags []string
-		cand := signalCand{user: user, prev: prev, d: isD}
-		r, isR := in.r(user, d0, w)
-		if isR {
-			flags = append(flags, "R")
-			cand.at = r.reset.from
-			cand.ips = append(cand.ips, signalIP{"reset", r.reset.ip, r.reset.from}, signalIP{"use", r.use.ip, r.at})
-		}
-		isN := false
-		// auth の列の無い設定 (auth の相手を読まない) では、auth の成功が無いことを言えないので N にしない
-		if g, gk := dormant(day, prev, a.since, gap); g && gk && gap > 0 && activityAuth(c.prof) {
-			if t0, ips := in.firstUse(user, d0, w); !t0.IsZero() && !in.authNear(user, t0, w) {
-				isN = true
-				flags = append(flags, "N")
-				if !isR {
-					cand.at = t0
-				}
-				for _, s := range ips {
-					cand.ips = append(cand.ips, signalIP{"use", s.ip, s.from})
-				}
-			}
-		}
-		if isD {
-			flags = append(flags, "D")
 		}
 		if len(flags) == 0 {
 			continue
 		}
+		isR, isN, isD := cand.has("R"), cand.has("N"), cand.d
 		cand.combo = strings.Join(flags, "+")
 		counts[cand.combo]++
 		if isR || isN && isD {

@@ -203,11 +203,13 @@ func (c *Collector) activityKinds() (inactive, signup bool) {
 }
 
 // activityCovered はこのソースで A を流す設定か (doctor・config check の構文と長さの検査、クエリの本数)。
-func (c *Collector) activityCovered() bool { return c.inactiveCovered() || c.signupLinesCovered() }
+func (c *Collector) activityCovered() bool {
+	return c.inactiveCovered() || c.signupLinesCovered() || c.multiCovered()
+}
 
 func (c *Collector) activitySelected() bool {
 	inactive, signup := c.activityKinds()
-	return inactive || signup
+	return inactive || signup || c.activityMulti()
 }
 
 // collectActivity は A の読んでいない時を 1 時間ずつ読んで部分の行に残し、読んだ日 (とその前の日) の日の値を作り直す。
@@ -292,10 +294,10 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 			out.since = annotatedDate(r[activitySince], false)
 		case ValidUserState(s):
 			out.user, out.state = k+":"+id, s
-			p := math.Floor(num(r["a_n_ok"])) + math.Floor(num(r["a_n_pr"]))
-			if p >= 1 {
-				out.passed = math.Min(p, n)
-			}
+		}
+		// 通った数 (S の critical と、user_multi_source の送り元ごとの通った数。ADR 0099)
+		if p := math.Floor(num(r["a_n_ok"])) + math.Floor(num(r["a_n_pr"])); out.user != "" && p >= 1 {
+			out.passed = math.Min(p, n)
 		}
 	}
 	if k, id := r["a_skind"], r["a_sid"]; ValidUserKind(k) && ValidUserID(id) {
@@ -410,10 +412,15 @@ type signupSeen struct {
 // emitActivity は [from, to) の A の部分の行から、部分の行のある日の値を作る。
 func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink collect.RecordSink) error {
 	inactive, signup := c.activityKinds()
-	// N の「その前の reset_window の中の auth の成功」を、最初の日の頭の前まで見る
+	multi := c.activityMulti()
+	// N の「その前の reset_window の中の auth の成功」を、最初の日の頭の前まで見る。
+	// user_multi_source は、前の時 (wide_2h) と new_within の中の登録 (new_id) を見る (ADR 0099)
 	look := time.Duration(0)
 	if inactive {
 		look = c.checks.UserInactiveAccess.ResetWindowDuration()
+	}
+	if multi {
+		look = max(look, time.Hour, c.checks.UserMultiSource.NewWithinDuration())
 	}
 	rows, _, err := c.Parts.Parts(ctx, c.src.ID, ActivityPartsQuery, from.Add(-look).Truncate(time.Hour), to)
 	if err != nil {
@@ -424,13 +431,20 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	states := map[string]map[string]float64{}     // 日 → state → 数
 	signups := map[string]map[string]signupSeen{} // 日 → 作った <kind>:<id> → 最初の登録
 	act := map[string]*activityDay{}              // 日 → ふつうの活動
+	ms := newMultiInput()
 	for _, raw := range rows {
 		r, ok := readActivityRow(raw)
 		if !ok {
 			continue
 		}
+		if multi {
+			ms.add(r)
+		}
 		if r.t.Before(from) {
 			in.addAuth(r)
+			if multi {
+				in.addCreated(r)
+			}
 			continue
 		}
 		in.add(r)
@@ -481,6 +495,14 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	}
 	if inactive {
 		if err := c.emitInactive(ctx, from, to, users, states, act, in, sink); err != nil {
+			return err
+		}
+	}
+	if multi {
+		emit := func(day, name, key string, v float64) error {
+			return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindHTTPUserActivity, Metric: name, Key: key, Value: v})
+		}
+		if err := c.emitMulti(ctx, from, to, ms, act, in, inactive, emit); err != nil {
 			return err
 		}
 	}

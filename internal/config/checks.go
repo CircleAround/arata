@@ -42,6 +42,8 @@ type Checks struct {
 	SignupBurst SignupBurst `yaml:"signup_burst"`
 	// UserInactiveAccess は有効でない利用者の身元で来た要求を見る hourly のチェック (ADR 0098 の 2 節。inactive.go)。
 	UserInactiveAccess UserInactiveAccess `yaml:"user_inactive_access"`
+	// UserMultiSource は同じ利用者が 1 時間に多数の広い送り元から使われたことを見る hourly のチェック (ADR 0099。multisource.go)。
+	UserMultiSource UserMultiSource `yaml:"user_multi_source"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene"`
 	Posture           Posture           `yaml:"posture"`
@@ -589,6 +591,7 @@ func (c *Checks) applyDefaults() {
 	if ua.ReturnGap == "" {
 		ua.ReturnGap = "24h"
 	}
+	c.UserMultiSource.applyDefaults()
 	if len(c.UnusedRegionActivity.ComputeAPIs) == 0 {
 		c.UnusedRegionActivity.ComputeAPIs = DefaultComputeAPIs
 	}
@@ -726,6 +729,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.UserInactiveAccess.validate(); err != nil {
 		return fmt.Errorf("user_inactive_access: %w", err)
+	}
+	if err := c.UserMultiSource.validate(); err != nil {
+		return fmt.Errorf("user_multi_source: %w", err)
 	}
 	if err := c.UnusedRegionActivity.validate(); err != nil {
 		return fmt.Errorf("unused_region_activity: %w", err)

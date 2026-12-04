@@ -301,9 +301,9 @@ func TestReadActivityRow(t *testing.T) {
 	if !ok || r.user != "user:50" || r.state != "withdrawn" || r.n != 3 || r.passed != 2 || r.signup != "" || !r.t.Equal(day21(2, 10, 0)) {
 		t.Fatalf("%+v %v", r, ok)
 	}
-	// state の無い利用者はふつうの活動。書き添えた前の日と始まりの日を読む
+	// state の無い利用者はふつうの活動。書き添えた前の日と始まりの日を読む。通った数も読む (user_multi_source の送り元ごとの数。ADR 0099)
 	r, ok = readActivityRow(row("user_kind", "user", "user_id", "42", "a_prev", "2026-06-01", "a_since", "2026-05-01"))
-	if !ok || r.user != "user:42" || r.state != "" || r.passed != 0 || r.prev != "2026-06-01" || r.since != "2026-05-01" || !r.seen {
+	if !ok || r.user != "user:42" || r.state != "" || r.passed != 2 || r.prev != "2026-06-01" || r.since != "2026-05-01" || !r.seen {
 		t.Fatalf("%+v", r)
 	}
 	// 形に合わない値は捨てる (Insights の結果は信用しない入力)
