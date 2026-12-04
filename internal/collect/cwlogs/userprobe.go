@@ -88,7 +88,13 @@ const UserQueryLen = ListedQueryLen
 // LongQueries は、長さが UserQueryLen を超える U1・U2・U3 の説明 (無ければ空)。
 func (c *Collector) LongQueries() []string {
 	var out []string
-	for _, q := range c.userQueries() {
+	qs := c.userQueries()
+	if c.activityCovered() {
+		if q, err := ActivityQuery(c.prof); err == nil {
+			qs = append(qs, q)
+		}
+	}
+	for _, q := range qs {
 		if n := len(q.Query); n > UserQueryLen {
 			out = append(out, fmt.Sprintf("source %s: the Logs Insights query %s for the user checks is %d characters (at most %d): shorten request.lines / request.user_id regexes or path_ids (fewer templates, lower max_segments)",
 				c.src.ID, q.Name, n, UserQueryLen))

@@ -40,6 +40,8 @@ type Checks struct {
 	RateLimitedIP RateLimitedIP `yaml:"rate_limited_ip"`
 	// SignupBurst は同じ送り元からの短い時間の登録の集中を見る hourly のチェック (ADR 0098 の 3 節。signup.go)。
 	SignupBurst SignupBurst `yaml:"signup_burst"`
+	// UserInactiveAccess は有効でない利用者の身元で来た要求を見る hourly のチェック (ADR 0098 の 2 節。inactive.go)。
+	UserInactiveAccess UserInactiveAccess `yaml:"user_inactive_access"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene"`
 	Posture           Posture           `yaml:"posture"`
@@ -713,6 +715,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.SignupBurst.validate(); err != nil {
 		return fmt.Errorf("signup_burst: %w", err)
+	}
+	if err := c.UserInactiveAccess.validate(); err != nil {
+		return fmt.Errorf("user_inactive_access: %w", err)
 	}
 	if err := c.UnusedRegionActivity.validate(); err != nil {
 		return fmt.Errorf("unused_region_activity: %w", err)

@@ -216,7 +216,8 @@ type mark struct {
 // users なら、1 段目の結果にユーザー ID と auth の列 (user_kind・user_id・by_kind・by_id・auth_result … 形に合った最後の値) を足す (user.go)。
 // pc が noPaths でなければ、パスの型 (path_ids。paths.go) を作る。1 行 = 1 リクエストの形式では pathids.TemplateField、request_lines では 1 段目の列 tpl (最初の行のパスの型)。
 // withTemplateAndID なら、request_lines の 1 段目に対象 ID の列 tid も足す (Insights の中で数えるだけに使い、結果には出さない。userprobe.go)。
-func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, users bool, pc pathCols) string {
+// extra は 1 段目に足す集計 (クエリ A の signup の組。activity.go)。
+func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, users bool, pc pathCols, extra ...string) string {
 	var b strings.Builder
 	b.WriteString(p.Prelude)
 	if p.req == nil {
@@ -290,6 +291,7 @@ func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, use
 	if users {
 		aggs = append(aggs, p.req.userAggs(lines)...)
 	}
+	aggs = append(aggs, extra...)
 	b.WriteString("\n| stats " + strings.Join(aggs, ", ") + " by " + rlID + p.streamGroup())
 	if users {
 		for _, l := range p.req.userSplit() {

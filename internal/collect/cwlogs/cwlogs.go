@@ -85,6 +85,8 @@ type Collector struct {
 	limited   bool
 	// signupTruncated は B (signup_burst のパスで数える形。signup.go) が行数の上限に当たった時があったか。
 	signupTruncated bool
+	// activityTruncated は A (user_activity。activity.go) が行数の上限に当たった時があったか。
+	activityTruncated bool
 }
 
 // 問い合わせ範囲が Insights に拒否される理由 (FormatStats.OutOfRange)。
@@ -142,6 +144,14 @@ func (c *Collector) Yields() []record.Kind {
 	if c.signupSelected() {
 		out = append(out, record.KindHTTPSignup)
 	}
+	// A (ADR 0098 の 2 節・3 節) から出す種類
+	inactive, signup := c.activityKinds()
+	if inactive {
+		out = append(out, record.KindHTTPUserActivity)
+	}
+	if signup {
+		out = append(out, record.KindHTTPSignup)
+	}
 	return out
 }
 
@@ -178,6 +188,11 @@ func (c *Collector) Queries() map[string]string {
 	}
 	if c.signupCovered() {
 		if q, err := SignupPathsQuery(c.prof, c.checks.SignupBurst); err == nil {
+			out[q.Name] = q.Query
+		}
+	}
+	if c.activityCovered() {
+		if q, err := ActivityQuery(c.prof); err == nil {
 			out[q.Name] = q.Query
 		}
 	}
@@ -314,6 +329,9 @@ func (c *Collector) QueryCount() int {
 	if c.signupCovered() {
 		n++ // signup_burst の B (時の単位で続きから読むので、1 日に読む量は 1 日分。ADR 0098 の 5 節)
 	}
+	if c.activityCovered() {
+		n++ // A (同じく時の単位で続きから読む)
+	}
 	return n
 }
 
@@ -345,6 +363,12 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 	// 決定 (ADR 0098 の 5 節): signup_burst の B は、ソースの読み方に依らず時の単位で続きから読む (signup.go)
 	if c.signupSelected() {
 		if err := c.collectSignup(ctx, w, sink); err != nil {
+			return err
+		}
+	}
+	// A も同じく時の単位で続きから読む (activity.go)
+	if c.activitySelected() {
+		if err := c.collectActivity(ctx, w, sink); err != nil {
 			return err
 		}
 	}

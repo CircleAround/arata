@@ -22,6 +22,7 @@ profile daily (window 24h, max_catchup 7d)
   unused_region_activity  daily    event  default-daily
   user_denied             daily    event  default-daily
   user_id_enumeration     daily    event  default-daily
+  user_inactive_access    hourly   event  explicit
   user_path_breadth       daily    event  default-daily
   waf_block_trend         daily    event  default-daily
   PARAM                                        ORIGIN     VALUE
@@ -134,6 +135,7 @@ profile daily (window 24h, max_catchup 7d)
   rate_limited_ip.min_count                    既定値     20
   rate_limited_ip.shared_min_count             既定値     200
   rate_limited_ip.suggest_min_users            既定値     10
+  signup_burst.sources                         既定値     []
   signup_burst.path_sources                    既定値     []
   signup_burst.paths                           既定値     []
   signup_burst.methods                         既定値     []
@@ -141,6 +143,9 @@ profile daily (window 24h, max_catchup 7d)
   signup_burst.window                          既定値     10m
   signup_burst.min_count                       既定値     3
   signup_burst.shared_min_count                既定値     15
+  user_inactive_access.sources                 既定値     []
+  user_inactive_access.states                  既定値     []
+  user_inactive_access.ignore_states           既定値     []
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA

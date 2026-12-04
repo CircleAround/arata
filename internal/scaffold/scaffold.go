@@ -46,6 +46,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"user_path_breadth":      "ログインした利用者 1 人が触ったパスの型の多さ。sources と path_ids が要る (low)",
 	"rate_limited_ip":        "アプリの回数の制限 (429) が 1 日に集まった IP。user_sources を書けば、同じ IP からログインできた利用者の数を添える (low)",
 	"signup_burst":           "同じ送り元から短い時間 (window) に集まった登録の成功。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む (high)",
+	"user_inactive_access":   "有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)",
 	"log_hygiene":            "アプリのログに残った秘密の値・署名付き URL・隠されていない送信項目・本番の debug の、種類ごとの行数 (値は取り出さない)。sources と kinds が空なら何も読まない (high / medium / low)",
 	"posture":                "CloudTrail 証跡と検証・GuardDuty 有効・ルート MFA・S3 Public Access Block・パスワードポリシー・インターネット向けの ALB の WAF (high / medium)",
 	"access_analyzer":        "IAM Access Analyzer の外部アクセス findings (公開は high、他は medium)",
@@ -147,6 +148,10 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"rate_limited_ip.ip_users_store_top":          "日ごとに残す IP の数 (ip_users の多い順)。集計条件",
 	"rate_limited_ip.min_count":                   "報告する 1 日の件数の下限 (仮の値。平常帯は持たない)",
 	"rate_limited_ip.shared_min_count":            "allowlist の shared_sources (人の多い送信元) の IP の下限 (仮の値。超えたら shared_heavy)",
+	"signup_burst.sources":                        "登録の成功を signup の行 (request.signup) で数えるソースの id (作った ID の異なりで数える。path_sources と同じソースは書けない)。集計条件",
+	"user_inactive_access.sources":                "有効でない利用者の要求を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件",
+	"user_inactive_access.states":                 "有効でない状態 (アプリが state= に出す値)。通った要求は critical、すべて拒まれたら medium。案の値。アプリの値に合わせる。集計条件",
+	"user_inactive_access.ignore_states":          "数えるだけの状態 (アプリが通す作りの状態。例 [unconfirmed])。states にもここにも無い値は unknown_state (medium)。集計条件",
 	"signup_burst.path_sources":                   "登録の成功をパス・メソッド・ステータスで数えるソースの id (http_access で ip・path・method・status を取り出すもの)。空なら読まない。集計条件",
 	"signup_burst.paths":                          "登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件",
 	"signup_burst.methods":                        "登録のメソッド。path_sources を書いたら必須。集計条件",
@@ -197,7 +202,8 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 
 // noDefaultParams は既定を持たないパラメータ (ADR 0014) の、雛形に書く値。書かなければそのチェックは skip する。
 // 決定 (ADR 0092 の 5 節): signin_session.session_lookback は利用者がサインインの長さの上限に合わせて決める。雛形には案の値を書く。
-var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d"}
+// 決定 (ADR 0098 の 2 節): user_inactive_access.states も既定を持たない (アプリの状態の値はアプリが決める)。雛形には勧める値を書く。
+var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "user_inactive_access.states": []string{"withdrawn", "suspended", "deleted"}}
 
 // templateParams は雛形に書くパラメータ (この版の既定値。既定を持たないものは noDefaultParams の値)。
 func templateParams() []config.Param {
@@ -232,7 +238,7 @@ const silencedComment = "報告に「黙らせているもの」(ack・snooze �
 // Profiles は雛形のプロファイル。決定: daily には hourly のチェックも入れる (hourly を回さず daily だけ運用しても拾えるように。
 // 両方回しても hourly で報告済みの事象は daily の already_reported に回り、二重には鳴らない)。
 var Profiles = []Profile{
-	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
+	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
 	{Name: "daily", Window: "24h", Comment: "前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる", Cadences: []checks.Cadence{checks.Hourly, checks.Daily}},
 	{Name: "weekly", Window: "7d", Comment: "設定不備・衛生状態の差分", Cadences: []checks.Cadence{checks.Weekly}, Silenced: true},
 }

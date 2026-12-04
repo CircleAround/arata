@@ -26,10 +26,13 @@ const (
 	KindHTTPUser Kind = "http_user"
 	// KindHTTPSignup は登録の成功の (1 分, 送り元) ごとの数 (signup_burst のパスで数える形。ADR 0098)。ストアに置くのは日の値 (metrics の From) だけ。
 	// http_access と分けるのは、日の頭から読み直すソースでも、この集計だけを時の単位で続きから読ませるため (hourly の run が形式の集計を読み直さない)。
-	KindHTTPSignup  Kind = "http_signup"
-	KindMetric      Kind = "metric"
-	KindPostureItem Kind = "posture_item"
-	KindGuardDuty   Kind = "guardduty"
+	KindHTTPSignup Kind = "http_signup"
+	// KindHTTPUserActivity は有効でない利用者 (state) の要求の、利用者ごとの数 (user_inactive_access。ADR 0098 の 2 節)。
+	// ストアに置くのは日の値 (metrics の From) だけ。http_signup と同じく、クエリ A を時の単位で続きから読むために分ける。
+	KindHTTPUserActivity Kind = "http_user_activity"
+	KindMetric           Kind = "metric"
+	KindPostureItem      Kind = "posture_item"
+	KindGuardDuty        Kind = "guardduty"
 	// KindCredentialReport は IAM 認証情報レポートの 1 行 (ユーザー 1 人)。
 	KindCredentialReport Kind = "iam_credential_report" // #nosec G101 -- 名前に credential を含むだけの種類の識別子で、秘密の値ではない
 	// KindAccessAnalyzer は IAM Access Analyzer の ACTIVE な finding 1 件。

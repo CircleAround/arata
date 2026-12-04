@@ -340,3 +340,4 @@ retention:
 ## 追記
 
 - 2026-12-04 (1 節の表への追補): auth の `via` の数える key に `signup` (登録の直後に token を出した) と `confirm` (メールの確認で token を出した) を足し、7 つから **9 つ** (`password`・`remember`・`otp`・`oauth`・`app`・`reset`・`signup`・`confirm`・`other`) にする。形で受けて Go の側で寄せる作りは変えない。新しい ADR は作らない (値を足すだけで、決定の形は変わらない)
+- 2026-12-04 (2 段目の後半の実装での追補): `unknown_state` の行 (medium) は ack を許さない (snooze・resolve だけ)。片付けの表の規則 (ack を許すのは、同じ Key のまま重い重大度で観測されうる行だけ。ack 中に出直すのは重大度が上がったときだけ) に合わせた。`unknown_state` は上がらないので、ack するとその日の要求が増えても出直さない。片付けは `states` か `ignore_states` に書いてから resolve する。S の拒まれた分 (medium) は通った要求で critical に上がるので、ack できるまま。新しい ADR は作らない (片付けの表の既存の規則を当てただけ)

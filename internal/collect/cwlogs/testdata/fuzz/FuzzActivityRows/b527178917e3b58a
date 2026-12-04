@@ -1,0 +1,12 @@
+go test fuzz v1
+string("2026-10-21 0:00:00")
+string("0")
+string("1")
+string("0")
+string("0")
+string("a")
+string("0")
+string("withdrawn")
+string("")
+string("")
+string("")

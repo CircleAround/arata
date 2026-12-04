@@ -487,6 +487,10 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	if src.Yields == config.YieldsHTTPAccess && d.cfg.Checks.SignupBurst.CountsPaths(src.ID) {
 		d.signupCost(src)
 	}
+	// A (user_activity。ADR 0098 の 5 節): user_inactive_access か、signup の行で数える signup_burst のソース
+	if d.cfg.Checks.UserInactiveAccess.Covers(src.ID) || d.cfg.Checks.SignupBurst.CountsLines(src.ID) {
+		d.partCost(src, "activity_cost", "user_activity (user_inactive_access・signup_burst の signup の行)", record.KindHTTPUserActivity, record.KindHTTPSignup)
+	}
 }
 
 // signupCost は signup_burst の B (ADR 0098 の 5 節) の読み取りの費用を出す。
@@ -494,16 +498,24 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 // 決定: B は時の単位で続きから読む (読んだ時を読み直さない) ので、何回 run しても 1 日に読むのは 1 日分 (+ request_lines の余白)。
 // 費用はプロファイルの数や間隔では増えない。ロググループの量は測らない (hygieneCost と同じ)。max_scan_gb が無ければ warn
 func (d *doctor) signupCost(src config.Source) {
+	d.partCost(src, "signup_cost", "signup_burst", record.KindHTTPSignup)
+}
+
+// partCost は時の部品で続きから読むクエリ (B・A) の費用の行。kinds のどれかを要るプロファイルが読む。
+func (d *doctor) partCost(src config.Source, item, name string, kinds ...record.Kind) {
 	var by []string
-	for _, name := range sortedProfiles(d.cfg) {
-		if d.profileNeeds(d.cfg.Profiles[name], record.KindHTTPSignup) {
-			by = append(by, name)
+	for _, p := range sortedProfiles(d.cfg) {
+		for _, k := range kinds {
+			if d.profileNeeds(d.cfg.Profiles[p], k) {
+				by = append(by, p)
+				break
+			}
 		}
 	}
-	detail := "signup_burst: "
+	detail := name + ": "
 	status := DoctorOK
 	if len(by) == 0 {
-		detail += "signup_burst を入れたプロファイルが無い (読まれない)"
+		detail += "このクエリを要るチェックを入れたプロファイルが無い (読まれない)"
 	} else {
 		detail += fmt.Sprintf("%s の run と collect --incremental が、読み終えた時を 1 時間ずつ 1 本で読む (読んだ時は読み直さない)。何回 run しても 1 日に読むのは 1 日分。"+
 			"初めての run は窓の始まりの日の頭から読む (Logs Insights の東京の単価 %.4f USD/GB)", strings.Join(by, "・"), InsightsUSDPerGB)
@@ -512,9 +524,9 @@ func (d *doctor) signupCost(src config.Source) {
 		status = DoctorWarn
 		detail += "。max_scan_gb が未設定: 上限なしで読む。設定する"
 	} else {
-		detail += fmt.Sprintf("。max_scan_gb %.0f は 1 回の収集の全部のクエリ (形式の集計と B) の合計に効く", src.MaxScanGB)
+		detail += fmt.Sprintf("。max_scan_gb %.0f は 1 回の収集の全部のクエリ (形式の集計と、時の部品で読むクエリ) の合計に効く", src.MaxScanGB)
 	}
-	d.add(src, "signup_cost", status, "", detail)
+	d.add(src, item, status, "", detail)
 }
 
 // userOnlyRecords は、http_user だけを出すソース (yields: http_user。ADR 0075) を、どのプロファイルの run が引くかを出す。

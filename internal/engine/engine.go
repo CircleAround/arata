@@ -878,8 +878,8 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			return nil, err
 		}
 		c.SetStreamSiblings(streamSiblings(e.cfg.Sources, src))
-		if src.CollectHourly() || e.cfg.Checks.SignupBurst.CountsPaths(src.ID) {
-			// 部分の行の置き場所はストア (ADR 0065。signup_burst の B も時の部分の行を置く。ADR 0098 の 5 節)
+		if src.CollectHourly() || len(partKindsOf(e.cfg, src)) > 0 {
+			// 部分の行の置き場所はストア (ADR 0065。signup_burst の B と、A (user_activity) も時の部分の行を置く。ADR 0098 の 5 節)
 			c.Parts = e.st
 		}
 		// 怪しい IP の一覧の元の日の値は、一覧を作るときだけ出す (ADR 0069)
@@ -1174,10 +1174,8 @@ func kindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Kind != config.KindCloudWatchLogs {
 		return out
 	}
-	// 決定 (ADR 0098 の 5 節): signup_burst のパスで数えるソースは http_signup も出す (B を時の単位で続きから読む)
-	if src.Yields == config.YieldsHTTPAccess && cfg.Checks.SignupBurst.CountsPaths(src.ID) {
-		out = append(out, record.KindHTTPSignup)
-	}
+	// 決定 (ADR 0098 の 5 節): B・A を時の単位で続きから読むソースは、その種類も出す
+	out = append(out, partKindsOf(cfg, src)...)
 	if cfg.Checks.LogHygiene.Covers(src.ID) {
 		out = append(out, record.KindLogHygiene)
 	}
@@ -1742,4 +1740,23 @@ func contains(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// partKindsOf は、ソースが時の部品 (B・A。ADR 0098 の 5 節) で続きから読んで出す種類。
+//   - signup_burst のパスで数えるソース (http_access): http_signup (B)
+//   - signup_burst の signup の行で数えるソース: http_signup (A)
+//   - user_inactive_access のソース: http_user_activity (A)
+func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
+	if src.Kind != config.KindCloudWatchLogs {
+		return nil
+	}
+	var out []record.Kind
+	sb := cfg.Checks.SignupBurst
+	if src.Yields == config.YieldsHTTPAccess && sb.CountsPaths(src.ID) || sb.CountsLines(src.ID) {
+		out = append(out, record.KindHTTPSignup)
+	}
+	if cfg.Checks.UserInactiveAccess.Covers(src.ID) {
+		out = append(out, record.KindHTTPUserActivity)
+	}
+	return out
 }

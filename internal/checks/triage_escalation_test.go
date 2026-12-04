@@ -96,6 +96,18 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return execKeyAlice, light[execKeyAlice], heavy[execKeyAlice]
 		},
 	},
+	"user_inactive_access": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			obs := func(passed float64) Observation {
+				st := newStore(t)
+				m := metricSeed{st, t}
+				putInactive(m, "2026-10-21", "app", "user:50", "withdrawn", "198.51.100.7", 3, passed, time.Date(2026, 10, 21, 2, 0, 0, 0, time.UTC))
+				return evaluate(t, UserInactiveAccess{Config: inactiveConfig("app")}, st, appAllowlist(t))["user:50|2026-10-21"]
+			}
+			// すべて拒まれていた利用者に、同じ日に通った要求が来た
+			return "user:50|2026-10-21", obs(0), obs(1)
+		},
+	},
 	"user_id_enumeration": {
 		Medium: func(t *testing.T) (string, Observation, Observation) {
 			light := enumObs(t, 0) // 拒否だけの総当たり

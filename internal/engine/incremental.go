@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"time"
 
@@ -21,7 +20,7 @@ import (
 //     続きだけを、共有の位置から集めて位置を進める (run の stats に位置を書くので、プロファイルの run が読み直さない)。
 //     cloudwatch-logs は時の単位で読むソース (collect: hourly。ADR 0065) だけを対象にする: 日の頭から読み直すソースを短い間隔で回すと、
 //     読み取り (費用) が増える。collect: hourly を既定にしたら、この区別も無くす (行き着く先は、種類を問わず 1 つの間隔で全部を集め、利用者が決めるのは間隔だけ)
-//   - signup_burst の B (ADR 0098 の 5 節) は、時の部分の行で続きから読むので、日の頭から読み直すソースでも読む (B だけ。形式の集計は流さず、位置も動かさない)。
+//   - signup_burst の B と A (user_activity。ADR 0098 の 5 節) は、時の部分の行で続きから読むので、日の頭から読み直すソースでも読む (B だけ。形式の集計は流さず、位置も動かさない)。
 //     時の単位で読むソースは、形式と B の両方を読む。どちらも、B を要るプロファイルがあるときだけ
 //   - 位置が無いソースは、そのソースを要るプロファイルの最も長い窓の分を集める (次のプロファイルの run が、その窓を覆う位置として使える)。
 //     遅れが max_catchup (そのプロファイルの最も長いもの) を超えたら、超えた分は諦めて SOURCE_CATCHUP_TRUNCATED
@@ -43,20 +42,24 @@ func incrementalCollectSource(src config.Source) bool {
 }
 
 // incrementalNeeds は収集だけの run がソースで選ぶ種類 (nil なら選ばない = 形式の全部)。ok = false なら、そのソースを集めない。
-// signupUsed は、http_signup を要るプロファイルがあるか。
-func (e *Engine) incrementalNeeds(src config.Source, signupUsed bool) (map[record.Kind]bool, bool) {
-	signup := signupUsed && slices.Contains(kindsOf(e.cfg, src), record.KindHTTPSignup)
-	switch {
-	case incrementalCollectSource(src) && signup:
-		needs := map[record.Kind]bool{record.KindHTTPSignup: true}
-		for _, k := range formatKinds(src) {
-			needs[k] = true
+// used は、どれかのプロファイルが要る、時の部品で読む種類 (http_signup・http_user_activity)。
+func (e *Engine) incrementalNeeds(src config.Source, used map[record.Kind]bool) (map[record.Kind]bool, bool) {
+	parts := map[record.Kind]bool{}
+	for _, k := range partKindsOf(e.cfg, src) {
+		if used[k] {
+			parts[k] = true
 		}
-		return needs, true
+	}
+	switch {
+	case incrementalCollectSource(src) && len(parts) > 0:
+		for _, k := range formatKinds(src) {
+			parts[k] = true
+		}
+		return parts, true
 	case incrementalCollectSource(src):
 		return nil, true
-	case signup:
-		return map[record.Kind]bool{record.KindHTTPSignup: true}, true
+	case len(parts) > 0:
+		return parts, true
 	}
 	return nil, false
 }
@@ -142,13 +145,15 @@ func (e *Engine) CollectIncremental(ctx context.Context) (*CollectResult, error)
 	starts := map[string]time.Time{}
 	var ids []string
 	from := now
-	signupUsed := false
+	used := map[record.Kind]bool{}
 	for _, p := range e.cfg.Profiles {
-		signupUsed = signupUsed || e.neededKinds(p)[record.KindHTTPSignup]
+		for _, k := range []record.Kind{record.KindHTTPSignup, record.KindHTTPUserActivity} {
+			used[k] = used[k] || e.neededKinds(p)[k]
+		}
 	}
 	sourceNeeds := map[string]map[record.Kind]bool{}
 	for _, src := range e.cfg.Sources {
-		needs, ok := e.incrementalNeeds(src, signupUsed)
+		needs, ok := e.incrementalNeeds(src, used)
 		if !ok {
 			continue
 		}
