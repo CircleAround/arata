@@ -31,7 +31,7 @@ const (
 	MetricMultiDetail     = "multi_source_detail"      // key = <kind>:<id>|<名前>。hour (その時の頭の UNIX 秒)・ips・narrow (/24・/48)・wide_2h
 	MetricMultiIPs        = "multi_source_ips"         // key = <kind>:<id>|<IP>。その時の送り元ごとの最初の要求の時刻 (UNIX 秒。最初の時刻の順に multiIPsTop まで)
 	MetricMultiIPRequests = "multi_source_ip_requests" // 同じ key の要求の数
-	MetricMultiIPPassed   = "multi_source_ip_passed"   // 同じ key の通った要求の数
+	MetricMultiIPPassed   = "multi_source_ip_passed"   // #nosec G101 -- 日の値の名前で、秘密の値ではない。同じ key の通った要求の数
 	MetricMultiMarks      = "multi_source_marks"       // key = <kind>:<id>|<印>。state (要求の数)・new_id (登録の時刻)・R・N・D (1)
 	MetricMultiStates     = "multi_source_states"      // key = <kind>:<id>|<state>。その日の state ごとの要求の数
 	MetricMultiDist       = "multi_source_dist"        // key = <単位>|<統計>。単位は ip・p24・wide4・wide6・wide、統計は p50・p99・p999・max・ge3〜ge8
