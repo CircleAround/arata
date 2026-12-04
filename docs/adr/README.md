@@ -75,7 +75,7 @@
 | [0049](0049-run-dry-run.md) | 試しの実行 (`run --dry-run`) はストアの複製の上で評価し、複製を捨てる (ストアに何も書かず、aratam は送らない) | 採用 |
 | [0050](0050-log-hygiene.md) | アプリのログに残った「載せるべきでない値」を、種類ごとの件数だけで週次に報告する (`log_hygiene`。値は取り出さない) | 採用 |
 | [0051](0051-request-records-and-field-tiers.md) | 複数行のアプリのログは request_id でリクエスト単位にまとめて集計し、取れる項目の段ごとに動かせるチェックを決める | 採用 (段 0 とユーザー ID の読み取りまで実装) |
-| [0052](0052-actor-and-auth-lines.md) | アプリに足してもらう行は actor と auth の 2 種類にし、行末まで固定した正規表現で読んで、値の形を規則で絞る | 採用 |
+| [0052](0052-actor-and-auth-lines.md) | アプリに足してもらう行は actor と auth の 2 種類にし、行末まで固定した正規表現で読んで、値の形を規則で絞る | 採用 (1 節の行の形と 4 節の値の表は 0098 で置き換え) |
 | [0053](0053-readonly-role-denied-log-groups.md) | 読み取り専用ロールに、読ませないロググループの名前を受けるパラメータを足し、中身を読む操作を明示の Deny で止める | 採用 |
 | [0054](0054-machine-readable-output-schemas.md) | 機械が読む出力は `--format json` で出し、Go の型から作った JSON Schema とテストで固定する (人向けの出力を機械で読ませない) | 採用 |
 | [0055](0055-oidc-assume-role.md) | OIDC でのロールの引き受けを、(プロバイダ, sub, ロール) の組で既知リストと比べる (`oidc_assume_role`) | 採用 |
@@ -120,3 +120,4 @@
 | [0095](0095-cloud-provider-ranges.md) | クラウドの事業者の IP の範囲 (AWS・Google Cloud・Azure・OCI) は、利用者が公開の一覧を取り、`arata ipranges build` でまとめたファイルを監査のリポジトリに置いて `ip_ranges` で読ませる (arata には同梱しない。実行中に取らない)。`rate_limited_ip`・`login_bruteforce` の data に事業者とリージョンを添える。重大度は変えない。取り直しは監査のリポジトリのワークフローが月に 1 度、枝と Issue で知らせる (PR は人が作る) | 採用 |
 | [0096](0096-hourly-match-rate-per-day.md) | 時の単位で読むソースの解釈率は日ごとに判定し、新しい日だけが崩れたときは前の日の値でチェックを評価する | 採用 |
 | [0097](0097-stream-prefix-outside.md) | `stream_prefix` のあるソースは、解釈率のクエリだけ filter をやめて接頭辞の行に印を付け、外のストリームに出た形式の行を数える (本数も読む量も変えない)。日ごとに下限を超えたら `STREAM_PREFIX_OUTSIDE` (WARN・report.json・aratam)。doctor は外の接頭辞を名前で示す | 採用 |
+| [0098](0098-account-takeover-signals.md) | 有効でない利用者の要求・パスワードの再設定の後の利用・登録の集中を見る (`user_inactive_access`・`signup_burst`)。actor の `state=`・`via` の 7 つの値・`signup` の行を足し、利用者の最後の活動の日を持ち、この 2 つのクエリだけを時の単位で続きから読む | 提案 |
