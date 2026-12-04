@@ -115,7 +115,8 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
   report.json の `coverage.formats[]` に `outside_matched` (数) と `outside_code` を書く。時の単位で読むソースは、日の頭からの部分の行で数え、
   FORMAT_MISMATCH で止めた日 (ADR 0096 の held) にも出す。印を付けたクエリの名前 (部分の行の名前) には `_stream` を付ける
   (前の版の印の無い部分の行を外と取り違えない。版を上げた日に 1 度だけ日の頭から読み直す)。ほかの集計のクエリ、doctor のクエリ、log_hygiene のクエリは filter のまま。
-  `stream_prefix` の無いソースのクエリは変えない (ゴールデンで固定)。doctor は接頭辞 (最初の `/` まで) ごとの行数を 1 本で数え、外の接頭辞を名前で示す (`stream_prefix` の行)
+  `stream_prefix` の無いソースのクエリは変えない (ゴールデンで固定)。doctor は接頭辞ごとの行数を 1 本で数え、外の接頭辞を名前で示す (`stream_prefix` の行。深さは `stream_prefix` の `/` の数 + 1 段の最大。
+  外か判別できない接頭辞だけが残るときは ok にせず warn)
 - 取得するのは日次集計 (metrics) だけ。`http_access` からは `sign_in_failures` (key=ip)、`probe_hits` (key=ip)、`probe_paths` (key=path)、
   `waf_action` からは `waf_block` (key=rule)、`waf_block_ip` (key=ip)、全形式で `lines_total` / `lines_matched`。集計の条件 (パス・ステータス) は設定の `checks:` から入れる (7 章)。
 - `QUERY_LIMIT` になるのは次のとき: 同時実行上限 (`LimitExceededException`) を 5 回待って再試行しても通らない / Insights 側のタイムアウト /

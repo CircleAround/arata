@@ -151,16 +151,34 @@ func (c *Collector) countHeldOutside(ctx context.Context, name string, from, to 
 	return nil
 }
 
-// streamHead は doctor のクエリで、ストリームの名前の最初の `/` まで (最大 128 文字) を入れる列。
+// streamHead は doctor のクエリで、ストリームの名前の接頭辞 (streamDepth 段目の `/` まで。1 段は最大 128 文字) を入れる列。
 const streamHead = "arata_stream_head"
 
-// StreamsQuery は doctor が流す、ストリームの接頭辞 (最初の `/` まで) ごとの行数と形式に合う行数のクエリ (ADR 0097)。
+// streamDepth は doctor が接頭辞を取る段の数: 自分とほかのソースの stream_prefix の `/` の数 (末尾の `/` を除く) + 1 の最大。
+// 決定: 段が浅いと、`app/web/` を読むソースで `app/web-x/…` も `app/api/…` も `app/` になり、stream_prefix の一部として外を見落とす
+// (実データの doctor で起きた)。この深さなら、stream_prefix に当たる名前の接頭辞は必ず stream_prefix で始まる
+// (名前が途中で終わる・1 段が 128 文字を超えるときだけ判別できない)。
+func (p Profile) streamDepth() int {
+	d := 1
+	for _, c := range append([]string{p.streamPrefix}, p.siblings...) {
+		if n := strings.Count(strings.TrimSuffix(c, "/"), "/") + 1; n > d {
+			d = n
+		}
+	}
+	return d
+}
+
+// StreamsQuery は doctor が流す、ストリームの接頭辞 (streamDepth 段) ごとの行数と形式に合う行数のクエリ (ADR 0097)。
 // stream_prefix の無いソースと、行を解釈しない形式 (text) では作らない。filter を付けないので、ロググループ全体の行を数える。
 func StreamsQuery(p Profile) (string, bool) {
 	if p.streamPrefix == "" || p.MatchField == "" {
 		return "", false
 	}
-	return p.unfiltered + "\n| parse @logStream /^(?<" + streamHead + `>[^\/]{0,128}\/?)/` +
+	seg := `[^\/]{0,128}`
+	if d := p.streamDepth(); d > 1 {
+		seg += `(?:\/[^\/]{0,128}){0,` + strconv.Itoa(d-1) + `}`
+	}
+	return p.unfiltered + "\n| parse @logStream /^(?<" + streamHead + ">" + seg + `\/?)/` +
 		"\n| stats count(*) as " + MetricLinesTotal + ", count(" + p.MatchField + ") as " + MetricLinesMatched + " by " + streamHead +
 		"\n| sort " + MetricLinesMatched + " desc\n| limit 100", true
 }
@@ -174,45 +192,62 @@ type StreamHead struct {
 // noHead は名前の取れなかった行の組の表示。
 const noHead = "(名前なし)"
 
-// OutsideStreams は StreamsQuery の結果から、形式に合う行があり、自分とほかのソースの stream_prefix のどれにも当たらない接頭辞を、
-// 行の多い順に返す。接頭辞が stream_prefix の一部 (`web` と `web/`) のものは、外とは言い切れないので返さない。
+// OutsideStreams は StreamsQuery の結果から、形式に合う行のある接頭辞を、行の多い順に 2 つに分けて返す。
+// out は自分とほかのソースの stream_prefix のどれにも当たらず、どれの一部でもないもの (外)。
+// unknown は、どれにも当たらないが、どれかの stream_prefix の一部 (`app` と `app/web/`) のもの (名前が途中で終わる・1 段が長すぎる。判別できない)。
 // 名前はログを送る側が決める値なので、制御文字を書き換え (strconv.Quote の形)、140 文字で切る。
-func OutsideStreams(p Profile, rows []map[string]string) []StreamHead {
+func OutsideStreams(p Profile, rows []map[string]string) (out, unknown []StreamHead) {
 	if p.streamPrefix == "" || p.coveredAll() {
-		return nil
+		return nil, nil
 	}
 	covers := append([]string{p.streamPrefix}, p.siblings...)
-	var out []StreamHead
 	for _, r := range rows {
 		n := int64(num(r[MetricLinesMatched]))
 		if n <= 0 {
 			continue
 		}
 		head := r[streamHead]
-		covered := false
+		covered, partial := false, false
 		for _, c := range covers {
-			if head != "" && c != "" && (strings.HasPrefix(head, c) || strings.HasPrefix(c, head)) {
+			if head != "" && strings.HasPrefix(head, c) {
 				covered = true
+			}
+			if head != "" && strings.HasPrefix(c, head) {
+				partial = true
 			}
 		}
 		if covered {
 			continue
 		}
-		name := noHead
-		if head != "" {
-			name = strconv.Quote(head)
-			name = name[1 : len(name)-1]
-			if rs := []rune(name); len(rs) > 140 {
-				name = string(rs[:140])
-			}
+		s := StreamHead{Head: displayHead(head), Matched: n}
+		if partial {
+			unknown = append(unknown, s)
+		} else {
+			out = append(out, s)
 		}
-		out = append(out, StreamHead{Head: name, Matched: n})
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Matched != out[j].Matched {
-			return out[i].Matched > out[j].Matched
+	return sortHeads(out), sortHeads(unknown)
+}
+
+// displayHead は接頭辞の表示 (制御文字を書き換え、140 文字で切る。名前が無ければ noHead)。
+func displayHead(head string) string {
+	if head == "" {
+		return noHead
+	}
+	name := strconv.Quote(head)
+	name = name[1 : len(name)-1]
+	if rs := []rune(name); len(rs) > 140 {
+		name = string(rs[:140])
+	}
+	return name
+}
+
+func sortHeads(l []StreamHead) []StreamHead {
+	sort.SliceStable(l, func(i, j int) bool {
+		if l[i].Matched != l[j].Matched {
+			return l[i].Matched > l[j].Matched
 		}
-		return out[i].Head < out[j].Head
+		return l[i].Head < l[j].Head
 	})
-	return out
+	return l
 }

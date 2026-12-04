@@ -443,34 +443,71 @@ func TestOutsideStreams(t *testing.T) {
 		{streamHead: "web-arm64/", MetricLinesTotal: "1500", MetricLinesMatched: "1490"},
 		{streamHead: "proxy/", MetricLinesTotal: "50", MetricLinesMatched: "50"}, // ほかのソースが読む
 		{streamHead: "worker/", MetricLinesTotal: "70", MetricLinesMatched: "0"}, // 形式に合わない
-		{streamHead: "we", MetricLinesTotal: "3", MetricLinesMatched: "3"},       // 接頭辞の一部 (外とは言い切れない)
+		{streamHead: "we", MetricLinesTotal: "3", MetricLinesMatched: "3"},       // 接頭辞より短い名前 (判別できない)
 		{streamHead: "a\x1b[31m/", MetricLinesTotal: "2", MetricLinesMatched: "2"},
 		{MetricLinesTotal: "9", MetricLinesMatched: "9"},
 	}
-	got := OutsideStreams(p, rows)
+	out, unknown := OutsideStreams(p, rows)
 	want := []StreamHead{{Head: "web-arm64/", Matched: 1490}, {Head: "(名前なし)", Matched: 9}, {Head: `a\x1b[31m/`, Matched: 2}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %+v\nwant %+v", got, want)
+	if !reflect.DeepEqual(out, want) || !reflect.DeepEqual(unknown, []StreamHead{{Head: "we", Matched: 3}}) {
+		t.Fatalf("got %+v %+v\nwant %+v", out, unknown, want)
 	}
 }
 
-// OutsideStreams の規則 (ストリームの名前はログを送る側が決める、信用できない入力): 返す名前に制御文字を含まず 140 文字以内。
-// 自分とほかのソースの接頭辞に当たる名前と、形式に合う行の無い名前は返さない。
+// 決定: 接頭辞を取る深さは、自分とほかのソースの stream_prefix の `/` の数 (末尾の `/` を除く) + 1 段の最大。
+// `web` や `web/` は 1 段 (クエリは今と同じ形)、`app/web/` は 2 段。浅いと `app/web-x/…` も `app/api/…` も `app/` になり、外を見落とす。
+func TestStreamsQueryDepth(t *testing.T) {
+	src := nginxSource()
+	src.StreamPrefix = "app/web/"
+	p := mustProfile(t, src)
+	q, _ := StreamsQuery(p)
+	if !strings.Contains(q, "| parse @logStream /^(?<"+streamHead+`>[^\/]{0,128}(?:\/[^\/]{0,128}){0,1}\/?)/`) {
+		t.Fatalf("depth 2:\n%s", q)
+	}
+	p.siblings = []string{"x/y/z"}
+	if q, _ = StreamsQuery(p); !strings.Contains(q, `(?:\/[^\/]{0,128}){0,2}\/?)/`) {
+		t.Fatalf("the deepest sibling:\n%s", q)
+	}
+	// シミュレーターで、名前から取れる接頭辞を確かめる
+	var ev []cwlogstest.Event
+	for _, s := range []string{"app/web/1", "app/web-x/1", "app/api/1", "app", "x/y/z/1"} {
+		ev = append(ev, withStream([]cwlogstest.Event{nginxEv(now.Add(-time.Hour), "198.51.100.1", "GET", "/", 200, "B/1", 1)}, s)...)
+	}
+	p.siblings = nil
+	q, _ = StreamsQuery(p)
+	rows := (&cwlogstest.Sim{Events: ev}).Rows(q, now.Add(-2*time.Hour), now, nil)
+	out, unknown := OutsideStreams(p, rows)
+	var heads []string
+	for _, s := range out {
+		heads = append(heads, s.Head)
+	}
+	sort.Strings(heads)
+	if want := []string{"app/api/", "app/web-x/", "x/y/"}; !reflect.DeepEqual(heads, want) || len(unknown) != 1 || unknown[0].Head != "app" {
+		t.Fatalf("outside %v, unknown %+v", heads, unknown)
+	}
+}
+
+// OutsideStreams の規則 (ストリームの名前はログを送る側が決める、信用できない入力): 返す名前に制御文字を含まず 140 文字以内で、形式に合う行がある。
+// 外に返す名前は、自分とほかのソースの接頭辞のどれにも当たらず、どれの一部でもない。判別できないものは、どれかの接頭辞の一部の名前だけ。
 func FuzzOutsideStreams(f *testing.F) {
 	f.Add("web/", "proxy/", "web-arm64/", "12")
-	f.Add("web/", "", "\x00\n/", "1")
+	f.Add("web/", "q", "\x00\n/", "1")
+	f.Add("a/b", "c", "a/", "3")
 	f.Fuzz(func(t *testing.T, prefix, sibling, head, matched string) {
-		if prefix == "" {
+		if prefix == "" || sibling == "" {
 			return
 		}
 		p := Profile{streamPrefix: prefix, siblings: []string{sibling}}
-		for _, s := range OutsideStreams(p, []map[string]string{{streamHead: head, MetricLinesMatched: matched}}) {
+		out, unknown := OutsideStreams(p, []map[string]string{{streamHead: head, MetricLinesMatched: matched}})
+		for _, s := range append(append([]StreamHead{}, out...), unknown...) {
 			if s.Matched <= 0 || len([]rune(s.Head)) > 140 || strings.ContainsFunc(s.Head, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 				t.Fatalf("bad head %+v", s)
 			}
-			if head != "" && (strings.HasPrefix(head, prefix) || strings.HasPrefix(prefix, head) || (sibling != "" && strings.HasPrefix(head, sibling))) {
-				t.Fatalf("covered head returned: %q (prefix %q, sibling %q)", head, prefix, sibling)
-			}
+		}
+		covered := head != "" && (strings.HasPrefix(head, prefix) || strings.HasPrefix(head, sibling))
+		partial := head != "" && !covered && (strings.HasPrefix(prefix, head) || strings.HasPrefix(sibling, head))
+		if (len(out) > 0 && (covered || partial)) || (len(unknown) > 0 && !partial) || len(out)+len(unknown) > 1 {
+			t.Fatalf("head %q (prefix %q, sibling %q): out %+v unknown %+v", head, prefix, sibling, out, unknown)
 		}
 	})
 }

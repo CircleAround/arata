@@ -89,3 +89,32 @@ func TestDoctorStreamPrefix(t *testing.T) {
 		t.Fatalf("row: %+v", row)
 	}
 }
+
+// stream_prefix が `/` を含むときも、外を見落とさない (接頭辞を取る深さを合わせる)。判別できない接頭辞だけが残るときは ok にしない。
+func TestDoctorStreamPrefixDeep(t *testing.T) {
+	row := streamDoctor(t, []map[string]string{
+		{"arata_stream_head": "web/", "lines_total": "10", "lines_matched": "10"},
+		{"arata_stream_head": "we", "lines_total": "4", "lines_matched": "4"},
+	})
+	if row.Status != DoctorWarn || row.Code != "" || !strings.Contains(row.Detail, "判別できない") || !strings.Contains(row.Detail, "we 4 行") {
+		t.Fatalf("unknown only: %+v", row)
+	}
+	h := newHarnessWith(t, `  - { id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, stream_prefix: app/web/ }
+`, "")
+	h.logs.LogGroups = []string{"prod-nginx-access"}
+	h.logs.On("sort @timestamp desc", doctorSample(95, 5))
+	h.logs.On("by arata_stream_head", cwlogstest.Response{Rows: []map[string]string{
+		{"arata_stream_head": "app/web/", "lines_total": "0", "lines_matched": "0"},
+		{"arata_stream_head": "app/web-x/", "lines_total": "6350", "lines_matched": "6350"},
+	}})
+	res := Doctor(t.Context(), h.cfg, h.deps, 24*time.Hour)
+	for _, r := range res.Rows {
+		if r.Source == "web" && r.Item == "stream_prefix" {
+			if r.Status != DoctorWarn || r.Code != codes.StreamPrefixOutside || !strings.Contains(r.Detail, "app/web-x/ 6350 行") {
+				t.Fatalf("deep prefix: %+v", r)
+			}
+			return
+		}
+	}
+	t.Fatalf("stream_prefix の行が無い: %+v", res.Rows)
+}

@@ -682,22 +682,37 @@ func (d *doctor) streams(ctx context.Context, src config.Source, c *cwlogs.Colle
 		d.addErr(src, "stream_prefix", err)
 		return
 	}
-	out := cwlogs.OutsideStreams(c.Profile(), rows)
-	if len(out) == 0 {
+	out, unknown := cwlogs.OutsideStreams(c.Profile(), rows)
+	// 決定: 判別できない接頭辞 (stream_prefix の一部の名前) が残るときは「無い」と言わない (ok にしない)
+	switch {
+	case len(out) > 0:
+		detail := fmt.Sprintf("直近 %s、stream_prefix (%s) の外のストリームに形式に合う行がある (集めていない): %s。"+
+			"ストリームの名前が変わった (実行環境の移行など) なら、stream_prefix を直すか、その接頭辞を読むソースを足す",
+			d.window, src.StreamPrefix, headList(out))
+		if len(unknown) > 0 {
+			detail += "。ほかに外か判別できない接頭辞: " + headList(unknown)
+		}
+		d.add(src, "stream_prefix", DoctorWarn, codes.StreamPrefixOutside, detail)
+	case len(unknown) > 0:
+		d.add(src, "stream_prefix", DoctorWarn, "", fmt.Sprintf(
+			"直近 %s、stream_prefix (%s) の外か判別できない接頭辞に、形式に合う行がある: %s (名前が stream_prefix の途中で終わる・1 段が 128 文字を超える)。"+
+				"collect の STREAM_PREFIX_OUTSIDE (outside_matched) で外の行の数を見る", d.window, src.StreamPrefix, headList(unknown)))
+	default:
 		d.add(src, "stream_prefix", DoctorOK, "", fmt.Sprintf("直近 %s、stream_prefix (%s) の外のストリームに形式に合う行は無い", d.window, src.StreamPrefix))
-		return
 	}
+}
+
+// headList は接頭辞の一覧の表示 (5 個まで)。
+func headList(l []cwlogs.StreamHead) string {
 	var parts []string
-	for i, s := range out {
+	for i, s := range l {
 		if i == 5 {
-			parts = append(parts, fmt.Sprintf("ほか %d", len(out)-5))
+			parts = append(parts, fmt.Sprintf("ほか %d", len(l)-5))
 			break
 		}
 		parts = append(parts, fmt.Sprintf("%s %d 行", s.Head, s.Matched))
 	}
-	d.add(src, "stream_prefix", DoctorWarn, codes.StreamPrefixOutside, fmt.Sprintf(
-		"直近 %s、stream_prefix (%s) の外のストリームに形式に合う行がある (集めていない): %s。ストリームの名前が変わった (実行環境の移行など) なら、stream_prefix を直すか、その接頭辞を読むソースを足す",
-		d.window, src.StreamPrefix, strings.Join(parts, ", ")))
+	return strings.Join(parts, ", ")
 }
 
 func (d *doctor) pathIDs(ctx context.Context, src config.Source, c *cwlogs.Collector) {
