@@ -56,11 +56,99 @@ type inactiveUser struct {
 	ip        string
 }
 
-func (c UserInactiveAccess) Evaluate(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, error) {
+func (c UserInactiveAccess) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
+	obs, _, err := c.EvaluateWithNotes(ctx, q, w, al)
+	return obs, err
+}
+
+// EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記を添えて返す (Noter)。
+// 決定 (ADR 0098 の 2 節・4 節): D (休眠) だけの利用者は報告せず、数を注記に出す (組み合わせを実データで見直す材料)。
+// D の分からない間 (user_last_seen の始まりの日から dormant_days が過ぎるまで) は、その日と残りの日数を、行の上限に当たった日はそのことを出す。
+func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
 	dates := windowDates(w)
 	if len(dates) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
+	obs, err := c.evaluate(ctx, q, dates)
+	if err != nil {
+		return nil, nil, err
+	}
+	notes, err := c.notes(ctx, q, dates)
+	return obs, notes, err
+}
+
+// notes はソースごとの D の注記。
+func (c UserInactiveAccess) notes(ctx context.Context, q store.Query, dates []string) ([]string, error) {
+	type srcNotes struct {
+		since     float64 // 最後の日の始まりの日
+		unknown   float64 // 最後の日の分からない数
+		signals   map[string]float64
+		truncated map[string]float64
+	}
+	per := map[string]*srcNotes{}
+	get := func(src string) *srcNotes {
+		if per[src] == nil {
+			per[src] = &srcNotes{signals: map[string]float64{}, truncated: map[string]float64{}}
+		}
+		return per[src]
+	}
+	last := dates[len(dates)-1]
+	for _, name := range []string{cwlogs.MetricLastSeenSince, cwlogs.MetricInactiveDormantUnknown, cwlogs.MetricInactiveSignals, cwlogs.MetricActivityTruncated} {
+		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: last})
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range ms {
+			if !c.Config.Covers(m.Source) {
+				continue
+			}
+			s := get(m.Source)
+			switch name {
+			case cwlogs.MetricLastSeenSince:
+				if m.Date == last {
+					s.since = m.Value
+				}
+			case cwlogs.MetricInactiveDormantUnknown:
+				if m.Date == last {
+					s.unknown = m.Value
+				}
+			case cwlogs.MetricInactiveSignals:
+				s.signals[m.Key] += m.Value
+			case cwlogs.MetricActivityTruncated:
+				s.truncated[m.Date] += m.Value
+			}
+		}
+	}
+	lastDay, _ := time.Parse(record.DateLayout, last)
+	var out []string
+	for _, src := range sortedMapKeys(per) {
+		s := per[src]
+		if s.since > 0 {
+			since := time.Unix(int64(s.since), 0).UTC()
+			until := since.AddDate(0, 0, c.Config.DormantDays)
+			if until.After(lastDay) {
+				out = append(out, fmt.Sprintf("user_inactive_access: %s の D (休眠) は %s まで分からない (user_last_seen の始まりの日 %s から dormant_days %d 日。あと %d 日)",
+					src, until.Format(record.DateLayout), since.Format(record.DateLayout), c.Config.DormantDays, int(until.Sub(lastDay).Hours()/24)))
+			}
+		}
+		if s.unknown > 0 {
+			out = append(out, fmt.Sprintf("user_inactive_access: %s の D の分からない利用者: %.0f 人 (%s)", src, s.unknown, last))
+		}
+		if len(s.signals) > 0 {
+			var parts []string
+			for _, k := range sortedMapKeys(s.signals) {
+				parts = append(parts, fmt.Sprintf("%s %.0f 人", k, s.signals[k]))
+			}
+			out = append(out, fmt.Sprintf("user_inactive_access: %s の報告しない印の組 (窓の中の日の和): %s", src, strings.Join(parts, "、")))
+		}
+		for _, d := range sortedMapKeys(s.truncated) {
+			out = append(out, fmt.Sprintf("user_inactive_access: %s の %s は A が行の上限に当たった時が %.0f つあり、D は誤りうる (落ちた利用者の最後の活動の日が進まない)", src, d, s.truncated[d]))
+		}
+	}
+	return out, nil
+}
+
+func (c UserInactiveAccess) evaluate(ctx context.Context, q store.Query, dates []string) ([]Observation, error) {
 	read := func(name string) ([]record.Metric, error) {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
 		var out []record.Metric
@@ -116,7 +204,8 @@ func (c UserInactiveAccess) Evaluate(ctx context.Context, q store.Query, w colle
 		return nil, err
 	}
 	for _, m := range ms {
-		if c.Config.StateClass(m.Key) != config.StateUnknown {
+		// 空の key (state の無い要求。#207 の前の版の収集が数えていたもの) は state ではない
+		if m.Key == "" || c.Config.StateClass(m.Key) != config.StateUnknown {
 			continue
 		}
 		if unknown[m.Date] == nil {

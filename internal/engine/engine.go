@@ -882,6 +882,11 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			// 部分の行の置き場所はストア (ADR 0065。signup_burst の B と、A (user_activity) も時の部分の行を置く。ADR 0098 の 5 節)
 			c.Parts = e.st
 		}
+		if e.cfg.Checks.UserInactiveAccess.Covers(src.ID) {
+			// 利用者の最後の活動の日 (ADR 0098 の 4 節)。A を読んだ時ごとに進める
+			c.LastSeen = e.st
+			c.LastSeenRetentionDays = int(e.cfg.Retention.UserLastSeen / (24 * time.Hour))
+		}
 		// 怪しい IP の一覧の元の日の値は、一覧を作るときだけ出す (ADR 0069)
 		c.IPList = e.cfg.IPList != nil
 		if e.deps.Sleep != nil {

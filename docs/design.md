@@ -692,15 +692,27 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `max_scan_gb` は 1 回の収集の全部のクエリ (形式と B) の合計に効く
 - 未確認 (実データで確かめる): 登録の成功のステータスとパスの実際の値、B の 1 時間の読み取り量、既定の下限 (`min_count` 3・`shared_min_count` 15。仮の値)
 
-### 2-11. 有効でない利用者の要求と、signup の行で数える登録 (`http_user_activity`。A。ADR 0098 の 2 節・3 節・5 節。実装の 2 段目)
+### 2-11. 有効でない利用者の要求と、signup の行で数える登録 (`http_user_activity`。A。ADR 0098 の 2 節・3 節・4 節・5 節。実装の 2 段目と 3 段目の前半)
 
-`user_inactive_access` (S) と、signup の行で数える `signup_burst` の材料。どちらも request_lines の行 (2-5 の `state`・`signup`) を読むクエリ **A** (`user_activity`) 1 本から作る。例の値は架空。
+`user_inactive_access` (S と D) と、signup の行で数える `signup_burst` の材料。どちらも request_lines の行 (2-5 の `state`・`signup`) を読むクエリ **A** (`user_activity`) 1 本から作る。例の値は架空。
 
 - **A**: `checks.user_inactive_access.sources` (`user_state` と method・status を取り出すソース) か `checks.signup_burst.sources` (request.signup と ip を取り出すソース) に書いたソースだけで流す
   (`config check` が確かめる。同じソースを signup_burst の `sources` と `path_sources` の両方には書けない)。1 段目で要求にまとめ (`latest(rl_v_signup)` など)、
-  `by` の付いた要求 (actor・signup の両方) を外し、`state` の付いた要求か signup の要求だけを残す。通った = 2xx、または GET・HEAD 以外の 3xx (status の無い要求は通っていない側に数える)。
-  `stats count(*) as a_n, count(a_ok) …, count(a_pr) … by t (1 分), ip, a_kind, a_id, a_state, a_skind, a_sid, signup_via` → `sort` → `limit 10000`
+  `by` の付いた要求 (actor・signup の両方) を外し、利用者の付いた要求か signup の要求を残す (state を読まないソースは signup の要求だけ)。
+  通った = 2xx、または GET・HEAD 以外の 3xx (status の無い要求は通っていない側に数える)。
+  `stats count(*) as a_n, count(a_m) as a_mark, min(rl_first) as a_t, count(a_ok) …, count(a_pr) … by t (時), ip, user_kind, user_id, user_state, a_skind, a_sid, signup_via` → `sort a_mark desc` → `limit 10000`
 - 決定 (列): 3 段目 (`user_last_seen` と R・N・D・X) で列と軸 (時 × 利用者) を足す前提で、2 段目は S と signup の行の数に要る列だけにする
+- 決定 (3 段目の前半で軸を変えた): 行を (時, 送り元, 利用者, state, 作った ID, 経路) にし、state の無い利用者の要求も行にする (`user_last_seen` に要る)。
+  1 段目の bin を 1h にし、分は 2 段目の `min(rl_first)` (1 段目の `min(@timestamp)`。後ろに stats が続く段ではエポックのミリ秒の数で渡る) から Go で取る。
+  2 段目では `earliest`・`latest` が使えず、`min`・`max` は数でない値で null になるため (cwlogstest の注記の確かめた事実)。
+  並べ替えは `count(coalesce(user_state, 作った ID)) as a_mark` の多い順にし、行の上限に当たったときはふつうの利用者の行から落ちる
+- 決定 (D。休眠): 時を読んだら、部分の行に置く前に `user_last_seen` を進め、その日より前の最後の活動の日 (`a_prev`) と表の始まりの日 (`a_since`) を行に書き添える。
+  D は、前の日が `dormant_days` (既定 90) より前か、記録が無く始まりの日が `dormant_days` 以上前のとき。前の日が分からない・始まりから `dormant_days` が過ぎていないときは「分からない」。
+  日の値 (From は `http_user_activity`): `inactive_signals` (key = 印の組。今は `D`。その日の利用者の数)、`inactive_dormant_unknown`、`user_last_seen_since` (UNIX 秒)、
+  `activity_truncated_hours` (行の上限に当たった時の数)。D だけでは報告しない (ADR 0098 の 2 節)。チェックは coverage.notes に、窓の中の組の数・分からない間の残りの日数・上限に当たった日を出す
+- 決定 (版をまたぐ互換): v0.40.0 の A の部分の行 (軸は (1 分, 送り元, `a_kind`・`a_id`・`a_state`, …)。state の付いた要求と登録だけ) は読み直さない。
+  今の列と同じに読み (`a_t` が無ければ `t` を分として使う)、新しい形の時と混ぜて日の値を作り直す。時ごとに 1 つの形なので二重には数えない。
+  旧い形の時は `user_last_seen` を進めない (ふつうの利用者の行が無い)。始まりの日は新しい形で初めて読んだ日になり、そこから `dormant_days` は D が分からない
 - 決定 (時の部品): B と同じ。(source, `user_activity`, hour) の部分の行で続きから読み、読んだ日と前の日を作り直す。`http_signup` と `http_user_activity` のどちらかを要る run だけが A を読み、
   出すのは要る種類だけ (hourly に S だけを入れたなら、signup の日の値は出さない)
 - 決定 (S の日の値。種類 `http_user_activity`): `inactive_requests`・`inactive_passed` (key = `<kind>:<id>|<state>`)、`inactive_first` (key = `…|<state>|<ip>`、値は UNIX 秒。IP が読めなければ空)。
@@ -710,8 +722,8 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (チェック): `user_inactive_access` は `states` の状態で通った要求があれば critical、すべて拒まれたら medium、`states` にも `ignore_states` にも無い値は `unknown_state=<値>|<日>` (medium)。
   `states` は既定を持たない (アプリが決める値。雛形に `[withdrawn, suspended, deleted]` を案として書く)。`signup_burst` は `sources` と `path_sources` の両方を読み、data に `created_ids`・`via`
 - doctor: queries の行に A、`activity_cost` の行に読むプロファイルと「1 日に読むのは 1 日分」
-- 作らない (3 段目): R・N・D・X、`user_last_seen`、signup_burst と user_inactive_access の `related`
-- 未確認 (実データで確かめる): Insights が A を受理するか (2 引数の coalesce、`concat` と passed の正規表現)、A の 1 時間の読み取り量、アプリの state の値
+- 作らない (3 段目の後半): R・N・X と組み合わせ (R+D・R+X・N+D+X)、signup_burst と user_inactive_access の `related`、signup の data の first_ip
+- 未確認 (実データで確かめる): Insights が A を受理するか (2 引数の coalesce、`concat` と passed の正規表現、2 段目の `min(rl_first)` が数で返ること)、A の 1 時間の読み取り量と行の数 (1 時間に活動する利用者の数)、アプリの state の値
 
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
@@ -1064,6 +1076,7 @@ SQLite ファイルは数十 MB 程度に収まる想定 (集計のみ保存す�
 | `metrics_hourly` | hour, date, source, metric, key, value | 決定 (ADR 0064。schema 6): 時ごとの集計 (今は主体の活動の `principal_source`・`principal_source_writes`・`principal_source_runtime_writes`・`principal_write_region`・`principal_signin_session`)。同じ (hour, source, metric, key) は置き換える。`Metrics` は日の値を時の和として返し、時ごとの行がある (日, source, metric) では `metrics` の日の行 (前の版が書いた下限の値) を使わない。raw には `hour` の付いた metric の行として残り、rebuild は同じ規則で入れ直す |
 | `metric_parts` | source, query, hour, date, rows | 決定 (ADR 0065。schema 7): 時の単位で読む cloudwatch-logs のソース (`collect: hourly`) の、Logs Insights のクエリが返した行 (部分の行) を (source, query, hour) ごとに丸ごと置き換えて残す。日の値 (`metrics`) はその日の全部の時の行から作る。raw には書かない作業用の行で、rebuild は既存の SQLite から引き継ぐ。確定した日から 3 日より古いものは書くときに消す。決定 (実データで直した): ただし 1 回の収集で読んでいる範囲 (その始まりの日から) の行は消さない。3 日より長い範囲を 1 回で読むと (`collect --window 8d`・追いつき)、後の時を書くときに前の日の行が消え、その日の値が空になった |
 | `ip_list_days` | date, source, reason, ip, count | 決定 (ADR 0069。schema 9): 怪しい IP の一覧。収集が成功した cloudwatch-logs のソースについて、読んだ日の一覧を日の値 (`waf_block_ip_suspect`・`waf_allow_probe_ip`・`probe_hits`・`sign_in_failures`) から作り直し、(date, source) ごとに丸ごと置き換える (日の値の作り直しで二重に数えない)。IP は `netip` で読み直した正規の形だけ。allowlist の `source_ips` の IP は載せない。first_seen・last_seen・件数は読むときに組み立てる。raw には書かず、rebuild は既存の SQLite から引き継ぐ。決定: 保持の期間 (`retention.ip_list`) より前の日の行は、書くときに全部のソースについて消す (prune がまだ無いので `metric_parts` と同じく書くときに消す)。run の stats の `ip_list` に理由ごとの載った (日, ソース, IP) の数・読めなかった値の数・既知の送信元の数・sign_in_failure の日 / 窓の載り方の数を残す |
+| `user_last_seen` | source, kind, id, first_date, last_date, prev_date | 決定 (ADR 0098 の 4 節。schema 10): 利用者の最後の活動の日 (印 D の材料)。A (2-11) を時ごとに読んだとき、その時のふつうの利用者 (state なし。by の要求は外してある) で進める。持つのは種類・内部の ID・日だけ (時刻・送り元・パスは持たない)。ADR の表に `prev_date` (last_date の前の活動の日) を足した: 同じ日のほかの時を読んでも「その日より前の最後の日」を返すため。読み残した前の日を後で読んだときは last_date を戻さず、分からなければ「?」(休眠と取り違えない)。始まりの日は `meta` の `user_last_seen_since:<source>`。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.user_last_seen` より古い last_date の行は、書くときに消す |
 | `findings` | id, check, key, severity, first_seen, last_seen, last_changed, status (open/resolved/acked/snoozed), reported_at, fingerprint, data, suppressed_severity | 差分判定の中核。決定: `fingerprint` 列を追加 (4-2)。決定: `suppressed_severity` (ack / snooze したときの重大度。open / resolved では空) を追加 (schema 5、ADR 0022)。移行では既存の acked / snoozed の行に今の severity を入れる |
 | `posture` | check, resource, value, first_seen, last_changed | 姿勢チェックの現在値。決定: 作らず `snapshot_items` にまとめた (ADR 0015) |
 | `snapshot_items` | kind, source, key, data, collected_at | 決定: アカウント単位の状態 (認証情報レポート・GuardDuty・Access Analyzer・姿勢・WAF の WebACL の設定) の最新のスナップショット。収集が成功したときだけ (kind, source) 単位で丸ごと置き換える (ADR 0015)。決定 (ADR 0033): 置き換えたら raw に `snapshot_replaced` の行 (置き換えた収集の時刻と件数) を書く (0 件の置き換えと失敗した収集を rebuild が見分ける) |
@@ -1081,6 +1094,7 @@ retention:
   findings:  resolved から 180d
   runs:      400d
   ip_list:   30d       # 怪しい IP の一覧 (ADR 0069)。書くときに消す。ip_list.active 以上
+  user_last_seen: 400d # 利用者の最後の活動の日 (ADR 0098)。書くときに消す。日の単位で、user_inactive_access.dormant_days 以上
 ```
 
 `prune` は `run` の最後に自動で走り、`arata prune --dry-run` で対象を確認できる。
@@ -1095,6 +1109,7 @@ retention:
 | `principals` / `principal_ips` | 作れる (状態を除く) | first_seen / last_seen は保存と同じ文字列の MIN / MAX。count は Count の和に、(arn, ip) の行を最初に作った記録の rescan_count を足す (ADR 0013)。「最初」は (collected_at, 設定のソースの順, 行順) |
 | `metrics` | 作れる | ソースごとに日付順・行順に置き換える |
 | `snapshot_items` | 作れる | (kind, source) ごとに、最後の `snapshot_replaced` の収集の項目 |
+| `user_last_seen` | **作れない** | 既存の SQLite から引き継ぐ (時の部品から作る派生の表。過ぎた日の部品は消えているので作り直せない。ADR 0098 の 4 節) |
 | `runs` / `findings` / `finding_events` / `meta` | **作れない** | 既存の SQLite から引き継ぐ (ack / snooze・`suppressed_severity`・reported_at・期間レポートの履歴を含む) |
 | `principals.status` | **作れない** | ARN ごとに既存の SQLite から引き継ぐ。既存に無い主体は unknown (次の run が allowlist と同期する) |
 

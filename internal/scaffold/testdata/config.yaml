@@ -363,6 +363,7 @@ checks:
     sources: []                                  # 有効でない利用者の要求を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件
     states: [withdrawn, suspended, deleted]      # 有効でない状態 (アプリが state= に出す値)。通った要求は critical、すべて拒まれたら medium。案の値。アプリの値に合わせる。集計条件
     ignore_states: []                            # 数えるだけの状態 (アプリが通す作りの状態。例 [unconfirmed])。states にもここにも無い値は unknown_state (medium)。集計条件
+    dormant_days: 90                             # 休眠 (印 D) の日数。前回の活動の日がこれより前か、記録が無い利用者。D だけでは報告せず、数を coverage に出す。user_last_seen の始まりから、この日数が過ぎるまでは分からない。集計条件
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:
@@ -406,3 +407,4 @@ retention:
   findings: 180d                                 # resolved から
   runs: 400d
   ip_list: 30d                                   # 怪しい IP の一覧の保持の期間 M。M より前の日の行は書くときに消す
+  user_last_seen: 400d                           # 利用者の最後の活動の日 (user_inactive_access の休眠)。最後の活動がこれより古い利用者の行は消す。dormant_days より短くできない

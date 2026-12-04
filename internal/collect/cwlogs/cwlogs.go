@@ -78,6 +78,10 @@ type Collector struct {
 	IPList bool
 	// PartRetentionDays は部分の行を残す日数 (0 なら DefaultPartRetentionDays)。
 	PartRetentionDays int
+	// LastSeen は利用者の最後の活動の日 (user_last_seen。ADR 0098 の 4 節) の置き場所 (engine がストアを渡す)。nil なら書き添えず、D は「分からない」。
+	LastSeen LastSeenStore
+	// LastSeenRetentionDays は user_last_seen を残す日数 (retention.user_last_seen。0 なら消さない)。
+	LastSeenRetentionDays int
 	// readFrom は時の単位で読む収集の、読んでいる範囲の始まりの日 (部分の行をその日より前だけ消す)。
 	readFrom time.Time
 	// coveredTo は時の単位で読んだ終わり (CoveredTo)。limited は max_collect で止めたか (Limited)。

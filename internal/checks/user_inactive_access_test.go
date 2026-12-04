@@ -42,6 +42,7 @@ func TestUserInactiveAccess(t *testing.T) {
 		m.put(s.date, "app", cwlogs.MetricInactiveStates, s.state, s.n)
 	}
 	m.put("2026-10-21", "app2", cwlogs.MetricInactiveStates, "frozen", 3)
+	m.put("2026-10-21", "app", cwlogs.MetricInactiveStates, "", 50)         // state の無い要求の数 (空の key) は unknown_state にしない
 	m.put("2026-10-21", "other", cwlogs.MetricInactiveStates, "dormant", 3) // sources に無いソース
 
 	obs := evaluate(t, UserInactiveAccess{Config: inactiveConfig("app", "app2")}, st, appAllowlist(t))
@@ -108,5 +109,47 @@ func TestSignupBurstLines(t *testing.T) {
 	}
 	if strings.Contains(o.Fingerprint, "user:6") {
 		t.Fatalf("作った ID を fingerprint に入れない: %q", o.Fingerprint)
+	}
+}
+
+// D (休眠。ADR 0098 の 2 節・4 節): D だけの利用者は報告せず、coverage.notes に数と、分からない間の残りの日数を出す。
+func TestUserInactiveAccessNotes(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	since := func(d string) float64 {
+		v, _ := time.Parse("2006-01-02", d)
+		return float64(v.Unix())
+	}
+	// app: 始まりの日から 90 日たっていない (10-21 の時点で残り 30 日)。app2: 分かる。other: sources に無い
+	m.put("2026-10-21", "app", cwlogs.MetricLastSeenSince, "", since("2026-08-22"))
+	m.put("2026-10-21", "app", cwlogs.MetricInactiveDormantUnknown, "", 40)
+	m.put("2026-10-20", "app2", cwlogs.MetricLastSeenSince, "", since("2026-01-01"))
+	m.put("2026-10-21", "app2", cwlogs.MetricLastSeenSince, "", since("2026-01-01"))
+	m.put("2026-10-20", "app2", cwlogs.MetricInactiveSignals, "D", 5)
+	m.put("2026-10-21", "app2", cwlogs.MetricInactiveSignals, "D", 7)
+	m.put("2026-10-21", "app2", cwlogs.MetricActivityTruncated, "", 2)
+	m.put("2026-10-21", "other", cwlogs.MetricInactiveSignals, "D", 100)
+	cfg := inactiveConfig("app", "app2")
+	cfg.DormantDays = 90
+	obs, notes, err := UserInactiveAccess{Config: cfg}.EvaluateWithNotes(t.Context(), st, appWindow, appAllowlist(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(obs) != 0 {
+		t.Fatalf("D だけは報告しない: %v", obs)
+	}
+	got := strings.Join(notes, "\n")
+	for _, want := range []string{
+		"app の D (休眠) は 2026-11-20 まで分からない (user_last_seen の始まりの日 2026-08-22 から dormant_days 90 日。あと 30 日)",
+		"app の D の分からない利用者: 40 人",
+		"app2 の報告しない印の組 (窓の中の日の和): D 12 人",
+		"app2 の 2026-10-21 は A が行の上限に当たった時が 2 つあり、D は誤りうる",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("notes に %q が無い:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "other") || strings.Count(got, "app2 の D (休眠)") != 0 {
+		t.Fatalf("notes:\n%s", got)
 	}
 }

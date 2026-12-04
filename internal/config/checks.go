@@ -581,6 +581,7 @@ func (c *Checks) applyDefaults() {
 	c.applyUserDefaults()
 	c.RateLimitedIP.applyDefaults()
 	c.SignupBurst.applyDefaults()
+	setInt(&c.UserInactiveAccess.DormantDays, 90)
 	if len(c.UnusedRegionActivity.ComputeAPIs) == 0 {
 		c.UnusedRegionActivity.ComputeAPIs = DefaultComputeAPIs
 	}

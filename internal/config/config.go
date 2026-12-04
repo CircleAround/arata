@@ -174,17 +174,20 @@ type Retention struct {
 	Runs     time.Duration `yaml:"-"`
 	// IPList は怪しい IP の一覧 (ip_list_days) の保持の期間 M (ADR 0069)。M より前の日の行は書くときに消す。
 	IPList time.Duration `yaml:"-"`
+	// UserLastSeen は利用者の最後の活動の日 (user_last_seen) の保持の期間 (ADR 0098 の 4 節)。last_date がこれより古い行は消す。
+	UserLastSeen time.Duration `yaml:"-"`
 
-	RawJSONLRaw string `yaml:"raw_jsonl"`
-	EventsRaw   string `yaml:"events"`
-	MetricsRaw  string `yaml:"metrics"`
-	FindingsRaw string `yaml:"findings"`
-	RunsRaw     string `yaml:"runs"`
-	IPListRaw   string `yaml:"ip_list"`
+	RawJSONLRaw     string `yaml:"raw_jsonl"`
+	EventsRaw       string `yaml:"events"`
+	MetricsRaw      string `yaml:"metrics"`
+	FindingsRaw     string `yaml:"findings"`
+	RunsRaw         string `yaml:"runs"`
+	IPListRaw       string `yaml:"ip_list"`
+	UserLastSeenRaw string `yaml:"user_last_seen"`
 }
 
 // DefaultRetention は保持期間の既定値 (設計書 5-3)。
-var DefaultRetention = Retention{RawJSONLRaw: "365d", EventsRaw: "90d", MetricsRaw: "400d", FindingsRaw: "180d", RunsRaw: "400d", IPListRaw: "30d"}
+var DefaultRetention = Retention{RawJSONLRaw: "365d", EventsRaw: "90d", MetricsRaw: "400d", FindingsRaw: "180d", RunsRaw: "400d", IPListRaw: "30d", UserLastSeenRaw: "400d"}
 
 // DefaultRegion は aws.region の既定値。
 const DefaultRegion = "ap-northeast-1"
@@ -338,6 +341,7 @@ func (c *Config) applyDefaults() error {
 		{&c.Retention.FindingsRaw, &c.Retention.Findings, DefaultRetention.FindingsRaw},
 		{&c.Retention.RunsRaw, &c.Retention.Runs, DefaultRetention.RunsRaw},
 		{&c.Retention.IPListRaw, &c.Retention.IPList, DefaultRetention.IPListRaw},
+		{&c.Retention.UserLastSeenRaw, &c.Retention.UserLastSeen, DefaultRetention.UserLastSeenRaw},
 	}
 	for _, d := range defaults {
 		if *d.raw == "" {
@@ -477,6 +481,9 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateRateLimitedSources(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
+	}
+	if err := c.validateUserLastSeen(); err != nil {
+		return err
 	}
 	if err := c.validateInactiveSources(); err != nil {
 		return err

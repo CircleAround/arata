@@ -34,7 +34,9 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	// signup_burst のパスで数えるソースも時の部品と日の値の形を決める (ADR 0098。paths・methods・success_statuses・window は上にある)
 	"path_sources": true,
 	// user_inactive_access の状態の分け方も日の値の形を決める (states の利用者だけを key に残す。ADR 0098 の 2 節。sources は上にある)
-	"states": true, "ignore_states": true}
+	"states": true, "ignore_states": true,
+	// 休眠の日数も日の値 (inactive_signals) の形を決める (ADR 0098 の 2 節の D)
+	"dormant_days": true}
 
 // JudgmentParams は、CollectionParams と同じ名前でも判定にだけ使うパラメータ (<チェック>.<キー>)。overrides で変えられる。
 // 利用者ごとのチェックの window は日の値を足し上げる日数で、日の値の形を変えない (endpoint_abuse の window は集計の時間幅)。
