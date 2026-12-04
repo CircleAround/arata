@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CircleAround/arata/internal/checks"
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
 )
 
@@ -160,6 +161,42 @@ func TestDoctorUserActivity(t *testing.T) {
 	for _, want := range []string{"user_activity", "hourly", "sdaily", "1 時間ずつ", "1 日分", "max_scan_gb が未設定"} {
 		if !strings.Contains(r.Detail, want) {
 			t.Errorf("activity_cost lacks %q: %+v", want, r)
+		}
+	}
+}
+
+// R+X (ADR 0098 の 2 節。3 段目の後半): 同じ送り元が 1 時間に 2 つの id を再設定し、その 1 人が 10 分後に使った。
+// 収集が R と再設定の多い送り元を日の値に出し、チェックが X を足して high にする。registry は怪しい IP の一覧の設定を user_inactive_access に渡す。
+func TestUserInactiveAccessResetSignals(t *testing.T) {
+	src := strings.Replace(activitySource, "      signup:\n", `      auth:
+        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?$'
+      signup:
+`, 1)
+	profiles := activityProfiles + "    suspect_ip_reasons: [sign_in_failure]\nip_list:\n  reasons:\n    sign_in_failure: {}\n"
+	h := newHarnessWith(t, src, profiles)
+	ctx := context.Background()
+	h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "1", "rl_user_lines", "1", "rl_kind_user", "1000")))
+	h.logs.On("as a_n,", cwlogstest.Response{Rows: []map[string]string{
+		cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "a_t", ms(2, 10), "a_t2", ms(2, 10), "ip", "192.0.2.220", "a_n", "1", "a_akind", "user", "a_aid", "70", "a_avia", "reset"),
+		cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "a_t", ms(2, 15), "a_t2", ms(2, 15), "ip", "192.0.2.220", "a_n", "1", "a_akind", "user", "a_aid", "71", "a_avia", "reset"),
+		cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "a_t", ms(2, 20), "a_t2", ms(2, 25), "ip", "192.0.2.221", "a_n", "4", "user_kind", "user", "user_id", "70"),
+	}})
+	e := h.open(t)
+	c, ok := e.registry("sdaily").Get("user_inactive_access")
+	if ui, _ := c.(checks.UserInactiveAccess); !ok || ui.IPList == nil {
+		t.Fatalf("registry が ip_list を渡していない: %+v", c)
+	}
+	r, err := e.Run(ctx, "sdaily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := classes(r.Report)
+	if got["user_inactive_access/user:70|2026-10-21"] != "new" || got["user_inactive_access/user:71|2026-10-21"] != "" {
+		t.Fatalf("findings: %v", got)
+	}
+	for _, f := range r.Report.Findings.New {
+		if f.Key == "user:70|2026-10-21" && (f.Severity != "high" || fmt.Sprint(f.Data["signals"]) != "[R X]" || fmt.Sprint(f.Data["x_reasons"]) != "map[192.0.2.220:[reset_many]]") {
+			t.Fatalf("%+v", f)
 		}
 	}
 }

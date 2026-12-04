@@ -99,6 +99,7 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	want := config.DefaultChecks()
 	want.SigninSession.SessionLookback = "3d" // 既定を持たない値は、雛形に案の値を書く (noDefaultParams)
 	want.UserInactiveAccess.States = []string{"withdrawn", "suspended", "deleted"}
+	want.UserInactiveAccess.SuspectIPReasons, want.UserInactiveAccess.CloudRanges = []string{"sign_in_failure"}, true
 	if !reflect.DeepEqual(normalize(got), normalize(want)) {
 		t.Fatalf("template checks differ from DefaultChecks:\n got %+v\nwant %+v", got, want)
 	}

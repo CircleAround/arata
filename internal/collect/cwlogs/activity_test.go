@@ -20,7 +20,7 @@ const actorStateByRegex = ` -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_k
 
 func activityChecks() config.Checks {
 	c := checksCfg()
-	c.UserInactiveAccess = config.UserInactiveAccess{Sources: []string{"web"}, States: []string{"withdrawn", "locked"}, IgnoreStates: []string{"unconfirmed"}, DormantDays: 90}
+	c.UserInactiveAccess = config.UserInactiveAccess{Sources: []string{"web"}, States: []string{"withdrawn", "locked"}, IgnoreStates: []string{"unconfirmed"}, DormantDays: 90, ResetWindow: "1h", ReturnGap: "24h"}
 	c.SignupBurst = config.SignupBurst{Sources: []string{"web"}, Window: "10m", MinCount: 3, SharedMinCount: 15}
 	return c
 }
