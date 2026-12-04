@@ -42,7 +42,7 @@ func TestUserInactiveAccess(t *testing.T) {
 		m.put(s.date, "app", cwlogs.MetricInactiveStates, s.state, s.n)
 	}
 	m.put("2026-10-21", "app2", cwlogs.MetricInactiveStates, "frozen", 3)
-	m.put("2026-10-21", "app", cwlogs.MetricInactiveStates, "", 50) // state の無い要求の数 (空の key) は unknown_state にしない
+	m.put("2026-10-21", "app", cwlogs.MetricInactiveStates, "", 50)         // state の無い要求の数 (空の key) は unknown_state にしない
 	m.put("2026-10-21", "other", cwlogs.MetricInactiveStates, "dormant", 3) // sources に無いソース
 
 	obs := evaluate(t, UserInactiveAccess{Config: inactiveConfig("app", "app2")}, st, appAllowlist(t))
