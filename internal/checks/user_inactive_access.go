@@ -204,7 +204,8 @@ func (c UserInactiveAccess) evaluate(ctx context.Context, q store.Query, dates [
 		return nil, err
 	}
 	for _, m := range ms {
-		if c.Config.StateClass(m.Key) != config.StateUnknown {
+		// 空の key (state の無い要求。#207 の前の版の収集が数えていたもの) は state ではない
+		if m.Key == "" || c.Config.StateClass(m.Key) != config.StateUnknown {
 			continue
 		}
 		if unknown[m.Date] == nil {
