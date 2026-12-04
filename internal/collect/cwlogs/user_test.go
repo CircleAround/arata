@@ -17,7 +17,7 @@ import (
 // 見本の設定 (docs/ai/request_lines.md と同じ)。Logger の前置きの終わり (` -- : `) とタグから、行末まで。
 const (
 	actorRegex = ` -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: by=(?P<by_kind>[a-z_]{1,32}):(?P<by_id>[A-Za-z0-9_-]{1,64}))?$`
-	authRegex  = ` -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>password|remember))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$`
+	authRegex  = ` -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$`
 	// 緩い設定 (値の形を絞らない)。arata の側の規則が効くことを確かめるのに使う
 	looseActor = `\] actor kind=(?P<user_kind>\S*) id=(?P<user_id>.*)$`
 	looseAuth  = `\] auth result=(?P<auth_result>\S*)(?: via=(?P<auth_via>\S*))?(?: reason=(?P<auth_reason>\S*))?$`
@@ -80,7 +80,7 @@ func TestUserQueries(t *testing.T) {
 		`| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/`,
 		`| parse rl_by_id /^(?<rl_v_by_id>[A-Za-z0-9_-]{1,64})$/`,
 		`| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/`,
-		`| parse rl_auth_via /^(?<rl_v_auth_via>password|remember)$/`,
+		`| parse rl_auth_via /^(?<rl_v_auth_via>[a-z_]{1,32})$/`, // 一覧ではなく形で受ける (ADR 0098 の 1 節)
 		`| parse rl_auth_reason /^(?<rl_v_auth_reason>[a-z_]{1,64})$/`,
 		// 行末の $ は、行の印の括弧の外 (実データで確かめた形)
 		`(?<rl_by_id>[A-Za-z0-9_-]{1,64}))?)$/`, `(?<rl_auth_reason>[a-z_]{1,64}))?)$/`,
@@ -260,7 +260,7 @@ func TestUserInvalidValues(t *testing.T) {
 	add("auth result=success via=password")
 	add("auth result=failure reason=invalid")
 	add("auth result=failure reason=Bad-Reason") // 理由の形が違う → 理由なしの失敗
-	add("auth result=success via=sso")           // 手段の形が違う → 手段なしの成功
+	add("auth result=success via=SSO")           // 手段の形が違う → 手段なしの成功 (形に合う知らない手段は other。user_state_test.go)
 	add("auth result=denied")                    // 結果の形が違う
 	add("auth result=")
 	sink, col, _, err := collectRequests(t, userSource(looseActor, looseAuth), checksCfg(), ev, userWindow)
@@ -279,7 +279,7 @@ func TestUserInvalidValues(t *testing.T) {
 		t.Fatalf("metrics: %v", m)
 	}
 	// 捨てた値は、record にも理由にも残らない
-	checkRecords(t, sink.recs, "alice@example.com", "Bad-Reason", "sso", "denied", "User", strings.Repeat("9", 65))
+	checkRecords(t, sink.recs, "alice@example.com", "Bad-Reason", "SSO", "denied", "User", strings.Repeat("9", 65))
 }
 
 // 行の途中の同じ並び (利用者の入力) と、入力の改行で作られた続きの行 (Logger の前置きが無い) は、actor / auth の行として読まない。

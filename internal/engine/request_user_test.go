@@ -20,7 +20,7 @@ func requestUserSource(from string) string {
         from: ` + from + `
         regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: by=(?P<by_kind>[a-z_]{1,32}):(?P<by_id>[A-Za-z0-9_-]{1,64}))?$'
       auth:
-        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>password|remember))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$'
+        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$'
 `
 }
 
@@ -243,5 +243,35 @@ func TestKindsOfHTTPUser(t *testing.T) {
 	h = newHarnessWith(t, requestLinesSource, "")
 	if got := kindsOf(h.cfg, h.cfg.Sources[len(h.cfg.Sources)-1]); len(got) != 1 {
 		t.Fatalf("kindsOf (設定なし): %v", got)
+	}
+}
+
+// ADR 0098 の 1 節: 行の種類に緩い形の数を並べ、設定に当たった数を大きく上回れば warn。知らない手段 (other に寄せた) も warn。
+func TestDoctorLooseAndViaUnknown(t *testing.T) {
+	base := []map[string]string{
+		userRow("400", "user_kind", "user", "rl_users", "1", "rl_user_lines", "1", "rl_kind_user", "400", "rl_kind_user_loose", "400", "rl_kind_2", "1"),
+		userRow("9", "auth_result", "success", "auth_via", "password", "rl_auth_lines", "1", "rl_kind_auth", "9", "rl_kind_auth_loose", "9"),
+	}
+	row := userDoctorRow(t, "app_line", base...)
+	if row.Status != DoctorOK || !strings.Contains(row.Detail, "アプリの行の緩い形 (決まった書き出しを含む行): user_id=400, auth=9") {
+		t.Fatalf("当たっている: %+v", row)
+	}
+	// 緩い形が 10 行を超えて、かつ 1 割を超えて多い: 設定の正規表現が書式の変化に追いついていない
+	rows := append([]map[string]string{}, base...)
+	rows = append(rows, userRow("60", "rl_kind_user_loose", "60"))
+	row = userDoctorRow(t, "app_line", rows...)
+	if row.Status != DoctorWarn || !strings.Contains(row.Detail, "設定の正規表現に当たらないアプリの行がある: user_id (緩い形 460、当たった 400)") {
+		t.Fatalf("取り違え: %+v", row)
+	}
+	// 差が 10 行まで (利用者の入力に同じ並びがある程度) は warn にしない
+	rows = append(append([]map[string]string{}, base...), userRow("10", "rl_kind_auth_loose", "10"))
+	if row = userDoctorRow(t, "app_line", rows...); row.Status != DoctorOK {
+		t.Fatalf("小さな差: %+v", row)
+	}
+	// 知らない手段
+	rows = append(append([]map[string]string{}, base...), userRow("3", "auth_result", "success", "auth_via", "sso_x", "rl_auth_lines", "1", "rl_kind_auth", "3", "rl_kind_auth_loose", "3"))
+	row = userDoctorRow(t, "app_line", rows...)
+	if row.Status != DoctorWarn || !strings.Contains(row.Detail, "知らない手段 (other に寄せた) の成功が 3 件") {
+		t.Fatalf("知らない手段: %+v", row)
 	}
 }

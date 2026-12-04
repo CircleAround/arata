@@ -9,7 +9,7 @@ import (
 // request.user_id と request.auth (ADR 0052) の設定。アプリが足す 2 種類の行 (actor / auth) の見本。値はすべて架空。
 const (
 	actorRegex = ` -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: by=(?P<by_kind>[a-z_]{1,32}):(?P<by_id>[A-Za-z0-9_-]{1,64}))?$`
-	authRegex  = ` -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>password|remember))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$`
+	authRegex  = ` -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$`
 )
 
 func userBlock(from, regex string) string {
@@ -106,6 +106,7 @@ func FuzzRequestUserValidate(f *testing.F) {
 	f.Add(`(?m)actor kind=(?P<user_kind>\w+) id=(?P<user_id>\d+)$`, `auth result=(?P<auth_result>\w+)$|x`, "actor kind=user id=1\nx")
 	f.Add(`actor kind=(?P<user_kind>\w+) id=(?P<user_id>\d+)\z`, `(auth result=(?P<auth_result>\w+)$)`, "auth result=success\n")
 	f.Add(`\Qactor kind=(?P<user_kind>x) id=(?P<user_id>y)$`, `[$]`, "")
+	f.Add(actorStateRegex, signupRegex, `I, [2026-11-01T01:02:03.000000 #1]  INFO -- : [5b0c-e1] signup result=success kind=user id=43 via=form`)
 	f.Fuzz(func(t *testing.T, user, auth, input string) {
 		r := &Request{UserID: &RequestUserID{From: UserIDFromAppLine, Regex: user}, Auth: &RequestAuth{Regex: auth}}
 		check := func(what, expr string, groups []string, err error, known, required []string) {
@@ -145,5 +146,60 @@ func FuzzRequestUserValidate(f *testing.F) {
 		if err == nil && contains(ag, "auth_by_kind") != contains(ag, "auth_by_id") {
 			t.Fatalf("auth の by が片方だけの設定を受け付けた: %v", ag)
 		}
+		// signup の行 (ADR 0098 の 1 節) も同じ規則。2 つ目の入力を signup の正規表現としても試す
+		sg, err := (&Request{Signup: &RequestSignup{Regex: auth}}).SignupGroups()
+		check("signup", auth, sg, err, RequestSignupFields, []string{"signup_result", "signup_kind", "signup_id"})
+		if err == nil && contains(sg, "signup_by_kind") != contains(sg, "signup_by_id") {
+			t.Fatalf("signup の by が片方だけの設定を受け付けた: %v", sg)
+		}
 	})
+}
+
+// ADR 0098 の 1 節: actor の state (任意) と、signup の行 (3 つ目の種類)。値はすべて架空。
+const (
+	actorStateRegex = ` -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: state=(?P<user_state>[a-z_]{1,32}))?(?: by=(?P<by_kind>[a-z_]{1,32}):(?P<by_id>[A-Za-z0-9_-]{1,64}))?$`
+	signupRegex     = ` -- : \[[A-Za-z0-9_@-]{1,255}\] signup result=(?P<signup_result>success) kind=(?P<signup_kind>[a-z_]{1,32}) id=(?P<signup_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<signup_via>[a-z_]{1,32}))?(?: by=(?P<signup_by_kind>[a-z_]{1,32}):(?P<signup_by_id>[A-Za-z0-9_-]{1,64}))?$`
+)
+
+func signupBlock(regex string) string { return "      signup:\n        regex: '" + regex + "'\n" }
+
+func TestRequestStateAndSignup(t *testing.T) {
+	cfg, err := Load(write(t, logsSource(railsRequest+userBlock("app_line", actorStateRegex)+authBlock(authRegex)+signupBlock(signupRegex))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Sources[len(cfg.Sources)-1]
+	ug, err := s.Request.UserGroups()
+	if err != nil || strings.Join(ug, ",") != "user_kind,user_id,user_state,by_kind,by_id" {
+		t.Fatalf("user groups: %v %v", ug, err)
+	}
+	sg, err := s.Request.SignupGroups()
+	if err != nil || strings.Join(sg, ",") != "signup_result,signup_kind,signup_id,signup_via,signup_by_kind,signup_by_id" {
+		t.Fatalf("signup groups: %v %v", sg, err)
+	}
+	// 書かなければ読まない
+	if sg, err := (&Request{}).SignupGroups(); sg != nil || err != nil {
+		t.Fatalf("書いていない signup: %v %v", sg, err)
+	}
+}
+
+func TestRequestSignupInvalid(t *testing.T) {
+	user := userBlock("app_line", actorRegex)
+	for _, c := range []struct{ name, body, want string }{
+		{"signup_result が無い", user + signupBlock(`signup kind=(?P<signup_kind>\w+) id=(?P<signup_id>\w+)$`), "(?P<signup_result>"},
+		{"signup_id が無い", user + signupBlock(`signup result=(?P<signup_result>\w+) kind=(?P<signup_kind>\w+)$`), "(?P<signup_id>"},
+		{"signup_kind が無い", user + signupBlock(`signup result=(?P<signup_result>\w+) id=(?P<signup_id>\w+)$`), "(?P<signup_kind>"},
+		{"by が片方だけ", user + signupBlock(`signup result=(?P<signup_result>\w+) kind=(?P<signup_kind>\w+) id=(?P<signup_id>\w+) by=(?P<signup_by_id>\w+)$`), "signup_by_kind and signup_by_id"},
+		{"actor の名前", user + signupBlock(`signup result=(?P<signup_result>\w+) kind=(?P<user_kind>\w+) id=(?P<signup_id>\w+)$`), `unknown capture "user_kind"`},
+		{"行末まで固定していない", user + signupBlock(`signup result=(?P<signup_result>\w+) kind=(?P<signup_kind>\w+) id=(?P<signup_id>\w+)`), "must end with $"},
+		{"regex が無い", user + "      signup: {}\n", "regex is required"},
+		// signup の数は http_user の日の値なので、ユーザー ID の取り方が要る
+		{"user_id が無い", signupBlock(signupRegex), "request.signup needs request.user_id"},
+		{"actor に知らない名前", userBlock("app_line", `actor kind=(?P<user_kind>\w+) id=(?P<user_id>\d+) status=(?P<user_status>\w+)$`), `unknown capture "user_status"`},
+	} {
+		_, err := Load(write(t, logsSource(railsRequest+c.body)))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
 }

@@ -635,11 +635,20 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 		return
 	}
 	rate, _ := st.CompleteRate()
-	var kinds, missing []string
+	var kinds, missing, loose, drift []string
 	for _, k := range s.Kinds {
 		kinds = append(kinds, fmt.Sprintf("%s=%d", k.Name, k.Lines))
 		if k.Lines == 0 {
 			missing = append(missing, k.Name)
+		}
+		if k.Loose < 0 {
+			continue
+		}
+		loose = append(loose, fmt.Sprintf("%s=%d", k.Name, k.Loose))
+		// 決定 (ADR 0098 の 1 節): 緩い形が設定に当たった数を 10 行を超え、かつ 1 割を超えて上回れば、アプリの書式の変化に設定が追いついていない。
+		// 緩い形は利用者の入力にも当たるので、小さな差は warn にしない
+		if diff := k.Loose - k.Lines; diff > 10 && diff*10 > k.Loose {
+			drift = append(drift, fmt.Sprintf("%s (緩い形 %d、当たった %d)", k.Name, k.Loose, k.Lines))
 		}
 	}
 	rc := requestCoverage(&st)
@@ -647,6 +656,9 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 		"行の種類: %s。取れている項目: %s。スキャン %.1f MB (直近 %s の 1 本分。run は 1 回に %d 本)",
 		rate, st.Complete, st.Total, st.Expected, st.Starts, st.WithStatus, st.Reused, st.StartsUntagged,
 		strings.Join(kinds, ", "), strings.Join(c.Profile().Fields(), ", "), (c.Scanned()-before)/1e6, d.window, c.QueryCount())
+	if len(loose) > 0 {
+		detail += "。アプリの行の緩い形 (決まった書き出しを含む行): " + strings.Join(loose, ", ")
+	}
 	switch cwlogs.RequestProblem(st) {
 	case cwlogs.RequestProblemID:
 		d.add(src, "requests", DoctorNG, collect.CodeFormatMismatch,
@@ -665,6 +677,13 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 	if rc.Auth != nil {
 		detail += "。" + rc.Auth.Summary()
 	}
+	// ADR 0098 の 1 節: state と登録の行
+	if u := st.Users; u != nil && u.States != nil {
+		detail += "。有効でない利用者 (state) のリクエスト: " + countsLine(u.States)
+	}
+	if sg := st.Signups; sg != nil {
+		detail += fmt.Sprintf("。登録 (signup): 成功 %d (%s)、担当が作った %d、形に合わず捨てた %d", sg.Success, countsLine(sg.Via), sg.By, sg.Invalid)
+	}
 	var warns []string
 	if u := rc.Users; u != nil {
 		// 決定 (ADR 0051 の 4 節): debug_sql は取れていても warn を出し続ける (誤設定に頼る取り方で、直されれば予告なく 0 件になる)
@@ -677,8 +696,15 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 				"request.user_id の正規表現と、アプリがその行を出しているかを確認)")
 		}
 	}
-	if (rc.Users != nil && rc.Users.Invalid > 0) || (rc.Auth != nil && rc.Auth.Invalid > 0) {
-		warns = append(warns, "ユーザー ID・auth の行の、形に合わない値を捨てた (種類は小文字と _、ID は英数字・_・- の 64 文字まで。メールアドレスなどは ID にしない)")
+	if (rc.Users != nil && rc.Users.Invalid > 0) || (rc.Auth != nil && rc.Auth.Invalid > 0) || (st.Signups != nil && st.Signups.Invalid > 0) {
+		warns = append(warns, "ユーザー ID・auth・signup の行の、形に合わない値を捨てた (種類・state・手段は小文字と _、ID は英数字・_・- の 64 文字まで。メールアドレスなどは ID にしない)")
+	}
+	if len(drift) > 0 {
+		warns = append(warns, "設定の正規表現に当たらないアプリの行がある: "+strings.Join(drift, ", ")+
+			" (アプリの行の書式が変わったか、正規表現が狭い。CloudWatch Logs で緩い形の行を見て、設定を直す。arata help ai user_id)")
+	}
+	if a := st.Auth; a != nil && a.ViaUnknown > 0 {
+		warns = append(warns, fmt.Sprintf("auth の知らない手段 (other に寄せた) の成功が %d 件 (アプリが新しい手段を出している。arata の数える手段は password・remember・otp・oauth・app・reset・signup・confirm・other)", a.ViaUnknown))
 	}
 	if len(missing) > 0 {
 		warns = append(warns, "当たらない行の種類: "+strings.Join(missing, ", "))
@@ -970,4 +996,25 @@ func MinSeverityStateChecks(cfg *config.Config, reg *checks.Registry) []string {
 		}
 	}
 	return out
+}
+
+// countsLine は key ごとの数を key の順に並べる (空の key は「なし」)。
+func countsLine(m map[string]int64) string {
+	if len(m) == 0 {
+		return "-"
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		name := k
+		if name == "" {
+			name = "なし"
+		}
+		parts = append(parts, fmt.Sprintf("%s=%d", name, m[k]))
+	}
+	return strings.Join(parts, " ")
 }

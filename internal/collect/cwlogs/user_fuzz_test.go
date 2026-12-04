@@ -19,7 +19,8 @@ import (
 // 値の形の規則。Go の判定は、クエリの中で突き合わせる正規表現と同じものを受ける (どちらかだけが通す値が無い)。
 func FuzzUserValues(f *testing.F) {
 	for _, s := range []string{"user", "staff_member", "42", "a-b_C9", "alice@example.com", "none", "", "User", "x\n", strings.Repeat("a", 33), strings.Repeat("9", 65),
-		"success", "failure", "impersonate", "password", "remember", "not_found_in_database", "user:42", "a|b", "ユーザー"} {
+		"success", "failure", "impersonate", "password", "remember", "not_found_in_database", "user:42", "a|b", "ユーザー",
+		"active", "activ", "actives", "withdrawn", "locked", "unconfirmed", "reset", "confirm", "signup", "sso_x", "SSO", "form", "a_tive", "_ctive"} {
 		f.Add(s)
 	}
 	rules := []struct {
@@ -29,6 +30,9 @@ func FuzzUserValues(f *testing.F) {
 	}{
 		{"kind", userKindPattern, ValidUserKind}, {"id", userIDPattern, ValidUserID}, {"result", authResultPattern, validAuthResult},
 		{"via", authViaPattern, validAuthVia}, {"reason", authReasonPattern, validAuthReason},
+		// ADR 0098 の 1 節: state の形と、state として数える値 (active を除く。クエリは active でない並びを書き並べている)
+		{"state", userStatePattern, validUserStateShape}, {"state key", userStateKeyPattern, ValidUserState},
+		{"signup result", signupResultPattern, validSignupResult}, {"signup via", signupViaPattern, validSignupVia},
 	}
 	res := make([]*regexp.Regexp, len(rules))
 	for i, r := range rules {
@@ -44,6 +48,12 @@ func FuzzUserValues(f *testing.F) {
 		if (ValidUserKind(s) || ValidUserID(s)) && strings.ContainsAny(s, ":|@ \n") {
 			t.Fatalf("形に合った値に区切りの文字がある: %q", s)
 		}
+		// 手段の key は 9 つと other だけ (ログ由来の値で key を増やさない)
+		if validAuthVia(s) {
+			if k, known := authViaKey(s); !authVias[k] || known != (k == s) {
+				t.Fatalf("手段の key %q (known %v) for %q", k, known, s)
+			}
+		}
 	})
 }
 
@@ -57,14 +67,20 @@ func FuzzUserRows(f *testing.F) {
 	f.Add("", "NaN", "-1", "1e99", "denied", "password", "Bad Reason", "Inf", "1e30", "0")
 	f.Add("user:42", "2", "x", "", "", "", "invalid", "0", "", "2")
 	f.Fuzz(func(t *testing.T, kind, users, userLines, bys, result, via, reason, authLines, requests, starts string) {
+		// state と signup の列 (ADR 0098 の 1 節) は、同じ任意の文字列を別の列にも入れて試す (入力の数を変えない: 既存のコーパスを読めるまま)
 		row := map[string]string{"day": "2026-10-21 00:00:00.000", rlRequests: requests, rlStarts: starts, MetricLinesTotal: "10", MetricLinesMatched: "10",
-			"user_kind": kind, rlUsers: users, rlUserLines: userLines, rlBys: bys, "auth_result": result, "auth_via": via, "auth_reason": reason, rlAuthLines: authLines}
+			"user_kind": kind, rlUsers: users, rlUserLines: userLines, rlBys: bys, "auth_result": result, "auth_via": via, "auth_reason": reason, rlAuthLines: authLines,
+			"user_state": reason, "signup_result": result, "signup_via": via, rlSignups: users, rlSignupLines: userLines, rlSignupBys: bys}
 		rr := readRequestRow(row)
-		if rr.UserKind != "" && (!rr.User || !ValidUserKind(rr.UserKind)) || rr.User && rr.UserInvalid || rr.By && !rr.User {
+		if rr.UserKind != "" && (!rr.User || !ValidUserKind(rr.UserKind)) || rr.User && rr.UserInvalid || rr.By && !rr.User ||
+			rr.UserState != "" && (!rr.User || !ValidUserState(rr.UserState)) {
 			t.Fatalf("readRequestRow(%v) = %+v", row, rr)
 		}
 		if rr.Auth != "" && !validAuthResult(rr.Auth) || rr.Auth != "" && rr.AuthInvalid ||
-			rr.AuthVia != "" && (rr.Auth != authSuccess || !validAuthVia(rr.AuthVia)) || rr.AuthReason != "" && (rr.Auth != authFailure || !validAuthReason(rr.AuthReason)) {
+			rr.AuthVia != "" && (rr.Auth != authSuccess || !authVias[rr.AuthVia]) || rr.AuthReason != "" && (rr.Auth != authFailure || !validAuthReason(rr.AuthReason)) {
+			t.Fatalf("readRequestRow(%v) = %+v", row, rr)
+		}
+		if rr.Signup && rr.SignupInvalid || rr.SignupVia != "" && (!rr.Signup || !validSignupVia(rr.SignupVia)) || rr.SignupBy && !rr.Signup {
 			t.Fatalf("readRequestRow(%v) = %+v", row, rr)
 		}
 		// 同じ行を、種類と理由を変えて何度も足す (key の数の上限)
@@ -75,9 +91,11 @@ func FuzzUserRows(f *testing.F) {
 				r[k] = v
 			}
 			r["user_kind"], r["auth_reason"] = fmt.Sprintf("k_%s", strings.Repeat("a", i%30+1)+string(rune('a'+i%26))), fmt.Sprintf("r_%s", strings.Repeat("b", i%40+1)+string(rune('a'+i%26)))
+			r["user_state"], r["signup_via"], r["auth_via"] = fmt.Sprintf("s_%d", i), fmt.Sprintf("v_%c", rune('a'+i%26))+strings.Repeat("c", i%20), fmt.Sprintf("w_%c", rune('a'+i%26))
 			rows = append(rows, r)
 		}
-		st := requestStats(rows, 0.8, &requestStage{userFrom: "app_line", userFields: []string{"user_kind", "user_id", "by_kind", "by_id"}, authFields: []string{"auth_result", "auth_via", "auth_reason"}})
+		st := requestStats(rows, 0.8, &requestStage{userFrom: "app_line", userFields: []string{"user_kind", "user_id", "user_state", "by_kind", "by_id"},
+			authFields: []string{"auth_result", "auth_via", "auth_reason"}, signupFields: []string{"signup_result", "signup_kind", "signup_id", "signup_via", "signup_by_kind", "signup_by_id"}})
 		if _, err := json.Marshal(st); err != nil {
 			t.Fatalf("JSON にできない: %v", err)
 		}
@@ -97,8 +115,16 @@ func FuzzUserRows(f *testing.F) {
 			}
 			return n
 		}
-		if sum(u.Kinds, ValidUserKind) != u.Requests || sum(a.Via, validAuthVia) != a.Success || sum(a.Reasons, validAuthReason) != a.Failure {
+		if sum(u.Kinds, ValidUserKind) != u.Requests || sum(a.Via, func(k string) bool { return authVias[k] }) != a.Success || sum(a.Reasons, validAuthReason) != a.Failure {
 			t.Fatalf("和が合わない: %+v %+v", u, a)
+		}
+		// state の key は state として数える値だけで、和は ID の付いた数を超えない。手段の知らない値は other に寄せた数を超えない
+		if _, ok := u.States[""]; ok || sum(u.States, ValidUserState) > u.Requests || a.ViaUnknown < 0 || a.ViaUnknown > a.Via[otherKey] {
+			t.Fatalf("state・手段: %+v %+v", u, a)
+		}
+		sg := st.Signups
+		if sg.Success < 0 || sg.Invalid < 0 || sg.By < 0 || sg.By > sg.Success || sg.Success+sg.Invalid > st.Starts || sum(sg.Via, validSignupVia) != sg.Success {
+			t.Fatalf("signups: %+v (starts %d)", sg, st.Starts)
 		}
 		if _, ok := u.Kinds[""]; ok {
 			t.Fatalf("種類の無い ID を数えた: %+v", u)

@@ -457,8 +457,9 @@ Rails の既定のログは、送信元とパスが最初の行 (`Started …`)�
 `request_lines` のソースは、アプリが足した 2 種類の行を読んで、リクエスト単位の項目にする。足す行の形と出し方 (種類と内部の ID だけ。around_action の ensure。副作用なしに読む) は ADR 0052 と `arata help ai user_id`。
 
 ```
-actor kind=user id=42 [by=staff:5]                                      … そのリクエストが認可に使った、ログインした身元。by は実際に操作した人
-auth result=success|failure|impersonate kind=user id=42|none [via=password|remember] [by=staff:5] [reason=invalid]
+actor kind=user id=42 [state=withdrawn] [by=staff:5]                    … そのリクエストが認可に使った、ログインした身元。by は実際に操作した人。state は ADR 0098
+auth result=success|failure|impersonate kind=user id=42|none [via=password] [by=staff:5] [reason=invalid]
+signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登録 (ADR 0098。request.signup)
 ```
 
 ```yaml
@@ -467,7 +468,7 @@ auth result=success|failure|impersonate kind=user id=42|none [via=password|remem
         from: app_line                 # none (既定。書かないのと同じ) | app_line | debug_sql
         regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: by=(?P<by_kind>[a-z_]{1,32}):(?P<by_id>[A-Za-z0-9_-]{1,64}))?$'
       auth:
-        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>password|remember))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$'
+        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$'
 ```
 
 確かめた事実 (本物の Logs Insights): `parse` は任意の名前付きキャプチャ (`(?:…(?<名前>…))?`) を受け、合わない行ではその項目だけが空になる。`$` は `@message` の終わりに当たる。
@@ -508,6 +509,14 @@ auth result=success|failure|impersonate kind=user id=42|none [via=password|remem
 - **保存** (日次の metric。`From` は `http_user`。後の値で置き換える): `user_requests` (key = 種類)・`user_requests_by`・`user_id_invalid`・`auth_success` (key = 手段。無ければ空)・
   `auth_failures` (key = 理由。無ければ空)・`auth_impersonate`・`auth_invalid`。ユーザー ID を key に置く集計は作らない (段 1 のチェックが、下限を超えた key の上位 N 件と分布として足す。
   そのとき主体は `<kind>:<id>` の 1 つの軸にする。値の規則から `:` と `|` は入らない)
+- **ADR 0098 の 1 節 (state・via の 9 つ・signup の行・緩い形の数)**:
+  - `user_state` (任意) は actor の組の 3 つ目に入れる (`<種類> <ID> <state か ->`)。形 (`[a-z_]{1,32}`) に合わない state の行は組にならず、利用者として数えない (形に合わない state を持つ要求を、ふつうの利用者と取り違えない)。
+    1 段目の後で分け、`active` でない値だけを `user_state` の列にする (Insights の正規表現に否定が無いので、`active` と違う並びを書き並べる。`ValidUserState` と同じものを受けることをファズが確かめる)
+  - 決定: state の付いた要求は、利用者ごとの数 (U1・U2・U3。0071・0094) から外す (`filter not ispresent(user_state)`。by と同じ扱い)。0089 の数はまだ実装が無い。数は `user_requests_state` (key = state)
+  - `auth_via` は値の一覧ではなく形 (`[a-z_]{1,32}`) で受け、Go の側で `password`・`remember`・`otp`・`oauth`・`app`・`reset`・`signup`・`confirm`・`other` の 9 つに寄せる (ほかは `other`、数を `auth_via_unknown`。doctor が warn)
+  - `request.signup` (`user_id` が要る): `signup_result` (`success` だけ)・`signup_kind`・`signup_id` が必須。種類と ID (by も) は actor と同じく同じ行の組。日の値は `signup_success` (key = 経路)・`signup_by`・`signup_invalid`
+  - 緩い形の数: 解釈率のクエリだけが `actor kind=`・`auth result=`・`signup result=` を含む行を数え、doctor の「行の種類」に並べる。決定: 緩い形が当たった数を 10 行を超え、かつ 1 割を超えて上回れば warn
+    (利用者の入力にも当たるので、小さな差は見ない。判定には使わない)
 - **coverage と doctor**: `coverage.formats[].requests` に `users` (`from`・`with_user`・`user_rate`・`kinds`・`with_by`・`user_id_invalid`) と `auth` (`success`・`via`・`failure`・`reasons`・`impersonate`・`invalid`)。
   run の stats (`request_stats`) にも割合を残す。doctor の `requests` の行は同じ数を出し、「行の種類」に `user_id`・`auth` の当たった数を足す。
   `from: debug_sql` の間は取れていても warn (誤設定に頼る取り方で、直されれば予告なく 0 件になる)、ID が 0 件・形に合わない値を捨てたときも warn
