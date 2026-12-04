@@ -229,6 +229,10 @@ func TestCollectActivity(t *testing.T) {
 	if _, ok := m[day+"|"+MetricInactiveDormantUnknown+"|"]; ok {
 		t.Fatal("分かる日に unknown を出した")
 	}
+	// ふつうの利用者の要求は state ごとの数に入れない (state の空の key を作らない)
+	if _, ok := m[day+"|"+MetricInactiveStates+"|"]; ok {
+		t.Fatal("state の無い要求を state ごとの数に入れた")
+	}
 	for _, r := range sink.recs {
 		mt := r.(record.Metric)
 		if strings.HasPrefix(mt.Metric, "signup_") != (mt.From == record.KindHTTPSignup) || !strings.HasPrefix(mt.Metric, "signup_") && mt.From != record.KindHTTPUserActivity {
@@ -397,5 +401,70 @@ func TestActivityTruncatedHours(t *testing.T) {
 	}
 	if m := sink.metrics(); m["2026-10-21|"+MetricActivityTruncated+"|"] != 1 || m["2026-10-21|"+MetricInactiveSignals+"|D"] != 1 {
 		t.Fatalf("%s", dump(m))
+	}
+}
+
+// 版をまたぐ互換: v0.40.0 の A の部分の行 (軸は (1 分, 送り元, a_kind・a_id・a_state, 作った ID, 経路)。state の付いた要求と登録だけ) が
+// 置いてある時は読み直さず、新しい形の時と混ぜて日の値を作り直す。S と登録の数は、全部を新しい形で読んだときと同じ。
+// 旧い形の時は user_last_seen を進めない (ふつうの利用者の行が無い)。D はそれより後の時の利用者だけ。
+func TestCollectActivityOldParts(t *testing.T) {
+	sim := &cwlogstest.Sim{Events: activityEvents()}
+	old := func(at time.Time, ip string, n, ok, pr int, kv ...string) map[string]string {
+		return cwlogstest.Rows(append([]string{"t", at.Format("2006-01-02 15:04:05.000"), "ip", ip, activityHits, fmt.Sprint(n), "a_n_ok", fmt.Sprint(ok), "a_n_pr", fmt.Sprint(pr)}, kv...)...)
+	}
+	st := func(id, state string) []string { return []string{"a_kind", "user", "a_id", id, "a_state", state} }
+	sg := func(id, via string) []string { return []string{"a_skind", "user", "a_sid", id, "signup_via", via} }
+	// activityEvents の 00:00〜04:00 を、v0.40.0 の A が返した形で置く
+	parts := &memParts{}
+	oldHours := map[int][]map[string]string{
+		2: {old(day21(2, 10, 0), "198.51.100.7", 1, 1, 0, st("50", "withdrawn")...), old(day21(2, 20, 0), "198.51.100.8", 1, 0, 1, st("50", "withdrawn")...),
+			old(day21(2, 30, 0), "198.51.100.8", 1, 0, 0, st("50", "withdrawn")...)},
+		3: {old(day21(3, 0, 0), "198.51.100.9", 1, 0, 0, st("51", "locked")...), old(day21(3, 1, 0), "198.51.100.9", 1, 0, 0, st("51", "locked")...),
+			old(day21(3, 2, 0), "198.51.100.9", 1, 1, 0, st("52", "unconfirmed")...), old(day21(3, 3, 0), "198.51.100.9", 1, 1, 0, st("53", "frozen")...)},
+		4: {old(day21(4, 0, 0), "203.0.113.7", 1, 0, 1, sg("60", "form")...), old(day21(4, 1, 0), "203.0.113.7", 1, 0, 1, sg("61", "form")...),
+			old(day21(4, 3, 0), "203.0.113.7", 1, 0, 1, sg("62", "oauth")...), old(day21(4, 4, 0), "203.0.113.7", 1, 0, 1, sg("61", "form")...)},
+	}
+	for h := 0; h <= 4; h++ {
+		if err := parts.PutParts(t.Context(), "web", ActivityPartsQuery, day21(h, 0, 0), oldHours[h], 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	col, f := activityCollector(t, sim, parts, activityNow, record.KindHTTPUserActivity, record.KindHTTPSignup)
+	seen := &memLastSeen{}
+	col.LastSeen = seen
+	sink := &sinkRecorder{}
+	if err := col.Collect(t.Context(), collect.Window{From: activityNow.Add(-time.Hour), To: activityNow}, sink); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.Queries()); n != 4 {
+		t.Fatalf("queries = %d, want 4 (05:00〜08:00。旧い形の時は読み直さない)", n)
+	}
+	// 全部を新しい形で読んだとき (TestCollectActivity) と同じ S と登録の値
+	all, fAll := activityCollector(t, sim, &memParts{}, activityNow, record.KindHTTPUserActivity, record.KindHTTPSignup)
+	all.LastSeen = &memLastSeen{}
+	want := &sinkRecorder{}
+	if err := all.Collect(t.Context(), collect.Window{From: activityNow.Add(-time.Hour), To: activityNow}, want); err != nil || len(fAll.Queries()) != 9 {
+		t.Fatal(err)
+	}
+	got, w := sink.metrics(), want.metrics()
+	for k, v := range w {
+		if strings.Contains(k, "|inactive_signals|") || strings.Contains(k, "|inactive_dormant_unknown|") || strings.Contains(k, "|user_last_seen_since|") {
+			continue
+		}
+		if got[k] != v {
+			t.Errorf("%s = %v, want %v (全部を新しい形で読んだとき)", k, got[k], v)
+		}
+	}
+	for k := range got {
+		if _, ok := w[k]; !ok {
+			t.Errorf("余分な値 %s = %v", k, got[k])
+		}
+	}
+	// user_last_seen は新しい形で読んだ時 (05:00〜) の利用者だけで進める。始まりの日はその日
+	if c := strings.Join(seen.calls, " "); c != "2026-10-21|user:43|2025-09-16 2026-10-21|user:44|2025-09-16" || seen.since != "2026-10-21" {
+		t.Fatalf("TouchUsers: %s (since %s)", c, seen.since)
+	}
+	if got["2026-10-21|"+MetricInactiveDormantUnknown+"|"] != 2 {
+		t.Fatalf("D の分からない数: %s", dump(got))
 	}
 }

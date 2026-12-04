@@ -22,7 +22,17 @@ func FuzzActivityRows(f *testing.F) {
 	f.Fuzz(func(t *testing.T, at, first, ip, n, ok, pr, kind, id, state, skind, sid, via, prev, since string) {
 		row := map[string]string{"t": at, "a_t": first, "ip": ip, activityHits: n, "a_n_ok": ok, "a_n_pr": pr,
 			"user_kind": kind, "user_id": id, "user_state": state, "a_skind": skind, "a_sid": sid, "signup_via": via, "a_prev": prev, "a_since": since}
-		if r, good := readActivityRow(row); good {
+		// v0.40.0 の形の部分の行 (利用者の列が a_kind・a_id・a_state) も同じ規則で読む (版をまたぐ互換)
+		oldRow := map[string]string{"t": at, "ip": ip, activityHits: n, "a_n_ok": ok, "a_n_pr": pr,
+			"a_kind": kind, "a_id": id, "a_state": state, "a_skind": skind, "a_sid": sid, "signup_via": via}
+		if r, good := readActivityRow(oldRow); good && (r.seen || r.prev != "" || r.since != "" || r.user != "" && r.state == "") {
+			t.Fatalf("旧い形の行をふつうの活動にした: %+v", r)
+		}
+		for _, in := range []map[string]string{row, oldRow} {
+			r, good := readActivityRow(in)
+			if !good {
+				continue
+			}
 			// 規則: 数は 1 以上の有限の値で上限で丸める。通った数は数を超えない。身元は形に合ったときだけ
 			if !(r.n >= 1) || r.n > maxRequestCount || r.passed < 0 || r.passed > r.n {
 				t.Fatalf("数 %+v", r)

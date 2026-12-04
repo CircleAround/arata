@@ -710,6 +710,9 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   D は、前の日が `dormant_days` (既定 90) より前か、記録が無く始まりの日が `dormant_days` 以上前のとき。前の日が分からない・始まりから `dormant_days` が過ぎていないときは「分からない」。
   日の値 (From は `http_user_activity`): `inactive_signals` (key = 印の組。今は `D`。その日の利用者の数)、`inactive_dormant_unknown`、`user_last_seen_since` (UNIX 秒)、
   `activity_truncated_hours` (行の上限に当たった時の数)。D だけでは報告しない (ADR 0098 の 2 節)。チェックは coverage.notes に、窓の中の組の数・分からない間の残りの日数・上限に当たった日を出す
+- 決定 (版をまたぐ互換): v0.40.0 の A の部分の行 (軸は (1 分, 送り元, `a_kind`・`a_id`・`a_state`, …)。state の付いた要求と登録だけ) は読み直さない。
+  今の列と同じに読み (`a_t` が無ければ `t` を分として使う)、新しい形の時と混ぜて日の値を作り直す。時ごとに 1 つの形なので二重には数えない。
+  旧い形の時は `user_last_seen` を進めない (ふつうの利用者の行が無い)。始まりの日は新しい形で初めて読んだ日になり、そこから `dormant_days` は D が分からない
 - 決定 (時の部品): B と同じ。(source, `user_activity`, hour) の部分の行で続きから読み、読んだ日と前の日を作り直す。`http_signup` と `http_user_activity` のどちらかを要る run だけが A を読み、
   出すのは要る種類だけ (hourly に S だけを入れたなら、signup の日の値は出さない)
 - 決定 (S の日の値。種類 `http_user_activity`): `inactive_requests`・`inactive_passed` (key = `<kind>:<id>|<state>`)、`inactive_first` (key = `…|<state>|<ip>`、値は UNIX 秒。IP が読めなければ空)。

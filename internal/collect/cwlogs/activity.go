@@ -216,11 +216,21 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 	if !ok || !(n >= 1) {
 		return activityRow{}, false
 	}
-	// 分は最初の要求の時刻から。同じ時の中にあるときだけ使う (外れた値は時の頭にする)
+	// 分は最初の要求の時刻 (a_t) から。同じ時の中にあるときだけ使う。a_t の無い行は t の分 (v0.40.0 の形は t が分。今の形の t は時の頭)
 	hour := t.UTC().Truncate(time.Hour)
-	out := activityRow{t: hour, n: n, trunc: r[activityTrunc] == "1"}
+	out := activityRow{t: t.UTC().Truncate(time.Minute), n: n, trunc: r[activityTrunc] == "1"}
 	if at, ok := parseTime(r["a_t"]); ok && !at.Before(hour) && at.Before(hour.Add(time.Hour)) {
 		out.t = at.UTC().Truncate(time.Minute)
+	}
+	// 決定 (版をまたぐ互換): v0.40.0 の部分の行は利用者の列が a_kind・a_id・a_state (state の付いた要求だけ)。読み直さずに、今の列と同じに読む
+	if _, ok := r["user_id"]; !ok {
+		if id, ok := r["a_id"]; ok {
+			r = map[string]string{"user_kind": r["a_kind"], "user_id": id, "user_state": r["a_state"], "a_n_ok": r["a_n_ok"], "a_n_pr": r["a_n_pr"],
+				"a_skind": r["a_skind"], "a_sid": r["a_sid"], "signup_via": r["signup_via"], "ip": r["ip"]}
+			if r["user_state"] == "" {
+				r["user_state"] = "-" // 旧い形の利用者の行は必ず state 付き。state の読めない行をふつうの活動にしない
+			}
+		}
 	}
 	if ip, err := netip.ParseAddr(strings.TrimSpace(r["ip"])); err == nil && ip.Zone() == "" {
 		out.ip = ip.Unmap()
@@ -384,7 +394,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 				}
 			}
 		}
-		if r.user != "" {
+		if r.state != "" {
 			if states[day] == nil {
 				states[day], users[day] = map[string]float64{}, map[string]*inactiveDay{}
 			}
