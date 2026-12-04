@@ -81,7 +81,8 @@ aratam notify --in /var/lib/arata/out/daily
   (report.md は data の全キーを列挙するので 1 件が 10 行を超え、Slack では読めない)。主要キーの対応表は `internal/notify/compact.go` の `keyFields`
   (例: unknown_assume_role = caller・count・ips・last_time、new_principal = kind・count・ips・external_account、login_bruteforce = ip・count・date・reason・threshold)。
   対応表に無いチェックは count と ips だけ。summary の文に既に入っている値は繰り返さない (文字列は部分一致、数値は「N 件」「N 回」の形で見る)。リストは 3 個まで。
-  件数 0 の区分は出さない。カバレッジは問題 (取れなかったソース・解釈率の code・スキップしたチェック) があるときだけ出す。末尾に `全文: <dir>/report.md` を添える。
+  件数 0 の区分は出さない。カバレッジは問題 (取れなかったソース・解釈率の code・スキップしたチェック) があるときだけ出す。
+  決定 (ADR 0097): `coverage.formats[].outside_code` (`stream_prefix` の外のストリームに形式に合う行が下限を超えて出ている) があれば、「形式の解釈率の警告」に外の行の数の 1 行を規則で足す (解釈率の code と同時でも両方。数だけで code が無ければ出さない)。送り先と静かの判定は変えない。末尾に `全文: <dir>/report.md` を添える。
   期間レポートは report.md から件数 0 の節 (`## 見出し (0)`) を除き、見出しを `*見出し*`、`**太字**` を `*太字*` に置き換えて送る。
   決定 (ADR 0041): このとき行ごとに目に見えない文字を除く (report.md の summary はログ由来で、この経路だけ下の規則が掛かっていなかった)。
 - メッセージ: report 由来の文字列は `&` `<` `>` をエスケープする。ログ由来の値 (User-Agent など) が `<!channel>` やリンクとして働かないようにするため。メンションは設定に書いたものだけを付ける。

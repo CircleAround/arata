@@ -37,6 +37,12 @@ type Profile struct {
 	req *requestStage
 	// paths はパスの型の規則 (path_ids。paths.go)。書いていなければ nil。
 	paths *pathids.Compiled
+	// streamPrefix は stream_prefix (空なら絞らない)。unfiltered は前処理から先頭の `filter @logStream like` を除いたもの (stream.go)。
+	streamPrefix, unfiltered string
+	// siblings は同じロググループのほかのソースの stream_prefix (外に数えない。stream.go)。
+	siblings []string
+	// streamAxis は解釈率のクエリの集計の軸に印 (StreamField) を足すか (marked が作ったプロファイルだけ)。
+	streamAxis bool
 }
 
 // Has は前処理が正規化フィールド name を作るか。
@@ -98,9 +104,6 @@ func ProfileFor(src config.Source) (Profile, error) {
 	default:
 		return Profile{}, fmt.Errorf("cwlogs: unsupported format %q", src.Format)
 	}
-	if src.StreamPrefix != "" {
-		body = "filter @logStream like /^" + regexLiteral(src.StreamPrefix) + "/\n| " + body
-	}
 	if len(src.Resources) > 0 {
 		// 決定 (ADR 0028): 資源 (httpSourceId) で絞るのは前処理に入れる。解釈率・全集計が同じ範囲を数える。
 		// Insights はロググループ全体をスキャンするので費用は減らない
@@ -110,7 +113,11 @@ func ProfileFor(src config.Source) (Profile, error) {
 		}
 		body += "\n| filter httpSourceId like /^(" + strings.Join(alts, "|") + ")$/"
 	}
-	p.Prelude = body
+	p.Prelude, p.unfiltered = body, body
+	if src.StreamPrefix != "" {
+		p.streamPrefix = src.StreamPrefix
+		p.Prelude = "filter @logStream like /^" + regexLiteral(src.StreamPrefix) + "/\n| " + body
+	}
 	return p, nil
 }
 

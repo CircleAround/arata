@@ -49,6 +49,7 @@
             "SOURCE_CATCHUP_TRUNCATED",
             "SOURCE_COLLECT_LIMITED",
             "NO_LOG_LINES",
+            "STREAM_PREFIX_OUTSIDE",
             "LOG_GROUP_UNVERIFIED",
             "TRAIL_FILE_INVALID",
             "AGGREGATE_TRUNCATED",

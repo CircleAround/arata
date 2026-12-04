@@ -151,11 +151,11 @@ func WAFQueries(p Profile, c config.Checks) []MergedQuery {
 	var qs []MergedQuery
 	if mergeCount {
 		lines := head + probeParse + "\n| stats count(*) as " + MetricLinesTotal + ", count(" + p.MatchField + ") as " + MetricLinesMatched +
-			" by bin(1d) as day, acl, rule, action, " + countAxes + tail(MetricLinesTotal)
+			" by bin(1d) as day, acl, rule, action, " + countAxes + p.streamGroup() + tail(MetricLinesTotal)
 		qs = append(qs, MergedQuery{Name: wafLines, Query: lines, Metrics: []string{MetricLinesTotal, MetricWAFRuleAction, MetricWAFBlock, MetricWAFCountMatch}})
 	} else {
 		lines := head + "\n| stats count(*) as " + MetricLinesTotal + ", count(" + p.MatchField + ") as " + MetricLinesMatched +
-			" by bin(1d) as day, acl, rule, action" + tail(MetricLinesTotal)
+			" by bin(1d) as day, acl, rule, action" + p.streamGroup() + tail(MetricLinesTotal)
 		qs = append(qs, MergedQuery{Name: wafLines, Query: lines, Metrics: []string{MetricLinesTotal, MetricWAFRuleAction, MetricWAFBlock}})
 	}
 

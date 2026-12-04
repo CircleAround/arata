@@ -222,6 +222,12 @@ type FormatCoverage struct {
 	Yields []string `json:"yields,omitempty"`
 	// Requests は request_lines 形式のソースの、リクエスト単位にまとめた結果 (ADR 0051)。それ以外の形式では出さない。
 	Requests *RequestCoverage `json:"requests,omitempty"`
+	// OutsideMatched は stream_prefix のあるソースで、接頭辞の外のストリーム (同じロググループのほかのソースの接頭辞を除く) に出た、
+	// 形式に合う行の数 (集めていない。ADR 0097)。0 なら出さない。
+	OutsideMatched int64 `json:"outside_matched,omitempty"`
+	// OutsideCode は、外の行が下限 (日ごとに 10 行以上、かつ中の形式に合う行の 1% 以上) を超えた日があれば STREAM_PREFIX_OUTSIDE (警告)。
+	// code (解釈率) とは別に出す (行が外に移ると、解釈率の FORMAT_MISMATCH と同時に起きる)。
+	OutsideCode string `json:"outside_code,omitempty"`
 }
 
 // RequestCoverage は request_lines 形式のソースが行を request_id でまとめた結果。

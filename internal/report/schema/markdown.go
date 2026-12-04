@@ -92,6 +92,13 @@ func (r *Report) Markdown() string {
 				fmt.Fprintf(&b, "、記録: %s", strings.Join(f.Yields, ", "))
 			}
 			b.WriteString("\n")
+			if f.OutsideMatched > 0 {
+				fmt.Fprintf(&b, "    - stream_prefix の外のストリームに形式に合う行: %d (集めていない)", f.OutsideMatched)
+				if f.OutsideCode != "" {
+					fmt.Fprintf(&b, " `%s`", f.OutsideCode)
+				}
+				b.WriteString("\n")
+			}
 			if q := f.Requests; q != nil && q.CompleteRate != nil {
 				fmt.Fprintf(&b, "    - リクエスト単位: まとめられた割合 %.2f (%d/%d)、閾値 %.2f、ステータスあり %d、request_id の使い回し %d、タグの無い最初の行 %d\n",
 					*q.CompleteRate, q.Complete, q.Total, q.Expected, q.WithStatus, q.Reused, q.StartsUntagged)

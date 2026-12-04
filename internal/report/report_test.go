@@ -183,3 +183,28 @@ func TestBuildTriage(t *testing.T) {
 		t.Fatalf("without Input.Triage, no triage:\n%s", b)
 	}
 }
+
+// 決定 (ADR 0097): stream_prefix の外の行の数は、解釈率の行の下に出す (下限を超えたら code も)。共有のゴールデンには足さない。
+func TestMarkdownStreamOutside(t *testing.T) {
+	in := Input{Profile: "daily", Now: time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC), Formats: []FormatCoverage{
+		{Source: "web", Format: "nginx_access", LogGroup: "prod-nginx-access", Total: 10, Matched: 10, MatchRate: ptr(1), Expected: 0.8, OutsideMatched: 1500, OutsideCode: "STREAM_PREFIX_OUTSIDE"},
+		{Source: "api", Format: "nginx_access", LogGroup: "prod-nginx-access", Total: 10, Matched: 10, MatchRate: ptr(1), Expected: 0.8, OutsideMatched: 3},
+	}}
+	md := Build(in).Markdown()
+	for _, want := range []string{
+		"    - stream_prefix の外のストリームに形式に合う行: 1500 (集めていない) `STREAM_PREFIX_OUTSIDE`\n",
+		"    - stream_prefix の外のストリームに形式に合う行: 3 (集めていない)\n",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("missing %q:\n%s", want, md)
+		}
+	}
+	j, err := Build(in).JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schematest.Conforms(t, schema.ReportSchema, j, &schema.Report{})
+	if !strings.Contains(string(j), `"outside_matched": 1500`) || !strings.Contains(string(j), `"outside_code": "STREAM_PREFIX_OUTSIDE"`) {
+		t.Fatalf("json:\n%s", j)
+	}
+}

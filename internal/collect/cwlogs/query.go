@@ -78,9 +78,9 @@ func HTTPLinesQuery(p Profile, c config.Checks) string {
 		for _, g := range ug {
 			group += ", " + g
 		}
-		b.WriteString("\n| stats " + strings.Join(aggs, ", ") + " by day" + group + ", " + rlStarts)
+		b.WriteString("\n| stats " + strings.Join(aggs, ", ") + " by day" + group + ", " + rlStarts + p.streamGroup())
 	} else {
-		b.WriteString("\n| stats count(*) as " + MetricLinesTotal + ", count(" + p.MatchField + ") as " + MetricLinesMatched + " by bin(1d) as day" + group)
+		b.WriteString("\n| stats count(*) as " + MetricLinesTotal + ", count(" + p.MatchField + ") as " + MetricLinesMatched + " by bin(1d) as day" + group + p.streamGroup())
 	}
 	b.WriteString("\n| sort " + MetricLinesTotal + " desc")
 	b.WriteString("\n| limit " + strconv.Itoa(MaxRows))
@@ -158,7 +158,7 @@ func rateLimitedRow(rl config.RateLimitedIP, r map[string]string) bool {
 // LinesQuery は解釈率だけの計測クエリ。日ごとの総行数と解釈できた行数を返す (設計書 2-2)。
 // Collect は解釈率を集計とまとめたクエリ (HTTPLinesQuery / WAFLinesQuery) で測る。これは doctor の費用の実測に使う。
 func LinesQuery(p Profile) string {
-	return p.Prelude + "\n| stats count(*) as " + MetricLinesTotal + ", count(" + p.MatchField + ") as " + MetricLinesMatched + " by bin(1d) as day"
+	return p.Prelude + "\n| stats count(*) as " + MetricLinesTotal + ", count(" + p.MatchField + ") as " + MetricLinesMatched + " by bin(1d) as day" + p.streamGroup()
 }
 
 // SampleQuery は解釈できなかった行の例を最大 n 行返すクエリ (FORMAT_MISMATCH の原因特定用)。

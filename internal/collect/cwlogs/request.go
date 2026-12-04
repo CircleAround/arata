@@ -282,7 +282,7 @@ func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, use
 	if users {
 		aggs = append(aggs, p.req.userAggs()...)
 	}
-	b.WriteString("\n| stats " + strings.Join(aggs, ", ") + " by " + rlID)
+	b.WriteString("\n| stats " + strings.Join(aggs, ", ") + " by " + rlID + p.streamGroup())
 	if users {
 		for _, l := range p.req.userSplit() {
 			b.WriteString("\n| " + l)

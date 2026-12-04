@@ -56,6 +56,7 @@ const (
 	RebuiltFromScratch          = "REBUILT_FROM_SCRATCH"
 	RolePolicyLarge             = "ROLE_POLICY_LARGE"
 	ListedQueryFailed           = "LISTED_QUERY_FAILED"
+	StreamPrefixOutside         = "STREAM_PREFIX_OUTSIDE"
 	// arata repo check (監査を回すリポジトリの一式と、GitHub の設定。ADR 0060)
 	RepoSetDiffers               = "REPO_SET_DIFFERS"
 	RepoNotifyMismatch           = "REPO_NOTIFY_MISMATCH"
@@ -148,6 +149,7 @@ var All = []Code{
 	{SourceCatchupTruncated, arataOnly, "ソースの遅れが max_catchup を超え、古い分を取りこぼした (警告)"},
 	{SourceCollectLimited, arataOnly, "ソースの 1 回の収集が max_collect に当たり、そこまで集めて止めた (続きは次の回。警告)"},
 	{NoLogLines, arataOnly, "窓の中にログの行が無い (log_group / stream_prefix の誤りの疑い。警告)"},
+	{StreamPrefixOutside, arataOnly, "stream_prefix の外のストリームに、そのソースの形式に合う行が出ていて、集めていない (ストリームの名前が変わった疑い。警告。ADR 0097)"},
 	{LogGroupUnverified, arataOnly, "ロググループの保存期間などを確かめられないまま問い合わせた (範囲の確認をしていない。警告)"},
 	{TrailFileInvalid, arataOnly, "trail の S3 のファイルを読めず (gzip・JSON の誤り、大きさの上限)、飛ばした (その中の記録は数えていない。警告)"},
 	{AggregateTruncated, arataOnly, "集計が行の上限で切れ、件数が下限になった (警告)"},
