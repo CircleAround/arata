@@ -692,6 +692,27 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `max_scan_gb` は 1 回の収集の全部のクエリ (形式と B) の合計に効く
 - 未確認 (実データで確かめる): 登録の成功のステータスとパスの実際の値、B の 1 時間の読み取り量、既定の下限 (`min_count` 3・`shared_min_count` 15。仮の値)
 
+### 2-11. 有効でない利用者の要求と、signup の行で数える登録 (`http_user_activity`。A。ADR 0098 の 2 節・3 節・5 節。実装の 2 段目)
+
+`user_inactive_access` (S) と、signup の行で数える `signup_burst` の材料。どちらも request_lines の行 (2-5 の `state`・`signup`) を読むクエリ **A** (`user_activity`) 1 本から作る。例の値は架空。
+
+- **A**: `checks.user_inactive_access.sources` (`user_state` と method・status を取り出すソース) か `checks.signup_burst.sources` (request.signup と ip を取り出すソース) に書いたソースだけで流す
+  (`config check` が確かめる。同じソースを signup_burst の `sources` と `path_sources` の両方には書けない)。1 段目で要求にまとめ (`latest(rl_v_signup)` など)、
+  `by` の付いた要求 (actor・signup の両方) を外し、`state` の付いた要求か signup の要求だけを残す。通った = 2xx、または GET・HEAD 以外の 3xx (status の無い要求は通っていない側に数える)。
+  `stats count(*) as a_n, count(a_ok) …, count(a_pr) … by t (1 分), ip, a_kind, a_id, a_state, a_skind, a_sid, signup_via` → `sort` → `limit 10000`
+- 決定 (列): 3 段目 (`user_last_seen` と R・N・D・X) で列と軸 (時 × 利用者) を足す前提で、2 段目は S と signup の行の数に要る列だけにする
+- 決定 (時の部品): B と同じ。(source, `user_activity`, hour) の部分の行で続きから読み、読んだ日と前の日を作り直す。`http_signup` と `http_user_activity` のどちらかを要る run だけが A を読み、
+  出すのは要る種類だけ (hourly に S だけを入れたなら、signup の日の値は出さない)
+- 決定 (S の日の値。種類 `http_user_activity`): `inactive_requests`・`inactive_passed` (key = `<kind>:<id>|<state>`)、`inactive_first` (key = `…|<state>|<ip>`、値は UNIX 秒。IP が読めなければ空)。
+  `states` にある状態の利用者だけを、日ごとに要求の多い順に 500 まで。`inactive_state_requests` (key = state。全部の state)、`inactive_dropped`、`activity_hours`
+- 決定 (signup の行の日の値。種類 `http_signup`): 同じ ID の登録は日ごとに最初の 1 回だけ数え、B と同じ滑る窓の値 (`signup_window_max` など) を作る。
+  加えて `signup_window_ids` (key = `<ip>|<kind>:<id>`、値は時刻) と `signup_window_via` (key = `<ip>|<via>`)。最初の窓の IP ごとに ID は 20 まで
+- 決定 (チェック): `user_inactive_access` は `states` の状態で通った要求があれば critical、すべて拒まれたら medium、`states` にも `ignore_states` にも無い値は `unknown_state=<値>|<日>` (medium)。
+  `states` は既定を持たない (アプリが決める値。雛形に `[withdrawn, suspended, deleted]` を案として書く)。`signup_burst` は `sources` と `path_sources` の両方を読み、data に `created_ids`・`via`
+- doctor: queries の行に A、`activity_cost` の行に読むプロファイルと「1 日に読むのは 1 日分」
+- 作らない (3 段目): R・N・D・X、`user_last_seen`、signup_burst と user_inactive_access の `related`
+- 未確認 (実データで確かめる): Insights が A を受理するか (2 引数の coalesce、`concat` と passed の正規表現)、A の 1 時間の読み取り量、アプリの state の値
+
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
 **ここは提案。** (第 1 段の plain・既定の項目は実環境で確かめた。9 章の「記録の集め方」の決定) 案の比較 (S3 を直接読む、Athena、S3 Select)・費用の見積もり・出典は ADR 0046 (状態: 提案)。実際のログで確かめて採用を決めたら、この節を仕様に書き直す。
@@ -1428,7 +1449,8 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | user_id_enumeration | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が ID を含む型で開いた異なる ID の数が、本人とアプリの平常帯を超え (または窓で超え)。拒否に混ざる成功は high。決定: ADR 0071・0087 | high / medium |
 | user_path_breadth | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が触った型の異なりの数が、本人とアプリの平常帯を超え。決定: ADR 0071 | low |
 | rate_limited_ip | daily | http_access (+ `user_sources` を書けば http_user) | アプリの回数の制限 (既定 429) が 1 日に `min_count` (既定 20) 以上返った IP。同じ IP からログインできた利用者の数 (`ip_users`) を添える。平常帯は持たない。決定: ADR 0094 の 2 節 | low |
-| signup_burst | hourly | http_signup (`path_sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0098 の 3 節 | high |
+| signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0098 の 3 節 | high |
+| user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節 | critical |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
 | admin_ops_unknown | daily | regex (admin) | 実行ユーザーが admin_users に無い | high |
@@ -1475,6 +1497,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 |---|---|---|---|---|
 | user_denied / user_id_enumeration / user_path_breadth | event | `<kind>:<id>` | 重大度 + 理由 (user_id_enumeration は型ごとの理由) | 材料は 2-7 の日の値。1 日の値が下限以上で、本人の平常帯 (`baseline_days` 日の中央値 × `factor`) とアプリの平常帯 (記録のある日の、その日いちばん多かった利用者の値の中央値 × `app_factor`) を超える。user_denied と user_id_enumeration は窓 (`window` 日の和) でも判定する |
 | signup_burst | event | `<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
+| user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 
 - 決定: `sources` が空なら Disabled (skip し、理由を出す)。Disabled のチェックの要る記録は run も doctor も引かない (default-daily に入っても、sources を書くまでユーザー ID のソースを引かない。ADR 0014)

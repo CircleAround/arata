@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/CircleAround/arata/internal/allowlist"
@@ -39,8 +40,8 @@ func (SignupBurst) Needs() []record.Kind { return []record.Kind{record.KindHTTPS
 
 // Disabled は、数えるソースが無いとき (既定) に理由を返す (Insights も流さない。ADR 0014)。
 func (c SignupBurst) Disabled() string {
-	if len(c.Config.PathSources) == 0 {
-		return "checks." + signupBurstName + ".path_sources is empty (nothing to read; see `arata help ai playbook " + signupBurstName + "`)"
+	if len(c.Config.PathSources) == 0 && len(c.Config.Sources) == 0 {
+		return "checks." + signupBurstName + ".sources and path_sources are empty (nothing to read; see `arata help ai playbook " + signupBurstName + "`)"
 	}
 	return ""
 }
@@ -52,8 +53,12 @@ func (c SignupBurst) minCount(al *allowlist.List, ip, date string) (float64, *al
 	return c.Config.MinCount, nil
 }
 
-// signupValue は送り元 1 つの、ある日の値 (ソースをまたいで大きい方)。
-type signupValue struct{ max, at, count float64 }
+// signupValue は送り元 1 つの、ある日の値 (ソースをまたいで大きい方)。ids と via は signup の行で数える形のときだけ (ADR 0098 の 3 節)。
+type signupValue struct {
+	max, at, count float64
+	ids            map[string]float64 // 作った <kind>:<id> → 時刻 (UNIX 秒)
+	via            map[string]float64 // 経路 → 数 (経路の無い登録は none)
+}
 
 func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
 	dates := windowDates(w)
@@ -67,7 +72,7 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 			return nil, err
 		}
 		for _, m := range ms {
-			if !c.Config.CountsPaths(m.Source) {
+			if !c.Config.Counts(m.Source) {
 				continue
 			}
 			if vals[m.Date] == nil {
@@ -88,6 +93,34 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 					v.at = m.Value
 				}
 			}
+		}
+	}
+	// signup の行で数える形の、作った ID と経路 (key は <送り元>|<値>。窓の値を残した送り元の分だけある)
+	for _, name := range []string{cwlogs.MetricSignupWindowIDs, cwlogs.MetricSignupWindowVia} {
+		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range ms {
+			ip, val, ok := strings.Cut(m.Key, "|")
+			v := vals[m.Date][ip]
+			if !ok || v == nil || !c.Config.CountsLines(m.Source) {
+				continue
+			}
+			if name == cwlogs.MetricSignupWindowIDs {
+				if v.ids == nil {
+					v.ids = map[string]float64{}
+				}
+				v.ids[val] = m.Value
+				continue
+			}
+			if v.via == nil {
+				v.via = map[string]float64{}
+			}
+			if val == "" {
+				val = "none"
+			}
+			v.via[val] += m.Value
 		}
 	}
 	var obs []Observation
@@ -118,6 +151,22 @@ func (c SignupBurst) observe(ip, date string, v signupValue, minCount float64, s
 	if v.at > 0 {
 		start = time.Unix(int64(v.at), 0).UTC().Format(time.RFC3339)
 		data["window_start"] = start
+	}
+	if len(v.ids) > 0 {
+		ids := make([]string, 0, len(v.ids))
+		for id := range v.ids {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool {
+			if v.ids[ids[i]] != v.ids[ids[j]] {
+				return v.ids[ids[i]] < v.ids[ids[j]]
+			}
+			return ids[i] < ids[j]
+		})
+		data["created_ids"] = ids
+	}
+	if len(v.via) > 0 {
+		data["via"] = v.via
 	}
 	summary := fmt.Sprintf("同じ送り元からの登録の集中: %s から %s の間に %.0f 件の登録の成功 (%s から。その日 %.0f 件、下限 %.0f)", ip, c.Config.Window, v.max, start, v.count, minCount)
 	if shared != nil {

@@ -33,6 +33,7 @@ const logsGuideSources = `
   - { id: app_re, kind: cloudwatch-logs, log_group: prod-app, format: regex, regex: '(?P<ip>\S+) (?P<path>\S+)' }
   - { id: app_lines, kind: cloudwatch-logs, log_group: prod-app, format: request_lines, request: { id: '\[(?P<request_id>\S+)\] ', lines: [{ name: started, regex: '(?P<ip>\S+) (?P<path>\S+)' }] } }
   - { id: app_text, kind: cloudwatch-logs, log_group: prod-app, format: text }
+  - { id: app_state, kind: cloudwatch-logs, log_group: prod-app-audit, format: request_lines, yields: http_user, request: { id: '\[(?P<request_id>\S+)\] ', lines: [{ name: started, regex: '(?P<method>[A-Z]+) (?P<ip>\S+) (?P<path>\S+)' }, { name: completed, regex: 'Completed (?P<status>\d{3})' }], user_id: { from: app_line, regex: 'actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: state=(?P<user_state>[a-z_]{1,32}))?$' }, signup: { regex: 'signup result=(?P<signup_result>success) kind=(?P<signup_kind>[a-z_]{1,32}) id=(?P<signup_id>[A-Za-z0-9_-]{1,64})$' } } }
   - { id: app_user, kind: cloudwatch-logs, log_group: prod-app, format: request_lines, yields: http_user, request: { id: '\[(?P<request_id>\S+)\] ', lines: [{ name: started, regex: '(?P<ip>\S+) (?P<path>\S+)' }], user_id: { from: app_line, regex: 'actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})$' } } }
 `
 
@@ -40,7 +41,8 @@ const logsGuideSources = `
 const logsGuideChecks = `checks:
   log_hygiene: { sources: [app_text], kinds: [debug_sql] }
   user_denied: { sources: [app_user] }
-  signup_burst: { path_sources: [nginx, alb], paths: [/users], methods: [POST], success_statuses: [201] }
+  signup_burst: { path_sources: [nginx, alb], sources: [app_state], paths: [/users], methods: [POST], success_statuses: [201] }
+  user_inactive_access: { sources: [app_state], states: [withdrawn] }
 `
 
 // logsGuideTable は「チェックと記録の対応」の表を、Registry (チェックの Needs / StoredNeeds) とソースの種類 (kindsOf) から作る。

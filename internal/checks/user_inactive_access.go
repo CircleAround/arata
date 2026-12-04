@@ -1,0 +1,172 @@
+package checks
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/CircleAround/arata/internal/allowlist"
+	"github.com/CircleAround/arata/internal/collect"
+	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
+)
+
+// UserInactiveAccess は、有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求を報告する (ADR 0098 の 2 節)。
+// 材料は cwlogs の inactive_requests・inactive_passed・inactive_first・inactive_state_requests (http_user_activity。A を時の単位で続きから読んで作る日の値)。
+//
+// 決定 (ADR 0098 の実装の 2 段目。印は S だけ。R・N・D・X は 3 段目):
+//   - 学習しない。states にある状態で、通った要求 (2xx、GET・HEAD 以外の 3xx) が 1 件以上なら critical、すべて拒まれたら medium
+//   - finding は (利用者, 日) ごとに 1 つ (key は `<kind>:<id>|<日>`)。同じ日の複数のソース・複数の state は 1 つにまとめる
+//     (同じ要求を 2 つのソースが数えることは無い: A は request_lines のソースだけで、同じロググループを 2 つのソースに書くことは無い前提で足す)
+//   - states にも ignore_states にも無い state は、値ごと・日ごとに 1 つの medium (key は `unknown_state=<値>|<日>`。`=` は利用者の key に入らない)。
+//     黙って捨てると、アプリが新しい状態を足した日に S が見えなくなる
+//   - 片付け: critical は ack できない (ADR 0068)。medium は ack できる (triage.go)
+//   - hourly と daily の両方に入る。hourly は high 以上だけを記録・通知するので、medium は daily に残る (ADR 0082)
+type UserInactiveAccess struct {
+	Config config.UserInactiveAccess
+}
+
+const (
+	userInactiveAccessName = "user_inactive_access"
+	unknownStateKeyPrefix  = "unknown_state="
+)
+
+func (UserInactiveAccess) Name() string         { return userInactiveAccessName }
+func (UserInactiveAccess) Cadence() Cadence     { return Hourly }
+func (UserInactiveAccess) Mode() Mode           { return ModeEvent }
+func (UserInactiveAccess) Needs() []record.Kind { return []record.Kind{record.KindHTTPUserActivity} }
+
+// Disabled は、数えるソースが無いとき (既定) に理由を返す (Insights も流さない。ADR 0014)。
+func (c UserInactiveAccess) Disabled() string {
+	if len(c.Config.Sources) == 0 {
+		return "checks." + userInactiveAccessName + ".sources is empty (nothing to read; see `arata help ai playbook " + userInactiveAccessName + "`)"
+	}
+	return ""
+}
+
+// inactiveUser は利用者 1 人の、ある日の値 (ソースと state をまたいで足したもの)。
+type inactiveUser struct {
+	n, passed float64
+	states    map[string]bool
+	first     float64
+	ip        string
+}
+
+func (c UserInactiveAccess) Evaluate(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, error) {
+	dates := windowDates(w)
+	if len(dates) == 0 {
+		return nil, nil
+	}
+	read := func(name string) ([]record.Metric, error) {
+		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
+		var out []record.Metric
+		for _, m := range ms {
+			if c.Config.Covers(m.Source) {
+				out = append(out, m)
+			}
+		}
+		return out, err
+	}
+	users := map[string]map[string]*inactiveUser{} // 日 → 利用者 → 値
+	get := func(date, user string) *inactiveUser {
+		if users[date] == nil {
+			users[date] = map[string]*inactiveUser{}
+		}
+		v := users[date][user]
+		if v == nil {
+			v = &inactiveUser{states: map[string]bool{}}
+			users[date][user] = v
+		}
+		return v
+	}
+	for _, name := range []string{cwlogs.MetricInactiveRequests, cwlogs.MetricInactivePassed, cwlogs.MetricInactiveFirst} {
+		ms, err := read(name)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range ms {
+			parts := strings.SplitN(m.Key, "|", 3)
+			if len(parts) < 2 || c.Config.StateClass(parts[1]) != config.StateWatched {
+				continue // 設定を変えた後の古い値 (states から外した状態) は読まない
+			}
+			v := get(m.Date, parts[0])
+			v.states[parts[1]] = true
+			switch name {
+			case cwlogs.MetricInactiveRequests:
+				v.n += m.Value
+			case cwlogs.MetricInactivePassed:
+				v.passed += m.Value
+			case cwlogs.MetricInactiveFirst:
+				if ip := ""; len(parts) == 3 {
+					ip = parts[2]
+					if v.first == 0 || m.Value < v.first || m.Value == v.first && ip < v.ip {
+						v.first, v.ip = m.Value, ip
+					}
+				}
+			}
+		}
+	}
+	unknown := map[string]map[string]float64{} // 日 → state → 数
+	ms, err := read(cwlogs.MetricInactiveStates)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range ms {
+		if c.Config.StateClass(m.Key) != config.StateUnknown {
+			continue
+		}
+		if unknown[m.Date] == nil {
+			unknown[m.Date] = map[string]float64{}
+		}
+		unknown[m.Date][m.Key] += m.Value
+	}
+	var obs []Observation
+	for _, date := range dates {
+		for _, user := range sortedMapKeys(users[date]) {
+			if v := users[date][user]; v.n > 0 {
+				obs = append(obs, c.observe(user, date, *v))
+			}
+		}
+		for _, s := range sortedMapKeys(unknown[date]) {
+			obs = append(obs, c.observeUnknown(s, date, unknown[date][s]))
+		}
+	}
+	return obs, nil
+}
+
+func (c UserInactiveAccess) observe(user, date string, v inactiveUser) Observation {
+	states := sortedMapKeys(v.states)
+	data := map[string]any{"user": user, "date": date, "states": states, "requests": v.n, "passed": v.passed, "rejected": v.n - v.passed, "signals": []string{"S"}}
+	if v.first > 0 {
+		data["first_at"] = time.Unix(int64(v.first), 0).UTC().Format(time.RFC3339)
+	}
+	if v.ip != "" {
+		data["first_ip"] = v.ip
+	}
+	sev := Critical
+	summary := fmt.Sprintf("有効でない利用者 (%s) の身元で要求が通った: %s (通った要求 %.0f 件、拒まれた %.0f 件)", strings.Join(states, "・"), user, v.passed, v.n-v.passed)
+	if v.passed == 0 {
+		sev = Medium
+		summary = fmt.Sprintf("有効でない利用者 (%s) の身元の要求 %.0f 件: %s (すべて拒まれた。cookie や token がまだ使われている)", strings.Join(states, "・"), v.n, user)
+	}
+	return Observation{Check: c.Name(), Key: user + "|" + date, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil, strings.Join(states, ",")), Data: data}
+}
+
+func (c UserInactiveAccess) observeUnknown(state, date string, n float64) Observation {
+	data := map[string]any{"state": state, "date": date, "requests": n, "unknown_state": true}
+	summary := fmt.Sprintf("states にも ignore_states にも無い state %q の要求 %.0f 件 (アプリが新しい状態を出している。どちらかに書く)", state, n)
+	return Observation{Check: c.Name(), Key: unknownStateKeyPrefix + state + "|" + date, Severity: Medium, Summary: summary, Fingerprint: fingerprint(Medium, nil, "unknown_state"), Data: data}
+}
+
+func sortedMapKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

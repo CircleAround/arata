@@ -1,0 +1,112 @@
+package checks
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/config"
+)
+
+// user_inactive_access の S (ADR 0098 の 2 節)。値はすべて架空。窓は appWindow (評価する日は 10-20 と 10-21)。
+
+func inactiveConfig(sources ...string) config.UserInactiveAccess {
+	return config.UserInactiveAccess{Sources: sources, States: []string{"withdrawn", "locked"}, IgnoreStates: []string{"unconfirmed"}}
+}
+
+func putInactive(m metricSeed, date, source, user, state, ip string, n, passed float64, first time.Time) {
+	k := user + "|" + state
+	m.put(date, source, cwlogs.MetricInactiveRequests, k, n)
+	m.put(date, source, cwlogs.MetricInactivePassed, k, passed)
+	m.put(date, source, cwlogs.MetricInactiveFirst, k+"|"+ip, float64(first.Unix()))
+}
+
+func TestUserInactiveAccess(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	at := func(d, h int) time.Time { return time.Date(2026, 10, d, h, 0, 0, 0, time.UTC) }
+	putInactive(m, "2026-10-21", "app", "user:50", "withdrawn", "198.51.100.7", 3, 2, at(21, 2))   // 通った要求がある: critical
+	putInactive(m, "2026-10-21", "app", "user:51", "locked", "198.51.100.9", 2, 0, at(21, 3))      // すべて拒まれた: medium
+	putInactive(m, "2026-10-20", "app", "user:51", "locked", "198.51.100.9", 1, 0, at(20, 3))      // 別の日は別の finding
+	putInactive(m, "2026-10-21", "app", "user:52", "withdrawn", "", 1, 1, at(21, 4))               // 送り元の読めない要求
+	putInactive(m, "2026-10-21", "other", "user:60", "withdrawn", "198.51.100.1", 9, 9, at(21, 4)) // sources に無いソース
+	putInactive(m, "2026-10-19", "app", "user:61", "withdrawn", "198.51.100.1", 9, 9, at(19, 4))   // 窓の外
+	// 同じ利用者に 2 つのソース・2 つの state: 1 つの finding にまとめる
+	putInactive(m, "2026-10-21", "app2", "user:50", "locked", "198.51.100.6", 1, 0, at(21, 1))
+	// state ごとの数: states にも ignore_states にも無い値は、値ごと・日ごとに medium
+	for _, s := range []struct {
+		date, state string
+		n           float64
+	}{{"2026-10-21", "withdrawn", 4}, {"2026-10-21", "unconfirmed", 30}, {"2026-10-21", "frozen", 2}, {"2026-10-20", "frozen", 1}, {"2026-10-21", "paused", 1}} {
+		m.put(s.date, "app", cwlogs.MetricInactiveStates, s.state, s.n)
+	}
+	m.put("2026-10-21", "app2", cwlogs.MetricInactiveStates, "frozen", 3)
+	m.put("2026-10-21", "other", cwlogs.MetricInactiveStates, "dormant", 3) // sources に無いソース
+
+	obs := evaluate(t, UserInactiveAccess{Config: inactiveConfig("app", "app2")}, st, appAllowlist(t))
+	if got := keysOf(obs); got != "unknown_state=frozen|2026-10-20,unknown_state=frozen|2026-10-21,unknown_state=paused|2026-10-21,user:50|2026-10-21,user:51|2026-10-20,user:51|2026-10-21,user:52|2026-10-21" {
+		t.Fatalf("obs: %s", got)
+	}
+	o := obs["user:50|2026-10-21"]
+	if o.Severity != Critical || o.Data["user"] != "user:50" || o.Data["date"] != "2026-10-21" || o.Data["requests"] != 4.0 || o.Data["passed"] != 2.0 ||
+		o.Data["rejected"] != 2.0 || strings.Join(o.Data["states"].([]string), ",") != "locked,withdrawn" || o.Data["first_at"] != "2026-10-21T01:00:00Z" ||
+		o.Data["first_ip"] != "198.51.100.6" || strings.Join(o.Data["signals"].([]string), ",") != "S" {
+		t.Fatalf("%+v", o)
+	}
+	if !strings.Contains(o.Summary, "user:50") || !strings.Contains(o.Summary, "通った要求 2") {
+		t.Fatalf("summary: %s", o.Summary)
+	}
+	if o := obs["user:51|2026-10-21"]; o.Severity != Medium || o.Data["passed"] != 0.0 || !strings.Contains(o.Summary, "すべて拒まれた") {
+		t.Fatalf("%+v", o)
+	}
+	if o := obs["user:52|2026-10-21"]; o.Data["first_ip"] != nil {
+		t.Fatalf("読めない送り元を書いた: %+v", o.Data)
+	}
+	u := obs["unknown_state=frozen|2026-10-21"]
+	if u.Severity != Medium || u.Data["state"] != "frozen" || u.Data["requests"] != 5.0 || !strings.Contains(u.Summary, "ignore_states") {
+		t.Fatalf("%+v", u)
+	}
+	// 数が増えても changed にしない (fingerprint に数を入れない)。critical と medium は別の fingerprint
+	if strings.Contains(o.Fingerprint, "2") || obs["user:51|2026-10-21"].Fingerprint == o.Fingerprint {
+		t.Fatalf("fingerprint: %q", o.Fingerprint)
+	}
+}
+
+func TestUserInactiveAccessDisabled(t *testing.T) {
+	if r := (UserInactiveAccess{}).Disabled(); !strings.Contains(r, "sources") {
+		t.Fatalf("sources が空なら読まない: %q", r)
+	}
+	if r := (UserInactiveAccess{Config: inactiveConfig("app")}).Disabled(); r != "" {
+		t.Fatal(r)
+	}
+	c := UserInactiveAccess{}
+	if c.Name() != "user_inactive_access" || c.Cadence() != Hourly || len(c.Needs()) != 1 || c.Needs()[0] != "http_user_activity" {
+		t.Fatalf("%v %v %v", c.Name(), c.Cadence(), c.Needs())
+	}
+}
+
+// signup の行で数える形 (sources) の値も読み、作った ID と経路を data に添える。
+func TestSignupBurstLines(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	at := time.Date(2026, 10, 21, 4, 0, 0, 0, time.UTC)
+	putSignup(m, "2026-10-21", "app", "198.51.100.7", 3, 3, at)
+	m.put("2026-10-21", "app", cwlogs.MetricSignupWindowIDs, "198.51.100.7|user:61", float64(at.Add(time.Minute).Unix()))
+	m.put("2026-10-21", "app", cwlogs.MetricSignupWindowIDs, "198.51.100.7|user:60", float64(at.Unix()))
+	m.put("2026-10-21", "app", cwlogs.MetricSignupWindowVia, "198.51.100.7|form", 2)
+	m.put("2026-10-21", "app", cwlogs.MetricSignupWindowVia, "198.51.100.7|", 1)
+	c := config.DefaultChecks().SignupBurst
+	c.Sources = []string{"app"}
+	if r := (SignupBurst{Config: c}).Disabled(); r != "" {
+		t.Fatalf("sources だけでも読む: %q", r)
+	}
+	obs := evaluate(t, SignupBurst{Config: c}, st, appAllowlist(t))
+	o, ok := obs["198.51.100.7|2026-10-21"]
+	if !ok || strings.Join(o.Data["created_ids"].([]string), ",") != "user:60,user:61" || o.Data["via"].(map[string]float64)["form"] != 2 || o.Data["via"].(map[string]float64)["none"] != 1 {
+		t.Fatalf("%v", obs)
+	}
+	if strings.Contains(o.Fingerprint, "user:6") {
+		t.Fatalf("作った ID を fingerprint に入れない: %q", o.Fingerprint)
+	}
+}

@@ -77,7 +77,7 @@ profiles:
     checks: [root_usage, ecs_exec, unknown_assume_role, oidc_assume_role]
   daily:
     window: 24h
-    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst]
+    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access]
   weekly:
     window: 7d
     checks: [default-weekly]
@@ -360,7 +360,7 @@ func TestExitCodes(t *testing.T) {
 			t.Fatalf("report must still be emitted: %v", err)
 		}
 		cov := rep["coverage"].(map[string]any)
-		if len(cov["sources_failed"].([]any)) != 1 || len(cov["checks_skipped"].([]any)) != 24 { // 利用者ごとの 3 つ・signin_session (session_lookback を書いていない)・signup_burst (path_sources が空) を含む
+		if len(cov["sources_failed"].([]any)) != 1 || len(cov["checks_skipped"].([]any)) != 25 { // 利用者ごとの 3 つ・signin_session (session_lookback を書いていない)・signup_burst (path_sources が空) を含む
 			t.Fatalf("coverage: %v", cov)
 		}
 		if sf := cov["sources_failed"].([]any)[0].(map[string]any); sf["source"] != "trail" || sf["code"] != "ACCESS_DENIED" {

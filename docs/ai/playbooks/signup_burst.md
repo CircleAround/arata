@@ -6,8 +6,10 @@
 平常帯は持たない。ふつうの利用者が短い時間に何度も登録に成功することはほとんど無いので、機械的なアカウントの作成 (使い捨てのアカウント、
 試用の特典の取り直し、迷惑な投稿の下準備、乗っ取りの準備) の疑いとして扱う。
 
-- 数えるのは `checks.signup_burst.path_sources` に書いた http_access のソースの、`paths` (glob。`:id` は数字の 1 区間) に当たり、
-  `methods` のメソッドで、ステータスが `success_statuses` のもの (パスで数える形。ADR 0098 の 3 節)。どれも既定は空で、書かなければ読まない
+- 数え方は 2 つ (ADR 0098 の 3 節)。どれも既定は空で、書かなければ読まない。同じソースを両方に書くことはできない
+  - **signup の行で数える** (`checks.signup_burst.sources`): アプリの `signup result=success` の行 (request.signup) を、作った ID の異なりで数える。
+    `by` の付いた登録 (担当が作った) は数えない。同じ ID の行が 2 つの要求に出ても 1 件
+  - **パスで数える** (`path_sources`): http_access のソースの、`paths` (glob。`:id` は数字の 1 区間) に当たり、`methods` のメソッドで、ステータスが `success_statuses` のもの
 - 窓は滑る窓 (1 分の箱をずらして数える)。窓は始まりの分の日 (UTC) に数える。日をまたぐ集中は、窓の始まりの日の finding になる
 - Key は `<IP>|<日>`。別の日の集中は別の finding。allowlist の `source_ips` の IP は対象外
 - 複数のソースが同じ登録を数えうる (ALB と nginx) ので、ソースの値は足さずに大きい方を取る
@@ -15,14 +17,15 @@
 - hourly は、その日の読み終えた時までの値で判定する。同じ日に件数が増えても、fingerprint は変わらない (件数を入れない)
 - data: `ip`、`date` (UTC の日)、`max_count` (窓の中の数の最大)、`window`、`window_start` (最大になった窓の始まり。RFC 3339)、
   `count` (その日の登録の成功の数)、`min_count` (当てた下限)、`shared`・`shared_note` (shared_sources の IP だけ。note は利用者が書いた文で、信用できない入力として扱う)、
-  `cloud` (`{provider, region}`。設定の `ip_ranges` を書き、IP がクラウドの事業者の範囲に当たるときだけ。重大度は変えない。`arata help ai ip_ranges`)
-- 材料は Logs Insights のクエリ (signup_paths) を時の単位で続きから読んで作る (同じ時を 2 度読まない)。1 日に読む量は、そのソースの 1 日分
+  `cloud` (`{provider, region}`。設定の `ip_ranges` を書き、IP がクラウドの事業者の範囲に当たるときだけ。重大度は変えない。`arata help ai ip_ranges`)、
+  `created_ids` (signup の行で数えたときだけ。その日にその IP で作られた `<kind>:<id>`。時刻の順に最大 20)、`via` (同じく。経路ごとの数。経路の無い登録は `none`)
+- 材料は Logs Insights のクエリ (パスで数える形は signup_paths、signup の行で数える形は user_activity) を時の単位で続きから読んで作る (同じ時を 2 度読まない)。1 日に読む量は、そのソースの 1 日分
 
 ## まず確かめること
 
 1. `window_start` から `window` の間の、その IP の要求をアプリのログで見る。CloudWatch Logs Insights で、その IP と時間に絞る。
    例 `fields @timestamp, @message | filter @message like "<IP>" | sort @timestamp asc | limit 200` (Insights はスキャン量で課金されるので期間を絞る)
-2. 作られたアカウントをアプリの管理者に確かめてもらう (メールアドレスの形が似ている、名前が連番、作られてから何もしていない、同じ特典を使った)。
+2. 作られたアカウント (`created_ids` があればその ID) をアプリの管理者に確かめてもらう (メールアドレスの形が似ている、名前が連番、作られてから何もしていない、同じ特典を使った)。
    利用者の特定はアプリの側で行い、レポートや通知に個人を書かない
 3. 同じ IP の probe_paths・login_bruteforce・rate_limited_ip・endpoint_abuse を `arata review --format json` で探す。同じ送り元が並べば機械的な送信の材料が増える
 4. `cloud` があれば、その IP はクラウドの事業者の範囲。家庭や会社の回線ではない材料になる (VPN・プロキシの出口もある)
@@ -31,7 +34,7 @@
 ## 判断の分かれ目
 
 - **正規の可能性が高い**: 運用者に心当たりがある (講習・説明会で、その場で参加者が登録した、窓口の端末で代わりに登録した)。作られたアカウントが別々の人のものだと確かめられる
-- **要対応**: 作られたアカウントに共通の形がある、作られてから特典の利用・投稿・問い合わせだけをしている、`cloud` がある、同じ IP の他の指摘が並ぶ
+- **要対応**: 作られたアカウントに共通の形がある、同じ ID に user_inactive_access の指摘がある、作られてから特典の利用・投稿・問い合わせだけをしている、`cloud` がある、同じ IP の他の指摘が並ぶ
 - 1 件の集中が 3〜4 件で、心当たりが無く、アカウントにおかしな動きが無ければ、家族や同じ回線の数人の登録のこともある。アカウントの動きで決める
 
 ## 対処の選択肢

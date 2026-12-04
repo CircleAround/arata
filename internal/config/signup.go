@@ -16,7 +16,10 @@ import (
 //     path_sources を書いたら 3 つとも必須にする
 //   - 窓は滑る窓。クエリは (1 分, 送り元) の件数を返し、Go で連続する window の和の最大を取る (固定の枠は境目で集中を割る)。
 //     window は分の単位で 1m〜1h (1 日を割り切る必要は無い)
+//   - 2 段目で signup の行で数える形 (sources。クエリ A。ADR 0098 の 3 節) を足した。同じソースを両方に書くのは誤り (同じ登録を 2 度数える)
 type SignupBurst struct {
+	// Sources は signup の行で登録の成功を数える request_lines のソース (request.signup を書いたもの。A を時の単位で続きから読む)。空なら数えない。
+	Sources []string `yaml:"sources"`
 	// PathSources はパスとステータスで登録の成功を数える cloudwatch-logs のソース (http_access を出し、送り元・パス・メソッド・ステータスを取り出すもの)。空なら数えない。
 	PathSources []string `yaml:"path_sources"`
 	// Paths は登録のパス (glob。endpoint_abuse の paths と同じ書き方)。
@@ -35,6 +38,12 @@ type SignupBurst struct {
 
 // CountsPaths はソース id で、パスとステータスで登録の成功を数えるか。
 func (s SignupBurst) CountsPaths(id string) bool { return containsString(s.PathSources, id) }
+
+// CountsLines はソース id で、signup の行で登録の成功を数えるか。
+func (s SignupBurst) CountsLines(id string) bool { return containsString(s.Sources, id) }
+
+// Counts はソース id の登録の成功を、どちらかの形で数えるか。
+func (s SignupBurst) Counts(id string) bool { return s.CountsPaths(id) || s.CountsLines(id) }
 
 // WindowDuration は Window の期間 (検証済みの前提。解釈できなければ 0)。
 func (s SignupBurst) WindowDuration() time.Duration {

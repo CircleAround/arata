@@ -1,0 +1,60 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+// user_inactive_access の S (ADR 0098 の 2 節) と、signup の行で数える signup_burst (3 節の sources) の設定。値はすべて架空。
+
+const (
+	actorStateBlock = "      user_id:\n        from: app_line\n        regex: '" + ` -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: state=(?P<user_state>[a-z_]{1,32}))?$` + "'\n"
+	signupLineBlock = "      signup:\n        regex: '" + ` -- : \[[A-Za-z0-9_@-]{1,255}\] signup result=(?P<signup_result>success) kind=(?P<signup_kind>[a-z_]{1,32}) id=(?P<signup_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<signup_via>[a-z_]{1,32}))?$` + "'\n"
+	inactiveChecks  = "  user_inactive_access:\n    sources: [web]\n    states: [withdrawn, locked]\n    ignore_states: [unconfirmed]\n"
+)
+
+func TestUserInactiveAccessDefaults(t *testing.T) {
+	c := DefaultChecks().UserInactiveAccess
+	// 暗黙の既定を持たない (ADR 0014)。状態の値は雛形が書き出す
+	if len(c.Sources) != 0 || len(c.States) != 0 || len(c.IgnoreStates) != 0 {
+		t.Fatalf("既定は空: %+v", c)
+	}
+	if len(DefaultChecks().SignupBurst.Sources) != 0 {
+		t.Fatal("signup_burst.sources は既定で空")
+	}
+}
+
+func TestUserInactiveAccessConfig(t *testing.T) {
+	cfg, err := Load(write(t, logsSource(railsRequest+actorStateBlock+signupLineBlock)+"checks:\n"+inactiveChecks+"  signup_burst:\n    sources: [web]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cfg.Checks.UserInactiveAccess
+	if !c.Covers("web") || c.Covers("trail") || c.StateClass("withdrawn") != StateWatched || c.StateClass("unconfirmed") != StateIgnored || c.StateClass("frozen") != StateUnknown {
+		t.Fatalf("%+v", c)
+	}
+	if s := cfg.Checks.SignupBurst; !s.CountsLines("web") || s.CountsPaths("web") || !s.Counts("web") || s.Counts("trail") {
+		t.Fatalf("signup_burst: %+v", s)
+	}
+}
+
+func TestUserInactiveAccessInvalid(t *testing.T) {
+	src := railsRequest + actorStateBlock + signupLineBlock
+	noState := railsRequest + "      user_id:\n        from: app_line\n        regex: '" + ` -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})$` + "'\n"
+	for _, c := range []struct{ name, src, checks, want string }{
+		{"知らないソース", src, strings.Replace(inactiveChecks, "[web]", "[nope]", 1), `source "nope" is not defined`},
+		{"同じソースを 2 回", src, strings.Replace(inactiveChecks, "[web]", "[web, web]", 1), "twice"},
+		{"user_state を取り出さない", noState, inactiveChecks, "user_state"},
+		{"states が空", src, "  user_inactive_access:\n    sources: [web]\n", "states is required"},
+		{"両方にある値", src, strings.Replace(inactiveChecks, "[unconfirmed]", "[locked]", 1), `"locked" is in both`},
+		{"active", src, strings.Replace(inactiveChecks, "locked]", "active]", 1), `"active"`},
+		{"形に合わない値", src, strings.Replace(inactiveChecks, "locked]", "Locked]", 1), `"Locked"`},
+		{"signup の行の無いソース", noState, "  signup_burst:\n    sources: [web]\n", "request.signup"},
+		{"path_sources と両方", src + "", "  signup_burst:\n    sources: [web]\n    path_sources: [web]\n    paths: [/users]\n    methods: [POST]\n    success_statuses: [201]\n", "both sources and path_sources"},
+	} {
+		_, err := Load(write(t, logsSource(c.src)+"checks:\n"+c.checks))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}

@@ -98,6 +98,7 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	}
 	want := config.DefaultChecks()
 	want.SigninSession.SessionLookback = "3d" // 既定を持たない値は、雛形に案の値を書く (noDefaultParams)
+	want.UserInactiveAccess.States = []string{"withdrawn", "suspended", "deleted"}
 	if !reflect.DeepEqual(normalize(got), normalize(want)) {
 		t.Fatalf("template checks differ from DefaultChecks:\n got %+v\nwant %+v", got, want)
 	}
@@ -179,7 +180,8 @@ checks:
 		"unused_check waf_review |weekly",
 		"unused_check log_hygiene |weekly",
 		"unused_check signup_burst |hourly, daily",
-		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst",
+		"unused_check user_inactive_access |hourly, daily",
+		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access",
 		"missing_profile profiles.weekly |credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene",
 		"param_changed checks.login_bruteforce.min_count 30|20",
 		// 節のあるチェックで、書いていないパラメータ (missing_param)。節の無いチェック (secret_access など) は出さない

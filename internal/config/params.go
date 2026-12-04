@@ -32,7 +32,9 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	// rate_limited_ip の U3 を流すソースと、ip_users の日の値の残し方も日の値の形を決める (ADR 0094。statuses・paths は上にある)
 	"user_sources": true, "ip_users_store_min": true, "ip_users_store_top": true,
 	// signup_burst のパスで数えるソースも時の部品と日の値の形を決める (ADR 0098。paths・methods・success_statuses・window は上にある)
-	"path_sources": true}
+	"path_sources": true,
+	// user_inactive_access の状態の分け方も日の値の形を決める (states の利用者だけを key に残す。ADR 0098 の 2 節。sources は上にある)
+	"states": true, "ignore_states": true}
 
 // JudgmentParams は、CollectionParams と同じ名前でも判定にだけ使うパラメータ (<チェック>.<キー>)。overrides で変えられる。
 // 利用者ごとのチェックの window は日の値を足し上げる日数で、日の値の形を変えない (endpoint_abuse の window は集計の時間幅)。

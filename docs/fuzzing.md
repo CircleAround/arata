@@ -54,6 +54,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzUserProbeRows` | 利用者ごとの総当たりの U1・U2 の結果の行 (ADR 0071・0087) | 日の値の key は `<種類>:<ID>` (ストアの規則に合う利用者) と、`:id` を含み `?` `#` `|` を含まない型と、メソッドの固定の組だけ。値は 0 以上の有限の整数 |
 | | `FuzzIPUsersRows` | 同じ IP からログインできた利用者の数 (U3) の結果の行 (ADR 0094) | `ip_users` の key は netip で読める正規の形の IP (ゾーンなし、IPv4 に写した IPv6 は IPv4) だけ。値は `ip_users_store_min` 以上の有限の整数。流した日の印は、IP を 1 つでも読めた日にだけ付く |
 | | `FuzzSignupWindows` | 登録の成功の集中 (signup_burst の B) の結果の行 (ADR 0098) | 日の値の key は netip で読める正規の形の IP (ゾーンなし、IPv4 に写した IPv6 は IPv4) だけ。窓の最大と日の数は 1 以上の有限の値で上限で丸める。窓の始まりはその日 (UTC) の中 |
+| | `FuzzActivityRows` | 有効でない利用者と signup の行の数 (user_activity の A) の結果の行 (ADR 0098) | 読んだ行の数は 1 以上の有限の値で上限で丸め、通った数は数を超えない。身元は state が形に合い active でないときだけ。日の値は有限で負でなく、key の各部分は ID・状態・IP の形 (ログ由来の任意の文字列が key にならない)。`inactive_first` の IP は netip の正規の形か空 |
 | | `FuzzRequestCollect` | ログの行 (リクエストごとの request_id の割り当て。偽の Insights が 2 段の `stats` を解釈する) | 同じ request_id を何度使っても、数えた件数は request_id の付いた最初の行の数とちょうど同じ。通らないときは `FORMAT_MISMATCH` で record を 1 つも出さない。最初の角括弧を鍵にする設定は必ず止まる |
 | | `FuzzUserValues` | アプリのログから取り出した値 (種類・ID・auth の結果・手段・理由、state・signup の結果と経路。ADR 0052・0098) | Go の判定は、クエリの中で突き合わせる正規表現と同じものを受ける (state として数える値は `active` を除く並びの正規表現と同じ)。形に合った種類と ID は `:`・`\|`・`@`・空白を含まない (主体の key を一意に分けられる)。手段の key は 9 つと `other` だけ |
 | | `FuzzUserActorPair` | 1 つの要求の 2 つの actor の行 (任意の値) | 1 段目の後の利用者と by は、種類と ID の両方が形に合った最後の行の組と同じ (無ければ空)。別の行の種類と ID を混ぜない |

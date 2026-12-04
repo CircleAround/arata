@@ -101,38 +101,44 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 	if err != nil {
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 	}
+	first, to, err := c.readPartHours(ctx, w, q, &c.signupTruncated)
+	if err != nil || first.IsZero() {
+		return err
+	}
+	return c.emitSignup(ctx, DayStart(first).AddDate(0, 0, -1), to, sb.WindowDuration(), sink)
+}
+
+// readPartHours は、時の部品で続きから読むクエリ q (B・A) の、部分の行の無い時を 1 時間ずつ読んで部分の行に残す。
+// first は初めて読んだ時 (読む時が無ければゼロ)、to は読み終えた範囲の終わり。
+func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q MergedQuery, truncated *bool) (first, to time.Time, err error) {
 	from := DayStart(w.Start())
-	to := w.To.UTC()
+	to = w.To.UTC()
 	if lim := c.Now().UTC().Add(-c.src.IngestDelay - c.signupMargin()); to.After(lim) {
 		to = lim
 	}
 	to = to.Truncate(time.Hour)
-	var first time.Time
 	for h := from; h.Before(to); h = h.Add(time.Hour) {
-		if _, n, err := c.Parts.Parts(ctx, c.src.ID, SignupPartsQuery, h, h.Add(time.Hour)); err != nil {
-			return err
+		if _, n, err := c.Parts.Parts(ctx, c.src.ID, q.Name, h, h.Add(time.Hour)); err != nil {
+			return time.Time{}, to, err
 		} else if n > 0 {
 			continue
 		}
-		rows, err := c.signupHour(ctx, q, h)
+		rows, err := c.partHour(ctx, q, h, truncated)
 		if err != nil {
-			return err
+			return time.Time{}, to, err
 		}
-		if err := c.Parts.PutParts(ctx, c.src.ID, SignupPartsQuery, h, rows, c.partDays(from, h)); err != nil {
-			return err
+		if err := c.Parts.PutParts(ctx, c.src.ID, q.Name, h, rows, c.partDays(from, h)); err != nil {
+			return time.Time{}, to, err
 		}
 		if first.IsZero() {
 			first = h
 		}
 	}
-	if first.IsZero() {
-		return nil
-	}
-	return c.emitSignup(ctx, DayStart(first).AddDate(0, 0, -1), to, sb.WindowDuration(), sink)
+	return first, to, nil
 }
 
-// signupHour は B を時 h に流し、その時に始まった要求の行だけを返す。範囲がロググループの外なら行なし。
-func (c *Collector) signupHour(ctx context.Context, q MergedQuery, h time.Time) ([]map[string]string, error) {
+// partHour は q を時 h に流し、その時に始まった要求の行だけを返す。範囲がロググループの外なら行なし。
+func (c *Collector) partHour(ctx context.Context, q MergedQuery, h time.Time, truncated *bool) ([]map[string]string, error) {
 	end := h.Add(time.Hour)
 	rows, err := c.Query(ctx, q.Query, h, c.queryEnd(end))
 	if errors.Is(err, ErrOutOfRange) {
@@ -142,7 +148,7 @@ func (c *Collector) signupHour(ctx context.Context, q MergedQuery, h time.Time) 
 		return nil, err
 	}
 	if len(rows) >= MaxRows {
-		c.signupTruncated = true
+		*truncated = true
 		c.Logger.Warn("aggregate truncated at row limit; counts are lower bounds", "code", codes.AggregateTruncated, "source", c.src.ID, "query", q.Name,
 			"metrics", strings.Join(q.Metrics, ","), "limit", MaxRows, "hour", h.Format(time.RFC3339))
 	}
@@ -173,6 +179,13 @@ func (c *Collector) emitSignup(ctx context.Context, from, to time.Time, window t
 	if err != nil {
 		return err
 	}
+	return c.emitSignupDays(ctx, from, to, window, rows, SignupPartsQuery, nil, sink)
+}
+
+// emitSignupDays は (1 分, 送り元, 数) の行から、[from, to) のうち部分の行 (クエリ part) のある日の値を作る。
+// extra は残した送り元ごとに足す日の値 (signup の行で数える形の、作った ID と経路。activity.go)。
+func (c *Collector) emitSignupDays(ctx context.Context, from, to time.Time, window time.Duration, rows []map[string]string, part string,
+	extra func(day, ip string) []record.Metric, sink collect.RecordSink) error {
 	byDay := signupWindows(rows, window)
 	totals := map[string]float64{}
 	for _, r := range rows {
@@ -184,7 +197,7 @@ func (c *Collector) emitSignup(ctx context.Context, from, to time.Time, window t
 		return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindHTTPSignup, Metric: name, Key: key, Value: v})
 	}
 	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
-		_, hours, err := c.Parts.Parts(ctx, c.src.ID, SignupPartsQuery, d, d.AddDate(0, 0, 1))
+		_, hours, err := c.Parts.Parts(ctx, c.src.ID, part, d, d.AddDate(0, 0, 1))
 		if err != nil {
 			return err
 		}
@@ -205,6 +218,14 @@ func (c *Collector) emitSignup(ctx context.Context, from, to time.Time, window t
 				v    float64
 			}{{MetricSignupWindowMax, v.max}, {MetricSignupWindowAt, float64(v.at.Unix())}, {MetricSignupCount, v.count}} {
 				if err := emit(day, m.name, ip, m.v); err != nil {
+					return err
+				}
+			}
+			if extra == nil {
+				continue
+			}
+			for _, m := range extra(day, ip) {
+				if err := emit(day, m.Metric, m.Key, m.Value); err != nil {
 					return err
 				}
 			}
