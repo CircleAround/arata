@@ -23,7 +23,10 @@ const (
 	KindWAFAction  Kind = "waf_action"
 	// KindHTTPUser はユーザー ID の付いた http のリクエスト (ADR 0051・0052)。ユーザー ID を取り出す設定のあるソースが http_access に加えて出す。
 	// ストアに置くのは日次の集計 (metrics の From) だけで、リクエストの行は置かない。
-	KindHTTPUser    Kind = "http_user"
+	KindHTTPUser Kind = "http_user"
+	// KindHTTPSignup は登録の成功の (1 分, 送り元) ごとの数 (signup_burst のパスで数える形。ADR 0098)。ストアに置くのは日の値 (metrics の From) だけ。
+	// http_access と分けるのは、日の頭から読み直すソースでも、この集計だけを時の単位で続きから読ませるため (hourly の run が形式の集計を読み直さない)。
+	KindHTTPSignup  Kind = "http_signup"
 	KindMetric      Kind = "metric"
 	KindPostureItem Kind = "posture_item"
 	KindGuardDuty   Kind = "guardduty"

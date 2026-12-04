@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
 )
 
@@ -19,6 +21,8 @@ import (
 //     続きだけを、共有の位置から集めて位置を進める (run の stats に位置を書くので、プロファイルの run が読み直さない)。
 //     cloudwatch-logs は時の単位で読むソース (collect: hourly。ADR 0065) だけを対象にする: 日の頭から読み直すソースを短い間隔で回すと、
 //     読み取り (費用) が増える。collect: hourly を既定にしたら、この区別も無くす (行き着く先は、種類を問わず 1 つの間隔で全部を集め、利用者が決めるのは間隔だけ)
+//   - signup_burst の B (ADR 0098 の 5 節) は、時の部分の行で続きから読むので、日の頭から読み直すソースでも読む (B だけ。形式の集計は流さず、位置も動かさない)。
+//     時の単位で読むソースは、形式と B の両方を読む。どちらも、B を要るプロファイルがあるときだけ
 //   - 位置が無いソースは、そのソースを要るプロファイルの最も長い窓の分を集める (次のプロファイルの run が、その窓を覆う位置として使える)。
 //     遅れが max_catchup (そのプロファイルの最も長いもの) を超えたら、超えた分は諦めて SOURCE_CATCHUP_TRUNCATED
 //   - max_collect: ソースの 1 回の収集を読み始め + max_collect で止め、位置をそこまで進める。run は partial (終了コード 3) で SOURCE_COLLECT_LIMITED。
@@ -36,6 +40,25 @@ func incrementalCollectSource(src config.Source) bool {
 		return src.CollectHourly() && len(formatKinds(src)) > 0
 	}
 	return false
+}
+
+// incrementalNeeds は収集だけの run がソースで選ぶ種類 (nil なら選ばない = 形式の全部)。ok = false なら、そのソースを集めない。
+// signupUsed は、http_signup を要るプロファイルがあるか。
+func (e *Engine) incrementalNeeds(src config.Source, signupUsed bool) (map[record.Kind]bool, bool) {
+	signup := signupUsed && slices.Contains(kindsOf(e.cfg, src), record.KindHTTPSignup)
+	switch {
+	case incrementalCollectSource(src) && signup:
+		needs := map[record.Kind]bool{record.KindHTTPSignup: true}
+		for _, k := range formatKinds(src) {
+			needs[k] = true
+		}
+		return needs, true
+	case incrementalCollectSource(src):
+		return nil, true
+	case signup:
+		return map[record.Kind]bool{record.KindHTTPSignup: true}, true
+	}
+	return nil, false
 }
 
 // collectStarts は、プロファイルの run で max_collect のあるソースの読み始め (再走査の前)。
@@ -119,9 +142,18 @@ func (e *Engine) CollectIncremental(ctx context.Context) (*CollectResult, error)
 	starts := map[string]time.Time{}
 	var ids []string
 	from := now
+	signupUsed := false
+	for _, p := range e.cfg.Profiles {
+		signupUsed = signupUsed || e.neededKinds(p)[record.KindHTTPSignup]
+	}
+	sourceNeeds := map[string]map[record.Kind]bool{}
 	for _, src := range e.cfg.Sources {
-		if !incrementalCollectSource(src) {
+		needs, ok := e.incrementalNeeds(src, signupUsed)
+		if !ok {
 			continue
+		}
+		if needs != nil {
+			sourceNeeds[src.ID] = needs
 		}
 		var window, maxCatchup time.Duration
 		for _, p := range e.cfg.Profiles {
@@ -133,7 +165,8 @@ func (e *Engine) CollectIncremental(ctx context.Context) (*CollectResult, error)
 			continue // どのプロファイルも要らない
 		}
 		start, ok := covered[src.ID]
-		if !ok {
+		if !ok || !incrementalCollectSource(src) {
+			// B だけを読むソースは位置を使わない。窓の始まりの日の頭から、読んでいない時だけを読む
 			start = now.Add(-window)
 		}
 		if floor := now.Add(-maxCatchup); start.Before(floor) {
@@ -160,7 +193,7 @@ func (e *Engine) CollectIncremental(ctx context.Context) (*CollectResult, error)
 	limits := e.limitCollect(starts, now, runID)
 	w := collectWindow(from, now)
 	w.CollectedAt = now
-	cr := e.Collect(ctx, w, CollectOptions{SourceIDs: ids, PrincipalStatus: store.PrincipalUnknown, RunID: runID, Rescan: true, BaseFrom: from,
+	cr := e.Collect(ctx, w, CollectOptions{SourceIDs: ids, SourceNeeds: sourceNeeds, PrincipalStatus: store.PrincipalUnknown, RunID: runID, Rescan: true, BaseFrom: from,
 		SourceStart: starts, SourceTo: limits, Listed: true})
 	cu := &catchup{covered: covered, coveredFrom: coveredFrom}
 	status := "ok"

@@ -2,7 +2,7 @@
 
 ## 使い方
 
-`rate_limited_ip`・`login_bruteforce` の指摘に、その IP がクラウドの事業者 (AWS・Google Cloud・Azure・OCI) の範囲かを添えるための一覧の、取り方・置き方・読み方 (ADR 0095)。
+`rate_limited_ip`・`login_bruteforce`・`signup_burst` の指摘に、その IP がクラウドの事業者 (AWS・Google Cloud・Azure・OCI) の範囲かを添えるための一覧の、取り方・置き方・読み方 (ADR 0095)。
 
 - arata は一覧を同梱せず、実行中に取りにも行かない。利用者 (人か、監査のリポジトリのワークフロー) が公開の一覧を取り、`arata ipranges build` で 1 つのファイルにまとめ、設定の `ip_ranges` で読ませる
 - 書かなければ引かない (`cloud` を添えない)。重大度・理由・報告の有無は、書いても変わらない (添えるだけ)

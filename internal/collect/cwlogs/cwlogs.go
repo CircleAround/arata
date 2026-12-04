@@ -83,6 +83,8 @@ type Collector struct {
 	// coveredTo は時の単位で読んだ終わり (CoveredTo)。limited は max_collect で止めたか (Limited)。
 	coveredTo time.Time
 	limited   bool
+	// signupTruncated は B (signup_burst のパスで数える形。signup.go) が行数の上限に当たった時があったか。
+	signupTruncated bool
 }
 
 // 問い合わせ範囲が Insights に拒否される理由 (FormatStats.OutOfRange)。
@@ -137,6 +139,9 @@ func (c *Collector) Yields() []record.Kind {
 	if c.hygieneSelected() {
 		out = append(out, record.KindLogHygiene)
 	}
+	if c.signupSelected() {
+		out = append(out, record.KindHTTPSignup)
+	}
 	return out
 }
 
@@ -170,6 +175,11 @@ func (c *Collector) Queries() map[string]string {
 	}
 	if c.prof.Yields == "" {
 		return out
+	}
+	if c.signupCovered() {
+		if q, err := SignupPathsQuery(c.prof, c.checks.SignupBurst); err == nil {
+			out[q.Name] = q.Query
+		}
 	}
 	for _, q := range c.queries() {
 		out[q.Name] = q.Query
@@ -301,6 +311,9 @@ func (c *Collector) QueryCount() int {
 	if c.prof.Yields == record.KindWAFAction {
 		n++ // レート
 	}
+	if c.signupCovered() {
+		n++ // signup_burst の B (時の単位で続きから読むので、1 日に読む量は 1 日分。ADR 0098 の 5 節)
+	}
 	return n
 }
 
@@ -326,6 +339,12 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 	c.stats = nil
 	if c.formatSelected() {
 		if err := c.collectFormat(ctx, w, sink); err != nil {
+			return err
+		}
+	}
+	// 決定 (ADR 0098 の 5 節): signup_burst の B は、ソースの読み方に依らず時の単位で続きから読む (signup.go)
+	if c.signupSelected() {
+		if err := c.collectSignup(ctx, w, sink); err != nil {
 			return err
 		}
 	}

@@ -59,7 +59,7 @@ sources:
 %sprofiles:
   daily:
     window: 24h
-    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role]
+    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst]
   weekly:
     window: 7d
     checks: [default-weekly]
@@ -305,7 +305,7 @@ func TestPartialFailureExit3(t *testing.T) {
 	if sf := r.Report.Coverage.SourcesFailed[0]; sf.Source != "trail" || sf.Code != "ACCESS_DENIED" || sf.CoveredFrom != "" {
 		t.Fatalf("sources_failed: %+v", sf)
 	}
-	if len(r.Report.Coverage.ChecksRun) != 0 || len(r.Report.Coverage.ChecksSkipped) != 23 || r.Report.Coverage.ChecksSkipped[0].Reason != "source trail failed" {
+	if len(r.Report.Coverage.ChecksRun) != 0 || len(r.Report.Coverage.ChecksSkipped) != 24 || r.Report.Coverage.ChecksSkipped[0].Reason != "source trail failed" {
 		t.Fatalf("coverage: %+v", r.Report.Coverage)
 	}
 	if codes := h.logCodes(t); strings.Join(codes, ",") != "ACCESS_DENIED" {

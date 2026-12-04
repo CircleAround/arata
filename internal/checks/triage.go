@@ -92,6 +92,8 @@ var triageTable = map[string][]TriageRow{
 	"user_path_breadth":   {row(false, noAck, Low)},
 	// 429 の集まった IP (ADR 0094): low だけ。理由が変われば changed で出直す (重大度は上がらない)。approve は --shared だけ
 	"rate_limited_ip": {row(false, apNoAck, Low)},
+	// 登録の集中 (ADR 0098): high だけ (上がる余地が無い)。ack は止める (ADR 0068)
+	"signup_burst": {row(false, noAck, High)},
 }
 
 // TriageChecks は表のあるチェック (名前順)。

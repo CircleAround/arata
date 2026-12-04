@@ -33,4 +33,8 @@ func (r *Registry) SetCloudRanges(t *ipranges.Table) {
 		c.Ranges = t
 		r.byName[c.Name()] = c
 	}
+	if c, ok := r.byName[signupBurstName].(SignupBurst); ok {
+		c.Ranges = t
+		r.byName[c.Name()] = c
+	}
 }

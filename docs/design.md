@@ -660,6 +660,29 @@ auth result=success|failure|impersonate kind=user id=42|none [via=password|remem
 - config check: `ip_ranges` の形と版 (ok / ng)。`shared_sources` の範囲がクラウドの範囲と重なれば warn (6-1)
 - 監査のリポジトリ: `arata repo init` の一式の `arata-ipranges.yml` が月に 1 度取り直し、差分があれば枝に push して Issue で知らせる (9 章)
 
+### 2-10. 登録の成功の集中 (`http_signup`。ADR 0098 の 3 節・5 節。実装の 1 段目)
+
+`signup_burst` (7 章) の材料。パスで数える形 (アプリを変えずに、アクセスログの登録のパス × メソッド × 成功のステータスで数える)。例の値は架空。
+
+- **B** (`signup_paths`): `checks.signup_burst.path_sources` に書いた http_access のソース (ip・path・method・status を取り出すもの。`config check` が確かめる) だけで流す。
+  `filter (path like /<paths の glob>/ or …) and method in [...] and status in [...]` → `stats count(*) as signup_hits by bin(1m) as t, ip` → `sort` → `limit 10000`。
+  request_lines は 1 段目でリクエストにまとめてから数える (`count_distinct` ではなく `count`。2-4)
+- 決定 (時の部品): B はソースの読み方 (`collect: hourly` か、日の頭から読み直すか) に依らず、時の単位で続きから読む。時ごとの結果の行を `metric_parts` に
+  (source, `signup_paths`, hour) で置き、部分の行のある時は読まない (同じ時を 2 度読まない。抜けた時は次の回が埋める)。
+  読む範囲は「窓の始まりの日の頭」から「今 − ingest_delay − request の max_duration を切り捨てた時」まで。時 H は [H, H + 1h + max_duration) を問い合わせ、余白の中で始まった要求は捨てる
+- 決定 (日の値): 読んだ時のある日と、その前の日を、その日の全部の時の部分の行から作り直す (前の日の最後の窓に、次の日の頭の行が入るため)。
+  窓は 1 分の箱をずらして取る滑る窓で、始まりの分の日 (UTC) に数える。
+  `signup_window_max`・`signup_window_at` (UNIX 秒)・`signup_count` (key = ip。窓の最大が 2 以上の IP を、日ごとに多い順に 200 まで)、`signup_total`・`signup_hours` (key なし)。
+  読んでいない日は値を出さない (0 と取り違えない)
+- 決定: IP は netip で読める値だけを、正規の形 (IPv4 に写した IPv6 は IPv4。ゾーン付きは捨てる) で key にする。行数の上限に当たった時は割らずに `AGGREGATE_TRUNCATED` の WARN
+- 決定 (プロファイルとの組み合わせ): 記録の種類 `http_signup` を、`path_sources` のソースに足す (kindsOf)。hourly のように形式の集計を要らない run は B だけを読み、
+  形式の解釈率を出さず、**ソースの位置 (ADR 0064) を進めない** (位置は共有なので、進めると daily が形式の集計を続きからしか読まなくなる)。
+  同じ理由で、形式を読まないソースは追いつき・先読みの判定から外す (log_hygiene と同じ)。`collect --incremental` は、日の頭から読み直すソースでも B だけを読み (位置は動かさない)、
+  時の単位で読むソースでは形式と B の両方を読む。daily は形式と B の両方
+- doctor: 構文の検査 (queries の行) と `QueryCount` に B が入る。`signup_cost` の行に、読むプロファイルと「1 日に読むのは 1 日分」を出す。
+  `max_scan_gb` は 1 回の収集の全部のクエリ (形式と B) の合計に効く
+- 未確認 (実データで確かめる): 登録の成功のステータスとパスの実際の値、B の 1 時間の読み取り量、既定の下限 (`min_count` 3・`shared_min_count` 15。仮の値)
+
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
 **ここは提案。** (第 1 段の plain・既定の項目は実環境で確かめた。9 章の「記録の集め方」の決定) 案の比較 (S3 を直接読む、Athena、S3 Select)・費用の見積もり・出典は ADR 0046 (状態: 提案)。実際のログで確かめて採用を決めたら、この節を仕様に書き直す。
@@ -1145,7 +1168,8 @@ shared_sources:                  # NAT の内側に多くの利用者がいる�
 - `cidr` と `note` は必須 (note は「なぜ人が多いのか」で、後から外す判断の材料)。`expires` は期限日の終わりまで有効で、過ぎたら普通の送信元に戻る。
   daily の日の値は、その日の始まり (UTC) で期限を見る (expires の日までが shared)
 - `source_ips` とも当たる IP は `source_ips` を優先する (丸ごと外す)。重なる範囲が複数あれば、最も狭い項目の note を使う
-- 効くのは login_bruteforce (平常帯の下限を `shared_min_count`、new_top_ip を出さない) と rate_limited_ip (下限を `shared_min_count`、理由 `shared_heavy`) だけ。
+- 効くのは login_bruteforce (平常帯の下限を `shared_min_count`、new_top_ip を出さない) と rate_limited_ip (下限を `shared_min_count`、理由 `shared_heavy`)、
+  signup_burst (下限を `shared_min_count`。ADR 0098) だけ。
   probe_paths・endpoint_abuse には効かせない
 - login_bruteforce の「その日の最多 IP」は shared の IP も含めて決める (shared の IP が最多の日は、ほかの IP も初出の最多にならない)。`source_ips` の IP が最多のときと同じ今の扱い
 - `config check` は、`source_ips` との重なり・広すぎる範囲 (IPv4 は /24、IPv6 は /48 より広い。IPv4 射影の IPv6 は IPv4 の広さで見る)・期限切れを warn にする。
@@ -1395,6 +1419,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | user_id_enumeration | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が ID を含む型で開いた異なる ID の数が、本人とアプリの平常帯を超え (または窓で超え)。拒否に混ざる成功は high。決定: ADR 0071・0087 | high / medium |
 | user_path_breadth | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が触った型の異なりの数が、本人とアプリの平常帯を超え。決定: ADR 0071 | low |
 | rate_limited_ip | daily | http_access (+ `user_sources` を書けば http_user) | アプリの回数の制限 (既定 429) が 1 日に `min_count` (既定 20) 以上返った IP。同じ IP からログインできた利用者の数 (`ip_users`) を添える。平常帯は持たない。決定: ADR 0094 の 2 節 | low |
+| signup_burst | hourly | http_signup (`path_sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0098 の 3 節 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
 | admin_ops_unknown | daily | regex (admin) | 実行ユーザーが admin_users に無い | high |
@@ -1440,6 +1465,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | チェック | Mode | Key | Fingerprint | 判定 |
 |---|---|---|---|---|
 | user_denied / user_id_enumeration / user_path_breadth | event | `<kind>:<id>` | 重大度 + 理由 (user_id_enumeration は型ごとの理由) | 材料は 2-7 の日の値。1 日の値が下限以上で、本人の平常帯 (`baseline_days` 日の中央値 × `factor`) とアプリの平常帯 (記録のある日の、その日いちばん多かった利用者の値の中央値 × `app_factor`) を超える。user_denied と user_id_enumeration は窓 (`window` 日の和) でも判定する |
+| signup_burst | event | `<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 
 - 決定: `sources` が空なら Disabled (skip し、理由を出す)。Disabled のチェックの要る記録は run も doctor も引かない (default-daily に入っても、sources を書くまでユーザー ID のソースを引かない。ADR 0014)

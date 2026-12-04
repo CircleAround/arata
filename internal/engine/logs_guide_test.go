@@ -40,6 +40,7 @@ const logsGuideSources = `
 const logsGuideChecks = `checks:
   log_hygiene: { sources: [app_text], kinds: [debug_sql] }
   user_denied: { sources: [app_user] }
+  signup_burst: { path_sources: [nginx, alb], paths: [/users], methods: [POST], success_statuses: [201] }
 `
 
 // logsGuideTable は「チェックと記録の対応」の表を、Registry (チェックの Needs / StoredNeeds) とソースの種類 (kindsOf) から作る。

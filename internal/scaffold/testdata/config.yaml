@@ -142,9 +142,10 @@ sources:
 #   user_id_enumeration     daily   event  http_user       ログインした利用者 1 人が、ID を含むパスの型で開いた異なる ID の多さ。拒否に混ざる成功は high。sources と path_ids が要る (high / medium)
 #   user_path_breadth       daily   event  http_user       ログインした利用者 1 人が触ったパスの型の多さ。sources と path_ids が要る (low)
 #   rate_limited_ip         daily   event  http_access     アプリの回数の制限 (429) が 1 日に集まった IP。user_sources を書けば、同じ IP からログインできた利用者の数を添える (low)
+#   signup_burst            hourly  event  http_signup     同じ送り元から短い時間 (window) に集まった登録の成功。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む (high)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
 profiles:
-  hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を使うチェックは入れない (費用)
+  hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst は時の単位で続きから読む)
     window: 1h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
     min_severity: high                           # この重大度より下の観測は、この run では記録も報告もしない (次の daily が新規として報告する。ADR 0082)。event 型のチェックだけを入れられる
@@ -153,6 +154,7 @@ profiles:
       - ecs_exec                # 本番のコンテナでシェルを開く操作 (ECS Exec の ExecuteCommand) を、誰が・どこに・何を、で毎回報告する。知らない主体 (high)、既知の主体 (medium)、失敗した試行は 1 段下げる (low / medium)
       - unknown_assume_role     # allowlist に無い呼び出し元の AssumeRole (high)
       - oidc_assume_role        # OIDC でのロールの引き受け (GitHub Actions など) を allowlist の oidc_subjects と比べる。既知のロールに知らない入り口から (high)、知らないロール (medium)、既知の入り口の回数が平常帯超え (low / medium)
+      - signup_burst            # 同じ送り元から短い時間 (window) に集まった登録の成功。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む (high)
   daily:                                         # 前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる
     window: 24h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
@@ -161,6 +163,7 @@ profiles:
       - ecs_exec                # 本番のコンテナでシェルを開く操作 (ECS Exec の ExecuteCommand) を、誰が・どこに・何を、で毎回報告する。知らない主体 (high)、既知の主体 (medium)、失敗した試行は 1 段下げる (low / medium)
       - unknown_assume_role     # allowlist に無い呼び出し元の AssumeRole (high)
       - oidc_assume_role        # OIDC でのロールの引き受け (GitHub Actions など) を allowlist の oidc_subjects と比べる。既知のロールに知らない入り口から (high)、知らないロール (medium)、既知の入り口の回数が平常帯超え (low / medium)
+      - signup_burst            # 同じ送り元から短い時間 (window) に集まった登録の成功。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む (high)
       - new_principal           # allowlist にもベースラインにも無い主体 (medium)
       - iam_changes             # IAM の変更。deploy タグの主体なら info。アクセスキーの作成と、外の主体を信頼する信頼ポリシーは deploy タグでも下げない。誰でも (*) を信頼する形は high (medium / high)
       - access_denied           # 拒否された API 呼び出しの急増。種類が多ければ権限の列挙の兆候 (medium / high)
@@ -342,6 +345,14 @@ checks:
     min_count: 20                                # 報告する 1 日の件数の下限 (仮の値。平常帯は持たない)
     shared_min_count: 200                        # allowlist の shared_sources (人の多い送信元) の IP の下限 (仮の値。超えたら shared_heavy)
     suggest_min_users: 10                        # ip_users がこれ以上なら suggest_shared (shared_sources の IP には付けない)、未満なら few_users (仮の値)
+  signup_burst:
+    path_sources: []                             # 登録の成功をパス・メソッド・ステータスで数えるソースの id (http_access で ip・path・method・status を取り出すもの)。空なら読まない。集計条件
+    paths: []                                    # 登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件
+    methods: []                                  # 登録のメソッド。path_sources を書いたら必須。集計条件
+    success_statuses: []                         # 登録の成功のステータス (アプリが登録の成功に返すもの)。path_sources を書いたら必須。集計条件
+    window: 10m                                  # 数える窓 (分の単位、1m〜1h。1 分の箱をずらして数える)。集計条件
+    min_count: 3                                 # 窓の中の登録の成功の下限 (仮の値。平常帯は持たない)
+    shared_min_count: 15                         # allowlist の shared_sources (人の多い送信元) の IP の下限 (仮の値)
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:

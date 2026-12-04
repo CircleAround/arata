@@ -516,6 +516,8 @@ type CollectResult struct {
 	// evaluated は held のうち、止めたのが run の終わりの日 (新しい日) だけのソース。前の日の値はそろっているので、
 	// その種類を要るチェックを skip しない (coverage.sources_failed[].evaluated_until)。
 	evaluated map[string]bool
+	// positionless は、形式を読む種類を選ばずに読んだソース (signup_burst の B だけ。ADR 0098 の 5 節)。位置を進めない
+	positionless map[string]bool
 }
 
 func (r CollectResult) partial() bool {
@@ -528,6 +530,9 @@ type CollectOptions struct {
 	SourceIDs []string
 	// Needs が空でなければ、そのレコード種類を出すソースだけ (プロファイルのチェックが必要とするもの)。
 	Needs map[record.Kind]bool
+	// SourceNeeds はソースごとの Needs (あるソースは Needs の代わりにこれで選ぶ)。収集だけの run が、日の頭から読み直すソースの
+	// signup_burst の B だけを読むのに使う (ADR 0098 の 5 節)。
+	SourceNeeds map[string]map[record.Kind]bool
 	// PrincipalStatus は新規主体の初期状態 (unknown / baseline)。
 	PrincipalStatus string
 	// RunID はログに添える。
@@ -561,7 +566,7 @@ func (e *Engine) Collect(ctx context.Context, w collect.Window, o CollectOptions
 	res := CollectResult{SourcesOK: []string{}, SourcesFailed: []string{}, Errors: []report.CollectError{}, Formats: []report.FormatCoverage{},
 		yielded: map[string][]record.Kind{}, attempted: map[string]bool{}, unavailable: map[record.Kind]string{}, outOfRange: map[string]string{},
 		scanFrom: map[string]time.Time{}, scanTo: map[string]time.Time{}, coveredTo: map[string]time.Time{}, ipList: ipListStats{},
-		held: map[string]time.Time{}, evaluated: map[string]bool{}}
+		held: map[string]time.Time{}, evaluated: map[string]bool{}, positionless: map[string]bool{}}
 	denied := map[string]bool{}
 	for _, c := range e.cfg.Checks.AccessDenied.ErrorCodes {
 		denied[c] = true
@@ -574,20 +579,29 @@ func (e *Engine) Collect(ctx context.Context, w collect.Window, o CollectOptions
 		if len(want) > 0 && !want[src.ID] {
 			continue
 		}
-		if len(o.Needs) > 0 && !anyNeeded(kindsOf(e.cfg, src), o.Needs) {
+		needs := o.Needs
+		if n, ok := o.SourceNeeds[src.ID]; ok {
+			needs = n
+		}
+		if len(needs) > 0 && !anyNeeded(kindsOf(e.cfg, src), needs) {
 			continue
 		}
-		if len(o.Needs) == 0 && len(formatKinds(src)) == 0 && src.Kind == config.KindCloudWatchLogs {
+		if len(needs) == 0 && len(formatKinds(src)) == 0 && src.Kind == config.KindCloudWatchLogs {
 			// 決定 (ADR 0050): 種類を絞らない収集 (collect・init) は log_hygiene を流さない。format: text のソースには他に引くものが無い
 			e.log.Debug("source is read only by log_hygiene in a run of a profile that has it; skipping", "source", src.ID)
 			continue
 		}
 		res.attempted[src.ID] = true
+		// 決定 (ADR 0098 の 5 節): 形式を読む種類を選ばない収集 (hourly が signup_burst の B だけを読む) は、ソースの位置を進めない。
+		// 位置はプロファイルをまたいで共有するので (ADR 0064)、進めると daily が形式の集計を続きからしか読まなくなる
+		if len(needs) > 0 && len(formatKinds(src)) > 0 && !anyNeeded(formatKinds(src), needs) {
+			res.positionless[src.ID] = true
+		}
 		c, err := e.collector(ctx, src)
 		if err == nil {
 			if lc, ok := c.(*cwlogs.Collector); ok {
-				if len(o.Needs) > 0 {
-					lc.Select(o.Needs)
+				if len(needs) > 0 {
+					lc.Select(needs)
 				}
 				// log_hygiene の範囲は run の窓。失敗したソースの追いつき (ADR 0038) の分は足さない (cwlogs.Collector.HygieneFrom)
 				lc.HygieneFrom = w.From
@@ -864,8 +878,8 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			return nil, err
 		}
 		c.SetStreamSiblings(streamSiblings(e.cfg.Sources, src))
-		if src.CollectHourly() {
-			// 部分の行の置き場所はストア (ADR 0065)
+		if src.CollectHourly() || e.cfg.Checks.SignupBurst.CountsPaths(src.ID) {
+			// 部分の行の置き場所はストア (ADR 0065。signup_burst の B も時の部分の行を置く。ADR 0098 の 5 節)
 			c.Parts = e.st
 		}
 		// 怪しい IP の一覧の元の日の値は、一覧を作るときだけ出す (ADR 0069)
@@ -1156,10 +1170,18 @@ func providedKinds(c collect.Collector) []string {
 
 // kindsOf はソースが出し得るレコード種類。cloudwatch-logs は形式の種類に加えて、checks.log_hygiene.sources にあれば log_hygiene も出す (ADR 0050)。
 func kindsOf(cfg *config.Config, src config.Source) []record.Kind {
-	if src.Kind == config.KindCloudWatchLogs && cfg.Checks.LogHygiene.Covers(src.ID) {
-		return append(formatKinds(src), record.KindLogHygiene)
+	out := formatKinds(src)
+	if src.Kind != config.KindCloudWatchLogs {
+		return out
 	}
-	return formatKinds(src)
+	// 決定 (ADR 0098 の 5 節): signup_burst のパスで数えるソースは http_signup も出す (B を時の単位で続きから読む)
+	if src.Yields == config.YieldsHTTPAccess && cfg.Checks.SignupBurst.CountsPaths(src.ID) {
+		out = append(out, record.KindHTTPSignup)
+	}
+	if cfg.Checks.LogHygiene.Covers(src.ID) {
+		out = append(out, record.KindLogHygiene)
+	}
+	return out
 }
 
 // formatKinds は log_hygiene を除いた、ソースの種類と形式で決まるレコード種類 (format: text の cloudwatch-logs は何も出さない)。

@@ -109,6 +109,11 @@ func (e *Engine) planCatchup(ctx context.Context, profile string, prof config.Pr
 		if !ok || !anyNeeded(kindsOf(e.cfg, src), needs) {
 			continue
 		}
+		// 決定 (ADR 0050・0098): このプロファイルが log_hygiene・signup_burst の B のためだけに読む cloudwatch-logs のソースは追いつかず、
+		// 位置から続きだけを読むこともしない。log_hygiene の範囲は run の窓、B は時の部分の行で続きから読む (位置を使わない)
+		if src.Kind == config.KindCloudWatchLogs && !anyNeeded(formatKinds(src), needs) {
+			continue
+		}
 		// 決定 (ADR 0065): 時の単位で読むソースは、いつも位置 (読み終えた時) から読む。位置は「今 − ingest_delay」を切り捨てた時なので、
 		// 窓の始まりより 1 時間 + ingest_delay までの遅れは遅れにしない (警告も窓の広げもしない)
 		if src.CollectHourly() && anyNeeded(formatKinds(src), needs) {
@@ -121,11 +126,6 @@ func (e *Engine) planCatchup(ctx context.Context, profile string, prof config.Pr
 			if f, ok := cu.coveredFrom[src.ID]; ok && incrementalKind(src.Kind) && !f.After(base.Add(-src.IngestDelay)) && t.After(base) {
 				cu.ahead[src.ID] = t
 			}
-			continue
-		}
-		// 決定 (ADR 0050): このプロファイルが log_hygiene のためだけに読む cloudwatch-logs のソースは追いつかない。
-		// 状態を見るチェックで、範囲は常に run の窓 (読み取りを増やさず、窓も広げない)
-		if src.Kind == config.KindCloudWatchLogs && !anyNeeded(formatKinds(src), needs) {
 			continue
 		}
 		if t.Before(floor) {
@@ -176,6 +176,9 @@ func (c *catchup) advance(cr CollectResult, base, to time.Time) (covered, from m
 		}
 	}
 	for _, id := range ids {
+		if cr.positionless[id] {
+			continue // 前の位置のまま (ADR 0098 の 5 節)
+		}
 		if t, ok := cr.coveredTo[id]; ok {
 			// 時の単位で読むソース (ADR 0065): 読み終えた時まで進める。読む時が無かったら前の位置のまま
 			if t.IsZero() {

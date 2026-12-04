@@ -38,6 +38,8 @@ type Checks struct {
 	UserPathBreadth   UserPathBreadth   `yaml:"user_path_breadth"`
 	// RateLimitedIP は 429 の集まった IP を、同じ IP からログインできた利用者の数を添えて見る daily のチェック (ADR 0094 の 2 節。ratelimited.go)。
 	RateLimitedIP RateLimitedIP `yaml:"rate_limited_ip"`
+	// SignupBurst は同じ送り元からの短い時間の登録の集中を見る hourly のチェック (ADR 0098 の 3 節。signup.go)。
+	SignupBurst SignupBurst `yaml:"signup_burst"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene"`
 	Posture           Posture           `yaml:"posture"`
@@ -576,6 +578,7 @@ func (c *Checks) applyDefaults() {
 	c.EndpointAbuse.applyDefaults()
 	c.applyUserDefaults()
 	c.RateLimitedIP.applyDefaults()
+	c.SignupBurst.applyDefaults()
 	if len(c.UnusedRegionActivity.ComputeAPIs) == 0 {
 		c.UnusedRegionActivity.ComputeAPIs = DefaultComputeAPIs
 	}
@@ -707,6 +710,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.RateLimitedIP.validate(); err != nil {
 		return fmt.Errorf("rate_limited_ip: %w", err)
+	}
+	if err := c.SignupBurst.validate(); err != nil {
+		return fmt.Errorf("signup_burst: %w", err)
 	}
 	if err := c.UnusedRegionActivity.validate(); err != nil {
 		return fmt.Errorf("unused_region_activity: %w", err)

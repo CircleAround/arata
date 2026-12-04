@@ -1,0 +1,139 @@
+package config
+
+import (
+	"fmt"
+	"regexp"
+	"time"
+)
+
+// SignupBurst は signup_burst (同じ送り元からの短い時間の登録の集中。ADR 0098 の 3 節) の設定。
+// path_sources・paths・methods・success_statuses・window は集計の条件 (時の部品と日の値の形を決め、全プロファイルで共有する) なので、
+// overrides では変えられない (CollectionParams)。min_count・shared_min_count は判定の閾値 (仮の値。実データで見直す) で、overrides で変えられる。
+//
+// 決定 (ADR 0098 の実装の 1 段目):
+//   - 数えるのはパスとステータスで数える形 (path_sources) だけ。signup の行で数える形 (sources) は 2 段目で足す
+//   - パス・メソッド・成功のステータスには既定を持たない (成功のステータスはアプリによって 201・302・200 と違う。ADR 0014)。
+//     path_sources を書いたら 3 つとも必須にする
+//   - 窓は滑る窓。クエリは (1 分, 送り元) の件数を返し、Go で連続する window の和の最大を取る (固定の枠は境目で集中を割る)。
+//     window は分の単位で 1m〜1h (1 日を割り切る必要は無い)
+type SignupBurst struct {
+	// PathSources はパスとステータスで登録の成功を数える cloudwatch-logs のソース (http_access を出し、送り元・パス・メソッド・ステータスを取り出すもの)。空なら数えない。
+	PathSources []string `yaml:"path_sources"`
+	// Paths は登録のパス (glob。endpoint_abuse の paths と同じ書き方)。
+	Paths []string `yaml:"paths"`
+	// Methods は登録のメソッド。
+	Methods []string `yaml:"methods"`
+	// SuccessStatuses は登録の成功のステータス。
+	SuccessStatuses []int `yaml:"success_statuses"`
+	// Window は集中を数える時間幅 (分の単位で 1m〜1h)。
+	Window string `yaml:"window"`
+	// MinCount は window の中の登録の成功の数の下限 (high)。
+	MinCount float64 `yaml:"min_count"`
+	// SharedMinCount は allowlist の shared_sources (人の多い送信元) の下限 (min_count の代わり)。
+	SharedMinCount float64 `yaml:"shared_min_count"`
+}
+
+// CountsPaths はソース id で、パスとステータスで登録の成功を数えるか。
+func (s SignupBurst) CountsPaths(id string) bool { return containsString(s.PathSources, id) }
+
+// WindowDuration は Window の期間 (検証済みの前提。解釈できなければ 0)。
+func (s SignupBurst) WindowDuration() time.Duration {
+	d, _ := ParseDuration(s.Window)
+	return d
+}
+
+func (s *SignupBurst) applyDefaults() {
+	if s.Window == "" {
+		s.Window = "10m"
+	}
+	setFloat(&s.MinCount, 3)
+	setFloat(&s.SharedMinCount, 15)
+}
+
+func (s SignupBurst) validate() error {
+	w, err := ParseDuration(s.Window)
+	if err != nil || w < time.Minute || w > time.Hour || w%time.Minute != 0 {
+		return fmt.Errorf("window %q must be whole minutes between 1m and 1h (e.g. 10m)", s.Window)
+	}
+	if s.MinCount < 2 {
+		return fmt.Errorf("min_count >= 2")
+	}
+	if s.SharedMinCount < s.MinCount {
+		return fmt.Errorf("shared_min_count >= min_count")
+	}
+	for _, p := range s.Paths {
+		if len(p) == 0 || p[0] != '/' {
+			return fmt.Errorf("paths: %q must start with /", p)
+		}
+	}
+	for _, m := range s.Methods {
+		if m == "" {
+			return fmt.Errorf("methods must not contain an empty string")
+		}
+	}
+	if len(s.SuccessStatuses) > 0 {
+		if err := validateStatuses(s.SuccessStatuses, func(n int) bool { return n >= 100 && n <= 599 }); err != nil {
+			return fmt.Errorf("success_statuses: %w (100-599)", err)
+		}
+	}
+	if len(s.PathSources) == 0 {
+		return nil
+	}
+	switch {
+	case len(s.Paths) == 0:
+		return fmt.Errorf("paths is required with path_sources (e.g. [/users])")
+	case len(s.Methods) == 0:
+		return fmt.Errorf("methods is required with path_sources (e.g. [POST])")
+	case len(s.SuccessStatuses) == 0:
+		return fmt.Errorf("success_statuses is required with path_sources: the status the app returns for a successful sign-up (e.g. [201] or [302])")
+	}
+	return nil
+}
+
+// signupFields は path_sources のソースが取り出す必要のある項目。
+var signupFields = []string{"ip", "path", "method", "status"}
+
+// validateSignupSources は path_sources が、http_access を出し、送り元・パス・メソッド・ステータスを取り出す cloudwatch-logs のソースかを確かめる。
+func (c *Config) validateSignupSources() error {
+	byID := map[string]Source{}
+	for _, s := range c.Sources {
+		byID[s.ID] = s
+	}
+	seen := map[string]bool{}
+	for _, id := range c.Checks.SignupBurst.PathSources {
+		if seen[id] {
+			return fmt.Errorf("signup_burst: path_sources: %q is listed twice", id)
+		}
+		seen[id] = true
+		s, ok := byID[id]
+		if !ok {
+			return fmt.Errorf("signup_burst: path_sources: source %q is not defined", id)
+		}
+		if s.Kind != KindCloudWatchLogs || s.Yields != YieldsHTTPAccess {
+			return fmt.Errorf("signup_burst: path_sources: source %q must be a cloudwatch-logs source that yields http_access", id)
+		}
+		for _, f := range signupFields {
+			if !s.providesField(f) {
+				return fmt.Errorf("signup_burst: path_sources: source %q does not extract %s (signup_burst counts sign-ups by ip, path, method and status)", id, f)
+			}
+		}
+	}
+	return nil
+}
+
+// providesField は http_access のソースが項目 name を取り出すか (nginx_access・alb_access は ip・path・method・status を必ず取り出す)。
+func (s Source) providesField(name string) bool {
+	switch s.Format {
+	case FormatNginxAccess, FormatALBAccess:
+		return true
+	case FormatJSON:
+		return s.Fields[name] != ""
+	case FormatRegex:
+		re, err := regexp.Compile(s.Regex)
+		return err == nil && containsString(re.SubexpNames(), name)
+	case FormatRequestLines:
+		// set で補うステータス (404 など) だけでは、登録の成功のステータスが取れない。行から取り出すことを求める
+		return s.extractsField(name)
+	}
+	return false
+}
