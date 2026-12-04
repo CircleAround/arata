@@ -87,3 +87,48 @@ func TestUserInactiveAccessDormant(t *testing.T) {
 		}
 	}
 }
+
+// R・N・X の設定 (ADR 0098 の 2 節・7 節)。reset_window と return_gap は収集の条件、suspect_ip_reasons と cloud_ranges は判定だけ。
+func TestUserInactiveAccessSignals(t *testing.T) {
+	c := DefaultChecks().UserInactiveAccess
+	if c.ResetWindow != "1h" || c.ReturnGap != "24h" || len(c.SuspectIPReasons) != 0 || c.CloudRanges {
+		t.Fatalf("既定: %+v", c)
+	}
+	if c.ResetWindowDuration() != time.Hour || c.ReturnGapDays() != 1 {
+		t.Fatalf("%v %v", c.ResetWindowDuration(), c.ReturnGapDays())
+	}
+	list := "ip_list:\n  reasons:\n    sign_in_failure: {}\n"
+	cfg, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"checks:\n"+inactiveChecks+
+		"    reset_window: 30m\n    return_gap: 2d\n    suspect_ip_reasons: [sign_in_failure]\n    cloud_ranges: true\n"+list))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := cfg.Checks.UserInactiveAccess; u.ResetWindowDuration() != 30*time.Minute || u.ReturnGapDays() != 2 || !u.CloudRanges || u.SuspectIPReasons[0] != "sign_in_failure" {
+		t.Fatalf("%+v", u)
+	}
+	for _, k := range []string{"reset_window", "return_gap"} {
+		if !CollectionParams[k] {
+			t.Errorf("%s は収集の条件", k)
+		}
+	}
+	for _, k := range []string{"suspect_ip_reasons", "cloud_ranges"} {
+		if CollectionParams[k] {
+			t.Errorf("%s は判定だけ", k)
+		}
+	}
+	for _, c := range []struct{ name, body, want string }{
+		{"窓が短すぎる", "    reset_window: 1m\n", "reset_window"},
+		{"窓が長すぎる", "    reset_window: 25h\n", "reset_window"},
+		{"窓が分の単位でない", "    reset_window: 90s\n", "reset_window"},
+		{"間が日の単位でない", "    return_gap: 36h\n", "return_gap"},
+		{"間が dormant_days より長い", "    return_gap: 100d\n", "return_gap"},
+		{"理由の名前が無い", "    suspect_ip_reasons: [spam]\n", "suspect_ip_reasons"},
+		{"ip_list に書いていない理由", "    suspect_ip_reasons: [probe]\n" + list, "suspect_ip_reasons"},
+		{"ip_list が無い", "    suspect_ip_reasons: [sign_in_failure]\n", "suspect_ip_reasons"},
+	} {
+		_, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"checks:\n"+inactiveChecks+c.body))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}

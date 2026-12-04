@@ -95,8 +95,9 @@ var triageTable = map[string][]TriageRow{
 	// 登録の集中 (ADR 0098): high だけ (上がる余地が無い)。ack は止める (ADR 0068)
 	"signup_burst": {row(false, noAck, High)},
 	// user_inactive_access (ADR 0098 の 2 節): critical は ack できない。medium (すべて拒まれた) は同じ日に通った要求が来れば critical に上がる。
-	// unknown_state (state の値ごと) は上がる余地が無いので ack できない (片付けは states か ignore_states に書いて resolve)
-	"user_inactive_access": {row(false, noAck, Critical), keyRow(unknownStateKeyPrefix, noAck, Medium), row(true, withAck, Medium)},
+	// unknown_state (state の値ごと) は上がる余地が無いので ack できない (片付けは states か ignore_states に書いて resolve)。
+	// 印の組 (R+D・R+X・N+D+X) の high も ack できない (high 以上の ack は止める。ADR 0068。S の medium と重なれば high に上がる)
+	"user_inactive_access": {row(false, noAck, Critical, High), keyRow(unknownStateKeyPrefix, noAck, Medium), row(true, withAck, Medium)},
 }
 
 // TriageChecks は表のあるチェック (名前順)。

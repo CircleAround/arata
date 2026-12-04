@@ -153,6 +153,10 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"user_inactive_access.states":                 "有効でない状態 (アプリが state= に出す値)。通った要求は critical、すべて拒まれたら medium。案の値。アプリの値に合わせる。集計条件",
 	"user_inactive_access.ignore_states":          "数えるだけの状態 (アプリが通す作りの状態。例 [unconfirmed])。states にもここにも無い値は unknown_state (medium)。集計条件",
 	"user_inactive_access.dormant_days":           "休眠 (印 D) の日数。前回の活動の日がこれより前か、記録が無い利用者。D だけでは報告せず、数を coverage に出す。user_last_seen の始まりから、この日数が過ぎるまでは分からない。集計条件",
+	"user_inactive_access.reset_window":           "再設定の後の利用 (印 R) と、認証の行なしの復帰 (印 N) の窓 (5m〜24h)。R と D か X、N と D と X で high。集計条件",
+	"user_inactive_access.return_gap":             "印 N の「間を空けて」(日の単位。1d〜dormant_days)。前の活動の日がその日 − 1 日 − この日数より前で、戻った最初の要求の前の reset_window に auth の成功が無い。集計条件",
+	"user_inactive_access.suspect_ip_reasons":     "怪しい送り元 (印 X) に使う、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない",
+	"user_inactive_access.cloud_ranges":           "怪しい送り元 (印 X) にクラウドの事業者の範囲 (ip_ranges) を使う。ip_ranges が無ければ使わない (coverage に出す)",
 	"signup_burst.path_sources":                   "登録の成功をパス・メソッド・ステータスで数えるソースの id (http_access で ip・path・method・status を取り出すもの)。空なら読まない。集計条件",
 	"signup_burst.paths":                          "登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件",
 	"signup_burst.methods":                        "登録のメソッド。path_sources を書いたら必須。集計条件",
@@ -204,7 +208,12 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 // noDefaultParams は既定を持たないパラメータ (ADR 0014) の、雛形に書く値。書かなければそのチェックは skip する。
 // 決定 (ADR 0092 の 5 節): signin_session.session_lookback は利用者がサインインの長さの上限に合わせて決める。雛形には案の値を書く。
 // 決定 (ADR 0098 の 2 節): user_inactive_access.states も既定を持たない (アプリの状態の値はアプリが決める)。雛形には勧める値を書く。
-var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "user_inactive_access.states": []string{"withdrawn", "suspended", "deleted"}}
+// suspect_ip_reasons と cloud_ranges も既定を持たない (X に何を使うかは、ip_list・ip_ranges を書いたかで変わる)。雛形には勧める値を書く。
+var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "user_inactive_access.states": []string{"withdrawn", "suspended", "deleted"},
+	"user_inactive_access.suspect_ip_reasons": []string{"sign_in_failure"}, "user_inactive_access.cloud_ranges": true}
+
+// noDefaultOptional は既定を持たないが、書かなくてもチェックが skip しないパラメータ (書くまで、その材料を使わない)。
+var noDefaultOptional = map[string]bool{"user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true}
 
 // templateParams は雛形に書くパラメータ (この版の既定値。既定を持たないものは noDefaultParams の値)。
 func templateParams() []config.Param {

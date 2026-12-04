@@ -118,7 +118,8 @@ func NewRegistryFor(c config.Checks) *Registry {
 		WAFReview{Config: c.WAFReview, SignInPaths: c.LoginBruteforce.Paths, ProbePaths: c.ProbePaths.Paths},
 		LogHygiene{Config: c.LogHygiene},
 		UserDenied{userProbeBase{All: c}}, UserIDEnumeration{userProbeBase{All: c}}, UserPathBreadth{userProbeBase{All: c}},
-		RateLimitedIP{Config: c.RateLimitedIP}, SignupBurst{Config: c.SignupBurst}, UserInactiveAccess{Config: c.UserInactiveAccess}} {
+		RateLimitedIP{Config: c.RateLimitedIP}, SignupBurst{Config: c.SignupBurst, Inactive: c.UserInactiveAccess},
+		UserInactiveAccess{Config: c.UserInactiveAccess, Signup: c.SignupBurst}} {
 		r.Register(ch)
 	}
 	return r

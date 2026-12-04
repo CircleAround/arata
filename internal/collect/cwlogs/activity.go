@@ -65,6 +65,12 @@ const (
 	MetricInactiveDormantUnknown = "inactive_dormant_unknown" // key なし。D が分からなかった利用者の数 (始まりの日から dormant_days が過ぎていない、前の日が分からない)
 	MetricLastSeenSince          = "user_last_seen_since"     // key なし。user_last_seen の始まりの日 (UNIX 秒)
 	MetricActivityTruncated      = "activity_truncated_hours" // key なし。A が行の上限に当たった時の数 (その日の D は少なめ・誤りうる)
+	// R・N と、X をチェックの側で決める候補 (ADR 0098 の 2 節。3 段目の後半)
+	MetricSignalUsers   = "inactive_signal_users"   // key = <kind>:<id>|<組>。R のある利用者と N+D の利用者。値は印の時刻 (UNIX 秒。R は再設定、N は戻った最初の要求)
+	MetricSignalIPs     = "inactive_signal_ips"     // key = <kind>:<id>|<reset か use>|<送り元>。候補の再設定と利用の送り元 (X の材料)。値は時刻 (UNIX 秒)
+	MetricSignalPrev    = "inactive_signal_prev"    // key = <kind>:<id>。D の候補の前回の活動の日 (UNIX 秒。記録なしは 0)
+	MetricSignalDropped = "inactive_signal_dropped" // key なし。inactiveStoreTop を超えて残さなかった候補の数
+	MetricResetIPs      = "inactive_reset_ips"      // key = 送り元。reset_window の中で 2 つ以上の id を再設定した送り元と、その最大の id の数 (X の材料)
 )
 
 // 時を読んだときに部分の行に書き添える列 (ADR 0098 の 4 節)。
@@ -78,6 +84,9 @@ const (
 const (
 	MetricSignupWindowIDs = "signup_window_ids" // key = <送り元>|<kind>:<id>。残した送り元の、その日に作った ID と時刻 (UNIX 秒。最大 signupIDsTop)
 	MetricSignupWindowVia = "signup_window_via" // key = <送り元>|<経路>。残した送り元の、その日の経路ごとの数 (経路が無ければ空)
+	// MetricSignupWindowUse は key = <送り元>|<kind>:<id>|<利用の送り元>。残した ID の、同じ日の登録の後の最初の利用の送り元と時刻 (UNIX 秒。利用が無ければ出さない)。
+	// 決定 (3 段目の後半): 同じ日の A の行だけで見る (日をまたいで追わない)
+	MetricSignupWindowUse = "signup_window_use"
 )
 
 // 通った印 (a_ok は 2xx、a_pr は GET・HEAD 以外の 3xx)。
@@ -124,6 +133,27 @@ func ActivityQuery(p Profile) (MergedQuery, error) {
 	if state {
 		group, present, marks = append(group, "user_kind", "user_id", "user_state"), append(present, "user_id"), append(marks, "user_state")
 	}
+	auth := activityAuth(p)
+	if auth {
+		// 成功の auth の相手と手段 (R・N の材料)。値の形はクエリの中でも絞る。by の付いた auth (代わりの操作) は数えない
+		if r.hasAuthField("auth_by_id") {
+			b.WriteString("\n| filter not ispresent(auth_by_id)")
+		}
+		via, viaPat := "", ""
+		if r.hasAuthField("auth_via") {
+			via, viaPat = `coalesce(auth_via, ""), " ", `, "(?<a_avia>"+authViaPattern+")?"
+		}
+		b.WriteString("\n| fields concat(coalesce(auth_result, \"\"), \" \", " + via + "coalesce(auth_kind, \"\"), \" \", coalesce(auth_id, \"\")) as a_au")
+		pat := "^success " + viaPat
+		if viaPat != "" {
+			pat += " "
+		}
+		b.WriteString("\n| parse a_au /" + pat + "(?<a_akind>" + userKindPattern + ") (?<a_aid>" + userIDPattern + ")$/")
+		group, present = append(group, "a_akind", "a_aid"), append(present, "a_aid")
+		if viaPat != "" {
+			group = append(group, "a_avia")
+		}
+	}
 	if signup {
 		b.WriteString("\n| parse " + rlPrefix + "signup /^(?<a_skind>" + userKindPattern + ") (?<a_sid>" + userIDPattern + ")$/")
 		group, present, marks = append(group, "a_skind", "a_sid"), append(present, "a_sid"), append(marks, "a_sid")
@@ -131,17 +161,23 @@ func ActivityQuery(p Profile) (MergedQuery, error) {
 			group = append(group, "signup_via")
 		}
 	}
-	if len(present) == 2 {
-		b.WriteString("\n| fields coalesce(user_id, a_sid) as a_any\n| filter ispresent(a_any)")
+	if auth {
+		marks = append(marks, "a_aid") // 成功の auth の行も、ふつうの利用者の行より先に残す (R・N の材料)
+	}
+	if len(present) > 1 {
+		b.WriteString("\n| fields coalesce(" + strings.Join(present, ", ") + ") as a_any\n| filter ispresent(a_any)")
 	} else {
 		b.WriteString("\n| filter ispresent(" + present[0] + ")")
 	}
 	mark := marks[0]
-	if len(marks) == 2 {
-		b.WriteString("\n| fields coalesce(user_state, a_sid) as a_m")
+	if len(marks) > 1 {
+		b.WriteString("\n| fields coalesce(" + strings.Join(marks, ", ") + ") as a_m")
 		mark = "a_m"
 	}
 	aggs := []string{"count(*) as " + activityHits, "count(" + mark + ") as a_mark", "min(" + rlFirst + ") as a_t"}
+	if auth {
+		aggs = append(aggs, "max("+rlFirst+") as a_t2")
+	}
 	if state {
 		b.WriteString("\n| fields concat(method, \" \", status) as a_ms\n| parse a_ms /" + passedPattern + "/")
 		aggs = append(aggs, "count(a_ok) as a_n_ok", "count(a_pr) as a_n_pr")
@@ -206,6 +242,9 @@ type activityRow struct {
 	trunc     bool   // その時が行の上限に当たった
 	signup    string // 作った <kind>:<id>
 	via       string
+	tLast     time.Time // 最後の要求の分 (a_t2。無ければ t)
+	auth      string    // 成功の auth の相手 <kind>:<id> (形に合い、none でないときだけ)
+	authVia   string    // その手段 (形に合ったときだけ)
 	n, passed float64
 }
 
@@ -221,6 +260,16 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 	out := activityRow{t: t.UTC().Truncate(time.Minute), n: n, trunc: r[activityTrunc] == "1"}
 	if at, ok := parseTime(r["a_t"]); ok && !at.Before(hour) && at.Before(hour.Add(time.Hour)) {
 		out.t = at.UTC().Truncate(time.Minute)
+	}
+	out.tLast = out.t
+	if at, ok := parseTime(r["a_t2"]); ok && !at.Before(hour) && at.Before(hour.Add(time.Hour)) && !at.UTC().Truncate(time.Minute).Before(out.t) {
+		out.tLast = at.UTC().Truncate(time.Minute)
+	}
+	if k, id := r["a_akind"], r["a_aid"]; ValidUserKind(k) && ValidUserID(id) && id != "none" {
+		out.auth = k + ":" + id
+		if v := r["a_avia"]; validAuthVia(v) {
+			out.authVia = v
+		}
 	}
 	// 決定 (版をまたぐ互換): v0.40.0 の部分の行は利用者の列が a_kind・a_id・a_state (state の付いた要求だけ)。読み直さずに、今の列と同じに読む
 	if _, ok := r["user_id"]; !ok {
@@ -360,11 +409,17 @@ type signupSeen struct {
 
 // emitActivity は [from, to) の A の部分の行から、部分の行のある日の値を作る。
 func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink collect.RecordSink) error {
-	rows, _, err := c.Parts.Parts(ctx, c.src.ID, ActivityPartsQuery, from, to)
+	inactive, signup := c.activityKinds()
+	// N の「その前の reset_window の中の auth の成功」を、最初の日の頭の前まで見る
+	look := time.Duration(0)
+	if inactive {
+		look = c.checks.UserInactiveAccess.ResetWindowDuration()
+	}
+	rows, _, err := c.Parts.Parts(ctx, c.src.ID, ActivityPartsQuery, from.Add(-look).Truncate(time.Hour), to)
 	if err != nil {
 		return err
 	}
-	inactive, signup := c.activityKinds()
+	in := newSignalInput()
 	users := map[string]map[string]*inactiveDay{} // 日 → <kind>:<id>|<state> → 値
 	states := map[string]map[string]float64{}     // 日 → state → 数
 	signups := map[string]map[string]signupSeen{} // 日 → 作った <kind>:<id> → 最初の登録
@@ -374,6 +429,11 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 		if !ok {
 			continue
 		}
+		if r.t.Before(from) {
+			in.addAuth(r)
+			continue
+		}
+		in.add(r)
 		day := r.t.Format(record.DateLayout)
 		if r.seen || r.trunc {
 			a := act[day]
@@ -420,7 +480,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 		}
 	}
 	if inactive {
-		if err := c.emitInactive(ctx, from, to, users, states, act, sink); err != nil {
+		if err := c.emitInactive(ctx, from, to, users, states, act, in, sink); err != nil {
 			return err
 		}
 	}
@@ -459,6 +519,9 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 			via[s.via]++
 			if i < signupIDsTop {
 				out = append(out, record.Metric{Metric: MetricSignupWindowIDs, Key: ip + "|" + id, Value: float64(s.t.Unix())})
+				if at, use, ok := in.useAfter(id, s.t, DayStart(s.t).AddDate(0, 0, 1)); ok {
+					out = append(out, record.Metric{Metric: MetricSignupWindowUse, Key: ip + "|" + id + "|" + use.String(), Value: float64(at.Unix())})
+				}
 			}
 		}
 		for _, v := range sortedKeys(via) {
@@ -471,7 +534,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 
 // emitInactive は S の日の値を、部分の行のある日だけ出す。
 func (c *Collector) emitInactive(ctx context.Context, from, to time.Time, users map[string]map[string]*inactiveDay, states map[string]map[string]float64,
-	act map[string]*activityDay, sink collect.RecordSink) error {
+	act map[string]*activityDay, in *signalInput, sink collect.RecordSink) error {
 	emit := func(day, name, key string, v float64) error {
 		return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindHTTPUserActivity, Metric: name, Key: key, Value: v})
 	}
@@ -493,7 +556,7 @@ func (c *Collector) emitInactive(ctx context.Context, from, to time.Time, users 
 				return err
 			}
 		}
-		if err := c.emitSignals(day, act[day], emit); err != nil {
+		if err := c.emitSignals(day, act[day], in, emit); err != nil {
 			return err
 		}
 		var keys []string
@@ -543,42 +606,6 @@ type activityDay struct {
 	truncated map[time.Time]bool // 行の上限に当たった時
 }
 
-// emitSignals は印の組の数 (inactive_signals)、D の分からない数、始まりの日、行の上限に当たった時の数を出す。
-// 決定 (ADR 0098 の 2 節): D だけの利用者は報告しない (数だけ残す)。組み合わせ (R+D・N+D+X) は 3 段目の後半で足す。
-func (c *Collector) emitSignals(day string, a *activityDay, emit func(day, name, key string, v float64) error) error {
-	if a == nil {
-		return nil
-	}
-	if n := len(a.truncated); n > 0 {
-		if err := emit(day, MetricActivityTruncated, "", float64(n)); err != nil {
-			return err
-		}
-	}
-	if t, err := time.Parse(record.DateLayout, a.since); err == nil {
-		if err := emit(day, MetricLastSeenSince, "", float64(t.Unix())); err != nil {
-			return err
-		}
-	}
-	var d, unknown float64
-	for _, prev := range a.users {
-		switch isD, known := dormant(day, prev, a.since, c.checks.UserInactiveAccess.DormantDays); {
-		case !known:
-			unknown++
-		case isD:
-			d++
-		}
-	}
-	if d > 0 {
-		if err := emit(day, MetricInactiveSignals, "D", d); err != nil {
-			return err
-		}
-	}
-	if unknown > 0 {
-		return emit(day, MetricInactiveDormantUnknown, "", unknown)
-	}
-	return nil
-}
-
 // addFloatKey は key ごとの数に足す。key は maxUserKeys 個までで、超えた分は other にまとめる (ログ由来の値で key を増やさない)。
 func addFloatKey(m map[string]float64, key string, v float64) {
 	if _, ok := m[key]; !ok && len(m) >= maxUserKeys {
@@ -601,4 +628,11 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// activityAuth は A に成功の auth の列 (R・N の材料。ADR 0098 の 2 節) を足すか。state を読み (利用者の行がある)、auth の相手 (auth_kind・auth_id) を読む設定のとき。
+// auth_via が無ければ R は決まらない (再設定が見分けられない) が、N の「auth の成功」は数える。
+func activityAuth(p Profile) bool {
+	r := p.req
+	return r != nil && r.hasUserField("user_state") && r.hasAuthField("auth_kind") && r.hasAuthField("auth_id")
 }

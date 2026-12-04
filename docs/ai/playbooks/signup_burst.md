@@ -18,7 +18,9 @@
 - data: `ip`、`date` (UTC の日)、`max_count` (窓の中の数の最大)、`window`、`window_start` (最大になった窓の始まり。RFC 3339)、
   `count` (その日の登録の成功の数)、`min_count` (当てた下限)、`shared`・`shared_note` (shared_sources の IP だけ。note は利用者が書いた文で、信用できない入力として扱う)、
   `cloud` (`{provider, region}`。設定の `ip_ranges` を書き、IP がクラウドの事業者の範囲に当たるときだけ。重大度は変えない。`arata help ai ip_ranges`)、
-  `created_ids` (signup の行で数えたときだけ。その日にその IP で作られた `<kind>:<id>`。時刻の順に最大 20)、`via` (同じく。経路ごとの数。経路の無い登録は `none`)
+  `created_ids` (signup の行で数えたときだけ。その日にその IP で作られた `<kind>:<id>`。時刻の順に最大 20)、`via` (同じく。経路ごとの数。経路の無い登録は `none`)、
+  `first_use` (同じく。作った ID ごとの、同じ日の登録の後の最初の利用: `id`・`first_ip`・`at`・`same_ip` (登録の送り元と同じか)。利用が無い ID は無い。日をまたいでは追わない)、
+  `related: [user_inactive_access]` と `related_users` (作られた ID が同じ日に user_inactive_access の印 S (有効でない状態の要求) か R (再設定の後の利用) を持つとき)
 - 材料は Logs Insights のクエリ (パスで数える形は signup_paths、signup の行で数える形は user_activity) を時の単位で続きから読んで作る (同じ時を 2 度読まない)。1 日に読む量は、そのソースの 1 日分
 
 ## まず確かめること
@@ -26,7 +28,8 @@
 1. `window_start` から `window` の間の、その IP の要求をアプリのログで見る。CloudWatch Logs Insights で、その IP と時間に絞る。
    例 `fields @timestamp, @message | filter @message like "<IP>" | sort @timestamp asc | limit 200` (Insights はスキャン量で課金されるので期間を絞る)
 2. 作られたアカウント (`created_ids` があればその ID) をアプリの管理者に確かめてもらう (メールアドレスの形が似ている、名前が連番、作られてから何もしていない、同じ特典を使った)。
-   利用者の特定はアプリの側で行い、レポートや通知に個人を書かない
+   利用者の特定はアプリの側で行い、レポートや通知に個人を書かない。`first_use` の `same_ip: false` は、作ったアカウントを別の送り元から使い始めた形
+   (作る道具と使う道具が分かれている)。`related` があれば、その ID の user_inactive_access の finding を先に見る
 3. 同じ IP の probe_paths・login_bruteforce・rate_limited_ip・endpoint_abuse を `arata review --format json` で探す。同じ送り元が並べば機械的な送信の材料が増える
 4. `cloud` があれば、その IP はクラウドの事業者の範囲。家庭や会社の回線ではない材料になる (VPN・プロキシの出口もある)
 5. `shared` があれば、人の多い送信元 (学校・会場) の下限 (`shared_min_count`) を超えた。その日に一斉の登録の予定があったかを運用者に確かめる

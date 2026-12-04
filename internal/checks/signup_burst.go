@@ -29,6 +29,8 @@ type SignupBurst struct {
 	Config config.SignupBurst
 	// Ranges はクラウドの事業者の範囲 (ADR 0095)。nil なら data に cloud を添えない。
 	Ranges *ipranges.Table
+	// Inactive は user_inactive_access の設定 (related。作られた ID が同じ日に S・R を持つか)。sources が空なら related を付けない。
+	Inactive config.UserInactiveAccess
 }
 
 const signupBurstName = "signup_burst"
@@ -58,6 +60,14 @@ type signupValue struct {
 	max, at, count float64
 	ids            map[string]float64 // 作った <kind>:<id> → 時刻 (UNIX 秒)
 	via            map[string]float64 // 経路 → 数 (経路の無い登録は none)
+	uses           map[string]signupUse
+	related        []string // 同じ日に user_inactive_access の印 (S・R) を持つ作られた ID
+}
+
+// signupUse は作った ID の、同じ日の登録の後の最初の利用。
+type signupUse struct {
+	ip string
+	at float64
 }
 
 func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
@@ -96,7 +106,7 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 		}
 	}
 	// signup の行で数える形の、作った ID と経路 (key は <送り元>|<値>。窓の値を残した送り元の分だけある)
-	for _, name := range []string{cwlogs.MetricSignupWindowIDs, cwlogs.MetricSignupWindowVia} {
+	for _, name := range []string{cwlogs.MetricSignupWindowIDs, cwlogs.MetricSignupWindowVia, cwlogs.MetricSignupWindowUse} {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
 		if err != nil {
 			return nil, err
@@ -105,6 +115,19 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 			ip, val, ok := strings.Cut(m.Key, "|")
 			v := vals[m.Date][ip]
 			if !ok || v == nil || !c.Config.CountsLines(m.Source) {
+				continue
+			}
+			if name == cwlogs.MetricSignupWindowUse {
+				id, use, ok := strings.Cut(val, "|")
+				if !ok {
+					continue
+				}
+				if v.uses == nil {
+					v.uses = map[string]signupUse{}
+				}
+				if u, seen := v.uses[id]; !seen || m.Value < u.at {
+					v.uses[id] = signupUse{ip: use, at: m.Value}
+				}
 				continue
 			}
 			if name == cwlogs.MetricSignupWindowIDs {
@@ -123,6 +146,10 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 			v.via[val] += m.Value
 		}
 	}
+	marked, err := c.markedUsers(ctx, q, dates)
+	if err != nil {
+		return nil, err
+	}
 	var obs []Observation
 	for _, date := range dates {
 		ips := make([]string, 0, len(vals[date]))
@@ -139,6 +166,12 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 			if v.max < minCount {
 				continue
 			}
+			for id := range v.ids {
+				if marked[date][id] {
+					v.related = append(v.related, id)
+				}
+			}
+			sort.Strings(v.related)
 			obs = append(obs, c.observe(ip, date, *v, minCount, shared))
 		}
 	}
@@ -164,6 +197,20 @@ func (c SignupBurst) observe(ip, date string, v signupValue, minCount float64, s
 			return ids[i] < ids[j]
 		})
 		data["created_ids"] = ids
+		// 決定 (ADR 0098 の 3 段目の後半): ID ごとに、同じ日の登録の後の最初の利用の送り元を添える (利用が無ければ書かない。日をまたいで追わない)
+		var uses []map[string]any
+		for _, id := range ids {
+			if u, ok := v.uses[id]; ok {
+				uses = append(uses, map[string]any{"id": id, "first_ip": u.ip, "at": rfc3339(u.at), "same_ip": u.ip == ip})
+			}
+		}
+		if len(uses) > 0 {
+			data["first_use"] = uses
+		}
+	}
+	if len(v.related) > 0 {
+		data["related"] = []string{userInactiveAccessName}
+		data["related_users"] = v.related
 	}
 	if len(v.via) > 0 {
 		data["via"] = v.via
@@ -176,4 +223,33 @@ func (c SignupBurst) observe(ip, date string, v signupValue, minCount float64, s
 	summary = addCloud(c.Ranges, data, ip, summary)
 	return Observation{Check: c.Name(), Key: ip + "|" + date, Severity: High, Summary: summary,
 		Fingerprint: fingerprint(High, nil, shared != nil), Data: data}
+}
+
+// markedUsers は日 → 同じ日に user_inactive_access の印 S (states の状態の要求) か R を持つ利用者 (related)。user_inactive_access を読まない設定なら空。
+func (c SignupBurst) markedUsers(ctx context.Context, q store.Query, dates []string) (map[string]map[string]bool, error) {
+	out := map[string]map[string]bool{}
+	if len(c.Inactive.Sources) == 0 {
+		return out, nil
+	}
+	for _, name := range []string{cwlogs.MetricInactiveRequests, cwlogs.MetricSignalUsers} {
+		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range ms {
+			user, rest, ok := strings.Cut(m.Key, "|")
+			if !ok || !c.Inactive.Covers(m.Source) {
+				continue
+			}
+			if name == cwlogs.MetricInactiveRequests && (c.Inactive.StateClass(rest) != config.StateWatched || m.Value <= 0) ||
+				name == cwlogs.MetricSignalUsers && !strings.HasPrefix(rest, "R") {
+				continue
+			}
+			if out[m.Date] == nil {
+				out[m.Date] = map[string]bool{}
+			}
+			out[m.Date][user] = true
+		}
+	}
+	return out, nil
 }

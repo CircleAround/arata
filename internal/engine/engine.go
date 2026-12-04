@@ -1087,6 +1087,7 @@ func (e *Engine) registry(profileName string) *checks.Registry {
 	r.SetUnusedRegionSources(e.cfg.UnusedRegionSources())
 	r.SetPathIDSources(e.cfg.PathIDSources())
 	r.SetCloudRanges(e.ranges)
+	r.SetIPList(e.cfg.IPList)
 	return r
 }
 
