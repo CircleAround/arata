@@ -11,6 +11,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
 )
@@ -18,7 +19,7 @@ import (
 // UserInactiveAccess は、有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求を報告する (ADR 0098 の 2 節)。
 // 材料は cwlogs の inactive_requests・inactive_passed・inactive_first・inactive_state_requests (http_user_activity。A を時の単位で続きから読んで作る日の値)。
 //
-// 決定 (ADR 0098 の実装の 2 段目。印は S だけ。R・N・D・X は 3 段目):
+// 決定 (ADR 0098 の実装の 2 段目。印 S。R・N・D・X の組は 3 段目で足した。user_inactive_signals.go):
 //   - 学習しない。states にある状態で、通った要求 (2xx、GET・HEAD 以外の 3xx) が 1 件以上なら critical、すべて拒まれたら medium
 //   - finding は (利用者, 日) ごとに 1 つ (key は `<kind>:<id>|<日>`)。同じ日の複数のソース・複数の state は 1 つにまとめる
 //     (同じ要求を 2 つのソースが数えることは無い: A は request_lines のソースだけで、同じロググループを 2 つのソースに書くことは無い前提で足す)
@@ -28,6 +29,11 @@ import (
 //   - hourly と daily の両方に入る。hourly は high 以上だけを記録・通知するので、medium は daily に残る (ADR 0082)
 type UserInactiveAccess struct {
 	Config config.UserInactiveAccess
+	// Signup は signup_burst の設定 (印 X の「同じ日の signup_burst の送り元」と related)。
+	Signup config.SignupBurst
+	// IPList は怪しい IP の一覧の設定 (ADR 0069)、Ranges はクラウドの事業者の範囲 (ADR 0095)。どちらも nil なら X に使わない。
+	IPList *config.IPList
+	Ranges *ipranges.Table
 }
 
 const (
@@ -64,7 +70,7 @@ func (c UserInactiveAccess) Evaluate(ctx context.Context, q store.Query, w colle
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記を添えて返す (Noter)。
 // 決定 (ADR 0098 の 2 節・4 節): D (休眠) だけの利用者は報告せず、数を注記に出す (組み合わせを実データで見直す材料)。
 // D の分からない間 (user_last_seen の始まりの日から dormant_days が過ぎるまで) は、その日と残りの日数を、行の上限に当たった日はそのことを出す。
-func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
+func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
 	dates := windowDates(w)
 	if len(dates) == 0 {
 		return nil, nil, nil
@@ -73,7 +79,24 @@ func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query
 	if err != nil {
 		return nil, nil, err
 	}
+	obs, combos, err := c.addSignals(ctx, q, w, al, dates, obs)
+	if err != nil {
+		return nil, nil, err
+	}
 	notes, err := c.notes(ctx, q, dates)
+	for _, src := range sortedMapKeys(combos) {
+		var parts []string
+		for _, k := range sortedMapKeys(combos[src]) {
+			parts = append(parts, fmt.Sprintf("%s %.0f 人", k, combos[src][k]))
+		}
+		notes = append(notes, fmt.Sprintf("user_inactive_access: %s の X を足した組 (窓の中の日の和): %s", src, strings.Join(parts, "、")))
+	}
+	if c.Config.CloudRanges && c.Ranges == nil {
+		notes = append(notes, "user_inactive_access: cloud_ranges を書いたが ip_ranges が無いので、X にクラウドの事業者の範囲を使っていない (arata help ai ip_ranges)")
+	}
+	if len(c.Config.SuspectIPReasons) > 0 && c.IPList == nil {
+		notes = append(notes, "user_inactive_access: suspect_ip_reasons を書いたが ip_list が無いので、X に怪しい IP の一覧を使っていない")
+	}
 	return obs, notes, err
 }
 

@@ -10,7 +10,7 @@ import (
 //
 // 決定 (ADR 0098 の実装の 2 段目):
 //   - 2 段目で見るのは印 S (state が states にある actor の付いた要求) だけ。3 段目の前半で D (休眠。dormant_days と user_last_seen) を足す。
-//     R・N・X と、その設定 (reset_window・return_gap・suspect_ip_list・cloud_ranges) は 3 段目の後半で足す
+//     3 段目の後半で R・N・X の設定 (reset_window・return_gap・suspect_ip_reasons・cloud_ranges) を足した
 //   - 暗黙の既定を持たない (ADR 0014)。sources も states も既定は空で、雛形 (config init) が states: [withdrawn, suspended, deleted] を書き出す。
 //     sources を書いたら states は必須 (空だと、どの状態も unknown_state になる)
 //   - sources・states・ignore_states は収集の条件 (日の値の形を決める。CollectionParams)。overrides では変えられない
@@ -24,7 +24,32 @@ type UserInactiveAccess struct {
 	// DormantDays は印 D (休眠) の日数。前回の活動の日がこれより前か、記録が無い利用者 (ADR 0098 の 2 節・4 節)。
 	// 決定: D の判定は収集の側で行い、日の値 (inactive_signals) の形を決めるので、収集の条件 (overrides では変えられない)。
 	DormantDays int `yaml:"dormant_days"`
+	// ResetWindow は印 R (再設定の後の利用) と N (認証の行なしの復帰) の窓 (分の単位で 5m〜24h)。収集の条件。
+	ResetWindow string `yaml:"reset_window"`
+	// ReturnGap は印 N の「間を空けて」(日の単位で 1d〜dormant_days)。収集の条件。
+	// 決定 (3 段目の後半): 前の活動は user_last_seen の日でしか分からないので、日の単位にする。前の活動の日 ≦ その日 − 1 日 − return_gap のとき (間が return_gap 以上と言える)。
+	ReturnGap string `yaml:"return_gap"`
+	// SuspectIPReasons は印 X に使う怪しい IP の一覧 (ADR 0069) の理由 (ip_list.reasons に書いたもの)。空なら使わない。判定だけ。
+	// 決定 (3 段目の後半): ADR 0098 の 7 節の案の suspect_ip_list.reasons を 1 段の項目にした (パラメータの表と overrides が葉の項目を 1 つずつ扱うため)。
+	SuspectIPReasons []string `yaml:"suspect_ip_reasons"`
+	// CloudRanges は印 X にクラウドの事業者の範囲 (ADR 0095。ip_ranges) を使うか。ip_ranges が無ければ使わない。判定だけ。
+	CloudRanges bool `yaml:"cloud_ranges"`
 }
+
+// ResetWindowDuration は reset_window の期間 (検証済みの前提。解釈できなければ 0)。
+func (u UserInactiveAccess) ResetWindowDuration() time.Duration {
+	d, _ := ParseDuration(u.ResetWindow)
+	return d
+}
+
+// ReturnGapDays は return_gap の日数 (検証済みの前提。解釈できなければ 0)。
+func (u UserInactiveAccess) ReturnGapDays() int {
+	d, _ := ParseDuration(u.ReturnGap)
+	return int(d / (24 * time.Hour))
+}
+
+// MaxResetWindow は reset_window の上限。
+const MaxResetWindow = 24 * time.Hour
 
 // MaxDormantDays は dormant_days の上限 (日)。
 const MaxDormantDays = 365
@@ -80,8 +105,28 @@ func (u UserInactiveAccess) validate() error {
 	if u.DormantDays < 1 || u.DormantDays > MaxDormantDays {
 		return fmt.Errorf("dormant_days must be 1 to %d (got %d)", MaxDormantDays, u.DormantDays)
 	}
+	if w, err := ParseDuration(u.ResetWindow); err != nil || w < 5*time.Minute || w > MaxResetWindow || w%time.Minute != 0 {
+		return fmt.Errorf("reset_window %q must be whole minutes between 5m and 24h (e.g. 1h)", u.ResetWindow)
+	}
+	if g, err := ParseDuration(u.ReturnGap); err != nil || g < 24*time.Hour || g%(24*time.Hour) != 0 || int(g/(24*time.Hour)) > u.DormantDays {
+		return fmt.Errorf("return_gap %q must be whole days between 1d and dormant_days (%d) (the last activity is known by the day)", u.ReturnGap, u.DormantDays)
+	}
 	if len(u.Sources) > 0 && len(u.States) == 0 {
 		return fmt.Errorf("states is required with sources: the states your app writes for users who must not be served (e.g. [withdrawn, suspended, deleted])")
+	}
+	return nil
+}
+
+// validateSuspectIPReasons は user_inactive_access.suspect_ip_reasons が ip_list.reasons に書いた理由かを確かめる (書いていない理由では一覧に載らない)。
+func (c *Config) validateSuspectIPReasons() error {
+	var written []string
+	if c.IPList != nil {
+		written = c.IPList.written()
+	}
+	for _, r := range c.Checks.UserInactiveAccess.SuspectIPReasons {
+		if !containsString(written, r) {
+			return fmt.Errorf("config: checks.user_inactive_access.suspect_ip_reasons: %q is not a reason written in ip_list.reasons (%v)", r, written)
+		}
 	}
 	return nil
 }

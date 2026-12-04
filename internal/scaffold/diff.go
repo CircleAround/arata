@@ -128,6 +128,9 @@ func Diff(current []byte, reg *checks.Registry) ([]DiffItem, error) {
 		if _, noDefault := noDefaultParams[p.Check+"."+p.Key]; noDefault && len(used[p.Check]) > 0 {
 			if _, has := sec[p.Key]; !has {
 				detail := "既定が無いので、書くまでこのチェックは skip される (run の coverage に理由が出る)"
+				if noDefaultOptional[p.Check+"."+p.Key] {
+					detail = "既定が無いので、書くまで使わない (チェックは動く)"
+				}
 				if c := paramComments[p.Check+"."+p.Key]; c != "" {
 					detail += "。" + c
 				}

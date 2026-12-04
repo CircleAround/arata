@@ -147,6 +147,10 @@ profile daily (window 24h, max_catchup 7d)
   user_inactive_access.states                  既定値     []
   user_inactive_access.ignore_states           既定値     []
   user_inactive_access.dormant_days            既定値     90
+  user_inactive_access.reset_window            既定値     1h
+  user_inactive_access.return_gap              既定値     24h
+  user_inactive_access.suspect_ip_reasons      既定値     []
+  user_inactive_access.cloud_ranges            既定値     false
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA

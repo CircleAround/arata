@@ -692,7 +692,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `max_scan_gb` は 1 回の収集の全部のクエリ (形式と B) の合計に効く
 - 未確認 (実データで確かめる): 登録の成功のステータスとパスの実際の値、B の 1 時間の読み取り量、既定の下限 (`min_count` 3・`shared_min_count` 15。仮の値)
 
-### 2-11. 有効でない利用者の要求と、signup の行で数える登録 (`http_user_activity`。A。ADR 0098 の 2 節・3 節・4 節・5 節。実装の 2 段目と 3 段目の前半)
+### 2-11. 有効でない利用者の要求と、signup の行で数える登録 (`http_user_activity`。A。ADR 0098 の 2 節・3 節・4 節・5 節。実装の 2 段目と 3 段目)
 
 `user_inactive_access` (S と D) と、signup の行で数える `signup_burst` の材料。どちらも request_lines の行 (2-5 の `state`・`signup`) を読むクエリ **A** (`user_activity`) 1 本から作る。例の値は架空。
 
@@ -722,8 +722,28 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (チェック): `user_inactive_access` は `states` の状態で通った要求があれば critical、すべて拒まれたら medium、`states` にも `ignore_states` にも無い値は `unknown_state=<値>|<日>` (medium)。
   `states` は既定を持たない (アプリが決める値。雛形に `[withdrawn, suspended, deleted]` を案として書く)。`signup_burst` は `sources` と `path_sources` の両方を読み、data に `created_ids`・`via`
 - doctor: queries の行に A、`activity_cost` の行に読むプロファイルと「1 日に読むのは 1 日分」
-- 作らない (3 段目の後半): R・N・X と組み合わせ (R+D・R+X・N+D+X)、signup_burst と user_inactive_access の `related`、signup の data の first_ip
-- 未確認 (実データで確かめる): Insights が A を受理するか (2 引数の coalesce、`concat` と passed の正規表現、2 段目の `min(rl_first)` が数で返ること)、A の 1 時間の読み取り量と行の数 (1 時間に活動する利用者の数)、アプリの state の値
+- 決定 (3 段目の後半。A の auth の列): state を読み、auth の相手 (`auth_kind`・`auth_id`) を読むソースでは、A に成功の auth の列を足す。
+  `concat(coalesce(auth_result, ""), " ", coalesce(auth_via, ""), " ", coalesce(auth_kind, ""), " ", coalesce(auth_id, ""))` を `parse` して
+  `a_avia`・`a_akind`・`a_aid` にし (`success` の行だけが当たる。`by` の付いた auth は外す)、軸に足す。最後の要求の分に `max(rl_first) as a_t2` を足す。
+  利用者の key は `coalesce(user_id, a_aid, a_sid)`、並べ替えの印は `coalesce(user_state, a_sid, a_aid)`。auth の相手を読まない設定では列を足さず、R も N も決まらない (D だけ)
+- 決定 (R・N は収集の側): 部分の行の (最初の分, 最後の分, 送り元) から決める。
+  - **R**: `via=reset` の行の分の後、`reset_window` の中に始まった利用の行がある (再設定の要求・登録の要求そのものは利用に数えない)。行の中の要求の時刻は最初と最後しか無いので、見落とさない向きに取る
+  - **N**: 日の単位。前の活動の日 ≦ その日 − 1 日 − `return_gap` (記録なしは D と同じ扱い) で、その日の最初の利用の前の `reset_window` に、その利用者の成功の auth の行が無い。
+    最初の日の頭の前の `reset_window` も部分の行から読む
+  - 読んだ行の中で登録された ID (登録の日と次の日) は、記録が無くても D・N にしない (作ったばかりで記録が無いだけ)
+- 決定 (X はチェックの側): X の材料 (怪しい IP の一覧・クラウドの範囲・signup_burst) は収集の後に変わるので、チェックが評価のたびに引く。
+  そのため `inactive_signals` の key は R・N・D の組だけ。収集は X を決める候補 (R のある利用者と N+D) と、その再設定・利用の送り元を残す。
+  「`reset_window` の中で 2 つ以上の id を再設定した送り元」だけは A の行にしか無いので、収集が `inactive_reset_ips` に出す
+- 日の値 (3 段目の後半。From は `http_user_activity`): `inactive_signal_users` (key = `<kind>:<id>|<組>`、値は印の時刻)、`inactive_signal_ips` (key = `<kind>:<id>|<reset か use>|<ip>`。候補ごと・役割ごとに 5 まで)、
+  `inactive_signal_prev` (key = `<kind>:<id>`。D の候補の前の日。記録なしは 0)、`inactive_signal_dropped`、`inactive_reset_ips` (key = ip。値は最大の id の数。100 まで)。候補は日ごとに時刻の順に 500 まで。
+  From が `http_signup` の `signup_window_use` (key = `<ip>|<kind>:<id>|<利用の ip>`、値は時刻。残した ID の、同じ日の登録の後の最初の利用。日をまたいで追わない)
+- 決定 (チェック): high は R と D か X、N と D と X。X は、候補の送り元が怪しい IP の一覧 (`suspect_ip_reasons` の理由)・クラウドの範囲 (`cloud_ranges`)・`reset_many`・同じ日の signup_burst の送り元のどれかに当たるとき
+  (allowlist の `source_ips` は X にしない)。同じ利用者・同じ日の S にはまとめる。X を足した組の数は coverage.notes に出す。
+  `suspect_ip_reasons` と `cloud_ranges` は既定を持たない (雛形が `[sign_in_failure]`・`true` を書く。書かなくてもチェックは動き、その材料を使わない)。ADR 0098 の 7 節の案の `suspect_ip_list.reasons` は、パラメータの表が葉の項目を扱うので 1 段の `suspect_ip_reasons` にした
+- 決定 (related): `signup_burst` の作られた ID が同じ日に S か R を持てば、`signup_burst` に `related: [user_inactive_access]`・`related_users` を、
+  `user_inactive_access` の finding に `related: [signup_burst]`・`signup_ip` を書く。`signup_burst` の `first_use` に、ID ごとの最初の利用の送り元・時刻・`same_ip` を書く
+- 未確認 (実データで確かめる): Insights が A を受理するか (2〜3 引数の coalesce、`concat` と passed の正規表現、auth の列の `concat`・`parse`、2 段目の `min(rl_first)`・`max(rl_first)` が数で返ること)、
+  A の 1 時間の読み取り量と行の数 (1 時間に活動する利用者の数と、成功の auth の行の数)、アプリの state の値、組ごとの 1 日の数 (R・N+D など。組み合わせを決め直す材料)
 
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
