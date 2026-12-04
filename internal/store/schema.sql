@@ -168,6 +168,19 @@ CREATE TABLE IF NOT EXISTS ip_list_days (
 );
 CREATE INDEX IF NOT EXISTS ip_list_days_ip ON ip_list_days(ip, date);
 
+-- 利用者の最後の活動の日 (ADR 0098 の 4 節)。時の部品 (user_activity) を読んだ時から作る派生の表。raw には書かない (rebuild は既存の SQLite から引き継ぐ)。
+-- 持つのは種類・内部の ID・日だけ (時刻・送り元・パスは持たない)。prev_date は last_date の前の活動の日 (同じ日を何度読んでも、その日より前の日を返すため)。
+CREATE TABLE IF NOT EXISTS user_last_seen (
+  source     TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  id         TEXT NOT NULL,
+  first_date TEXT NOT NULL,
+  last_date  TEXT NOT NULL,
+  prev_date  TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (source, kind, id)
+);
+CREATE INDEX IF NOT EXISTS user_last_seen_last ON user_last_seen(source, last_date);
+
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL

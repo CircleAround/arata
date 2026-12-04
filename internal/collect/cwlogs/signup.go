@@ -101,7 +101,7 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 	if err != nil {
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 	}
-	first, to, err := c.readPartHours(ctx, w, q, &c.signupTruncated)
+	first, to, err := c.readPartHours(ctx, w, q, &c.signupTruncated, nil)
 	if err != nil || first.IsZero() {
 		return err
 	}
@@ -110,7 +110,9 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 
 // readPartHours は、時の部品で続きから読むクエリ q (B・A) の、部分の行の無い時を 1 時間ずつ読んで部分の行に残す。
 // first は初めて読んだ時 (読む時が無ければゼロ)、to は読み終えた範囲の終わり。
-func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q MergedQuery, truncated *bool) (first, to time.Time, err error) {
+// annotate (nil でなければ) は、読んだ時の行を部分の行に置く前に書き添える (A の user_last_seen。activity.go)。truncated はその時が行の上限に当たったか。
+func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q MergedQuery, truncated *bool,
+	annotate func(ctx context.Context, h time.Time, rows []map[string]string, truncated bool) error) (first, to time.Time, err error) {
 	from := DayStart(w.Start())
 	to = w.To.UTC()
 	if lim := c.Now().UTC().Add(-c.src.IngestDelay - c.signupMargin()); to.After(lim) {
@@ -123,9 +125,16 @@ func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q Merge
 		} else if n > 0 {
 			continue
 		}
-		rows, err := c.partHour(ctx, q, h, truncated)
+		hourTruncated := false
+		rows, err := c.partHour(ctx, q, h, &hourTruncated)
 		if err != nil {
 			return time.Time{}, to, err
+		}
+		*truncated = *truncated || hourTruncated
+		if annotate != nil {
+			if err := annotate(ctx, h, rows, hourTruncated); err != nil {
+				return time.Time{}, to, err
+			}
 		}
 		if err := c.Parts.PutParts(ctx, c.src.ID, q.Name, h, rows, c.partDays(from, h)); err != nil {
 			return time.Time{}, to, err

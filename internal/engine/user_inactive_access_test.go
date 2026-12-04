@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -45,18 +46,24 @@ func activityQueryCount(h *harness) int {
 	return n
 }
 
+// ms は 10-21 の hh:mm の、エポックからのミリ秒 (A の a_t)。
+func ms(hh, mm int) string {
+	return fmt.Sprint(time.Date(2026, 10, 21, hh, mm, 0, 0, time.UTC).UnixMilli())
+}
+
 func TestUserInactiveAccessAcrossProfiles(t *testing.T) {
 	h := newHarnessWith(t, activitySource, activityProfiles)
 	ctx := context.Background()
 	h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "1", "rl_user_lines", "1", "rl_kind_user", "1000")))
 	// A は時ごとに流れ、その時の行だけが残る。02:10 に通った要求 (critical)、03:00 に拒まれた要求 (medium)、04:00 から 3 人の登録、08:20 に通った要求
 	h.logs.On("as a_n,", cwlogstest.Response{Rows: []map[string]string{
-		cwlogstest.Rows("t", "2026-10-21 02:10:00.000", "ip", "198.51.100.7", "a_n", "2", "a_n_ok", "1", "a_kind", "user", "a_id", "50", "a_state", "withdrawn"),
-		cwlogstest.Rows("t", "2026-10-21 03:00:00.000", "ip", "198.51.100.9", "a_n", "1", "a_n_ok", "0", "a_kind", "user", "a_id", "51", "a_state", "locked"),
-		cwlogstest.Rows("t", "2026-10-21 04:00:00.000", "ip", "203.0.113.7", "a_n", "1", "a_skind", "user", "a_sid", "60", "signup_via", "form"),
-		cwlogstest.Rows("t", "2026-10-21 04:01:00.000", "ip", "203.0.113.7", "a_n", "1", "a_skind", "user", "a_sid", "61", "signup_via", "form"),
-		cwlogstest.Rows("t", "2026-10-21 04:02:00.000", "ip", "203.0.113.7", "a_n", "1", "a_skind", "user", "a_sid", "62", "signup_via", "form"),
-		cwlogstest.Rows("t", "2026-10-21 08:20:00.000", "ip", "198.51.100.8", "a_n", "1", "a_n_ok", "1", "a_kind", "user", "a_id", "52", "a_state", "withdrawn"),
+		cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "ip", "198.51.100.7", "a_n", "2", "a_n_ok", "1", "user_kind", "user", "user_id", "50", "user_state", "withdrawn"),
+		cwlogstest.Rows("t", "2026-10-21 03:00:00.000", "ip", "198.51.100.9", "a_n", "1", "a_n_ok", "0", "user_kind", "user", "user_id", "51", "user_state", "locked"),
+		cwlogstest.Rows("t", "2026-10-21 05:00:00.000", "ip", "192.0.2.10", "a_n", "3", "user_kind", "user", "user_id", "42"),
+		cwlogstest.Rows("t", "2026-10-21 04:00:00.000", "a_t", ms(4, 0), "ip", "203.0.113.7", "a_n", "1", "a_skind", "user", "a_sid", "60", "signup_via", "form"),
+		cwlogstest.Rows("t", "2026-10-21 04:00:00.000", "a_t", ms(4, 1), "ip", "203.0.113.7", "a_n", "1", "a_skind", "user", "a_sid", "61", "signup_via", "form"),
+		cwlogstest.Rows("t", "2026-10-21 04:00:00.000", "a_t", ms(4, 2), "ip", "203.0.113.7", "a_n", "1", "a_skind", "user", "a_sid", "62", "signup_via", "form"),
+		cwlogstest.Rows("t", "2026-10-21 08:00:00.000", "ip", "198.51.100.8", "a_n", "1", "a_n_ok", "1", "user_kind", "user", "user_id", "52", "user_state", "withdrawn"),
 	}})
 	e := h.open(t)
 
@@ -76,6 +83,15 @@ func TestUserInactiveAccessAcrossProfiles(t *testing.T) {
 		if f.Check == "user_inactive_access" && f.Key == "user:50|2026-10-21" && f.Severity != "critical" {
 			t.Fatalf("severity: %+v", f)
 		}
+	}
+	// D (休眠): user_last_seen は A を読んだ時に始まる。始まりの日から dormant_days (既定 90) が過ぎるまで分からない
+	if notes := strings.Join(r.Report.Coverage.Notes, "\n"); !strings.Contains(notes, "web の D (休眠) は 2027-01-19 まで分からない") ||
+		!strings.Contains(notes, "web の D の分からない利用者: 1 人") {
+		t.Fatalf("notes:\n%s", notes)
+	}
+	if prev, since, err := e.st.TouchUsers(ctx, "web", "2026-10-22", []string{"user:42", "user:50"}, ""); err != nil || since != "2026-10-21" ||
+		prev["user:42"] != "2026-10-21" || prev["user:50"] != "" {
+		t.Fatalf("user_last_seen: %v %s %v (state の付いた利用者は活動に数えない)", prev, since, err)
 	}
 	covered, _, err := e.latestPositions(ctx)
 	if err != nil {

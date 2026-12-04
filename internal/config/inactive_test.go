@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // user_inactive_access の S (ADR 0098 の 2 節) と、signup の行で数える signup_burst (3 節の sources) の設定。値はすべて架空。
@@ -53,6 +54,34 @@ func TestUserInactiveAccessInvalid(t *testing.T) {
 		{"path_sources と両方", src + "", "  signup_burst:\n    sources: [web]\n    path_sources: [web]\n    paths: [/users]\n    methods: [POST]\n    success_statuses: [201]\n", "both sources and path_sources"},
 	} {
 		_, err := Load(write(t, logsSource(c.src)+"checks:\n"+c.checks))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
+// D (休眠。ADR 0098 の 2 節・4 節): dormant_days と retention.user_last_seen。
+func TestUserInactiveAccessDormant(t *testing.T) {
+	c := DefaultChecks().UserInactiveAccess
+	if c.DormantDays != 90 {
+		t.Fatalf("dormant_days の既定: %d", c.DormantDays)
+	}
+	if DefaultRetention.UserLastSeenRaw != "400d" {
+		t.Fatalf("retention.user_last_seen の既定: %q", DefaultRetention.UserLastSeenRaw)
+	}
+	cfg, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"checks:\n"+inactiveChecks+"    dormant_days: 30\nretention:\n  user_last_seen: 60d\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Checks.UserInactiveAccess.DormantDays != 30 || cfg.Retention.UserLastSeen != 60*24*time.Hour {
+		t.Fatalf("%+v %v", cfg.Checks.UserInactiveAccess, cfg.Retention.UserLastSeen)
+	}
+	for _, c := range []struct{ name, body, want string }{
+		{"保持が dormant_days より短い", "checks:\n" + inactiveChecks + "retention:\n  user_last_seen: 60d\n", "retention.user_last_seen"},
+		{"dormant_days が大きすぎる", "checks:\n" + inactiveChecks + "    dormant_days: 400\nretention:\n  user_last_seen: 800d\n", "dormant_days"},
+		{"保持が日の単位でない", "retention:\n  user_last_seen: 100h\n", "user_last_seen"},
+	} {
+		_, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+c.body))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}

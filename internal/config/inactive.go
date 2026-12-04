@@ -3,13 +3,14 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"time"
 )
 
 // UserInactiveAccess は user_inactive_access (有効でない利用者の身元で来た要求。ADR 0098 の 2 節) の設定。
 //
 // 決定 (ADR 0098 の実装の 2 段目):
-//   - 2 段目で見るのは印 S (state が states にある actor の付いた要求) だけ。R・N・D・X と、その設定 (reset_window・return_gap・dormant_days・
-//     suspect_ip_list・cloud_ranges) は 3 段目で足す
+//   - 2 段目で見るのは印 S (state が states にある actor の付いた要求) だけ。3 段目の前半で D (休眠。dormant_days と user_last_seen) を足す。
+//     R・N・X と、その設定 (reset_window・return_gap・suspect_ip_list・cloud_ranges) は 3 段目の後半で足す
 //   - 暗黙の既定を持たない (ADR 0014)。sources も states も既定は空で、雛形 (config init) が states: [withdrawn, suspended, deleted] を書き出す。
 //     sources を書いたら states は必須 (空だと、どの状態も unknown_state になる)
 //   - sources・states・ignore_states は収集の条件 (日の値の形を決める。CollectionParams)。overrides では変えられない
@@ -20,7 +21,13 @@ type UserInactiveAccess struct {
 	States []string `yaml:"states"`
 	// IgnoreStates は数えるだけの状態 (アプリが通す作りの状態。例 unconfirmed)。
 	IgnoreStates []string `yaml:"ignore_states"`
+	// DormantDays は印 D (休眠) の日数。前回の活動の日がこれより前か、記録が無い利用者 (ADR 0098 の 2 節・4 節)。
+	// 決定: D の判定は収集の側で行い、日の値 (inactive_signals) の形を決めるので、収集の条件 (overrides では変えられない)。
+	DormantDays int `yaml:"dormant_days"`
 }
+
+// MaxDormantDays は dormant_days の上限 (日)。
+const MaxDormantDays = 365
 
 // StateClass は state の値の扱い。
 type StateClass int
@@ -70,8 +77,24 @@ func (u UserInactiveAccess) validate() error {
 			seen[v] = l.name
 		}
 	}
+	if u.DormantDays < 1 || u.DormantDays > MaxDormantDays {
+		return fmt.Errorf("dormant_days must be 1 to %d (got %d)", MaxDormantDays, u.DormantDays)
+	}
 	if len(u.Sources) > 0 && len(u.States) == 0 {
 		return fmt.Errorf("states is required with sources: the states your app writes for users who must not be served (e.g. [withdrawn, suspended, deleted])")
+	}
+	return nil
+}
+
+// validateUserLastSeen は retention.user_last_seen が日の単位で、dormant_days より短くないかを確かめる (ADR 0098 の 4 節)。
+// 短いと、休眠の利用者の行が判定の前に消え、ふつうの利用者まで「記録なし」(休眠) になる。
+func (c *Config) validateUserLastSeen() error {
+	r := c.Retention
+	if r.UserLastSeen%(24*time.Hour) != 0 {
+		return fmt.Errorf("config: retention.user_last_seen must be whole days (got %q)", r.UserLastSeenRaw)
+	}
+	if d := c.Checks.UserInactiveAccess.DormantDays; r.UserLastSeen < time.Duration(d)*24*time.Hour {
+		return fmt.Errorf("config: retention.user_last_seen (%s) must not be shorter than checks.user_inactive_access.dormant_days (%d) (the last-seen days are needed to tell dormant users; ADR 0098)", r.UserLastSeenRaw, d)
 	}
 	return nil
 }

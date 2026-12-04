@@ -2,6 +2,8 @@ package cwlogs
 
 import (
 	"context"
+	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +20,7 @@ const actorStateByRegex = ` -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_k
 
 func activityChecks() config.Checks {
 	c := checksCfg()
-	c.UserInactiveAccess = config.UserInactiveAccess{Sources: []string{"web"}, States: []string{"withdrawn", "locked"}, IgnoreStates: []string{"unconfirmed"}}
+	c.UserInactiveAccess = config.UserInactiveAccess{Sources: []string{"web"}, States: []string{"withdrawn", "locked"}, IgnoreStates: []string{"unconfirmed"}, DormantDays: 90}
 	c.SignupBurst = config.SignupBurst{Sources: []string{"web"}, Window: "10m", MinCount: 3, SharedMinCount: 15}
 	return c
 }
@@ -49,9 +51,13 @@ func activityEvents() []cwlogstest.Event {
 	add(day21(3, 3, 0), "GET", "/items", "198.51.100.9", 200, "actor kind=user id=53 state=frozen")      // states にも ignore_states にも無い
 	add(day21(3, 4, 0), "GET", "/items", "198.51.100.9", 200, "actor kind=user id=54 state=withdrawn by=staff:5")
 	add(day21(3, 5, 0), "GET", "/items", "198.51.100.9", 200, "actor kind=user id=56 state=active") // state なし
+	// ふつうの利用者 (state なし) は、user_last_seen と D のために (時, 送り元, 利用者) の行になる (ADR 0098 の 4 節)
 	for i := 0; i < 5; i++ {
-		add(day21(1, i, 0), "GET", "/items", "192.0.2.10", 200, "actor kind=user id=42") // ふつうの利用者は A の行にならない
+		add(day21(1, i, 0), "GET", "/items", "192.0.2.10", 200, "actor kind=user id=42")
 	}
+	add(day21(6, 0, 0), "GET", "/items", "192.0.2.11", 200, "actor kind=user id=43")
+	add(day21(7, 0, 0), "GET", "/items", "192.0.2.12", 200, "actor kind=user id=44")
+	add(day21(7, 30, 0), "GET", "/items", "192.0.2.12", 200, "actor kind=user id=44 by=staff:5") // 代わりのログインは活動に数えない
 	// signup の行: 同じ送り元から 5 分に 3 人 (61 は同じ ID の行が 2 回)。by の付いた登録は数えない
 	add(day21(4, 0, 0), "POST", "/users", "203.0.113.7", 302, "signup result=success kind=user id=60 via=form")
 	add(day21(4, 1, 0), "POST", "/users", "203.0.113.7", 302, "signup result=success kind=user id=61 via=form")
@@ -75,6 +81,7 @@ func activityCollector(t *testing.T, sim *cwlogstest.Sim, parts *memParts, at ti
 	col.Sleep = func(context.Context, time.Duration) error { return nil }
 	col.Now = func() time.Time { return at }
 	col.Parts = parts
+	col.LastSeenRetentionDays = 400
 	sel := map[record.Kind]bool{}
 	for _, k := range needs {
 		sel[k] = true
@@ -95,13 +102,14 @@ func TestActivityQuery(t *testing.T) {
 	(&cwlogstest.Sim{}).Rows(q.Query, now, now, nil) // 同じ一時フィールドを 2 度定義していない
 	for _, want := range []string{
 		"latest(rl_v_signup) as rl_signup", "latest(rl_v_signup_by) as rl_signup_by",
+		"| fields bin(1h) as rl_bin", "min(@timestamp) as rl_first",
 		"| filter not ispresent(by_id)", "| filter not ispresent(rl_signup_by)",
-		"| parse rl_user /^(?<a_kind>[a-z_]{1,32}) (?<a_id>[A-Za-z0-9_-]{1,64}) (?<a_state>" + userStateKeyPattern + ")$/",
 		"| parse rl_signup /^(?<a_skind>[a-z_]{1,32}) (?<a_sid>[A-Za-z0-9_-]{1,64})$/",
-		"| fields coalesce(a_id, a_sid) as a_any\n| filter ispresent(a_any)",
+		"| fields coalesce(user_id, a_sid) as a_any\n| filter ispresent(a_any)",
+		"| fields coalesce(user_state, a_sid) as a_m",
 		`| fields concat(method, " ", status) as a_ms`,
-		"| stats count(*) as " + activityHits + ", count(a_ok) as a_n_ok, count(a_pr) as a_n_pr by t, ip, a_kind, a_id, a_state, a_skind, a_sid, signup_via",
-		"| sort " + activityHits + " desc\n| limit 10000",
+		"| stats count(*) as " + activityHits + ", count(a_m) as a_mark, min(rl_first) as a_t, count(a_ok) as a_n_ok, count(a_pr) as a_n_pr by t, ip, user_kind, user_id, user_state, a_skind, a_sid, signup_via",
+		"| sort a_mark desc\n| limit 10000",
 	} {
 		if !strings.Contains(q.Query, want) {
 			t.Errorf("A に %q が無い:\n%s", want, q.Query)
@@ -124,10 +132,46 @@ func probeSourceProfile(t *testing.T) Profile {
 	return p
 }
 
+// memLastSeen は user_last_seen のフェイク (store.Dir.TouchUsers と同じ返し方。読み残した前の日の "?" は持たない)。
+type memLastSeen struct {
+	since      string
+	last, prev map[string]string
+	calls      []string // <日>|<利用者,…>|<keepFrom>
+}
+
+func (m *memLastSeen) TouchUsers(_ context.Context, _, date string, users []string, keepFrom string) (map[string]string, string, error) {
+	if m.since == "" {
+		m.since = date
+	}
+	if m.last == nil {
+		m.last, m.prev = map[string]string{}, map[string]string{}
+	}
+	sorted := append([]string(nil), users...)
+	sort.Strings(sorted)
+	m.calls = append(m.calls, date+"|"+strings.Join(sorted, ",")+"|"+keepFrom)
+	out := map[string]string{}
+	for _, u := range users {
+		l, ok := m.last[u]
+		switch {
+		case !ok:
+			out[u] = ""
+			m.last[u] = date
+		case l == date:
+			out[u] = m.prev[u]
+		default:
+			out[u], m.prev[u], m.last[u] = l, l, date
+		}
+	}
+	return out, m.since, nil
+}
+
 func TestCollectActivity(t *testing.T) {
 	sim := &cwlogstest.Sim{Events: activityEvents()}
 	parts := &memParts{}
 	col, f := activityCollector(t, sim, parts, activityNow, record.KindHTTPUserActivity, record.KindHTTPSignup)
+	// 42 は 06-01 が最後 (90 日より前で休眠)、43 は前の日、44 は記録なし (始まりの日が 90 日より前なので休眠)
+	seen := &memLastSeen{since: "2026-06-01", last: map[string]string{"user:42": "2026-06-01", "user:43": "2026-10-20"}, prev: map[string]string{}}
+	col.LastSeen = seen
 	if got := kindsOf(col); got != "http_user_activity,http_signup" {
 		t.Fatalf("種類: %s", got)
 	}
@@ -153,16 +197,19 @@ func TestCollectActivity(t *testing.T) {
 		day + "|" + MetricInactiveStates + "|unconfirmed":                   1,
 		day + "|" + MetricInactiveStates + "|frozen":                        1,
 		day + "|" + MetricActivityHours + "|":                               9,
-		day + "|" + MetricSignupWindowMax + "|203.0.113.7":                  3, // 61 は 1 人
-		day + "|" + MetricSignupCount + "|203.0.113.7":                      3,
-		day + "|" + MetricSignupWindowAt + "|203.0.113.7":                   float64(day21(4, 0, 0).Unix()),
-		day + "|" + MetricSignupTotal + "|":                                 4,
-		day + "|" + MetricSignupHours + "|":                                 9,
-		day + "|" + MetricSignupWindowIDs + "|203.0.113.7|user:60":          float64(day21(4, 0, 0).Unix()),
-		day + "|" + MetricSignupWindowIDs + "|203.0.113.7|user:61":          float64(day21(4, 1, 0).Unix()),
-		day + "|" + MetricSignupWindowIDs + "|203.0.113.7|user:62":          float64(day21(4, 3, 0).Unix()),
-		day + "|" + MetricSignupWindowVia + "|203.0.113.7|form":             2,
-		day + "|" + MetricSignupWindowVia + "|203.0.113.7|oauth":            1,
+		// D (休眠): 42 と 44 と 56 (state=active は state なしと同じ)。state の付いた利用者・代わりのログイン・作った ID は活動に数えない
+		day + "|" + MetricInactiveSignals + "|D":                   3,
+		day + "|" + MetricLastSeenSince + "|":                      float64(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC).Unix()),
+		day + "|" + MetricSignupWindowMax + "|203.0.113.7":         3, // 61 は 1 人
+		day + "|" + MetricSignupCount + "|203.0.113.7":             3,
+		day + "|" + MetricSignupWindowAt + "|203.0.113.7":          float64(day21(4, 0, 0).Unix()),
+		day + "|" + MetricSignupTotal + "|":                        4,
+		day + "|" + MetricSignupHours + "|":                        9,
+		day + "|" + MetricSignupWindowIDs + "|203.0.113.7|user:60": float64(day21(4, 0, 0).Unix()),
+		day + "|" + MetricSignupWindowIDs + "|203.0.113.7|user:61": float64(day21(4, 1, 0).Unix()),
+		day + "|" + MetricSignupWindowIDs + "|203.0.113.7|user:62": float64(day21(4, 3, 0).Unix()),
+		day + "|" + MetricSignupWindowVia + "|203.0.113.7|form":    2,
+		day + "|" + MetricSignupWindowVia + "|203.0.113.7|oauth":   1,
 	}
 	for k, w := range want {
 		if got, ok := m[k]; !ok || got != w {
@@ -175,6 +222,13 @@ func TestCollectActivity(t *testing.T) {
 			t.Errorf("残すべきでない key: %s", k)
 		}
 	}
+	// user_last_seen は時ごとに、その時のふつうの利用者だけで進める。保持は 400 日
+	if got := strings.Join(seen.calls, " "); got != "2026-10-21|user:42|2025-09-16 2026-10-21|user:56|2025-09-16 2026-10-21|user:43|2025-09-16 2026-10-21|user:44|2025-09-16" {
+		t.Fatalf("TouchUsers: %s", got)
+	}
+	if _, ok := m[day+"|"+MetricInactiveDormantUnknown+"|"]; ok {
+		t.Fatal("分かる日に unknown を出した")
+	}
 	for _, r := range sink.recs {
 		mt := r.(record.Metric)
 		if strings.HasPrefix(mt.Metric, "signup_") != (mt.From == record.KindHTTPSignup) || !strings.HasPrefix(mt.Metric, "signup_") && mt.From != record.KindHTTPUserActivity {
@@ -184,17 +238,21 @@ func TestCollectActivity(t *testing.T) {
 
 	// 同じ時刻にもう一度回しても読み直さない。1 時間後は 09:00 だけを読み、その日を作り直す
 	col, f = activityCollector(t, sim, parts, activityNow, record.KindHTTPUserActivity)
+	col.LastSeen = seen
 	sink = &sinkRecorder{}
 	if err := col.Collect(t.Context(), collect.Window{From: activityNow.Add(-time.Hour), To: activityNow}, sink); err != nil || len(f.Queries()) != 0 || len(sink.recs) != 0 {
 		t.Fatalf("読み直した: %v %d %d", err, len(f.Queries()), len(sink.recs))
 	}
 	later := activityNow.Add(time.Hour)
 	col, f = activityCollector(t, sim, parts, later, record.KindHTTPUserActivity)
+	col.LastSeen = seen
 	sink = &sinkRecorder{}
 	if err := col.Collect(t.Context(), collect.Window{From: later.Add(-time.Hour), To: later}, sink); err != nil || len(f.Queries()) != 1 {
 		t.Fatalf("09:00: %v %d", err, len(f.Queries()))
 	}
-	if m := sink.metrics(); m[day+"|"+MetricInactiveRequests+"|user:57|withdrawn"] != 1 || m[day+"|"+MetricInactiveRequests+"|user:50|withdrawn"] != 3 || m[day+"|"+MetricActivityHours+"|"] != 10 {
+	// 作り直しても D は部品の行に書き添えた前の日から数える (同じ日を何度作っても変わらない)
+	if m := sink.metrics(); m[day+"|"+MetricInactiveRequests+"|user:57|withdrawn"] != 1 || m[day+"|"+MetricInactiveRequests+"|user:50|withdrawn"] != 3 || m[day+"|"+MetricActivityHours+"|"] != 10 ||
+		m[day+"|"+MetricInactiveSignals+"|D"] != 3 {
 		t.Fatalf("作り直した日の値: %s", dump(m))
 	}
 	// http_user_activity だけを選んだ収集は、signup の日の値を出さない
@@ -230,26 +288,41 @@ func TestCollectActivityNotSelected(t *testing.T) {
 }
 
 func TestReadActivityRow(t *testing.T) {
+	// t は時 (1 段目の bin(1h))、a_t は最初の要求の時刻 (エポックのミリ秒)
+	at := day21(2, 10, 30)
 	row := func(kv ...string) map[string]string {
-		return cwlogstest.Rows(append([]string{"t", "2026-10-21 02:10:00.000", "ip", "198.51.100.7", activityHits, "3", "a_n_ok", "1", "a_n_pr", "1"}, kv...)...)
+		return cwlogstest.Rows(append([]string{"t", "2026-10-21 02:00:00.000", "a_t", fmt.Sprint(at.UnixMilli()), "ip", "198.51.100.7", activityHits, "3", "a_n_ok", "1", "a_n_pr", "1"}, kv...)...)
 	}
-	r, ok := readActivityRow(row("a_kind", "user", "a_id", "50", "a_state", "withdrawn"))
-	if !ok || r.user != "user:50" || r.state != "withdrawn" || r.n != 3 || r.passed != 2 || r.signup != "" {
+	r, ok := readActivityRow(row("user_kind", "user", "user_id", "50", "user_state", "withdrawn"))
+	if !ok || r.user != "user:50" || r.state != "withdrawn" || r.n != 3 || r.passed != 2 || r.signup != "" || !r.t.Equal(day21(2, 10, 0)) {
 		t.Fatalf("%+v %v", r, ok)
+	}
+	// state の無い利用者はふつうの活動。書き添えた前の日と始まりの日を読む
+	r, ok = readActivityRow(row("user_kind", "user", "user_id", "42", "a_prev", "2026-06-01", "a_since", "2026-05-01"))
+	if !ok || r.user != "user:42" || r.state != "" || r.passed != 0 || r.prev != "2026-06-01" || r.since != "2026-05-01" || !r.seen {
+		t.Fatalf("%+v", r)
 	}
 	// 形に合わない値は捨てる (Insights の結果は信用しない入力)
 	for _, kv := range [][]string{
-		{"a_kind", "User", "a_id", "50", "a_state", "withdrawn"},
-		{"a_kind", "user", "a_id", "a@b", "a_state", "withdrawn"},
-		{"a_kind", "user", "a_id", "50", "a_state", "active"},
-		{"a_kind", "user", "a_id", "50", "a_state", "With drawn"},
+		{"user_kind", "User", "user_id", "50", "user_state", "withdrawn"},
+		{"user_kind", "user", "user_id", "a@b", "user_state", "withdrawn"},
 	} {
 		if r, _ := readActivityRow(row(kv...)); r.user != "" || r.state != "" {
 			t.Errorf("%v: %+v", kv, r)
 		}
 	}
+	// 形に合わない state の要求は、ふつうの活動にも数えない (state のある身元を休眠の判定から外す)
+	for _, st := range []string{"active", "With drawn"} {
+		if r, _ := readActivityRow(row("user_kind", "user", "user_id", "50", "user_state", st)); r.user != "" || r.seen {
+			t.Errorf("%s: %+v", st, r)
+		}
+	}
+	// 書き添えの値も形を確かめる
+	if r, _ := readActivityRow(row("user_kind", "user", "user_id", "42", "a_prev", "x|y", "a_since", "bogus")); r.prev != "?" || r.since != "" {
+		t.Fatalf("annotation: %+v", r)
+	}
 	// 通った数は全体を超えない
-	if r, _ := readActivityRow(cwlogstest.Rows("t", "2026-10-21 02:10:00.000", activityHits, "1", "a_n_ok", "5", "a_n_pr", "5", "a_kind", "user", "a_id", "50", "a_state", "withdrawn")); r.passed != 1 {
+	if r, _ := readActivityRow(cwlogstest.Rows("t", "2026-10-21 02:00:00.000", activityHits, "1", "a_n_ok", "5", "a_n_pr", "5", "user_kind", "user", "user_id", "50", "user_state", "withdrawn")); r.passed != 1 {
 		t.Fatalf("passed %v", r.passed)
 	}
 	r, ok = readActivityRow(row("a_skind", "user", "a_sid", "60", "signup_via", "form"))
@@ -258,5 +331,71 @@ func TestReadActivityRow(t *testing.T) {
 	}
 	if _, ok := readActivityRow(cwlogstest.Rows("t", "not-a-time", activityHits, "1")); ok {
 		t.Fatal("時刻の読めない行")
+	}
+}
+
+// D の分からない間 (始まりの日から dormant_days が過ぎるまで) は印にせず、分からない利用者の数を出す。user_last_seen が無い収集も同じ。
+func TestCollectActivityDormantUnknown(t *testing.T) {
+	for _, seen := range []*memLastSeen{{since: "2026-10-01"}, nil} {
+		col, _ := activityCollector(t, &cwlogstest.Sim{Events: activityEvents()}, &memParts{}, activityNow, record.KindHTTPUserActivity)
+		if seen != nil {
+			col.LastSeen = seen
+		}
+		sink := &sinkRecorder{}
+		if err := col.Collect(t.Context(), collect.Window{From: activityNow.Add(-time.Hour), To: activityNow}, sink); err != nil {
+			t.Fatal(err)
+		}
+		m := sink.metrics()
+		day := "2026-10-21"
+		if _, ok := m[day+"|"+MetricInactiveSignals+"|D"]; ok || m[day+"|"+MetricInactiveDormantUnknown+"|"] != 4 {
+			t.Fatalf("seen %v: %s", seen != nil, dump(m))
+		}
+		if _, since := m[day+"|"+MetricLastSeenSince+"|"]; since != (seen != nil) {
+			t.Fatalf("since: %s", dump(m))
+		}
+	}
+}
+
+func TestDormant(t *testing.T) {
+	for _, c := range []struct {
+		prev, since string
+		d, known    bool
+	}{
+		{"2026-07-22", "2026-01-01", true, true},  // 90 日の前の日 (07-23) より前
+		{"2026-07-23", "2026-01-01", false, true}, // ちょうど 90 日前は休眠でない
+		{"", "2026-07-23", true, true},            // 記録なしで、始まりが 90 日前
+		{"", "2026-07-24", false, false},          // 始まりから 90 日たっていない
+		{"?", "2026-01-01", false, false},         // 前の日が分からない
+		{"2026-07-01", "", false, false},          // user_last_seen が無い
+		{"bogus", "2026-01-01", false, false},     // 形に合わない値
+	} {
+		if d, known := dormant("2026-10-21", c.prev, c.since, 90); d != c.d || known != c.known {
+			t.Errorf("%+v: got %v %v", c, d, known)
+		}
+	}
+}
+
+// 行の上限に当たった時は、その時の行に印を書き添え、日の値に時の数を出す (その日の D は誤りうる)。
+func TestActivityTruncatedHours(t *testing.T) {
+	parts := &memParts{}
+	col, _ := activityCollector(t, nil, parts, activityNow, record.KindHTTPUserActivity)
+	col.LastSeen = &memLastSeen{since: "2026-01-01"}
+	h := day21(2, 0, 0)
+	rows := []map[string]string{cwlogstest.Rows("t", "2026-10-21 02:00:00.000", activityHits, "1", "user_kind", "user", "user_id", "42")}
+	if err := col.annotateActivity(t.Context(), h, rows, true); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0][activityTrunc] != "1" || rows[0][activityPrev] != "" || rows[0][activitySince] != "2026-01-01" {
+		t.Fatalf("書き添え: %v", rows[0])
+	}
+	if err := parts.PutParts(t.Context(), "web", ActivityPartsQuery, h, rows, 0); err != nil {
+		t.Fatal(err)
+	}
+	sink := &sinkRecorder{}
+	if err := col.emitActivity(t.Context(), DayStart(h), h.Add(time.Hour), sink); err != nil {
+		t.Fatal(err)
+	}
+	if m := sink.metrics(); m["2026-10-21|"+MetricActivityTruncated+"|"] != 1 || m["2026-10-21|"+MetricInactiveSignals+"|D"] != 1 {
+		t.Fatalf("%s", dump(m))
 	}
 }

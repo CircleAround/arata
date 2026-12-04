@@ -237,6 +237,10 @@ type Store interface {
 	Parts(ctx context.Context, source, query string, from, to time.Time) ([]map[string]string, int, error)
 	// ReplaceIPListDay は (source, date) の一覧の行を丸ごと置き換え、keepFrom より前の日の行を消す (ADR 0069)。
 	ReplaceIPListDay(ctx context.Context, source, date string, rows []IPListRow, keepFrom string) error
+	// TouchUsers は date (YYYY-MM-DD) に活動した利用者 (<kind>:<id>) の、date より前の最後の活動の日を返し、最後の活動の日を date に進める (ADR 0098 の 4 節)。
+	// 記録が無ければ ""、date より前の日が分からなければ "?" (読み残した前の日を後で読んだとき)。since はこのソースの表の始まりの日 (無ければ date で始める)。
+	// keepFrom (空でなければ) より前に最後の活動の日がある行は消す。
+	TouchUsers(ctx context.Context, source, date string, users []string, keepFrom string) (prev map[string]string, since string, err error)
 	// AddFindingEvents は状態遷移を追記する。
 	AddFindingEvents(ctx context.Context, evs []FindingEvent) error
 	// Path はストアのファイルがあるローカルのディレクトリ (s3 では一時ディレクトリ)。

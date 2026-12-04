@@ -152,6 +152,7 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"user_inactive_access.sources":                "有効でない利用者の要求を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件",
 	"user_inactive_access.states":                 "有効でない状態 (アプリが state= に出す値)。通った要求は critical、すべて拒まれたら medium。案の値。アプリの値に合わせる。集計条件",
 	"user_inactive_access.ignore_states":          "数えるだけの状態 (アプリが通す作りの状態。例 [unconfirmed])。states にもここにも無い値は unknown_state (medium)。集計条件",
+	"user_inactive_access.dormant_days":           "休眠 (印 D) の日数。前回の活動の日がこれより前か、記録が無い利用者。D だけでは報告せず、数を coverage に出す。user_last_seen の始まりから、この日数が過ぎるまでは分からない。集計条件",
 	"signup_burst.path_sources":                   "登録の成功をパス・メソッド・ステータスで数えるソースの id (http_access で ip・path・method・status を取り出すもの)。空なら読まない。集計条件",
 	"signup_burst.paths":                          "登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件",
 	"signup_burst.methods":                        "登録のメソッド。path_sources を書いたら必須。集計条件",
@@ -517,6 +518,7 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	cm("  findings: "+r.FindingsRaw, "resolved から")
 	w("  runs: %s\n", r.RunsRaw)
 	cm("  ip_list: "+r.IPListRaw, "怪しい IP の一覧の保持の期間 M。M より前の日の行は書くときに消す")
+	cm("  user_last_seen: "+r.UserLastSeenRaw, "利用者の最後の活動の日 (user_inactive_access の休眠)。最後の活動がこれより古い利用者の行は消す。dormant_days より短くできない")
 	return []byte(b.String())
 }
 

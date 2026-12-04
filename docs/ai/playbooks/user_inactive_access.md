@@ -17,6 +17,8 @@
 - 材料は Logs Insights のクエリ (user_activity) を時の単位で続きから読んで作る (同じ時を 2 度読まない)。1 日に読む量は、そのソースの 1 日分
 - data: `user` (`<kind>:<id>`)、`date` (UTC の日)、`states`、`requests`・`passed`・`rejected` (要求の数)、`first_at` (その日の最初の要求の時刻。RFC 3339)、
   `first_ip` (その送り元。読めなければ無い)、`signals` (印の組。今は `S` だけ)。`unknown_state` は `state`・`date`・`requests`・`unknown_state: true`
+- **D (休眠)** は、前回の活動の日が `dormant_days` (既定 90) より前か、記録の無い利用者。arata は利用者ごとの最後の活動の日 (種類・ID・日だけ) をストアに持つ。
+  D だけでは報告しない。数は report の coverage.notes に「報告しない印の組」として出る。始まりの日から `dormant_days` が過ぎるまでは「分からない」で、残りの日数が notes に出る
 
 ## まず確かめること
 

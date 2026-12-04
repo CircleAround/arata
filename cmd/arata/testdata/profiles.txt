@@ -146,6 +146,7 @@ profile daily (window 24h, max_catchup 7d)
   user_inactive_access.sources                 既定値     []
   user_inactive_access.states                  既定値     []
   user_inactive_access.ignore_states           既定値     []
+  user_inactive_access.dormant_days            既定値     90
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA

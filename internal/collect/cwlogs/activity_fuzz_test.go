@@ -13,20 +13,35 @@ import (
 
 // A の結果の行はログ由来 (ADR 0041)。読む関数と、部分の行から日の値を作る関数に任意の行を渡し、出す値の規則を確かめる。
 func FuzzActivityRows(f *testing.F) {
-	f.Add("2026-10-21 02:10:00.000", "198.51.100.7", "2", "1", "0", "user", "50", "withdrawn", "", "", "")
-	f.Add("2026-10-21 04:00:00.000", "203.0.113.7", "1", "", "", "", "", "", "user", "60", "form")
-	f.Add("2026-10-21 03:00:00.000", "fe80::1%eth0", "1e308", "1e308", "1e308", "user", "51", "active", "user", "a|b", "x y")
-	f.Add("1700000000000", "::ffff:192.0.2.1", "NaN", "-1", "Inf", "User", "5 0", "with|drawn", "user", "61", "")
-	f.Fuzz(func(t *testing.T, at, ip, n, ok, pr, kind, id, state, skind, sid, via string) {
-		row := map[string]string{"t": at, "ip": ip, activityHits: n, "a_n_ok": ok, "a_n_pr": pr,
-			"a_kind": kind, "a_id": id, "a_state": state, "a_skind": skind, "a_sid": sid, "signup_via": via}
+	f.Add("2026-10-21 02:00:00.000", "1792548600000", "198.51.100.7", "2", "1", "0", "user", "50", "withdrawn", "", "", "", "", "")
+	f.Add("2026-10-21 04:00:00.000", "", "203.0.113.7", "1", "", "", "", "", "", "user", "60", "form", "", "")
+	f.Add("2026-10-21 03:00:00.000", "x", "fe80::1%eth0", "1e308", "1e308", "1e308", "user", "51", "active", "user", "a|b", "x y", "", "")
+	f.Add("1700000000000", "-1", "::ffff:192.0.2.1", "NaN", "-1", "Inf", "User", "5 0", "with|drawn", "user", "61", "", "?", "")
+	f.Add("2026-10-21 01:00:00.000", "1792544400000", "192.0.2.10", "5", "", "", "user", "42", "", "", "", "", "2026-06-01", "2026-05-01")
+	f.Add("2026-10-21 01:00:00.000", "", "192.0.2.10", "5", "", "", "user", "42", "", "", "", "", "2026-1x-01", "2026-13-01")
+	f.Fuzz(func(t *testing.T, at, first, ip, n, ok, pr, kind, id, state, skind, sid, via, prev, since string) {
+		row := map[string]string{"t": at, "a_t": first, "ip": ip, activityHits: n, "a_n_ok": ok, "a_n_pr": pr,
+			"user_kind": kind, "user_id": id, "user_state": state, "a_skind": skind, "a_sid": sid, "signup_via": via, "a_prev": prev, "a_since": since}
 		if r, good := readActivityRow(row); good {
 			// 規則: 数は 1 以上の有限の値で上限で丸める。通った数は数を超えない。身元は形に合ったときだけ
 			if !(r.n >= 1) || r.n > maxRequestCount || r.passed < 0 || r.passed > r.n {
 				t.Fatalf("数 %+v", r)
 			}
-			if r.user != "" && (!ValidUserState(r.state) || r.state == "active" || strings.ContainsAny(r.user, "| ")) {
+			if r.user != "" && (r.state != "" && (!ValidUserState(r.state) || r.state == "active") || strings.ContainsAny(r.user, "| ")) {
 				t.Fatalf("身元 %+v", r)
+			}
+			// 規則: ふつうの活動は state の無い利用者だけ。書き添えの日は日付の形か、前の日の "" ("記録なし")・"?" だけ
+			if r.seen && (r.user == "" || r.state != "") {
+				t.Fatalf("活動 %+v", r)
+			}
+			for _, d := range []string{r.prev, r.since} {
+				if _, err := time.Parse(record.DateLayout, d); err != nil && d != "" && !(d == "?" && d == r.prev) {
+					t.Fatalf("書き添え %+v", r)
+				}
+			}
+			// 規則: 分は時の中
+			if h, ok := parseTime(at); ok && (r.t.Before(h.Truncate(time.Hour)) || !r.t.Before(h.Truncate(time.Hour).Add(time.Hour))) {
+				t.Fatalf("分 %v が時 %v の外", r.t, h)
 			}
 			if r.ip.IsValid() && (r.ip.Zone() != "" || r.ip.Is4In6()) {
 				t.Fatalf("IP %v", r.ip)
@@ -34,6 +49,7 @@ func FuzzActivityRows(f *testing.F) {
 		}
 		parts := &memParts{}
 		col, _ := activityCollector(t, nil, parts, activityNow, record.KindHTTPUserActivity, record.KindHTTPSignup)
+		col.LastSeen = &memLastSeen{since: "2026-01-01"}
 		h := time.Date(2026, 10, 21, 2, 0, 0, 0, time.UTC)
 		// 同じ行を 2 つの時に置く (同じ ID の登録が 2 度出ても 1 件の規則も通す)
 		if err := parts.PutParts(t.Context(), col.src.ID, ActivityPartsQuery, h, []map[string]string{row, row}, 0); err != nil {
@@ -62,6 +78,11 @@ func FuzzActivityRows(f *testing.F) {
 				}
 			}
 			switch m.Metric {
+			case MetricInactiveSignals:
+				// 規則: 印の組の key は決まった値だけ (ログ由来の値が key にならない)。数は 1 以上
+				if m.Key != "D" || m.Value < 1 {
+					t.Fatalf("印の組 %+v", m)
+				}
 			case MetricInactiveRequests, MetricInactivePassed, MetricInactiveFirst:
 				ks := strings.Split(m.Key, "|")
 				if len(ks) < 2 || !ValidUserState(ks[1]) || ks[1] == "active" {

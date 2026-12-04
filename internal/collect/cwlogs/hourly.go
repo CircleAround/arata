@@ -32,6 +32,11 @@ type PartStore interface {
 	Parts(ctx context.Context, source, query string, from, to time.Time) ([]map[string]string, int, error)
 }
 
+// LastSeenStore は利用者の最後の活動の日の置き場所 (store.Store.TouchUsers。ADR 0098 の 4 節)。
+type LastSeenStore interface {
+	TouchUsers(ctx context.Context, source, date string, users []string, keepFrom string) (prev map[string]string, since string, err error)
+}
+
 // DefaultPartRetentionDays は部分の行を残す日数の既定。
 const DefaultPartRetentionDays = 3
 
