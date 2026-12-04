@@ -61,7 +61,7 @@ const (
 )
 
 // 通った印 (a_ok は 2xx、a_pr は GET・HEAD 以外の 3xx)。
-const passedPattern = `^(?:(?:GET|HEAD) 3\d\d|\S+ (?<a_pr>3\d\d)|\S+ (?<a_ok>2\d\d))$`
+const passedPattern = `^(?:(?:GET|HEAD) 3\d\d|\S+ (?<a_pr>3\d\d)|\S+ (?<a_ok>2\d\d))$` // #nosec G101 -- 名前に pass を含むだけの、ステータスの形を見る正規表現で、秘密の値ではない
 
 // ActivityQuery は A。state も signup の行も読まない設定、送り元を取り出さない設定では誤り。
 func ActivityQuery(p Profile) (MergedQuery, error) {
