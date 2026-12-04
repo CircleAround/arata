@@ -52,6 +52,8 @@ type Request struct {
 	UserID *RequestUserID `yaml:"user_id"`
 	// Auth はログインの結果の行 (auth) の読み方 (ADR 0052)。書かなければ読まない。
 	Auth *RequestAuth `yaml:"auth"`
+	// Signup は登録の行 (signup) の読み方 (ADR 0098 の 1 節)。書かなければ読まない。
+	Signup *RequestSignup `yaml:"signup"`
 }
 
 // request.user_id.from の値。
@@ -68,11 +70,16 @@ const (
 const YieldsHTTPUser = "http_user"
 
 // RequestUserFields は request.user_id.regex の名前付きキャプチャ。user_kind と user_id は必須、by_kind と by_id は 2 つとも書くか書かないか。
-var RequestUserFields = []string{"user_kind", "user_id", "by_kind", "by_id"}
+// user_state (任意) は、ふつうに使える状態でない利用者の状態 (ADR 0098 の 1 節)。
+var RequestUserFields = []string{"user_kind", "user_id", "user_state", "by_kind", "by_id"}
 
 // RequestAuthFields は request.auth.regex の名前付きキャプチャ。auth_result は必須。
 // 決定 (ADR 0052): actor と名前を分ける。2 つの正規表現は同じクエリの中の別の parse になり、Insights は同じ名前の一時フィールドを 2 度定義できない。
 var RequestAuthFields = []string{"auth_result", "auth_kind", "auth_id", "auth_via", "auth_by_kind", "auth_by_id", "auth_reason"}
+
+// RequestSignupFields は request.signup.regex の名前付きキャプチャ (ADR 0098 の 1 節)。signup_result・signup_kind・signup_id は必須
+// (登録の集中は作った ID の異なりで数える)。signup_by_kind と signup_by_id は 2 つとも書くか書かないか。
+var RequestSignupFields = []string{"signup_result", "signup_kind", "signup_id", "signup_via", "signup_by_kind", "signup_by_id"}
 
 // RequestUserID は request.user_id。
 //
@@ -86,6 +93,11 @@ type RequestUserID struct {
 
 // RequestAuth は request.auth。
 type RequestAuth struct {
+	Regex string `yaml:"regex"`
+}
+
+// RequestSignup は request.signup。
+type RequestSignup struct {
 	Regex string `yaml:"regex"`
 }
 
@@ -143,6 +155,13 @@ func (s *Source) validateRequest() error {
 	if _, err := s.Request.AuthGroups(); err != nil {
 		return err
 	}
+	if _, err := s.Request.SignupGroups(); err != nil {
+		return err
+	}
+	// 決定 (ADR 0098 の 1 節): 登録の数は http_user の日の値なので、ユーザー ID の取り方が要る (無ければ数えても出さないソースになる)
+	if s.Request.Signup != nil && s.UserIDFrom() == UserIDFromNone {
+		return fmt.Errorf("request.signup needs request.user_id (from: app_line or debug_sql); the signup counts are http_user records")
+	}
 	// 決定 (ADR 0075): http_user だけを出すソースは、ユーザー ID の取り方が要る (無ければ何も出さないソースになる)。
 	// auth の集計は http_user の metric なので、auth だけでも足りない
 	if s.Yields == YieldsHTTPUser && s.UserIDFrom() == UserIDFromNone {
@@ -184,6 +203,14 @@ func (r *Request) AuthGroups() ([]string, error) {
 		return nil, nil
 	}
 	return anchoredGroups("request.auth", r.Auth.Regex, RequestAuthFields, []string{"auth_result"}, "auth_by_kind", "auth_by_id")
+}
+
+// SignupGroups は request.signup を検証し、正規表現の名前付きキャプチャを返す。書いていなければ nil。
+func (r *Request) SignupGroups() ([]string, error) {
+	if r.Signup == nil {
+		return nil, nil
+	}
+	return anchoredGroups("request.signup", r.Signup.Regex, RequestSignupFields, []string{"signup_result", "signup_kind", "signup_id"}, "signup_by_kind", "signup_by_id")
 }
 
 // anchoredGroups は、行末まで固定した正規表現を検証する。known 以外の名前は拒否し、required は必ず要り、pairA と pairB は 2 つとも書くか書かないか。

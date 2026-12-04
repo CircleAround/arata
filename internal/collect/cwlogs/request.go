@@ -79,10 +79,12 @@ type requestStage struct {
 	sets   []requestSet
 	// ユーザー ID と auth の行 (user.go。ADR 0052)。userFrom は request.user_id.from (取らないなら空)、userFields / authFields は設定の名前付きキャプチャ、
 	// userPrelude は行の parse と値の突き合わせ (解釈率のクエリなど、この項目を使うクエリの 1 段目の前にだけ置く)。
-	userFrom    string
-	userFields  []string
-	authFields  []string
-	userPrelude string
+	userFrom   string
+	userFields []string
+	authFields []string
+	// signupFields は request.signup の名前付きキャプチャ (ADR 0098 の 1 節)。
+	signupFields []string
+	userPrelude  string
 }
 
 // requestSet は「行の種類 kind があり、status が取れなかったリクエスト」に補う値。
@@ -232,6 +234,12 @@ func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, use
 	users = users && p.req.userPrelude != ""
 	if users {
 		b.WriteString("\n| " + p.req.userPrelude)
+		// 緩い形の数は解釈率のクエリだけ (doctor の「行の種類」。ADR 0098 の 1 節)
+		if lines {
+			for _, l := range p.req.loosePrelude() {
+				b.WriteString("\n| " + l)
+			}
+		}
 	}
 	b.WriteString("\n| fields bin(" + bin + ") as " + rlBin)
 	for _, m := range marks {
@@ -280,7 +288,7 @@ func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, use
 		}
 	}
 	if users {
-		aggs = append(aggs, p.req.userAggs()...)
+		aggs = append(aggs, p.req.userAggs(lines)...)
 	}
 	b.WriteString("\n| stats " + strings.Join(aggs, ", ") + " by " + rlID + p.streamGroup())
 	if users {
@@ -340,6 +348,13 @@ type requestRow struct {
 	AuthVia     string // 成功の手段 (成功のときだけ)
 	AuthReason  string // 失敗の理由 (失敗のときだけ)
 	AuthInvalid bool   // auth の行はあるが、結果が形に合わない
+	// ADR 0098 の 1 節
+	UserState     string // state (active でない、形に合った値。User のときだけ)
+	AuthViaKnown  bool   // 手段が 9 つのどれか (AuthVia が other でも、アプリが other を出したなら true)
+	Signup        bool   // 登録の成功 (作った種類と ID が形に合う)
+	SignupVia     string // その経路 (Signup のときだけ)
+	SignupBy      bool   // 担当が作った (by の付いた登録)
+	SignupInvalid bool   // signup の行はあるが、値が形に合わない
 }
 
 // readRequestRow は Insights の結果の 1 行を読む。読めない値・負の値・NaN は 0、大きすぎる値は上限に丸める。
@@ -489,12 +504,15 @@ func epochMillis(s string) (time.Time, bool) {
 const (
 	KindNameUserID = "user_id"
 	KindNameAuth   = "auth"
+	KindNameSignup = "signup"
 )
 
 // KindCount は行の種類ごとの当たった行の数。
 type KindCount struct {
 	Name  string
 	Lines int64
+	// Loose はアプリが足す行 (user_id・auth・signup) の緩い形の数 (決まった書き出しを含む行。ADR 0098 の 1 節)。ほかの種類は -1。
+	Loose int64
 }
 
 // RequestSummary は request_lines のソースの、ある範囲のまとめの結果 (doctor 用)。
@@ -515,22 +533,27 @@ func (c *Collector) RequestSummary(ctx context.Context, from, to time.Time) (*Re
 		return nil, err
 	}
 	s := &RequestSummary{Stats: requestStats(rows, c.src.ExpectedCompleteRate, c.prof.req)}
-	kind := func(name, col string) {
-		k := KindCount{Name: name}
+	sum := func(col string) (n int64) {
 		for _, r := range rows {
-			k.Lines += int64(math.Min(num(r[col]), maxRequestCount))
+			n += int64(math.Min(num(r[col]), maxRequestCount))
 		}
-		s.Kinds = append(s.Kinds, k)
+		return n
 	}
 	for i, name := range c.prof.req.kinds {
-		kind(name, kindTotal(i))
+		s.Kinds = append(s.Kinds, KindCount{Name: name, Lines: sum(kindTotal(i)), Loose: -1})
 	}
-	// アプリが足す行 (ADR 0052) も行の種類として数える。名前は設定の項目 (request.user_id / request.auth)
+	// アプリが足す行 (ADR 0052・0098) も行の種類として数える。名前は設定の項目 (request.user_id / request.auth / request.signup)。緩い形の数を並べる
+	app := func(name, col string, l looseLine) {
+		s.Kinds = append(s.Kinds, KindCount{Name: name, Lines: sum(col), Loose: sum(l.total)})
+	}
 	if len(c.prof.req.userFields) > 0 {
-		kind(KindNameUserID, rlKindUser)
+		app(KindNameUserID, rlKindUser, looseUserLine)
 	}
 	if len(c.prof.req.authFields) > 0 {
-		kind(KindNameAuth, rlKindAuth)
+		app(KindNameAuth, rlKindAuth, looseAuthLine)
+	}
+	if len(c.prof.req.signupFields) > 0 {
+		app(KindNameSignup, rlKindSignup, looseSignupLine)
 	}
 	for _, r := range rows {
 		s.Lines += int64(math.Min(num(r[MetricLinesTotal]), maxRequestCount))

@@ -336,3 +336,7 @@ retention:
 - `max_duration` を小さくしたとき (5s)、監査の行がまとめて出るアプリで、余白の中で始まった要求の数が 0 に近いこと (行の時刻の幅)
 - `state=` を出すアプリの、`state` の付いた要求の 1 日の数と、通った・拒まれたの内訳 (critical の誤報の見込み)
 - `inactive_signals` の組ごとの 1 日の数 (R・N+D などの組み合わせを決め直す材料)
+
+## 追記
+
+- 2026-12-04 (1 節の表への追補): auth の `via` の数える key に `signup` (登録の直後に token を出した) と `confirm` (メールの確認で token を出した) を足し、7 つから **9 つ** (`password`・`remember`・`otp`・`oauth`・`app`・`reset`・`signup`・`confirm`・`other`) にする。形で受けて Go の側で寄せる作りは変えない。新しい ADR は作らない (値を足すだけで、決定の形は変わらない)

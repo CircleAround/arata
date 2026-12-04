@@ -55,9 +55,9 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzIPUsersRows` | 同じ IP からログインできた利用者の数 (U3) の結果の行 (ADR 0094) | `ip_users` の key は netip で読める正規の形の IP (ゾーンなし、IPv4 に写した IPv6 は IPv4) だけ。値は `ip_users_store_min` 以上の有限の整数。流した日の印は、IP を 1 つでも読めた日にだけ付く |
 | | `FuzzSignupWindows` | 登録の成功の集中 (signup_burst の B) の結果の行 (ADR 0098) | 日の値の key は netip で読める正規の形の IP (ゾーンなし、IPv4 に写した IPv6 は IPv4) だけ。窓の最大と日の数は 1 以上の有限の値で上限で丸める。窓の始まりはその日 (UTC) の中 |
 | | `FuzzRequestCollect` | ログの行 (リクエストごとの request_id の割り当て。偽の Insights が 2 段の `stats` を解釈する) | 同じ request_id を何度使っても、数えた件数は request_id の付いた最初の行の数とちょうど同じ。通らないときは `FORMAT_MISMATCH` で record を 1 つも出さない。最初の角括弧を鍵にする設定は必ず止まる |
-| | `FuzzUserValues` | アプリのログから取り出した値 (種類・ID・auth の結果・手段・理由。ADR 0052) | Go の判定は、クエリの中で突き合わせる正規表現と同じものを受ける。形に合った種類と ID は `:`・`\|`・`@`・空白を含まない (主体の key を一意に分けられる) |
+| | `FuzzUserValues` | アプリのログから取り出した値 (種類・ID・auth の結果・手段・理由、state・signup の結果と経路。ADR 0052・0098) | Go の判定は、クエリの中で突き合わせる正規表現と同じものを受ける (state として数える値は `active` を除く並びの正規表現と同じ)。形に合った種類と ID は `:`・`\|`・`@`・空白を含まない (主体の key を一意に分けられる)。手段の key は 9 つと `other` だけ |
 | | `FuzzUserActorPair` | 1 つの要求の 2 つの actor の行 (任意の値) | 1 段目の後の利用者と by は、種類と ID の両方が形に合った最後の行の組と同じ (無ければ空)。別の行の種類と ID を混ぜない |
-| | `FuzzUserRows` | 解釈率のクエリの結果の、ユーザー ID と auth の列 | 形に合わない値は集計の key にも結果にも現れず、捨てた数に入る。ID の付いた数 ≤ 数えたリクエストの数、by の数 ≤ ID の付いた数、種類・手段・理由ごとの和が合計と合う。key は 32 個 + `other` まで |
+| | `FuzzUserRows` | 解釈率のクエリの結果の、ユーザー ID・auth・state・signup の列 | 形に合わない値は集計の key にも結果にも現れず、捨てた数に入る。ID の付いた数 ≤ 数えたリクエストの数、by の数 ≤ ID の付いた数、種類・手段・理由・経路ごとの和が合計と合う。state の key は state として数える値だけ。知らない手段の数 ≤ `other` の数。key は 32 個 + `other` まで |
 | | `FuzzUserCollect` | ログの行 (種類・ID・auth の結果が任意の文字列。設定の正規表現は緩い。偽の Insights) | 形に合った種類と ID のリクエストだけが ID つきに、合わないものは捨てた数に、ちょうど入る。合わない値は record に残らない。段 0 の数は変わらない。ID が 0 件なら `http_user` は「取れない」になる |
 | | `FuzzHygieneQuery` `FuzzNotPrecededBy` | 設定の項目名・`stream_prefix` (log_hygiene。ADR 0050) | どんな値でもクエリの段の数と並び (`fields` と `stats`) が変わらない。`/.../` を抜け出さない。一時フィールドの名前は全部異なり決まった字だけ。正規表現は Go の regexp でも読め、`=>` と `:`・空白の有無の 4 つの書き方に一致し、`[FILTERED]`・空の値・別の鍵に一致しない。検査を通らない項目名はクエリに入らない。「直前が〜でない」の表現が素直な判定と同じ意味 |
 | | `FuzzHygieneRows` | Insights の結果の行 (偽の API。log_hygiene) | 受け取るのは有限で負でない整数だけ (別の方法で読んだ値と一致)。それ以外は収集の失敗で、0 件にしない・何も出さない。record とエラーの文に結果の文字列が残らない |
@@ -85,7 +85,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/iplist` | `FuzzBuild` | 日の値の key (ログ由来の IP。怪しい IP の一覧。ADR 0069) | 一覧の行の IP はすべて正規の形 (`netip.Addr.String()` で読み直した値と同じ) で、既知の送信元を含まない。理由は 3 つのどれか、件数は正、日とソースは渡したもの (後で Logs Insights の問い合わせの文に入れる値) |
 | `internal/config` | `FuzzParseDuration` `FuzzParseStore` `FuzzLoad` | 設定の値、arata.yaml | 受け入れた値は書いたとおりの意味。source の id と profile 名にパスの区切りが無い。`path_ids` を受け入れたソースは検証した規則を持ち、組み立てた文が長さの上限に収まる |
 | | `FuzzRequestValidate` | 設定の `request:` (`request_lines`。LLM が書く) | 受け付けた設定は、鍵のキャプチャが `request_id` だけ、行のキャプチャが決まった名前だけで、どれも RE2 で読め、ip と path が同じ行にあり、同じ項目を 2 つの行が取り出さず、`set` は 100〜599 の status だけ |
-| | `FuzzRequestUserValidate` | 設定の `request.user_id`・`request.auth` の正規表現 (ADR 0052) | 受け付けた正規表現は RE2 で読め、決まった名前のキャプチャだけを持ち (必須のものがある。by は 2 つとも)、どの入力に対しても一致が入力の終わりで終わる (行の途中の同じ並びを読まない) |
+| | `FuzzRequestUserValidate` | 設定の `request.user_id`・`request.auth`・`request.signup` の正規表現 (ADR 0052・0098) | 受け付けた正規表現は RE2 で読め、決まった名前のキャプチャだけを持ち (必須のものがある。by は 2 つとも)、どの入力に対しても一致が入力の終わりで終わる (行の途中の同じ並びを読まない) |
 | `internal/collect/account` | `FuzzParseCredentialReport` | 認証情報レポートの CSV | 行の形 (日時は RFC 3339 の UTC か空、キーは 2 本まで) |
 | | `FuzzWAFStatementBasis` | WAF のルールの文 (And・Or・Not の木。利用者が決める) | 前提の葉 (国・IP セット・Host 名) を含む木だけが前提か前提の一部になる。パスの葉だけの木はパス。Not を 2 つ重ねても変わらない (ADR 0084) |
 | `internal/repoinit` | `FuzzFiles` | `arata repo init` の引数 (YAML・HCL・シェル・Markdown に入る。チャンネル ID の引数を含む) | 形を通らない引数では 1 つも書かない。形を通れば、ワークフローは YAML として読め、参照する秘密は決まった 3 つだけで、値は決まった場所にだけ入る。チャンネル ID が足りなければ、空で書き出さずに足りない引数を返す (ADR 0059・0060) |

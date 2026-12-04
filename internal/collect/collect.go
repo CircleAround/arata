@@ -175,6 +175,8 @@ type RequestStats struct {
 	Users *UserStats
 	// Auth はログインの結果の行 (auth) の集計 (request.auth を書いたソースだけ)。
 	Auth *AuthStats
+	// Signups は登録の行 (signup) の集計 (request.signup を書いたソースだけ。ADR 0098 の 1 節)。
+	Signups *SignupStats
 }
 
 // UserStats はユーザー ID (アプリの足した actor の行など) の付いたリクエストの集計。数はどれも「数えたリクエスト」(最初の行の数) の単位。
@@ -186,21 +188,36 @@ type UserStats struct {
 	Kinds    map[string]int64
 	// By はそのうち by (代わりにログインした操作) の付いた数。
 	By int64
+	// States はそのうち state (ふつうに使える状態でない利用者。ADR 0098 の 1 節) の付いた数を、状態ごとに。
+	States map[string]int64
 	// Invalid は行はあるが、値が形に合わず捨てたリクエストの数。
 	Invalid int64
 }
 
 // AuthStats はログインの結果の行の集計。
 type AuthStats struct {
-	// Success は成功の数。Via は手段ごと (無ければ空の key)。
+	// Success は成功の数。Via は手段ごと (無ければ空の key。ADR 0098 の 9 つと other)。
 	Success int64
 	Via     map[string]int64
+	// ViaUnknown は、手段が形に合うが 9 つに無く、other に寄せた成功の数 (アプリが新しい手段を足した日)。
+	ViaUnknown int64
 	// Failure は失敗の数。Reasons は理由ごと (無ければ空の key)。
 	Failure int64
 	Reasons map[string]int64
 	// Impersonate は代わりのログインを始めた数。
 	Impersonate int64
 	// Invalid は行はあるが、結果の値が形に合わず捨てたリクエストの数。
+	Invalid int64
+}
+
+// SignupStats は登録の行の集計 (ADR 0098 の 1 節)。
+type SignupStats struct {
+	// Success は登録の成功の数。Via は経路ごと (無ければ空の key)。
+	Success int64
+	Via     map[string]int64
+	// By はそのうち by (担当が作った) の付いた数。
+	By int64
+	// Invalid は行はあるが、値が形に合わず捨てたリクエストの数。
 	Invalid int64
 }
 

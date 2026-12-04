@@ -17,7 +17,7 @@ func TestSections(t *testing.T) {
 		"ai onboarding":    {"流れ", "最初の run で出るもの", "1 件ずつ片付ける", "ack・snooze・resolve の使い分け", "導入作業の記録を拾う", "定時の通知を始める", "チェックやソースを後から足すとき", "設定の値は、推測せずに実データとアプリのコードで決める"},
 		"ai logs":          {"使い方", "チェックと記録の対応", "記録ごとの集め方", "保存期間と費用", "設定の書き方", "確かめ方", "よく詰まる点", "外部の拠り所"},
 		"ai request_lines": {"使い方", "見本 (Rails の既定のログ)", "書き方の決まり", "鍵 (request.id) の書き方", "ステータスの行が複数あるリクエスト (Devise のログインの失敗)", "ユーザー ID と auth の行 (アプリに足す行)", "確かめ方", "送る側が選べる値", "数え方"},
-		"ai user_id":       {"使い方", "アプリに足す行", "出す時点と読み方 (Rails + Devise の例)", "設定の書き方", "入口のアクセスログと並べる (yields: http_user)", "パスの型 (path_ids)", "利用者ごとのチェック (user_denied・user_id_enumeration・user_path_breadth)", "debug_sql (消えうる取り方)", "確かめ方と出る場所"},
+		"ai user_id":       {"使い方", "アプリに足す行", "出す時点と読み方 (Rails + Devise の例)", "設定の書き方", "入口のアクセスログと並べる (yields: http_user)", "パスの型 (path_ids)", "利用者ごとのチェック (user_denied・user_id_enumeration・user_path_breadth)", "確かめ方と出る場所"},
 		"ai ip_ranges":     {"使い方", "取る一覧と取り出す範囲", "手で取る", "監査のリポジトリで取り直す", "設定の書き方", "読み方", "確かめ方と古さ"},
 		"ai playbook":      {"使い方", "一覧"},
 		"ai threats":       {"使い方", "事例の一覧", "チェックごとの事例", "保守の決まり"},
@@ -358,7 +358,7 @@ func TestDeviseStatus(t *testing.T) {
 func TestRequestUserLines(t *testing.T) {
 	regexes := []string{
 		`regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: by=(?P<by_kind>[a-z_]{1,32}):(?P<by_id>[A-Za-z0-9_-]{1,64}))?$'`,
-		`regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>password|remember))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$'`,
+		`regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$'`,
 	}
 	tp, _ := Lookup("request_lines")
 	var body string
@@ -393,7 +393,13 @@ func TestRequestUserLines(t *testing.T) {
 		"消えうる取り方", "ずっと warn", "0 件の run", "skip", "coverage.checks_skipped",
 		// 出る場所
 		"coverage.formats[].requests.users", "user_rate", "user_id_invalid", "本数とスキャン量は増えない", "arata config check",
-	}, regexes...) {
+		// ADR 0098 の 1 節: state・via の 9 つ・signup の行 (見本の正規表現は internal/collect/cwlogs の actorStateRegex・signupRegex と同じ)
+		"actor kind=user id=50 state=locked", "`unconfirmed`", "`state=active` は無いのと同じ", "auth result=success kind=user id=42 via=reset",
+		"`signup` (登録の直後)・`confirm` (メールの確認)・`other` の 9 つ", "auth_via_unknown", "signup result=success kind=user id=43 via=form",
+		"user_requests_state", "signup_success", "値の一覧で書かない", "緩い形",
+		`regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: state=(?P<user_state>[a-z_]{1,32}))?(?: by=(?P<by_kind>[a-z_]{1,32}):(?P<by_id>[A-Za-z0-9_-]{1,64}))?$'`,
+		`regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] signup result=(?P<signup_result>success) kind=(?P<signup_kind>[a-z_]{1,32}) id=(?P<signup_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<signup_via>[a-z_]{1,32}))?(?: by=(?P<signup_by_kind>[a-z_]{1,32}):(?P<signup_by_id>[A-Za-z0-9_-]{1,64}))?$'`,
+	}, regexes[1:]...) {
 		if !strings.Contains(md, want) {
 			t.Errorf("user_id lacks %q", want)
 		}

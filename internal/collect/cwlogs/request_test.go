@@ -486,7 +486,7 @@ func TestRequestSummary(t *testing.T) {
 	if s.Stats.Total != 10 || s.Stats.Complete != 10 || s.Stats.WithStatus != 9 || s.Stats.Starts != 10 || s.Lines != 40 || s.Tagged != 39 {
 		t.Fatalf("summary: %+v", s)
 	}
-	if got := fmt.Sprint(s.Kinds); got != "[{started 10} {completed 8} {no_route 1}]" {
+	if got := fmt.Sprint(s.Kinds); got != "[{started 10 -1} {completed 8 -1} {no_route 1 -1}]" {
 		t.Fatalf("kinds: %s", got)
 	}
 	if RequestProblem(s.Stats) != "" {

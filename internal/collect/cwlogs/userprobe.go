@@ -138,6 +138,10 @@ func userHead(p Profile, pc pathCols) string {
 	if p.req.hasUserField("by_id") {
 		b.WriteString("\n| filter not ispresent(by_id)")
 	}
+	// 決定 (ADR 0098 の 1 節): state の付いた要求 (有効でない利用者の身元) も、本人の活動として数えない (by と同じ扱い。数は user_requests_state)
+	if p.req.hasUserField("user_state") {
+		b.WriteString("\n| filter not ispresent(user_state)")
+	}
 	return b.String()
 }
 

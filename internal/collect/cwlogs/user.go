@@ -43,6 +43,24 @@ const (
 	rlAuthLines = "rl_auth_lines" // 1 つの request_id の auth の行の数
 	rlKindUser  = "rl_kind_user"  // actor の行の数の和 (doctor の「行の種類」)
 	rlKindAuth  = "rl_kind_auth"
+	// signup の行 (ADR 0098 の 1 節)
+	rlSignupFlag  = "rl_ks"           // signup の行の印
+	rlSignupLines = "rl_signup_lines" // 1 つの request_id の signup の行の数
+	rlSignups     = "rl_signups"      // そのうち作った種類と ID が形に合った行の数
+	rlSignupBys   = "rl_signup_bys"   // by の種類と ID が形に合った行の数
+	rlKindSignup  = "rl_kind_signup"
+	// 緩い形の数 (ADR 0098 の 1 節の「取り違えの備え」)。解釈率のクエリだけが数える
+	rlUserState = "rl_user_st" // actor の組の 3 つ目 (state。無ければ "-")
+)
+
+// looseLine は、設定の正規表現とは別に、アプリが足す行の決まった書き出しを含む行の数 (緩い形) の印と列。
+// 決定: 緩い形は利用者の入力 (Parameters の行など) にも当たるので、数を出すだけで判定には使わない (doctor が設定に当たった数と並べる)。
+type looseLine struct{ flag, text, lines, total string }
+
+var (
+	looseUserLine   = looseLine{"rl_lu", "actor kind=", "rl_user_loose", "rl_kind_user_loose"}
+	looseAuthLine   = looseLine{"rl_la", "auth result=", "rl_auth_loose", "rl_kind_auth_loose"}
+	looseSignupLine = looseLine{"rl_ls", "signup result=", "rl_signup_loose", "rl_kind_signup_loose"}
 )
 
 // request_lines のソースが出す日次の metric (From は http_user)。
@@ -54,6 +72,12 @@ const (
 	MetricAuthFailures    = "auth_failures"    // auth が failure のリクエストの数 (key = 理由。無ければ空)
 	MetricAuthImpersonate = "auth_impersonate" // auth が impersonate のリクエストの数 (key なし)
 	MetricAuthInvalid     = "auth_invalid"     // auth の行はあるが、結果の値が形に合わず捨てたリクエストの数 (key なし)
+	// ADR 0098 の 1 節
+	MetricUserRequestsState = "user_requests_state" // state の付いたリクエストの数 (key = state)
+	MetricAuthViaUnknown    = "auth_via_unknown"    // 手段が形に合うが 9 つに無く、other に寄せた成功の数 (key なし)
+	MetricSignupSuccess     = "signup_success"      // 登録の成功の数 (key = 経路。無ければ空)
+	MetricSignupBy          = "signup_by"           // そのうち by (担当が作った) の付いた数 (key なし)
+	MetricSignupInvalid     = "signup_invalid"      // signup の行はあるが、値が形に合わず捨てたリクエストの数 (key なし)
 )
 
 // 値の形 (ADR 0052 の 4 節の表)。クエリの中の突き合わせ (Insights の正規表現) と Go の判定 (Valid*) は同じものを受ける (FuzzUserValues)。
@@ -61,15 +85,24 @@ const (
 	userKindPattern   = `[a-z_]{1,32}`
 	userIDPattern     = `[A-Za-z0-9_-]{1,64}`
 	authResultPattern = `success|failure|impersonate`
-	authViaPattern    = `password|remember`
 	authReasonPattern = `[a-z_]{1,64}`
+	// 決定 (ADR 0098 の 1 節): via と state は値の一覧ではなく形で受ける。一覧で受けると、アプリが新しい値を出した日に、その要求が黙って見えなくなる。
+	// via の 9 つへの寄せ (ほかは other。数を auth_via_unknown) は Go の側 (authViaKey)
+	authViaPattern      = `[a-z_]{1,32}`
+	userStatePattern    = `[a-z_]{1,32}`
+	signupResultPattern = `success`
+	signupViaPattern    = `[a-z_]{1,32}`
+	// userStateKeyPattern は state として数える値 (形に合い、active でないもの)。state=active は無いのと同じに読む。
+	// Insights の正規表現に「でない」が無いので、active と 6 文字目までのどこかで違う並びを書き並べる (ValidUserState と同じものを受ける。FuzzUserValues)
+	userStateKeyPattern = `[a-z_]{1,5}|[a-z_]{7,32}|[b-z_][a-z_]{5}|a[abd-z_][a-z_]{4}|ac[a-su-z_][a-z_]{3}|act[a-hj-z_][a-z_]{2}|acti[a-uw-z_][a-z_]|activ[a-df-z_]`
+	stateActive         = "active"
 )
 
 const (
 	authSuccess     = "success"
 	authFailure     = "failure"
 	authImpersonate = "impersonate"
-	// maxUserKeys は種類・手段・理由ごとの数の key の上限。超えた分は otherKey にまとめる (ログ由来の値で key を増やし続けられないように)。
+	// maxUserKeys は種類・状態・手段・経路・理由ごとの数の key の上限。超えた分は otherKey にまとめる (ログ由来の値で key を増やし続けられないように)。
 	maxUserKeys = 32
 	otherKey    = "other"
 )
@@ -80,7 +113,12 @@ var valuePatterns = map[string]string{
 	"user_kind": userKindPattern, "user_id": userIDPattern, "by_kind": userKindPattern, "by_id": userIDPattern,
 	"auth_result": authResultPattern, "auth_kind": userKindPattern, "auth_id": userIDPattern, "auth_via": authViaPattern,
 	"auth_by_kind": userKindPattern, "auth_by_id": userIDPattern, "auth_reason": authReasonPattern,
+	"user_state": userStatePattern, "signup_result": signupResultPattern, "signup_kind": userKindPattern, "signup_id": userIDPattern,
+	"signup_via": signupViaPattern, "signup_by_kind": userKindPattern, "signup_by_id": userIDPattern,
 }
+
+// authVias は数えるときの手段の key (ADR 0098 の 1 節と、その追補の signup・confirm)。形に合うがほかの値は other に寄せる。
+var authVias = map[string]bool{"password": true, "remember": true, "otp": true, "oauth": true, "app": true, "reset": true, "signup": true, "confirm": true, otherKey: true}
 
 func lowerWord(s string, max int) bool {
 	if len(s) == 0 || len(s) > max {
@@ -114,8 +152,23 @@ func ValidUserID(s string) bool {
 func validAuthResult(s string) bool {
 	return s == authSuccess || s == authFailure || s == authImpersonate
 }
-func validAuthVia(s string) bool    { return s == "password" || s == "remember" }
+func validAuthVia(s string) bool    { return lowerWord(s, 32) }
 func validAuthReason(s string) bool { return lowerWord(s, 64) }
+
+// authViaKey は形に合った手段を、数えるときの key にする (9 つに無ければ other。known = false)。
+func authViaKey(s string) (key string, known bool) {
+	if authVias[s] {
+		return s, true
+	}
+	return otherKey, false
+}
+
+// ValidUserState は state として数える値か (小文字と _ の 32 文字までで、active でない)。active は state が無いのと同じ。
+func ValidUserState(s string) bool { return lowerWord(s, 32) && s != stateActive }
+
+func validUserStateShape(s string) bool { return lowerWord(s, 32) }
+func validSignupResult(s string) bool   { return s == authSuccess }
+func validSignupVia(s string) bool      { return lowerWord(s, 32) }
 
 // userProfile は request.user_id / request.auth から、行の parse と値の突き合わせを作る (どちらも無ければ何もしない)。
 func userProfile(st *requestStage, r *config.Request) error {
@@ -124,6 +177,10 @@ func userProfile(st *requestStage, r *config.Request) error {
 		return err
 	}
 	ag, err := r.AuthGroups()
+	if err != nil {
+		return err
+	}
+	sg, err := r.SignupGroups()
 	if err != nil {
 		return err
 	}
@@ -144,27 +201,83 @@ func userProfile(st *requestStage, r *config.Request) error {
 		// そこで行の中で、形に合った種類と ID を 1 つの項目 (`<種類> <ID>`) にし、その項目を latest で取って 1 段目の後で分ける。
 		// どちらかが形に合わない行は組にならない (前の形に合った行の組が使われる)。by の種類と ID も同じ
 		for _, pr := range st.pairs() {
-			parts = append(parts,
-				`fields concat(coalesce(`+rlValid+pr.kind+`, ""), " ", coalesce(`+rlValid+pr.id+`, "")) as `+pr.raw,
-				"parse "+pr.raw+" /^(?<"+pr.pair+">"+userKindPattern+" "+userIDPattern+")$/")
+			parts = append(parts, pr.fields()...)
 		}
 	}
 	if len(ag) > 0 {
 		st.authFields = ag
 		add(rlAuthFlag, r.Auth.Regex, ag)
 	}
+	// signup の行 (ADR 0098 の 1 節)。作った種類と ID (by も) は actor と同じく、同じ行の組として取る
+	if len(sg) > 0 {
+		st.signupFields = sg
+		add(rlSignupFlag, r.Signup.Regex, sg)
+		for _, pr := range st.signupPairs() {
+			parts = append(parts, pr.fields()...)
+		}
+	}
 	st.userPrelude = strings.Join(parts, "\n| ")
 	return nil
 }
 
-// actorPair は同じ行の組として取る種類と ID の項目 (raw は行の中で組にした一時フィールド、pair は形に合った組、out は 1 段目の列)。
-type actorPair struct{ kind, id, raw, pair, out string }
+// loosePrelude は緩い形の印の parse (解釈率のクエリだけに置く)。
+func (st *requestStage) loosePrelude() []string {
+	var out []string
+	for _, l := range st.looseLines() {
+		out = append(out, "parse @message /(?<"+l.flag+">"+l.text+")/")
+	}
+	return out
+}
 
-// pairs は組にする項目 (user_kind と user_id、by_kind と by_id。by は書いたときだけ)。
+// looseLines は、このソースが読むアプリの行の緩い形。
+func (st *requestStage) looseLines() []looseLine {
+	var out []looseLine
+	if len(st.userFields) > 0 {
+		out = append(out, looseUserLine)
+	}
+	if len(st.authFields) > 0 {
+		out = append(out, looseAuthLine)
+	}
+	if len(st.signupFields) > 0 {
+		out = append(out, looseSignupLine)
+	}
+	return out
+}
+
+// actorPair は同じ行の組として取る種類と ID の項目 (raw は行の中で組にした一時フィールド、pair は形に合った組、out は 1 段目の列)。
+// state が空でなければ、組の 3 つ目に state を入れる (ADR 0098 の 1 節。state= の無い行は "-"、形に合わない state の行は組にならない)。
+type actorPair struct{ kind, id, state, raw, pair, out string }
+
+// fields は行の中で組を作る fields と parse。
+func (pr actorPair) fields() []string {
+	expr := `coalesce(` + rlValid + pr.kind + `, ""), " ", coalesce(` + rlValid + pr.id + `, "")`
+	pattern := userKindPattern + " " + userIDPattern
+	if pr.state != "" {
+		// 形に合った state、無ければ取り出した値 (形に合わないので組にならない)、それも無ければ "-"
+		expr += `, " ", coalesce(` + rlValid + pr.state + `, ` + rlPrefix + pr.state + `, "-")`
+		pattern += " (?:" + userStatePattern + "|-)"
+	}
+	return []string{"fields concat(" + expr + ") as " + pr.raw, "parse " + pr.raw + " /^(?<" + pr.pair + ">" + pattern + ")$/"}
+}
+
+// pairs は組にする項目 (user_kind と user_id (と state)、by_kind と by_id。state と by は書いたときだけ)。
 func (st *requestStage) pairs() []actorPair {
-	out := []actorPair{{"user_kind", "user_id", rlPrefix + "up", rlValid + "user", rlPrefix + "user"}}
+	user := actorPair{kind: "user_kind", id: "user_id", raw: rlPrefix + "up", pair: rlValid + "user", out: rlPrefix + "user"}
+	if st.hasUserField("user_state") {
+		user.state = "user_state"
+	}
+	out := []actorPair{user}
 	if st.hasUserField("by_id") {
-		out = append(out, actorPair{"by_kind", "by_id", rlPrefix + "bp", rlValid + "by", rlPrefix + "by"})
+		out = append(out, actorPair{kind: "by_kind", id: "by_id", raw: rlPrefix + "bp", pair: rlValid + "by", out: rlPrefix + "by"})
+	}
+	return out
+}
+
+// signupPairs は signup の行の組 (signup_kind と signup_id、signup_by_kind と signup_by_id。by は書いたときだけ)。
+func (st *requestStage) signupPairs() []actorPair {
+	out := []actorPair{{kind: "signup_kind", id: "signup_id", raw: rlPrefix + "sp", pair: rlValid + "signup", out: rlPrefix + "signup"}}
+	if containsStr(st.signupFields, "signup_by_id") {
+		out = append(out, actorPair{kind: "signup_by_kind", id: "signup_by_id", raw: rlPrefix + "sbp", pair: rlValid + "signup_by", out: rlPrefix + "signup_by"})
 	}
 	return out
 }
@@ -176,7 +289,13 @@ func (st *requestStage) userSplit() []string {
 	}
 	var out []string
 	for _, pr := range st.pairs() {
-		out = append(out, "parse "+pr.out+" /^(?<"+pr.kind+">"+userKindPattern+") (?<"+pr.id+">"+userIDPattern+")$/")
+		if pr.state == "" {
+			out = append(out, "parse "+pr.out+" /^(?<"+pr.kind+">"+userKindPattern+") (?<"+pr.id+">"+userIDPattern+")$/")
+			continue
+		}
+		// state は active でないものだけを列にする (active と "-" は state なし)
+		out = append(out, "parse "+pr.out+" /^(?<"+pr.kind+">"+userKindPattern+") (?<"+pr.id+">"+userIDPattern+") (?<"+rlUserState+">"+userStatePattern+"|-)$/",
+			"parse "+rlUserState+" /^(?<"+pr.state+">"+userStateKeyPattern+")$/")
 	}
 	return out
 }
@@ -184,8 +303,8 @@ func (st *requestStage) userSplit() []string {
 func (st *requestStage) hasUserField(name string) bool { return containsStr(st.userFields, name) }
 func (st *requestStage) hasAuthField(name string) bool { return containsStr(st.authFields, name) }
 
-// userAggs は 1 段目に足す集計 (行の数と、形に合った最後の値)。
-func (st *requestStage) userAggs() []string {
+// userAggs は 1 段目に足す集計 (行の数と、形に合った最後の値)。lines (解釈率のクエリ) なら緩い形の行の数も。
+func (st *requestStage) userAggs(lines bool) []string {
 	var aggs []string
 	if len(st.userFields) > 0 {
 		// 数えるのは、種類と ID の両方が形に合った行 (組になった行)
@@ -203,6 +322,20 @@ func (st *requestStage) userAggs() []string {
 			aggs = append(aggs, "latest("+rlValid+g+") as "+g)
 		}
 	}
+	if len(st.signupFields) > 0 {
+		aggs = append(aggs, "count("+rlSignupFlag+") as "+rlSignupLines, "count("+rlValid+"signup) as "+rlSignups, "latest("+rlValid+"signup_result) as signup_result")
+		if containsStr(st.signupFields, "signup_via") {
+			aggs = append(aggs, "latest("+rlValid+"signup_via) as signup_via")
+		}
+		if containsStr(st.signupFields, "signup_by_id") {
+			aggs = append(aggs, "count("+rlValid+"signup_by) as "+rlSignupBys)
+		}
+	}
+	if lines {
+		for _, l := range st.looseLines() {
+			aggs = append(aggs, "count("+l.flag+") as "+l.lines)
+		}
+	}
 	return aggs
 }
 
@@ -211,6 +344,9 @@ func (st *requestStage) userLines() (aggs, group []string) {
 	if len(st.userFields) > 0 {
 		aggs = append(aggs, "sum("+rlUserLines+") as "+rlKindUser)
 		group = append(group, "user_kind", rlUsers, rlUserLines)
+		if st.hasUserField("user_state") {
+			group = append(group, "user_state")
+		}
 		if st.hasUserField("by_id") {
 			group = append(group, rlBys)
 		}
@@ -224,6 +360,19 @@ func (st *requestStage) userLines() (aggs, group []string) {
 			}
 		}
 		group = append(group, rlAuthLines)
+	}
+	if len(st.signupFields) > 0 {
+		aggs = append(aggs, "sum("+rlSignupLines+") as "+rlKindSignup)
+		group = append(group, "signup_result", rlSignups, rlSignupLines)
+		if containsStr(st.signupFields, "signup_via") {
+			group = append(group, "signup_via")
+		}
+		if containsStr(st.signupFields, "signup_by_id") {
+			group = append(group, rlSignupBys)
+		}
+	}
+	for _, l := range st.looseLines() {
+		aggs = append(aggs, "sum("+l.lines+") as "+l.total)
 	}
 	return aggs, group
 }
@@ -240,6 +389,12 @@ func (st *requestStage) newStats(expected float64) collect.RequestStats {
 	if len(st.authFields) > 0 {
 		rs.Auth = &collect.AuthStats{Via: map[string]int64{}, Reasons: map[string]int64{}}
 	}
+	if len(st.signupFields) > 0 {
+		rs.Signups = &collect.SignupStats{Via: map[string]int64{}}
+	}
+	if rs.Users != nil && st.hasUserField("user_state") {
+		rs.Users.States = map[string]int64{}
+	}
 	return rs
 }
 
@@ -252,6 +407,9 @@ func readUserRow(r map[string]string, rr *requestRow) {
 	if kind := r["user_kind"]; num(r[rlUsers]) > 0 && ValidUserKind(kind) {
 		rr.User, rr.UserKind = true, kind
 		rr.By = num(r[rlBys]) > 0
+		if s := r["user_state"]; ValidUserState(s) {
+			rr.UserState = s
+		}
 	} else if num(r[rlUserLines]) > 0 {
 		rr.UserInvalid = true
 	}
@@ -259,13 +417,23 @@ func readUserRow(r map[string]string, rr *requestRow) {
 	case validAuthResult(res):
 		rr.Auth = res
 		if via := r["auth_via"]; res == authSuccess && validAuthVia(via) {
-			rr.AuthVia = via
+			rr.AuthVia, rr.AuthViaKnown = authViaKey(via)
 		}
 		if reason := r["auth_reason"]; res == authFailure && validAuthReason(reason) {
 			rr.AuthReason = reason
 		}
 	case num(r[rlAuthLines]) > 0:
 		rr.AuthInvalid = true
+	}
+	// signup の行 (ADR 0098 の 1 節): 作った種類と ID が形に合い、結果が success のものだけを登録に数える
+	if num(r[rlSignups]) > 0 && validSignupResult(r["signup_result"]) {
+		rr.Signup = true
+		if via := r["signup_via"]; validSignupVia(via) {
+			rr.SignupVia = via
+		}
+		rr.SignupBy = num(r[rlSignupBys]) > 0
+	} else if num(r[rlSignupLines]) > 0 {
+		rr.SignupInvalid = true
 	}
 }
 
@@ -290,6 +458,9 @@ func addUserRow(st *collect.RequestStats, rr requestRow, hits int64) {
 			if rr.By {
 				u.By += hits
 			}
+			if rr.UserState != "" && u.States != nil {
+				addKey(u.States, rr.UserState, hits)
+			}
 		case rr.UserInvalid:
 			u.Invalid += hits
 		}
@@ -299,6 +470,9 @@ func addUserRow(st *collect.RequestStats, rr requestRow, hits int64) {
 		case rr.Auth == authSuccess:
 			a.Success += hits
 			addKey(a.Via, rr.AuthVia, hits)
+			if rr.AuthVia != "" && !rr.AuthViaKnown {
+				a.ViaUnknown += hits
+			}
 		case rr.Auth == authFailure:
 			a.Failure += hits
 			addKey(a.Reasons, rr.AuthReason, hits)
@@ -306,6 +480,18 @@ func addUserRow(st *collect.RequestStats, rr requestRow, hits int64) {
 			a.Impersonate += hits
 		case rr.AuthInvalid:
 			a.Invalid += hits
+		}
+	}
+	if s := st.Signups; s != nil {
+		switch {
+		case rr.Signup:
+			s.Success += hits
+			addKey(s.Via, rr.SignupVia, hits)
+			if rr.SignupBy {
+				s.By += hits
+			}
+		case rr.SignupInvalid:
+			s.Invalid += hits
 		}
 	}
 }
@@ -348,6 +534,9 @@ func (c *Collector) warnUsers() {
 	if a := rs.Auth; a != nil && a.Invalid > 0 {
 		c.Logger.Warn("auth results that do not fit the allowed form were dropped", "code", codes.UserIDInvalid, "source", c.src.ID, "requests", a.Invalid)
 	}
+	if s := rs.Signups; s != nil && s.Invalid > 0 {
+		c.Logger.Warn("signup lines that do not fit the allowed form were dropped", "code", codes.UserIDInvalid, "source", c.src.ID, "requests", s.Invalid)
+	}
 }
 
 // emitUsers は 1 日分のユーザー ID と auth の集計を日次の metric にする (From は http_user)。
@@ -373,6 +562,11 @@ func (c *Collector) emitUsers(ctx context.Context, day string, st *collect.Reque
 		if err := emit(MetricUserIDInvalid, "", u.Invalid); err != nil {
 			return err
 		}
+		if u.States != nil {
+			if err := keyed(MetricUserRequestsState, u.States); err != nil {
+				return err
+			}
+		}
 	}
 	if a := st.Auth; a != nil {
 		if err := keyed(MetricAuthSuccess, a.Via); err != nil {
@@ -385,6 +579,20 @@ func (c *Collector) emitUsers(ctx context.Context, day string, st *collect.Reque
 			return err
 		}
 		if err := emit(MetricAuthInvalid, "", a.Invalid); err != nil {
+			return err
+		}
+		if err := emit(MetricAuthViaUnknown, "", a.ViaUnknown); err != nil {
+			return err
+		}
+	}
+	if s := st.Signups; s != nil {
+		if err := keyed(MetricSignupSuccess, s.Via); err != nil {
+			return err
+		}
+		if err := emit(MetricSignupBy, "", s.By); err != nil {
+			return err
+		}
+		if err := emit(MetricSignupInvalid, "", s.Invalid); err != nil {
 			return err
 		}
 	}
