@@ -384,6 +384,12 @@
         },
         "requests": {
           "$ref": "#/$defs/RequestCoverage"
+        },
+        "outside_matched": {
+          "type": "integer"
+        },
+        "outside_code": {
+          "type": "string"
         }
       },
       "required": [

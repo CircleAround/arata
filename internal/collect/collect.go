@@ -148,6 +148,11 @@ type FormatStats struct {
 	Truncated []string
 	// Requests は request_lines 形式のリクエスト単位の集計 (ADR 0051)。それ以外の形式では nil。
 	Requests *RequestStats
+	// OutsideMatched は stream_prefix のあるソースで、接頭辞の外のストリーム (同じロググループのほかのソースの接頭辞を除く) に出た、
+	// 形式に合う行の数 (読んだ日の頭からの合計。ADR 0097)。集計には入れていない。
+	OutsideMatched int64
+	// OutsideDays は外の行が下限 (cwlogs.OutsideMinLines・OutsideMinRate) を超えた日 (UTC、YYYY-MM-DD)。
+	OutsideDays []string
 }
 
 // RequestStats は request_lines 形式のソースが、行を request_id でまとめた結果 (設計書 2-2)。

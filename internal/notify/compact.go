@@ -187,14 +187,17 @@ func runCoverageLines(r *schema.Report, z Zone) []string {
 	}
 	var fmts []string
 	for _, f := range r.Coverage.Formats {
-		if f.Code == "" {
-			continue
+		if f.Code != "" {
+			rate := "行なし"
+			if f.MatchRate != nil {
+				rate = fmt.Sprintf("%.2f", *f.MatchRate)
+			}
+			fmts = append(fmts, fmt.Sprintf("• %s (%s): 解釈率 %s、閾値 %.2f `%s`", Escape(f.Source), Escape(f.Format), rate, f.Expected, Escape(f.Code)))
 		}
-		rate := "行なし"
-		if f.MatchRate != nil {
-			rate = fmt.Sprintf("%.2f", *f.MatchRate)
+		// 決定 (ADR 0097): stream_prefix の外の行は、下限を超えたとき (outside_code) だけ規則で 1 行を足す
+		if f.OutsideCode != "" {
+			fmts = append(fmts, fmt.Sprintf("• %s (%s): stream_prefix の外のストリームに形式に合う行 %d (集めていない) `%s`", Escape(f.Source), Escape(f.Format), f.OutsideMatched, Escape(f.OutsideCode)))
 		}
-		fmts = append(fmts, fmt.Sprintf("• %s (%s): 解釈率 %s、閾値 %.2f `%s`", Escape(f.Source), Escape(f.Format), rate, f.Expected, Escape(f.Code)))
 	}
 	if len(fmts) > 0 {
 		out = append(out, "", "*形式の解釈率の警告*")

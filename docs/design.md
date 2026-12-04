@@ -106,6 +106,17 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 - `regex` は Python 形式 `(?P<name>...)` を Insights の `(?<name>...)` に、`/` を `\/` に直して `parse @message /.../` にする。
   Go (RE2) で解釈できない表現 (後方参照・先読み) は設定読み込み時に弾き、Insights 側の方言の差は `doctor` の構文検査 (`QUERY_INVALID`) で見つける。
 - `stream_prefix` は `filter @logStream like /^<prefix>/` を前処理の先頭に置く。
+- 決定 (ADR 0097): `stream_prefix` のあるソースは、解釈率のクエリ (ほかの集計とまとめた先頭の 1 本) だけ、filter の代わりに
+  `parse @logStream /^(?<arata_stream><prefix>)/` で接頭辞に当たる行に印を付け、集計の軸に `arata_stream` を足す。
+  `like` の filter は索引を使わず読む量を減らさないので (AWS の文書。ADR 0097)、本数も読む量も変わらない。Go で印の行 (中) だけを今までの処理に渡し、
+  印の無い行 (外) は形式に合った行の数 (`lines_matched`) を日ごとに数えるだけに使う。同じロググループのほかのソースの接頭辞は外に数えない
+  (`filter ispresent(arata_stream) or @logStream not like /^(<ほかの接頭辞>)/`)。接頭辞の無いソースが同じロググループにあれば印を付けない。
+  日ごとに、外の形式に合う行が 10 行以上、かつ中の形式に合う行の 1% 以上なら `STREAM_PREFIX_OUTSIDE` の WARN を出し、
+  report.json の `coverage.formats[]` に `outside_matched` (数) と `outside_code` を書く。時の単位で読むソースは、日の頭からの部分の行で数え、
+  FORMAT_MISMATCH で止めた日 (ADR 0096 の held) にも出す。印を付けたクエリの名前 (部分の行の名前) には `_stream` を付ける
+  (前の版の印の無い部分の行を外と取り違えない。版を上げた日に 1 度だけ日の頭から読み直す)。ほかの集計のクエリ、doctor のクエリ、log_hygiene のクエリは filter のまま。
+  `stream_prefix` の無いソースのクエリは変えない (ゴールデンで固定)。doctor は接頭辞ごとの行数を 1 本で数え、外の接頭辞を名前で示す (`stream_prefix` の行。深さは `stream_prefix` の `/` の数 + 1 段の最大。
+  外か判別できない接頭辞だけが残るときは ok にせず warn)
 - 取得するのは日次集計 (metrics) だけ。`http_access` からは `sign_in_failures` (key=ip)、`probe_hits` (key=ip)、`probe_paths` (key=path)、
   `waf_action` からは `waf_block` (key=rule)、`waf_block_ip` (key=ip)、全形式で `lines_total` / `lines_matched`。集計の条件 (パス・ステータス) は設定の `checks:` から入れる (7 章)。
 - `QUERY_LIMIT` になるのは次のとき: 同時実行上限 (`LimitExceededException`) を 5 回待って再試行しても通らない / Insights 側のタイムアウト /
@@ -296,6 +307,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `ROLE_POLICY_LARGE` | 決定 (ADR 0062): `arata config role-params` の一覧で、読み取り専用ロールのインラインポリシーが IAM の上限 (10,240 文字。空白は数えない) の 9 割を超える見込み。値は出す (警告。Deny の分は設定から分からないので見積もりに入れない) |
 | `REPORT_NOT_FOUND` | 決定: `arata report` で出す報告が無い (そのプロファイルの run がまだ無い。終了コード 2) |
 | `SOURCE_CATCHUP` / `SOURCE_CATCHUP_TRUNCATED` / `SOURCE_COLLECT_LIMITED` | 決定 (ADR 0038): 前に失敗したソースを取れていた位置から引き直している (警告) / 遅れが `max_catchup` を超え、古い分を取りこぼした (警告) / 決定 (ADR 0064): 1 回の収集が `max_collect` に当たり、そこまで集めて止めた (警告。run は partial。続きは次の回) |
+| `STREAM_PREFIX_OUTSIDE` | 決定 (ADR 0097): `stream_prefix` の外のストリームに、そのソースの形式に合う行が下限を超えて出ている (警告。日ごと。集計には入れない) |
 | `NO_LOG_LINES` / `LOG_GROUP_UNVERIFIED` | 決定 (ADR 0054): 窓の中にログの行が無い (警告) / ロググループの保存期間などを確かめられないまま問い合わせた (範囲の確認をしていない。警告) |
 | `TRAIL_FILE_INVALID` | 決定 (ADR 0063): `cloudtrail-s3` で trail の S3 のファイルを読めず (gzip・JSON の誤り、大きさの上限)、飛ばした (警告。`key` にオブジェクトのキー)。他のファイルは読み続ける |
 | `AGGREGATE_TRUNCATED` / `REQUESTS_UNTAGGED` | 決定 (ADR 0054): 集計が行の上限で切れ、件数が下限になった (警告) / request id の無い最初の行を数えていない (警告) |

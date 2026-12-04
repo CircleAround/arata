@@ -200,25 +200,36 @@ func (c *Collector) dayQueries() []MergedQuery {
 }
 
 // formatQueries はソースの形式の集計 (解釈率が先頭)。
+// 決定 (ADR 0097): stream_prefix のあるソースは、解釈率のクエリだけを印を付けたプロファイル (marked) で作る (stream.go)。
 func (c *Collector) formatQueries() []MergedQuery {
-	switch c.prof.Yields {
+	qs := c.formatQueriesOf(c.prof)
+	if m := c.prof.marked(); m.streamAxis && len(qs) > 0 {
+		qs[0] = c.formatQueriesOf(m)[0]
+		// 部分の行 (ADR 0065) の名前を変える: 前の版が残した印の無い行を、外の行と取り違えない (その日は頭から読み直す)
+		qs[0].Name += streamPartSuffix
+	}
+	return qs
+}
+
+func (c *Collector) formatQueriesOf(p Profile) []MergedQuery {
+	switch p.Yields {
 	case record.KindWAFAction:
-		return WAFQueries(c.prof, c.checks)
+		return WAFQueries(p, c.checks)
 	case record.KindHTTPUser:
 		// 決定 (ADR 0075): http_user だけを出すソースは、解釈率のクエリ (ユーザー ID と auth の割合を 2 段目の軸で数える) の 1 本だけ。
 		// http_access の集計は入口のアクセスログの側が出すので、探索パスの印も付けない (checks を渡さない)
-		return []MergedQuery{{Name: httpLines, Query: HTTPLinesQuery(c.prof, config.Checks{}), Bin: c.prof.binName("day")}}
+		return []MergedQuery{{Name: httpLines, Query: HTTPLinesQuery(p, config.Checks{}), Bin: p.binName("day")}}
 	case record.KindHTTPAccess:
 		qs := []MergedQuery{
-			{Name: httpLines, Query: HTTPLinesQuery(c.prof, c.checks), Metrics: []string{MetricProbePaths}, Bin: c.prof.binName("day")},
-			{Name: httpHits, Query: HTTPHitsQuery(c.prof, c.checks), Metrics: []string{MetricSignInFailures, MetricProbeHits, MetricRateLimited}, Bin: c.prof.binName("day")},
+			{Name: httpLines, Query: HTTPLinesQuery(p, c.checks), Metrics: []string{MetricProbePaths}, Bin: p.binName("day")},
+			{Name: httpHits, Query: HTTPHitsQuery(p, c.checks), Metrics: []string{MetricSignInFailures, MetricProbeHits, MetricRateLimited}, Bin: p.binName("day")},
 		}
-		if q, ok := EndpointsQuery(c.prof, c.src.ID, c.checks.EndpointAbuse); ok {
+		if q, ok := EndpointsQuery(p, c.src.ID, c.checks.EndpointAbuse); ok {
 			qs = append(qs, q)
 		}
 		return qs
 	}
-	return []MergedQuery{{Name: MetricLinesTotal, Query: LinesQuery(c.prof)}}
+	return []MergedQuery{{Name: MetricLinesTotal, Query: LinesQuery(p)}}
 }
 
 // SetLogGroup は DescribeLogGroups で引き済みのロググループを渡す (doctor が同じ API を 2 回呼ばないため)。
@@ -364,6 +375,8 @@ func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink co
 	if err != nil {
 		return err
 	}
+	// 決定 (ADR 0097): stream_prefix の外の行を数えて除く。崩れた日 (ADR 0096 の held) の外の数も出す (外に移ったのが崩れの原因なら、すぐ分かる)
+	linesRows = c.separateOutside(linesRows)
 	if c.prof.req != nil {
 		rs := requestStats(linesRows, c.src.ExpectedCompleteRate, c.prof.req)
 		c.stats.Requests = &rs
@@ -524,8 +537,12 @@ func (c *Collector) probeHeld(ctx context.Context, q MergedQuery, from, to time.
 	if err != nil {
 		return err
 	}
+	in, _ := splitStream(rows, c.prof.streamPrefix)
+	if !c.prof.marked().streamAxis {
+		in = rows
+	}
 	var st map[string]float64
-	for _, day := range linesByDay(rows) {
+	for _, day := range linesByDay(in) {
 		if st == nil {
 			st = map[string]float64{}
 		}
@@ -539,6 +556,9 @@ func (c *Collector) probeHeld(ctx context.Context, q MergedQuery, from, to time.
 	}
 	c.Logger.Info("source is still below expected_match_rate; reading only the new hours", "source", c.src.ID, "from", p.Format(time.RFC3339), "to", to.Format(time.RFC3339))
 	c.setStats(st)
+	if err := c.countHeldOutside(ctx, q.Name, from, to); err != nil {
+		return err
+	}
 	return c.mismatch(ctx, p, to, DayStart(from))
 }
 

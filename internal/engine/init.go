@@ -131,6 +131,10 @@ func (e *Engine) Init(ctx context.Context, o InitOptions) (*InitResult, error) {
 		for _, f := range cr.Formats {
 			if t, ok := totals[f.Source]; ok {
 				t.Total, t.Matched, t.BytesScanned = t.Total+f.Total, t.Matched+f.Matched, t.BytesScanned+f.BytesScanned
+				t.OutsideMatched += f.OutsideMatched
+				if f.OutsideCode != "" {
+					t.OutsideCode = f.OutsideCode
+				}
 				if q := f.Requests; q != nil && t.Requests != nil {
 					t.Requests = addRequestCoverage(t.Requests, q)
 				} else if q != nil {

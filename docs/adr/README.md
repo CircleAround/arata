@@ -119,3 +119,4 @@
 | [0094](0094-shared-sources-rate-limited.md) | 人の多い送信元 (学校・会場の NAT) を allowlist の `shared_sources` に置き、丸ごと外さず別のしきい値で見る。429 の集まった IP を、同じ IP からログインできた利用者の数を添えて low で報告する (`rate_limited_ip`)。IP の素性はクラウドの事業者 → 国・AS の順に同梱のデータで引き、逆引きは既定で引かない | 採用 |
 | [0095](0095-cloud-provider-ranges.md) | クラウドの事業者の IP の範囲 (AWS・Google Cloud・Azure・OCI) は、利用者が公開の一覧を取り、`arata ipranges build` でまとめたファイルを監査のリポジトリに置いて `ip_ranges` で読ませる (arata には同梱しない。実行中に取らない)。`rate_limited_ip`・`login_bruteforce` の data に事業者とリージョンを添える。重大度は変えない。取り直しは監査のリポジトリのワークフローが月に 1 度、枝と Issue で知らせる (PR は人が作る) | 採用 |
 | [0096](0096-hourly-match-rate-per-day.md) | 時の単位で読むソースの解釈率は日ごとに判定し、新しい日だけが崩れたときは前の日の値でチェックを評価する | 採用 |
+| [0097](0097-stream-prefix-outside.md) | `stream_prefix` のあるソースは、解釈率のクエリだけ filter をやめて接頭辞の行に印を付け、外のストリームに出た形式の行を数える (本数も読む量も変えない)。日ごとに下限を超えたら `STREAM_PREFIX_OUTSIDE` (WARN・report.json・aratam)。doctor は外の接頭辞を名前で示す | 採用 |

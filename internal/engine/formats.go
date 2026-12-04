@@ -8,6 +8,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/collect"
+	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/report"
 	"github.com/CircleAround/arata/internal/report/schema"
 )
@@ -28,6 +29,10 @@ func (e *Engine) formatCoverage(ctx context.Context, st collect.FormatStats, col
 	fc := report.FormatCoverage{Source: st.Source, Format: st.Format, LogGroup: st.LogGroup, Total: st.Total, Matched: st.Matched,
 		Expected: st.Expected, BytesScanned: st.BytesScanned, Truncated: st.Truncated}
 	fc.Requests = requestCoverage(st.Requests)
+	fc.OutsideMatched = st.OutsideMatched
+	if len(st.OutsideDays) > 0 {
+		fc.OutsideCode = codes.StreamPrefixOutside
+	}
 	rate, ok := st.Rate()
 	if !ok {
 		return fc
@@ -211,4 +216,17 @@ func sortedKeys(m map[string]any) []string {
 
 func sortFormats(l []report.FormatCoverage) {
 	sort.Slice(l, func(i, j int) bool { return l[i].Source < l[j].Source })
+}
+
+// streamSiblings は src と同じロググループ (同じリージョン) を読む、ほかの cloudwatch-logs のソースの stream_prefix
+// (空の文字列は接頭辞なし)。外の行 (ADR 0097) に数えない。
+func streamSiblings(srcs []config.Source, src config.Source) []string {
+	var out []string
+	for _, o := range srcs {
+		if o.ID == src.ID || o.Kind != config.KindCloudWatchLogs || o.LogGroup != src.LogGroup || len(o.Regions) == 0 || len(src.Regions) == 0 || o.Regions[0] != src.Regions[0] {
+			continue
+		}
+		out = append(out, o.StreamPrefix)
+	}
+	return out
 }

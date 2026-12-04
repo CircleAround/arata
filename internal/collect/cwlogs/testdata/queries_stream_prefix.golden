@@ -1,0 +1,1162 @@
+# web doctor:lines
+filter @logStream like /^web\//
+| parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day
+
+# web doctor:rows
+filter @logStream like /^web\//
+| parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| fields @timestamp, @message, ispresent(path) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# web doctor:sample
+filter @logStream like /^web\//
+| parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| filter not ispresent(path)
+| fields @message
+| limit 3
+
+# web endpoint_abuse
+filter @logStream like /^web\//
+| parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, ua, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# web http_hits
+filter @logStream like /^web\//
+| parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| parse path /^(?<sign_in>\/users\/sign_in)$/
+| parse path /^(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^(?<probe_ex>\/\.env\.example)/
+| parse path /^(?<rate_path>\/users\/|\/api\/)/
+| stats count(*) as http_hits by bin(1d) as day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# web http_lines_stream
+parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day, status, probe_path, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# alb doctor:lines
+filter @logStream like /^web\//
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day
+
+# alb doctor:rows
+filter @logStream like /^web\//
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| fields @timestamp, @message, ispresent(path) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# alb doctor:sample
+filter @logStream like /^web\//
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| filter not ispresent(path)
+| fields @message
+| limit 3
+
+# alb endpoint_abuse
+filter @logStream like /^web\//
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, ua, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# alb http_hits
+filter @logStream like /^web\//
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| parse path /^(?<sign_in>\/users\/sign_in)$/
+| parse path /^(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^(?<probe_ex>\/\.env\.example)/
+| parse path /^(?<rate_path>\/users\/|\/api\/)/
+| stats count(*) as http_hits by bin(1d) as day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# alb http_lines_stream
+parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day, status, probe_path, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# json doctor:lines
+filter @logStream like /^web\//
+| fields remote_ip as ip, method, path, status
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day
+
+# json doctor:rows
+filter @logStream like /^web\//
+| fields remote_ip as ip, method, path, status
+| fields @timestamp, @message, ispresent(path) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# json doctor:sample
+filter @logStream like /^web\//
+| fields remote_ip as ip, method, path, status
+| filter not ispresent(path)
+| fields @message
+| limit 3
+
+# json endpoint_abuse
+filter @logStream like /^web\//
+| fields remote_ip as ip, method, path, status
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# json http_hits
+filter @logStream like /^web\//
+| fields remote_ip as ip, method, path, status
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| parse path /^(?<sign_in>\/users\/sign_in)$/
+| parse path /^(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^(?<probe_ex>\/\.env\.example)/
+| parse path /^(?<rate_path>\/users\/|\/api\/)/
+| stats count(*) as http_hits by bin(1d) as day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# json http_lines_stream
+fields remote_ip as ip, method, path, status
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day, status, probe_path, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# regex doctor:lines
+filter @logStream like /^web\//
+| parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day
+
+# regex doctor:rows
+filter @logStream like /^web\//
+| parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| fields @timestamp, @message, ispresent(path) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# regex doctor:sample
+filter @logStream like /^web\//
+| parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| filter not ispresent(path)
+| fields @message
+| limit 3
+
+# regex endpoint_abuse
+filter @logStream like /^web\//
+| parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# regex http_hits
+filter @logStream like /^web\//
+| parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| parse path /^(?<sign_in>\/users\/sign_in)$/
+| parse path /^(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^(?<probe_ex>\/\.env\.example)/
+| parse path /^(?<rate_path>\/users\/|\/api\/)/
+| stats count(*) as http_hits by bin(1d) as day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# regex http_lines_stream
+parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day, status, probe_path, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# waf doctor:lines
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| stats count(*) as lines_total, count(action) as lines_matched by bin(1d) as day
+
+# waf doctor:rows
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| fields @timestamp, @message, ispresent(action) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# waf doctor:sample
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter not ispresent(action)
+| fields @message
+| limit 3
+
+# waf waf_blocks
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "BLOCK" or (action = "ALLOW" and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/ and not isIpInSubnet(ip, "203.0.113.0/24"))
+| stats count(*) as waf_actions by bin(1d) as day, acl, rule, action, terminatingRuleType, ruleGroupList.0.terminatingRule.ruleId, ruleGroupList.1.terminatingRule.ruleId, ruleGroupList.2.terminatingRule.ruleId, ruleGroupList.3.terminatingRule.ruleId, ruleGroupList.4.terminatingRule.ruleId, ruleGroupList.5.terminatingRule.ruleId, ruleGroupList.6.terminatingRule.ruleId, ruleGroupList.7.terminatingRule.ruleId, ruleGroupList.8.ruleGroupId, method, path, ip, nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.1.ruleId, nonTerminatingMatchingRules.2.ruleId, ruleGroupList.0.ruleGroupId, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.1.ruleGroupId, ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.2.ruleGroupId, ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.3.ruleGroupId, ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.4.ruleGroupId, ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.5.ruleGroupId, ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.6.ruleGroupId, ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.7.ruleGroupId, ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.3.ruleId
+| sort waf_actions desc
+| limit 10000
+
+# waf waf_challenges
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter (action in ["CHALLENGE", "CAPTCHA"] or challengeResponse.solveTimestamp > 0 or captchaResponse.solveTimestamp > 0 or nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or nonTerminatingMatchingRules.1.action in ["CHALLENGE", "CAPTCHA"] or nonTerminatingMatchingRules.2.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.0.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.1.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.2.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.3.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.4.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.5.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.6.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.7.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"]) and not isIpInSubnet(ip, "203.0.113.0/24")
+| stats count(*) as waf_actions by bin(1d) as day, acl, rule, action, terminatingRuleType, ruleGroupList.0.terminatingRule.ruleId, ruleGroupList.1.terminatingRule.ruleId, ruleGroupList.2.terminatingRule.ruleId, ruleGroupList.3.terminatingRule.ruleId, ruleGroupList.4.terminatingRule.ruleId, ruleGroupList.5.terminatingRule.ruleId, ruleGroupList.6.terminatingRule.ruleId, ruleGroupList.7.terminatingRule.ruleId, ruleGroupList.8.ruleGroupId, method, path, ip, challengeResponse.solveTimestamp, challengeResponse.failureReason, captchaResponse.solveTimestamp, captchaResponse.failureReason, nonTerminatingMatchingRules.0.action, nonTerminatingMatchingRules.1.action, nonTerminatingMatchingRules.2.action, ruleGroupList.0.nonTerminatingMatchingRules.0.action, ruleGroupList.1.nonTerminatingMatchingRules.0.action, ruleGroupList.2.nonTerminatingMatchingRules.0.action, ruleGroupList.3.nonTerminatingMatchingRules.0.action, ruleGroupList.4.nonTerminatingMatchingRules.0.action, ruleGroupList.5.nonTerminatingMatchingRules.0.action, ruleGroupList.6.nonTerminatingMatchingRules.0.action, ruleGroupList.7.nonTerminatingMatchingRules.0.action
+| sort waf_actions desc
+| limit 10000
+
+# waf waf_ip_rate
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter not isIpInSubnet(ip, "203.0.113.0/24")
+| parse path /^(?<grp>\/api\/v2\/|\/login|\/api\/)/
+| stats count(*) as n by bin(5m) as t, acl, grp, ip
+| stats pct(n, 50) as waf_ip_rate_p50, pct(n, 99) as waf_ip_rate_p99, max(n) as waf_ip_rate_max by acl, grp
+
+# waf waf_lines_stream
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| stats count(*) as lines_total, count(action) as lines_matched by bin(1d) as day, acl, rule, action, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# waf waf_rule_count_match
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter (ispresent(nonTerminatingMatchingRules.0.ruleId) or ispresent(nonTerminatingMatchingRules.1.ruleId) or ispresent(nonTerminatingMatchingRules.2.ruleId) or ispresent(ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId)) and not isIpInSubnet(ip, "203.0.113.0/24")
+| parse path /^(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^(?<probe_ex>\/\.env\.example)/
+| stats count(*) as waf_rule_count_match by bin(1d) as day, acl, nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.1.ruleId, nonTerminatingMatchingRules.2.ruleId, ruleGroupList.0.ruleGroupId, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.1.ruleGroupId, ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.2.ruleGroupId, ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.3.ruleGroupId, ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.4.ruleGroupId, ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.5.ruleGroupId, ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.6.ruleGroupId, ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.7.ruleGroupId, ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.3.ruleId, ruleGroupList.8.ruleGroupId, probe, probe_ex
+| sort waf_rule_count_match desc
+| limit 10000
+
+# waf-res doctor:lines
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| stats count(*) as lines_total, count(action) as lines_matched by bin(1d) as day
+
+# waf-res doctor:rows
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| fields @timestamp, @message, ispresent(action) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# waf-res doctor:sample
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| filter not ispresent(action)
+| fields @message
+| limit 3
+
+# waf-res waf_blocks
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "BLOCK" or (action = "ALLOW" and path like /^\/prod(\/\.env|\/wp-login\.php)/ and path not like /^\/prod(\/\.env\.example)/ and not isIpInSubnet(ip, "203.0.113.0/24"))
+| stats count(*) as waf_actions by bin(1d) as day, acl, rule, action, terminatingRuleType, ruleGroupList.0.terminatingRule.ruleId, ruleGroupList.1.terminatingRule.ruleId, ruleGroupList.2.terminatingRule.ruleId, ruleGroupList.3.terminatingRule.ruleId, ruleGroupList.4.terminatingRule.ruleId, ruleGroupList.5.terminatingRule.ruleId, ruleGroupList.6.terminatingRule.ruleId, ruleGroupList.7.terminatingRule.ruleId, ruleGroupList.8.ruleGroupId, method, path, ip, nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.1.ruleId, nonTerminatingMatchingRules.2.ruleId, ruleGroupList.0.ruleGroupId, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.1.ruleGroupId, ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.2.ruleGroupId, ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.3.ruleGroupId, ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.4.ruleGroupId, ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.5.ruleGroupId, ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.6.ruleGroupId, ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.7.ruleGroupId, ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.3.ruleId
+| sort waf_actions desc
+| limit 10000
+
+# waf-res waf_challenges
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter (action in ["CHALLENGE", "CAPTCHA"] or challengeResponse.solveTimestamp > 0 or captchaResponse.solveTimestamp > 0 or nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or nonTerminatingMatchingRules.1.action in ["CHALLENGE", "CAPTCHA"] or nonTerminatingMatchingRules.2.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.0.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.1.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.2.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.3.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.4.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.5.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.6.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.7.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"]) and not isIpInSubnet(ip, "203.0.113.0/24")
+| stats count(*) as waf_actions by bin(1d) as day, acl, rule, action, terminatingRuleType, ruleGroupList.0.terminatingRule.ruleId, ruleGroupList.1.terminatingRule.ruleId, ruleGroupList.2.terminatingRule.ruleId, ruleGroupList.3.terminatingRule.ruleId, ruleGroupList.4.terminatingRule.ruleId, ruleGroupList.5.terminatingRule.ruleId, ruleGroupList.6.terminatingRule.ruleId, ruleGroupList.7.terminatingRule.ruleId, ruleGroupList.8.ruleGroupId, method, path, ip, challengeResponse.solveTimestamp, challengeResponse.failureReason, captchaResponse.solveTimestamp, captchaResponse.failureReason, nonTerminatingMatchingRules.0.action, nonTerminatingMatchingRules.1.action, nonTerminatingMatchingRules.2.action, ruleGroupList.0.nonTerminatingMatchingRules.0.action, ruleGroupList.1.nonTerminatingMatchingRules.0.action, ruleGroupList.2.nonTerminatingMatchingRules.0.action, ruleGroupList.3.nonTerminatingMatchingRules.0.action, ruleGroupList.4.nonTerminatingMatchingRules.0.action, ruleGroupList.5.nonTerminatingMatchingRules.0.action, ruleGroupList.6.nonTerminatingMatchingRules.0.action, ruleGroupList.7.nonTerminatingMatchingRules.0.action
+| sort waf_actions desc
+| limit 10000
+
+# waf-res waf_ip_rate
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter not isIpInSubnet(ip, "203.0.113.0/24")
+| parse path /^\/prod(?<grp>\/api\/v2\/|\/login|\/api\/)/
+| stats count(*) as n by bin(5m) as t, acl, grp, ip
+| stats pct(n, 50) as waf_ip_rate_p50, pct(n, 99) as waf_ip_rate_p99, max(n) as waf_ip_rate_max by acl, grp
+
+# waf-res waf_lines_stream
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| stats count(*) as lines_total, count(action) as lines_matched by bin(1d) as day, acl, rule, action, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# waf-res waf_rule_count_match
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter (ispresent(nonTerminatingMatchingRules.0.ruleId) or ispresent(nonTerminatingMatchingRules.1.ruleId) or ispresent(nonTerminatingMatchingRules.2.ruleId) or ispresent(ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId)) and not isIpInSubnet(ip, "203.0.113.0/24")
+| parse path /^\/prod(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^\/prod(?<probe_ex>\/\.env\.example)/
+| stats count(*) as waf_rule_count_match by bin(1d) as day, acl, nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.1.ruleId, nonTerminatingMatchingRules.2.ruleId, ruleGroupList.0.ruleGroupId, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.1.ruleGroupId, ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.2.ruleGroupId, ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.3.ruleGroupId, ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.4.ruleGroupId, ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.5.ruleGroupId, ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.6.ruleGroupId, ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.7.ruleGroupId, ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.3.ruleId, ruleGroupList.8.ruleGroupId, probe, probe_ex
+| sort waf_rule_count_match desc
+| limit 10000
+
+# web doctor:lines
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| stats count(*) as lines_total, count(rl_request_id) as lines_matched by bin(1d) as day
+
+# web doctor:rows
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields @timestamp, @message, ispresent(rl_request_id) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# web doctor:sample
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| filter not ispresent(rl_request_id)
+| fields @message
+| limit 3
+
+# web endpoint_abuse
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields bin(10m) as rl_bin
+| parse rl_path /^(?<rl_m_ep0_0>\/)signup(?<rl_m_ep0_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_0>\/)messages(?<rl_m_ep1_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+(?<rl_m_ep1_1_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages(?<rl_m_ep1_2_g2>[?#].*)?$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ep0_0) as ep0_0, earliest(rl_m_ep1_0) as ep1_0, earliest(rl_m_ep1_1) as ep1_1, earliest(rl_m_ep1_2) as ep1_2 by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| stats sum(rl_starts) as endpoint_hits, min(rl_first) as first_seen, max(rl_first) as last_seen by t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# web http_hits
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<rl_m_sign_in>\/users\/sign_in)$/
+| parse rl_path /^(?<rl_m_probe>\/\.env|\/wp-login\.php)/
+| parse rl_path /^(?<rl_m_probe_ex>\/\.env\.example)/
+| parse rl_path /^(?<rl_m_rate_path>\/users\/|\/api\/)/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_sign_in) as sign_in, earliest(rl_m_probe) as probe, earliest(rl_m_probe_ex) as probe_ex, earliest(rl_m_rate_path) as rate_path by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| stats sum(rl_starts) as http_hits by day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# web http_lines_stream
+parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| parse @logStream /^(?<arata_stream>web\/)/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<rl_m_probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, earliest(rl_m_probe_path) as probe_path by rl_request_id, arata_stream
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2 by day, status, probe_path, rl_starts, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# web doctor:lines
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| stats count(*) as lines_total, count(rl_request_id) as lines_matched by bin(1d) as day
+
+# web doctor:rows
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields @timestamp, @message, ispresent(rl_request_id) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# web doctor:sample
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| filter not ispresent(rl_request_id)
+| fields @message
+| limit 3
+
+# web endpoint_abuse
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields bin(10m) as rl_bin
+| parse rl_path /^(?<rl_m_ep0_0>\/)signup(?<rl_m_ep0_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_0>\/)messages(?<rl_m_ep1_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+(?<rl_m_ep1_1_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages(?<rl_m_ep1_2_g2>[?#].*)?$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ep0_0) as ep0_0, earliest(rl_m_ep1_0) as ep1_0, earliest(rl_m_ep1_1) as ep1_1, earliest(rl_m_ep1_2) as ep1_2 by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| stats sum(rl_starts) as endpoint_hits, min(rl_first) as first_seen, max(rl_first) as last_seen by t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# web http_hits
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<rl_m_sign_in>\/users\/sign_in)$/
+| parse rl_path /^(?<rl_m_probe>\/\.env|\/wp-login\.php)/
+| parse rl_path /^(?<rl_m_probe_ex>\/\.env\.example)/
+| parse rl_path /^(?<rl_m_rate_path>\/users\/|\/api\/)/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_sign_in) as sign_in, earliest(rl_m_probe) as probe, earliest(rl_m_probe_ex) as probe_ex, earliest(rl_m_rate_path) as rate_path by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| stats sum(rl_starts) as http_hits by day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# web http_lines_stream
+parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse @message /(?<rl_ku> -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?<rl_user_kind>[a-z_]{1,32}) id=(?<rl_user_id>[A-Za-z0-9_-]{1,64})(?: by=(?<rl_by_kind>[a-z_]{1,32}):(?<rl_by_id>[A-Za-z0-9_-]{1,64}))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by_kind /^(?<rl_v_by_kind>[a-z_]{1,32})$/
+| parse rl_by_id /^(?<rl_v_by_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, "")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_by_kind, ""), " ", coalesce(rl_v_by_id, "")) as rl_bp
+| parse rl_bp /^(?<rl_v_by>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_ka> -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?<rl_auth_result>success|failure|impersonate) kind=(?<rl_auth_kind>[a-z_]{1,32}) id=(?<rl_auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?<rl_auth_via>password|remember))?(?: by=(?<rl_auth_by_kind>[a-z_]{1,32}):(?<rl_auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?<rl_auth_reason>[a-z_]{1,64}))?)$/
+| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/
+| parse rl_auth_kind /^(?<rl_v_auth_kind>[a-z_]{1,32})$/
+| parse rl_auth_id /^(?<rl_v_auth_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_via /^(?<rl_v_auth_via>password|remember)$/
+| parse rl_auth_by_kind /^(?<rl_v_auth_by_kind>[a-z_]{1,32})$/
+| parse rl_auth_by_id /^(?<rl_v_auth_by_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_reason /^(?<rl_v_auth_reason>[a-z_]{1,64})$/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<rl_m_probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, earliest(rl_m_probe_path) as probe_path, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_auth_by_kind) as auth_by_kind, latest(rl_v_auth_by_id) as auth_by_id, latest(rl_v_auth_reason) as auth_reason by rl_request_id, arata_stream
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by /^(?<by_kind>[a-z_]{1,32}) (?<by_id>[A-Za-z0-9_-]{1,64})$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2, sum(rl_user_lines) as rl_kind_user, sum(rl_auth_lines) as rl_kind_auth by day, status, probe_path, user_kind, rl_users, rl_user_lines, rl_bys, auth_result, auth_via, auth_reason, rl_auth_lines, rl_starts, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# web doctor:lines
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| stats count(*) as lines_total, count(rl_request_id) as lines_matched by bin(1d) as day
+
+# web doctor:rows
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields @timestamp, @message, ispresent(rl_request_id) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# web doctor:sample
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| filter not ispresent(rl_request_id)
+| fields @message
+| limit 3
+
+# web http_lines_stream
+parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse @message /(?<rl_ku> -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?<rl_user_kind>[a-z_]{1,32}) id=(?<rl_user_id>[A-Za-z0-9_-]{1,64})(?: by=(?<rl_by_kind>[a-z_]{1,32}):(?<rl_by_id>[A-Za-z0-9_-]{1,64}))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by_kind /^(?<rl_v_by_kind>[a-z_]{1,32})$/
+| parse rl_by_id /^(?<rl_v_by_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, "")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_by_kind, ""), " ", coalesce(rl_v_by_id, "")) as rl_bp
+| parse rl_bp /^(?<rl_v_by>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_ka> -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?<rl_auth_result>success|failure|impersonate) kind=(?<rl_auth_kind>[a-z_]{1,32}) id=(?<rl_auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?<rl_auth_via>password|remember))?(?: by=(?<rl_auth_by_kind>[a-z_]{1,32}):(?<rl_auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?<rl_auth_reason>[a-z_]{1,64}))?)$/
+| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/
+| parse rl_auth_kind /^(?<rl_v_auth_kind>[a-z_]{1,32})$/
+| parse rl_auth_id /^(?<rl_v_auth_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_via /^(?<rl_v_auth_via>password|remember)$/
+| parse rl_auth_by_kind /^(?<rl_v_auth_by_kind>[a-z_]{1,32})$/
+| parse rl_auth_by_id /^(?<rl_v_auth_by_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_reason /^(?<rl_v_auth_reason>[a-z_]{1,64})$/
+| fields bin(1d) as rl_bin
+| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_auth_by_kind) as auth_by_kind, latest(rl_v_auth_by_id) as auth_by_id, latest(rl_v_auth_reason) as auth_reason by rl_request_id, arata_stream
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by /^(?<by_kind>[a-z_]{1,32}) (?<by_id>[A-Za-z0-9_-]{1,64})$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2, sum(rl_user_lines) as rl_kind_user, sum(rl_auth_lines) as rl_kind_auth by day, status, user_kind, rl_users, rl_user_lines, rl_bys, auth_result, auth_via, auth_reason, rl_auth_lines, rl_starts, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# web-hourly doctor:lines
+filter @logStream like /^web\//
+| parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day
+
+# web-hourly doctor:rows
+filter @logStream like /^web\//
+| parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| fields @timestamp, @message, ispresent(path) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# web-hourly doctor:sample
+filter @logStream like /^web\//
+| parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| filter not ispresent(path)
+| fields @message
+| limit 3
+
+# web-hourly endpoint_abuse
+filter @logStream like /^web\//
+| parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, ua, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# web-hourly http_hits
+filter @logStream like /^web\//
+| parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| parse path /^(?<sign_in>\/users\/sign_in)$/
+| parse path /^(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^(?<probe_ex>\/\.env\.example)/
+| parse path /^(?<rate_path>\/users\/|\/api\/)/
+| stats count(*) as http_hits by bin(1h) as day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# web-hourly http_lines_stream
+parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1h) as day, status, probe_path, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# alb-hourly doctor:lines
+filter @logStream like /^web\//
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day
+
+# alb-hourly doctor:rows
+filter @logStream like /^web\//
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| fields @timestamp, @message, ispresent(path) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# alb-hourly doctor:sample
+filter @logStream like /^web\//
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| filter not ispresent(path)
+| fields @message
+| limit 3
+
+# alb-hourly endpoint_abuse
+filter @logStream like /^web\//
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, ua, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# alb-hourly http_hits
+filter @logStream like /^web\//
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| parse path /^(?<sign_in>\/users\/sign_in)$/
+| parse path /^(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^(?<probe_ex>\/\.env\.example)/
+| parse path /^(?<rate_path>\/users\/|\/api\/)/
+| stats count(*) as http_hits by bin(1h) as day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# alb-hourly http_lines_stream
+parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1h) as day, status, probe_path, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# json-hourly doctor:lines
+filter @logStream like /^web\//
+| fields remote_ip as ip, method, path, status
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day
+
+# json-hourly doctor:rows
+filter @logStream like /^web\//
+| fields remote_ip as ip, method, path, status
+| fields @timestamp, @message, ispresent(path) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# json-hourly doctor:sample
+filter @logStream like /^web\//
+| fields remote_ip as ip, method, path, status
+| filter not ispresent(path)
+| fields @message
+| limit 3
+
+# json-hourly endpoint_abuse
+filter @logStream like /^web\//
+| fields remote_ip as ip, method, path, status
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# json-hourly http_hits
+filter @logStream like /^web\//
+| fields remote_ip as ip, method, path, status
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| parse path /^(?<sign_in>\/users\/sign_in)$/
+| parse path /^(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^(?<probe_ex>\/\.env\.example)/
+| parse path /^(?<rate_path>\/users\/|\/api\/)/
+| stats count(*) as http_hits by bin(1h) as day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# json-hourly http_lines_stream
+fields remote_ip as ip, method, path, status
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1h) as day, status, probe_path, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# regex-hourly doctor:lines
+filter @logStream like /^web\//
+| parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day
+
+# regex-hourly doctor:rows
+filter @logStream like /^web\//
+| parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| fields @timestamp, @message, ispresent(path) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# regex-hourly doctor:sample
+filter @logStream like /^web\//
+| parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| filter not ispresent(path)
+| fields @message
+| limit 3
+
+# regex-hourly endpoint_abuse
+filter @logStream like /^web\//
+| parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# regex-hourly http_hits
+filter @logStream like /^web\//
+| parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| parse path /^(?<sign_in>\/users\/sign_in)$/
+| parse path /^(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^(?<probe_ex>\/\.env\.example)/
+| parse path /^(?<rate_path>\/users\/|\/api\/)/
+| stats count(*) as http_hits by bin(1h) as day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# regex-hourly http_lines_stream
+parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1h) as day, status, probe_path, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# waf-hourly doctor:lines
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| stats count(*) as lines_total, count(action) as lines_matched by bin(1d) as day
+
+# waf-hourly doctor:rows
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| fields @timestamp, @message, ispresent(action) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# waf-hourly doctor:sample
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter not ispresent(action)
+| fields @message
+| limit 3
+
+# waf-hourly waf_blocks
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "BLOCK" or (action = "ALLOW" and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/ and not isIpInSubnet(ip, "203.0.113.0/24"))
+| stats count(*) as waf_actions by bin(1h) as day, acl, rule, action, terminatingRuleType, ruleGroupList.0.terminatingRule.ruleId, ruleGroupList.1.terminatingRule.ruleId, ruleGroupList.2.terminatingRule.ruleId, ruleGroupList.3.terminatingRule.ruleId, ruleGroupList.4.terminatingRule.ruleId, ruleGroupList.5.terminatingRule.ruleId, ruleGroupList.6.terminatingRule.ruleId, ruleGroupList.7.terminatingRule.ruleId, ruleGroupList.8.ruleGroupId, method, path, ip, nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.1.ruleId, nonTerminatingMatchingRules.2.ruleId, ruleGroupList.0.ruleGroupId, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.1.ruleGroupId, ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.2.ruleGroupId, ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.3.ruleGroupId, ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.4.ruleGroupId, ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.5.ruleGroupId, ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.6.ruleGroupId, ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.7.ruleGroupId, ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.3.ruleId
+| sort waf_actions desc
+| limit 10000
+
+# waf-hourly waf_challenges
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter (action in ["CHALLENGE", "CAPTCHA"] or challengeResponse.solveTimestamp > 0 or captchaResponse.solveTimestamp > 0 or nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or nonTerminatingMatchingRules.1.action in ["CHALLENGE", "CAPTCHA"] or nonTerminatingMatchingRules.2.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.0.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.1.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.2.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.3.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.4.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.5.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.6.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.7.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"]) and not isIpInSubnet(ip, "203.0.113.0/24")
+| stats count(*) as waf_actions by bin(1h) as day, acl, rule, action, terminatingRuleType, ruleGroupList.0.terminatingRule.ruleId, ruleGroupList.1.terminatingRule.ruleId, ruleGroupList.2.terminatingRule.ruleId, ruleGroupList.3.terminatingRule.ruleId, ruleGroupList.4.terminatingRule.ruleId, ruleGroupList.5.terminatingRule.ruleId, ruleGroupList.6.terminatingRule.ruleId, ruleGroupList.7.terminatingRule.ruleId, ruleGroupList.8.ruleGroupId, method, path, ip, challengeResponse.solveTimestamp, challengeResponse.failureReason, captchaResponse.solveTimestamp, captchaResponse.failureReason, nonTerminatingMatchingRules.0.action, nonTerminatingMatchingRules.1.action, nonTerminatingMatchingRules.2.action, ruleGroupList.0.nonTerminatingMatchingRules.0.action, ruleGroupList.1.nonTerminatingMatchingRules.0.action, ruleGroupList.2.nonTerminatingMatchingRules.0.action, ruleGroupList.3.nonTerminatingMatchingRules.0.action, ruleGroupList.4.nonTerminatingMatchingRules.0.action, ruleGroupList.5.nonTerminatingMatchingRules.0.action, ruleGroupList.6.nonTerminatingMatchingRules.0.action, ruleGroupList.7.nonTerminatingMatchingRules.0.action
+| sort waf_actions desc
+| limit 10000
+
+# waf-hourly waf_ip_rate
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter not isIpInSubnet(ip, "203.0.113.0/24")
+| parse path /^(?<grp>\/api\/v2\/|\/login|\/api\/)/
+| stats count(*) as n by bin(5m) as t, acl, grp, ip
+| stats count(*) as k by acl, grp, n
+
+# waf-hourly waf_lines_stream
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| stats count(*) as lines_total, count(action) as lines_matched by bin(1h) as day, acl, rule, action, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# waf-hourly waf_rule_count_match
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter (ispresent(nonTerminatingMatchingRules.0.ruleId) or ispresent(nonTerminatingMatchingRules.1.ruleId) or ispresent(nonTerminatingMatchingRules.2.ruleId) or ispresent(ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId)) and not isIpInSubnet(ip, "203.0.113.0/24")
+| parse path /^(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^(?<probe_ex>\/\.env\.example)/
+| stats count(*) as waf_rule_count_match by bin(1h) as day, acl, nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.1.ruleId, nonTerminatingMatchingRules.2.ruleId, ruleGroupList.0.ruleGroupId, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.1.ruleGroupId, ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.2.ruleGroupId, ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.3.ruleGroupId, ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.4.ruleGroupId, ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.5.ruleGroupId, ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.6.ruleGroupId, ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.7.ruleGroupId, ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.3.ruleId, ruleGroupList.8.ruleGroupId, probe, probe_ex
+| sort waf_rule_count_match desc
+| limit 10000
+
+# waf-res-hourly doctor:lines
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| stats count(*) as lines_total, count(action) as lines_matched by bin(1d) as day
+
+# waf-res-hourly doctor:rows
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| fields @timestamp, @message, ispresent(action) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# waf-res-hourly doctor:sample
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| filter not ispresent(action)
+| fields @message
+| limit 3
+
+# waf-res-hourly waf_blocks
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "BLOCK" or (action = "ALLOW" and path like /^\/prod(\/\.env|\/wp-login\.php)/ and path not like /^\/prod(\/\.env\.example)/ and not isIpInSubnet(ip, "203.0.113.0/24"))
+| stats count(*) as waf_actions by bin(1h) as day, acl, rule, action, terminatingRuleType, ruleGroupList.0.terminatingRule.ruleId, ruleGroupList.1.terminatingRule.ruleId, ruleGroupList.2.terminatingRule.ruleId, ruleGroupList.3.terminatingRule.ruleId, ruleGroupList.4.terminatingRule.ruleId, ruleGroupList.5.terminatingRule.ruleId, ruleGroupList.6.terminatingRule.ruleId, ruleGroupList.7.terminatingRule.ruleId, ruleGroupList.8.ruleGroupId, method, path, ip, nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.1.ruleId, nonTerminatingMatchingRules.2.ruleId, ruleGroupList.0.ruleGroupId, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.1.ruleGroupId, ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.2.ruleGroupId, ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.3.ruleGroupId, ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.4.ruleGroupId, ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.5.ruleGroupId, ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.6.ruleGroupId, ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.7.ruleGroupId, ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.3.ruleId
+| sort waf_actions desc
+| limit 10000
+
+# waf-res-hourly waf_challenges
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter (action in ["CHALLENGE", "CAPTCHA"] or challengeResponse.solveTimestamp > 0 or captchaResponse.solveTimestamp > 0 or nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or nonTerminatingMatchingRules.1.action in ["CHALLENGE", "CAPTCHA"] or nonTerminatingMatchingRules.2.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.0.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.1.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.2.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.3.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.4.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.5.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.6.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.7.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"]) and not isIpInSubnet(ip, "203.0.113.0/24")
+| stats count(*) as waf_actions by bin(1h) as day, acl, rule, action, terminatingRuleType, ruleGroupList.0.terminatingRule.ruleId, ruleGroupList.1.terminatingRule.ruleId, ruleGroupList.2.terminatingRule.ruleId, ruleGroupList.3.terminatingRule.ruleId, ruleGroupList.4.terminatingRule.ruleId, ruleGroupList.5.terminatingRule.ruleId, ruleGroupList.6.terminatingRule.ruleId, ruleGroupList.7.terminatingRule.ruleId, ruleGroupList.8.ruleGroupId, method, path, ip, challengeResponse.solveTimestamp, challengeResponse.failureReason, captchaResponse.solveTimestamp, captchaResponse.failureReason, nonTerminatingMatchingRules.0.action, nonTerminatingMatchingRules.1.action, nonTerminatingMatchingRules.2.action, ruleGroupList.0.nonTerminatingMatchingRules.0.action, ruleGroupList.1.nonTerminatingMatchingRules.0.action, ruleGroupList.2.nonTerminatingMatchingRules.0.action, ruleGroupList.3.nonTerminatingMatchingRules.0.action, ruleGroupList.4.nonTerminatingMatchingRules.0.action, ruleGroupList.5.nonTerminatingMatchingRules.0.action, ruleGroupList.6.nonTerminatingMatchingRules.0.action, ruleGroupList.7.nonTerminatingMatchingRules.0.action
+| sort waf_actions desc
+| limit 10000
+
+# waf-res-hourly waf_ip_rate
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter not isIpInSubnet(ip, "203.0.113.0/24")
+| parse path /^\/prod(?<grp>\/api\/v2\/|\/login|\/api\/)/
+| stats count(*) as n by bin(5m) as t, acl, grp, ip
+| stats count(*) as k by acl, grp, n
+
+# waf-res-hourly waf_lines_stream
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| stats count(*) as lines_total, count(action) as lines_matched by bin(1h) as day, acl, rule, action, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# waf-res-hourly waf_rule_count_match
+filter @logStream like /^web\//
+| fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter (ispresent(nonTerminatingMatchingRules.0.ruleId) or ispresent(nonTerminatingMatchingRules.1.ruleId) or ispresent(nonTerminatingMatchingRules.2.ruleId) or ispresent(ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId)) and not isIpInSubnet(ip, "203.0.113.0/24")
+| parse path /^\/prod(?<probe>\/\.env|\/wp-login\.php)/
+| parse path /^\/prod(?<probe_ex>\/\.env\.example)/
+| stats count(*) as waf_rule_count_match by bin(1h) as day, acl, nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.1.ruleId, nonTerminatingMatchingRules.2.ruleId, ruleGroupList.0.ruleGroupId, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.1.ruleGroupId, ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.2.ruleGroupId, ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.3.ruleGroupId, ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.4.ruleGroupId, ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.5.ruleGroupId, ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.6.ruleGroupId, ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.7.ruleGroupId, ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.3.ruleId, ruleGroupList.8.ruleGroupId, probe, probe_ex
+| sort waf_rule_count_match desc
+| limit 10000
+
+# web-hourly doctor:lines
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| stats count(*) as lines_total, count(rl_request_id) as lines_matched by bin(1d) as day
+
+# web-hourly doctor:rows
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields @timestamp, @message, ispresent(rl_request_id) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# web-hourly doctor:sample
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| filter not ispresent(rl_request_id)
+| fields @message
+| limit 3
+
+# web-hourly endpoint_abuse
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields bin(10m) as rl_bin
+| parse rl_path /^(?<rl_m_ep0_0>\/)signup(?<rl_m_ep0_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_0>\/)messages(?<rl_m_ep1_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+(?<rl_m_ep1_1_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages(?<rl_m_ep1_2_g2>[?#].*)?$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ep0_0) as ep0_0, earliest(rl_m_ep1_0) as ep1_0, earliest(rl_m_ep1_1) as ep1_1, earliest(rl_m_ep1_2) as ep1_2 by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| stats sum(rl_starts) as endpoint_hits, min(rl_first) as first_seen, max(rl_first) as last_seen by t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# web-hourly http_hits
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<rl_m_sign_in>\/users\/sign_in)$/
+| parse rl_path /^(?<rl_m_probe>\/\.env|\/wp-login\.php)/
+| parse rl_path /^(?<rl_m_probe_ex>\/\.env\.example)/
+| parse rl_path /^(?<rl_m_rate_path>\/users\/|\/api\/)/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_sign_in) as sign_in, earliest(rl_m_probe) as probe, earliest(rl_m_probe_ex) as probe_ex, earliest(rl_m_rate_path) as rate_path by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| stats sum(rl_starts) as http_hits by day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# web-hourly http_lines_stream
+parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| parse @logStream /^(?<arata_stream>web\/)/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<rl_m_probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, earliest(rl_m_probe_path) as probe_path by rl_request_id, arata_stream
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2 by day, status, probe_path, rl_starts, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# web-hourly doctor:lines
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| stats count(*) as lines_total, count(rl_request_id) as lines_matched by bin(1d) as day
+
+# web-hourly doctor:rows
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields @timestamp, @message, ispresent(rl_request_id) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# web-hourly doctor:sample
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| filter not ispresent(rl_request_id)
+| fields @message
+| limit 3
+
+# web-hourly endpoint_abuse
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields bin(10m) as rl_bin
+| parse rl_path /^(?<rl_m_ep0_0>\/)signup(?<rl_m_ep0_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_0>\/)messages(?<rl_m_ep1_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+(?<rl_m_ep1_1_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages(?<rl_m_ep1_2_g2>[?#].*)?$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ep0_0) as ep0_0, earliest(rl_m_ep1_0) as ep1_0, earliest(rl_m_ep1_1) as ep1_1, earliest(rl_m_ep1_2) as ep1_2 by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| stats sum(rl_starts) as endpoint_hits, min(rl_first) as first_seen, max(rl_first) as last_seen by t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
+| sort endpoint_hits desc
+| limit 10000
+
+# web-hourly http_hits
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<rl_m_sign_in>\/users\/sign_in)$/
+| parse rl_path /^(?<rl_m_probe>\/\.env|\/wp-login\.php)/
+| parse rl_path /^(?<rl_m_probe_ex>\/\.env\.example)/
+| parse rl_path /^(?<rl_m_rate_path>\/users\/|\/api\/)/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_sign_in) as sign_in, earliest(rl_m_probe) as probe, earliest(rl_m_probe_ex) as probe_ex, earliest(rl_m_rate_path) as rate_path by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
+| stats sum(rl_starts) as http_hits by day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+# web-hourly http_lines_stream
+parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse @message /(?<rl_ku> -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?<rl_user_kind>[a-z_]{1,32}) id=(?<rl_user_id>[A-Za-z0-9_-]{1,64})(?: by=(?<rl_by_kind>[a-z_]{1,32}):(?<rl_by_id>[A-Za-z0-9_-]{1,64}))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by_kind /^(?<rl_v_by_kind>[a-z_]{1,32})$/
+| parse rl_by_id /^(?<rl_v_by_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, "")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_by_kind, ""), " ", coalesce(rl_v_by_id, "")) as rl_bp
+| parse rl_bp /^(?<rl_v_by>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_ka> -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?<rl_auth_result>success|failure|impersonate) kind=(?<rl_auth_kind>[a-z_]{1,32}) id=(?<rl_auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?<rl_auth_via>password|remember))?(?: by=(?<rl_auth_by_kind>[a-z_]{1,32}):(?<rl_auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?<rl_auth_reason>[a-z_]{1,64}))?)$/
+| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/
+| parse rl_auth_kind /^(?<rl_v_auth_kind>[a-z_]{1,32})$/
+| parse rl_auth_id /^(?<rl_v_auth_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_via /^(?<rl_v_auth_via>password|remember)$/
+| parse rl_auth_by_kind /^(?<rl_v_auth_by_kind>[a-z_]{1,32})$/
+| parse rl_auth_by_id /^(?<rl_v_auth_by_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_reason /^(?<rl_v_auth_reason>[a-z_]{1,64})$/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<rl_m_probe_path>\/\.env.*|\/wp-login\.php.*)/
+| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, earliest(rl_m_probe_path) as probe_path, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_auth_by_kind) as auth_by_kind, latest(rl_v_auth_by_id) as auth_by_id, latest(rl_v_auth_reason) as auth_reason by rl_request_id, arata_stream
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by /^(?<by_kind>[a-z_]{1,32}) (?<by_id>[A-Za-z0-9_-]{1,64})$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2, sum(rl_user_lines) as rl_kind_user, sum(rl_auth_lines) as rl_kind_auth by day, status, probe_path, user_kind, rl_users, rl_user_lines, rl_bys, auth_result, auth_via, auth_reason, rl_auth_lines, rl_starts, arata_stream
+| sort lines_total desc
+| limit 10000
+
+# web-hourly doctor:lines
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| stats count(*) as lines_total, count(rl_request_id) as lines_matched by bin(1d) as day
+
+# web-hourly doctor:rows
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| fields @timestamp, @message, ispresent(rl_request_id) as arata_matched
+| sort @timestamp desc
+| limit 100
+
+# web-hourly doctor:sample
+filter @logStream like /^web\//
+| parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| filter not ispresent(rl_request_id)
+| fields @message
+| limit 3
+
+# web-hourly http_lines_stream
+parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| parse @logStream /^(?<arata_stream>web\/)/
+| parse @message /(?<rl_ku> -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?<rl_user_kind>[a-z_]{1,32}) id=(?<rl_user_id>[A-Za-z0-9_-]{1,64})(?: by=(?<rl_by_kind>[a-z_]{1,32}):(?<rl_by_id>[A-Za-z0-9_-]{1,64}))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by_kind /^(?<rl_v_by_kind>[a-z_]{1,32})$/
+| parse rl_by_id /^(?<rl_v_by_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, "")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_by_kind, ""), " ", coalesce(rl_v_by_id, "")) as rl_bp
+| parse rl_bp /^(?<rl_v_by>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_ka> -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?<rl_auth_result>success|failure|impersonate) kind=(?<rl_auth_kind>[a-z_]{1,32}) id=(?<rl_auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?<rl_auth_via>password|remember))?(?: by=(?<rl_auth_by_kind>[a-z_]{1,32}):(?<rl_auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?<rl_auth_reason>[a-z_]{1,64}))?)$/
+| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/
+| parse rl_auth_kind /^(?<rl_v_auth_kind>[a-z_]{1,32})$/
+| parse rl_auth_id /^(?<rl_v_auth_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_via /^(?<rl_v_auth_via>password|remember)$/
+| parse rl_auth_by_kind /^(?<rl_v_auth_by_kind>[a-z_]{1,32})$/
+| parse rl_auth_by_id /^(?<rl_v_auth_by_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_reason /^(?<rl_v_auth_reason>[a-z_]{1,64})$/
+| fields bin(1d) as rl_bin
+| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_auth_by_kind) as auth_by_kind, latest(rl_v_auth_by_id) as auth_by_id, latest(rl_v_auth_reason) as auth_reason by rl_request_id, arata_stream
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by /^(?<by_kind>[a-z_]{1,32}) (?<by_id>[A-Za-z0-9_-]{1,64})$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2, sum(rl_user_lines) as rl_kind_user, sum(rl_auth_lines) as rl_kind_auth by day, status, user_kind, rl_users, rl_user_lines, rl_bys, auth_result, auth_via, auth_reason, rl_auth_lines, rl_starts, arata_stream
+| sort lines_total desc
+| limit 10000
+

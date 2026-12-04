@@ -17,6 +17,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/allowlist"
 	"github.com/CircleAround/arata/internal/checks"
+	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/account"
 	"github.com/CircleAround/arata/internal/collect/cloudtrail"
@@ -47,7 +48,7 @@ const (
 type DoctorRow struct {
 	Source string `json:"source"`
 	Kind   string `json:"kind"`
-	Item   string `json:"item"` // config / ip_ranges / audit_account / permission / log_group / match_rate / requests / records / queries / check
+	Item   string `json:"item"` // config / ip_ranges / audit_account / permission / log_group / match_rate / stream_prefix / requests / records / queries / check
 	Status string `json:"status" jsonschema:"enum=ok|warn|ng|skip"`
 	Code   string `json:"code,omitempty"`
 	Detail string `json:"detail"`
@@ -366,6 +367,7 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 		d.add(src, "config", DoctorNG, CodeConfigInvalid, err.Error())
 		return
 	}
+	c.SetStreamSiblings(streamSiblings(d.cfg.Sources, src))
 	for _, msg := range c.LongQueries() {
 		d.add(src, "config", DoctorNG, CodeConfigInvalid, msg)
 	}
@@ -404,6 +406,9 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 		queries["lines"] = cwlogs.LinesQuery(prof)
 		queries["sample"] = cwlogs.SampleQuery(prof, cwlogs.SampleLines)
 		queries["doctor"] = cwlogs.DoctorQuery(prof, DoctorSampleLines)
+		if q, ok := cwlogs.StreamsQuery(prof); ok {
+			queries["streams"] = q
+		}
 	}
 	for n, q := range c.Queries() {
 		queries[n] = q
@@ -457,6 +462,7 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 		} else {
 			d.matchRate(src, prof, rows)
 		}
+		d.streams(ctx, src, c)
 	}
 	if prof.RequestLines() {
 		d.requests(ctx, src, c)
@@ -664,6 +670,51 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 // 決定: 名前・ログイン名をパスに使う位置 (templates に :id として書き足すべき位置) は規則で見分けられないので、
 // 「1 人しか触らなかった型」を手がかりに出す (名前の区間は利用者ごとに違う)。例は先頭 5 件で、2 人以上が触った型の同じ位置にある値だけを残し、ほかの区間は長さだけにする。
 // 型が 1 つも無い・結果が行の上限に当たったときは warn。1 人しか触らなかった型があるだけでは warn にしない (ふだんの、あまり使われない画面でも起きる)。
+// streams は stream_prefix のあるソースで、接頭辞の外のストリームに形式に合う行があるかを、接頭辞 (最初の `/` まで) ごとに見る (ADR 0097)。
+// collect の STREAM_PREFIX_OUTSIDE は外の行の数だけを知らせるので、名前はここで示す。窓のロググループ全体を 1 本で読む。
+func (d *doctor) streams(ctx context.Context, src config.Source, c *cwlogs.Collector) {
+	q, ok := cwlogs.StreamsQuery(c.Profile())
+	if !ok {
+		return
+	}
+	rows, err := c.Query(ctx, q, d.now.Add(-d.window), d.now)
+	if err != nil {
+		d.addErr(src, "stream_prefix", err)
+		return
+	}
+	out, unknown := cwlogs.OutsideStreams(c.Profile(), rows)
+	// 決定: 判別できない接頭辞 (stream_prefix の一部の名前) が残るときは「無い」と言わない (ok にしない)
+	switch {
+	case len(out) > 0:
+		detail := fmt.Sprintf("直近 %s、stream_prefix (%s) の外のストリームに形式に合う行がある (集めていない): %s。"+
+			"ストリームの名前が変わった (実行環境の移行など) なら、stream_prefix を直すか、その接頭辞を読むソースを足す",
+			d.window, src.StreamPrefix, headList(out))
+		if len(unknown) > 0 {
+			detail += "。ほかに外か判別できない接頭辞: " + headList(unknown)
+		}
+		d.add(src, "stream_prefix", DoctorWarn, codes.StreamPrefixOutside, detail)
+	case len(unknown) > 0:
+		d.add(src, "stream_prefix", DoctorWarn, "", fmt.Sprintf(
+			"直近 %s、stream_prefix (%s) の外か判別できない接頭辞に、形式に合う行がある: %s (名前が stream_prefix の途中で終わる・1 段が 128 文字を超える)。"+
+				"collect の STREAM_PREFIX_OUTSIDE (outside_matched) で外の行の数を見る", d.window, src.StreamPrefix, headList(unknown)))
+	default:
+		d.add(src, "stream_prefix", DoctorOK, "", fmt.Sprintf("直近 %s、stream_prefix (%s) の外のストリームに形式に合う行は無い", d.window, src.StreamPrefix))
+	}
+}
+
+// headList は接頭辞の一覧の表示 (5 個まで)。
+func headList(l []cwlogs.StreamHead) string {
+	var parts []string
+	for i, s := range l {
+		if i == 5 {
+			parts = append(parts, fmt.Sprintf("ほか %d", len(l)-5))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s %d 行", s.Head, s.Matched))
+	}
+	return strings.Join(parts, ", ")
+}
+
 func (d *doctor) pathIDs(ctx context.Context, src config.Source, c *cwlogs.Collector) {
 	before := c.Scanned()
 	s, err := c.PathTemplates(ctx, d.now.Add(-d.window), d.now)
@@ -861,6 +912,7 @@ func LongQueries(cfg *config.Config) []string {
 		if err != nil {
 			continue // 形式の誤りは設定の読み込みが先に止める
 		}
+		c.SetStreamSiblings(streamSiblings(cfg.Sources, src))
 		out = append(out, c.LongQueries()...)
 	}
 	return out

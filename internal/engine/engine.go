@@ -863,6 +863,7 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 		if err != nil {
 			return nil, err
 		}
+		c.SetStreamSiblings(streamSiblings(e.cfg.Sources, src))
 		if src.CollectHourly() {
 			// 部分の行の置き場所はストア (ADR 0065)
 			c.Parts = e.st
