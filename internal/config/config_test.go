@@ -783,3 +783,20 @@ func TestNamesUsedInPaths(t *testing.T) {
 		}
 	}
 }
+
+// MaxTrailIngestDelay は CloudTrail の読み取りと発行を引くソース (cloudtrail-lookup・cloudtrail-s3) の ingest_delay の最大。
+// secret_access が、窓の終わりの bulk: exempt の読み取りを発行待ちにする幅 (ADR 0076 の追記)。
+func TestMaxTrailIngestDelay(t *testing.T) {
+	cfg := &Config{Sources: []Source{
+		{Kind: KindCloudTrailLookup, IngestDelay: 10 * time.Minute},
+		{Kind: KindCloudTrailS3, IngestDelay: 12 * time.Minute},
+		{Kind: KindCloudWatchLogs, IngestDelay: 30 * time.Minute},
+		{Kind: KindCloudTrailUnusedRegions, IngestDelay: 20 * time.Minute},
+	}}
+	if got := cfg.MaxTrailIngestDelay(); got != 12*time.Minute {
+		t.Fatalf("got %v", got)
+	}
+	if got := (&Config{Sources: []Source{{Kind: KindCloudWatchLogs, IngestDelay: 5 * time.Minute}}}).MaxTrailIngestDelay(); got != 0 {
+		t.Fatalf("CloudTrail のソースが無ければ 0: %v", got)
+	}
+}

@@ -16,13 +16,12 @@
   `paths`、`bulk`、`threshold`、`baseline_median_distinct`、`new_secrets` (最大 20)、`new_secret_count`、`first_reader`、`secrets_access_matched`、`count`、`ips`、`event_names`。
   `bulk: exempt` に一致した秘匿値があれば `bulk_counted` (閾値と比べた数)、外したなら `bulk_exempted` (外した数)・`bulk_exempt_patterns` (一致した glob)、
   外さなかったなら `bulk_exempt_ignored: not_service_role` (サービスに引き受けられたロールでない)。
-  ECS が発行した認証情報の直後でない読み取りがあれば `bulk_exempt_ignored: session_unmatched` と、下の medium の行と同じ項目。`distinct_secrets` は外す前の数。`principal_pattern` が一致した主体は、どの行 (finding・medium・info) にも `secrets_access_principal_patterns` (一致した pattern) と、同じ pattern に一致して窓に読んだ主体が 2 つ以上なら `principal_pattern_principals` (その数。自分を含む。下の 9)
-- medium の行 (Key は `bulk-exempt-unmatched:<主体の ARN>`): `bulk: exempt` の組を、ECS が発行した認証情報の直後でない読み取りで読んだ (閾値を超えなくても出す。high のときは high の data に載る)。
-  起動の外での利用 (盗まれた認証情報) の疑い。data は `principal`、`bulk_exempt_unmatched` (外せなかった読み取りの数の理由ごとの内訳: `no_key`・`no_issuance`・`outside_window`。下の 8)、
-  `unmatched_secrets`、`bulk_exempt_max_delay_seconds` (`outside_window` の発行からの最大の遅れ)、`bulk_exempted`、`bulk_counted`、`bulk_exempt_patterns`、外せなかった読み取りの `count`・`ips`・`event_names`
+  ECS が発行した認証情報の直後でない読み取りがあれば `bulk_exempt_ignored: session_unmatched` と、下の medium の行と同じ項目。発行待ち・突き合わせ直しがあれば `bulk_exempt_pending`・`bulk_exempt_rechecked` (下の 10)。`distinct_secrets` は外す前の数。`principal_pattern` が一致した主体は、どの行 (finding・medium・info) にも `secrets_access_principal_patterns` (一致した pattern) と、同じ pattern に一致して窓に読んだ主体が 2 つ以上なら `principal_pattern_principals` (その数。自分を含む。下の 9)
+- medium の行 (Key は `bulk-exempt-unmatched:<主体の ARN>`): `bulk: exempt` の組を、ECS が発行した認証情報の直後でない読み取りで読んだ (閾値を超えなくても出す。high のときは high の data に載る)。起動の外での利用 (盗まれた認証情報) の疑い。data は `principal`、`bulk_exempt_unmatched` (外せなかった読み取りの数の理由ごとの内訳: `no_key`・`no_issuance`・`outside_window`。下の 8)、
+  `unmatched_secrets`、`bulk_exempt_max_delay_seconds` (`outside_window` の発行からの最大の遅れ)、`bulk_exempted`、`bulk_counted`、`bulk_exempt_patterns`、外せなかった読み取りの `count`・`ips`・`event_names`、あれば `bulk_exempt_rechecked`・`bulk_exempt_pending` (下の 10)
 - info の行 (Key は `bulk-exempt:<主体の ARN>`、`bulk_exempt: true`): `bulk: exempt` の組だけを読み、ほかに報告することが無かった主体。
   data は `principal`、`bulk_exempted`、`bulk_counted`、`bulk_exempt_patterns`、`bulk_exempt_sessions` (突き合わせた発行の数。起動の回数の目安)、
-  `bulk_exempt_max_delay_seconds` (発行から読み取りまでの最大)、`count`、`ips`、`event_names`。件数・通知には数えない
+  `bulk_exempt_max_delay_seconds` (発行から読み取りまでの最大)、`count`、`ips`、`event_names`、あれば `bulk_exempt_pending` (発行待ちの読み取りの数。下の 10)。件数・通知には数えない
 
 ## まず確かめること
 
@@ -37,9 +36,10 @@
 8. medium の行 (`bulk-exempt-unmatched:`) と、high の `bulk_exempt_ignored: session_unmatched` は、起動の外での利用でないかを確かめる。理由ごとに:
    - `outside_window`: ECS が発行したキーが、発行から時間が経って使われた (盗まれた認証情報の疑いが最も強い)。遅れが数分で、その時刻にタスクの起動がある
      (大きなイメージ・EC2 の起動タイプ) なら `checks.secret_access.bulk_exempt_within` を延ばす (上限 15m)。そうでなければ 3〜5 と「封じ込め」
-   - `no_issuance`: 対になる ECS の発行の記録が無い。ECS 以外がこのロールで読んだか、発行の記録を集めていない (別のリージョンの STS など)。CloudTrail で呼び出し側を見る
+   - `no_issuance`: 対になる ECS の発行の記録が無い。ECS 以外がこのロールで読んだか、発行の記録を集めていない (別のリージョンの STS など)。CloudTrail で呼び出し側を見る (窓の終わりの配信の遅れでは起きない。下の 10)
    - `no_key`: 読み取りにキーの印が無い。版を上げる前に集めた記録 (上げた直後の 1 回) なら resolve。そうでなければ要対応
 9. `principal_pattern_principals` があれば、同じ pattern に一致した主体を並べる (`arata review` で同じ pattern の行を全部見る。この項目は新しく出た方の行にだけ付き、前の run から続く行には付かない・前の値が残る)。その日にスタックを作り直した前後のロールなら何もしない。そうでなければ glob が別のロールにも一致している (下の「名前が切られていないか」)。glob を狭めるか `principal` に戻す
+10. `bulk_exempt_pending` (発行待ち。ADR 0076 の追記) は、窓の終わりから CloudTrail の `ingest_delay` (既定 15 分) の内で、ECS の発行の記録がまだ届いていない読み取りの数。この run では数えず、次の run が突き合わせ直す (届けば外れ、届かなければ medium か high)。何もしなくてよい。`bulk_exempt_rechecked` は、前の run が待たせ、この run でも外せなかった読み取りの数 (時刻は前の窓の終わり)。8 と同じに確かめる
 
 ## 判断の分かれ目
 

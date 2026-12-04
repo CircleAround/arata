@@ -707,3 +707,272 @@ func TestSecretAccessPrincipalPatternExistingKey(t *testing.T) {
 		t.Errorf("3 回目: %+v", r)
 	}
 }
+
+// 発行待ち (ADR 0076 の追記、2026-12-05): 窓の終わりから ingest_delay の内の読み取りで、対になる ECS の発行がまだ届いていない (no_issuance) ものは、
+// その run では数えず (medium も出さない)、data の bulk_exempt_pending に件数を出す。次の run が [前の窓の終わり − ingest_delay, 前の窓の終わり) を
+// もう一度突き合わせ、発行が届いていれば外し、まだ無ければ (または届いた発行が窓の外なら) 今の規則で数える。前の run で決めた読み取りは二重に数えない。
+
+// pendingRuns は、続く 2 つの run の窓 (1 時間ずつ、ingest_delay 15 分。engine と同じく再走査は時の頭から)。
+// run1 の評価は run1At、run2 の評価は run2At (どちらも窓の終わりの後)。
+func pendingRuns() (w1, w2 collect.Window, run1At, run2At time.Time) {
+	const delay = 15 * time.Minute
+	end1 := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+	run1At, run2At = end1.Add(time.Minute), end1.Add(time.Hour+time.Minute)
+	w1 = collect.Window{From: end1.Add(-time.Hour), To: end1, CollectedAt: run1At, EvaluatedSince: end1.Add(-time.Hour + time.Minute + time.Nanosecond), TrailIngestDelay: delay}
+	w1.ScanFrom = w1.From.Add(-delay).Truncate(time.Hour)
+	w2 = collect.Window{From: end1, To: end1.Add(time.Hour), CollectedAt: run2At, EvaluatedSince: run1At.Add(time.Nanosecond), TrailIngestDelay: delay}
+	w2.ScanFrom = w2.From.Add(-delay).Truncate(time.Hour)
+	return
+}
+
+// lateIssue は、ECS の発行の記録が遅れて届いた (collected_at が run1 の評価の後) ものを入れる。
+func (s *secretSeed) lateIssue(role string, at time.Time, key string, collected time.Time) {
+	s.t.Helper()
+	s.n++
+	e := record.TrailEvent{EventID: fmt.Sprintf("l%05d", s.n), Time: at, Source: "trail", Name: "AssumeRole", EventSource: "sts.amazonaws.com",
+		PrincipalARN: "ecs-tasks.amazonaws.com", PrincipalKind: record.PrincipalService, ReadOnly: true, Data: map[string]any{"role_arn": role, "issued_key_hash": keyHash(s.t, key)},
+		CollectedAt: collected}
+	if err := s.st.InsertEvent(context.Background(), e); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func bulkExemptAllowlist(t *testing.T, roles ...string) *allowlist.List {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString("secrets_access:\n")
+	for _, r := range roles {
+		b.WriteString("  - principal: " + r + "\n    secrets: [\"/example-app/prod/secrets/*\"]\n    bulk: exempt\n    note: 起動時に ECS が読む\n")
+	}
+	al, err := allowlist.Parse([]byte(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return al
+}
+
+func TestSecretAccessBulkExemptPendingIssuance(t *testing.T) {
+	const set = "/example-app/prod/secrets/S"
+	role := func(n string) string { return "arn:aws:iam::123456789012:role/example-" + n + "-task-execution" }
+	var (
+		arrived = role("arrived") // 窓の終わりの 100 秒前の起動。発行は run1 の後に届く → run1 は発行待ち、run2 で外す (何も出さない)
+		missing = role("missing") // 窓の終わりの 100 秒前の読み取り。発行は届かない → run1 は発行待ち、run2 で medium
+		far     = role("far")     // 発行は run1 の後に届くが、読み取りの 5 分前 → run2 で medium (outside_window)
+		bulk    = role("bulk")    // 窓の終わりに 13 個を読み、発行は届かない → run1 は発行待ち、run2 で high
+		noKey   = role("nokey")   // 窓の終わりの読み取りにキーの印が無い → run1 で medium (待たない)。run2 は二重に数えない
+		outside = role("outside") // 窓の終わりの読み取りの発行が run1 の時点で 5 分前にある → run1 で medium。run2 は二重に数えない
+		mid     = role("mid")     // 窓の中ほど (ingest_delay より前) の読み取りに発行が無い → run1 で medium (待たない)
+		future  = role("future")  // 同じキーの発行が窓の終わりの後 (run1 は引かない範囲) にある → run1 は発行待ち、run2 で medium (outside_window)
+	)
+	st := newStore(t)
+	s := &secretSeed{st: st, t: t}
+	coverage(t, st, 14)
+	all := []string{arrived, missing, far, bulk, noKey, outside, mid, future}
+	for _, r := range all {
+		s.serviceAssume(r, time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC))
+	}
+	w1, w2, run1At, run2At := pendingRuns()
+	tail := w1.To.Add(-100 * time.Second)
+	early := w1.From.Add(10 * time.Minute)
+
+	// arrived: 窓の始めの起動は外せる (11 個)。窓の終わりの起動の 2 個は、発行の記録がまだ届いていない
+	s.issue(arrived, early.Add(-time.Second), testKey(1))
+	s.startupRead(arrived, early, set, 0, 11, testKey(1))
+	s.startupRead(arrived, tail, set, 11, 2, testKey(2))
+	s.startupRead(missing, tail, set, 0, 2, testKey(3))
+	s.startupRead(far, tail, set, 0, 2, testKey(4))
+	s.startupRead(bulk, tail, set, 0, 13, testKey(5))
+	s.startupRead(noKey, tail, set, 0, 2)
+	s.issue(outside, tail.Add(-5*time.Minute), testKey(6))
+	s.startupRead(outside, tail, set, 0, 2, testKey(6))
+	s.startupRead(mid, w1.From.Add(30*time.Minute), set, 0, 2, testKey(7))
+	s.lateIssue(future, w1.To.Add(30*time.Second), testKey(8), run1At) // run1 の収集で保存したが、run1 の窓の後の発行
+	s.startupRead(future, tail, set, 0, 2, testKey(8))
+	al := bulkExemptAllowlist(t, all...)
+
+	obs, err := secretCheck().Evaluate(context.Background(), st, w1, al)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m1 := obsByKey(obs)
+	// run1: 発行待ちは数えず、medium も high も出さない。info の行に bulk_exempt_pending を出す
+	for r, want := range map[string]int{arrived: 13, missing: 2, far: 2, bulk: 13, future: 2} {
+		if _, has := m1[r]; has {
+			t.Errorf("run1 %s: 発行待ちを一括読み出しに数えた: %+v", r, m1[r])
+		}
+		if _, has := m1[BulkExemptUnmatchedKeyPrefix+r]; has {
+			t.Errorf("run1 %s: 発行待ちで medium を出した: %+v", r, m1[BulkExemptUnmatchedKeyPrefix+r])
+		}
+		line, has := m1[BulkExemptKeyPrefix+r]
+		if !has || line.Severity != Info || line.Data["bulk_exempt_pending"] != 1 || line.Data["bulk_exempted"] != want {
+			t.Errorf("run1 %s: info の行に発行待ちの件数: %+v", r, line)
+		}
+	}
+	for r, want := range map[string]string{noKey: "map[no_key:1]", outside: "map[outside_window:1]", mid: "map[no_issuance:1]"} {
+		o, has := m1[BulkExemptUnmatchedKeyPrefix+r]
+		if !has || o.Severity != Medium || fmt.Sprint(o.Data["bulk_exempt_unmatched"]) != want || o.Data["bulk_exempt_pending"] != nil {
+			t.Errorf("run1 %s: 待たずに medium: %+v", r, o)
+		}
+	}
+
+	// run1 の後に、遅れていた発行の記録が届く (次の run の再走査で拾う)
+	s.lateIssue(arrived, tail.Add(-time.Second), testKey(2), run2At)
+	s.lateIssue(far, tail.Add(-5*time.Minute), testKey(4), run2At)
+
+	obs, err = secretCheck().Evaluate(context.Background(), st, w2, al)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2 := obsByKey(obs)
+	for _, r := range []string{arrived, noKey, outside, mid} {
+		for _, k := range []string{r, BulkExemptKeyPrefix + r, BulkExemptUnmatchedKeyPrefix + r} {
+			if o, has := m2[k]; has {
+				t.Errorf("run2 %s: 前の run で決めた読み取りを、もう一度報告した: %+v", r, o)
+			}
+		}
+	}
+	for r, want := range map[string]string{missing: "map[no_issuance:1]", far: "map[outside_window:1]", future: "map[outside_window:1]"} {
+		o, has := m2[BulkExemptUnmatchedKeyPrefix+r]
+		if !has || o.Severity != Medium || fmt.Sprint(o.Data["bulk_exempt_unmatched"]) != want || o.Data["unmatched_secrets"] != 2 ||
+			o.Data["bulk_exempt_rechecked"] != 1 || o.Data["principal"] != r {
+			t.Errorf("run2 %s: 発行が届かない・窓の外の読み取りを数える: %+v", r, o)
+		}
+	}
+	if o := m2[BulkExemptUnmatchedKeyPrefix+far]; o.Data["bulk_exempt_max_delay_seconds"] != 300 {
+		t.Errorf("run2 far: 窓の外の遅れ: %+v", o.Data)
+	}
+	if o, has := m2[bulk]; !has || o.Severity != High || o.Data["bulk_counted"] != 13 || o.Data["bulk_exempt_ignored"] != "session_unmatched" ||
+		fmt.Sprint(o.Data["bulk_exempt_unmatched"]) != "map[no_issuance:1]" || o.Data["bulk_exempt_rechecked"] != 1 {
+		t.Errorf("run2 bulk: 閾値を超えれば high: %+v", o)
+	}
+	if _, has := m2[BulkExemptUnmatchedKeyPrefix+bulk]; has {
+		t.Errorf("run2 bulk: high に重ねて medium を出した")
+	}
+}
+
+// 見逃しにしない規則 (ADR 0076 の追記): ECS の発行の記録がストアに無い bulk: exempt の読み取りは、窓のどこにあっても、
+// 続く 2 つの run のどちらかちょうど 1 回で鳴る (待たせるのは高々 1 回の run。二重にも数えない)。
+func TestSecretAccessBulkExemptPendingNeverMissed(t *testing.T) {
+	const set = "/example-app/prod/secrets/S"
+	st := newStore(t)
+	s := &secretSeed{st: st, t: t}
+	coverage(t, st, 14)
+	w1, w2, _, _ := pendingRuns()
+	var roles []string
+	// 窓 1 の始まりから終わりまで 70 秒おき (秒の端も含む)。窓 2 にも読み取りを置き、窓 2 の中の扱いが変わらないことも見る
+	offsets := []time.Duration{0, time.Second, w1.To.Sub(w1.From) - w1.TrailIngestDelay - time.Second, w1.To.Sub(w1.From) - w1.TrailIngestDelay, w1.To.Sub(w1.From) - time.Second}
+	for d := time.Duration(0); d < w1.To.Sub(w1.From); d += 70 * time.Second {
+		offsets = append(offsets, d)
+	}
+	for i, d := range offsets {
+		r := fmt.Sprintf("arn:aws:iam::123456789012:role/example-p%03d-task-execution", i)
+		roles = append(roles, r)
+		s.serviceAssume(r, time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC))
+		s.startupRead(r, w1.From.Add(d), set, 0, 2, testKey(100+i))
+	}
+	al := bulkExemptAllowlist(t, roles...)
+	var all []Observation
+	for _, w := range []collect.Window{w1, w2} {
+		obs, err := secretCheck().Evaluate(context.Background(), st, w, al)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, obs...)
+	}
+	for i, r := range roles {
+		n, unmatchedRow := 0, BulkExemptUnmatchedKeyPrefix+r
+		for _, o := range all {
+			if unmatchedRow == o.Key && o.Severity == Medium {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("窓の始まりから %s の読み取り: 発行の無い読み取りの medium は 2 つの run でちょうど 1 回 (%d 回)", offsets[i], n)
+		}
+	}
+}
+
+// FuzzSessionMatch は読み取りと ECS の発行の突き合わせ (ADR 0076 と 2026-12-05 の追記) の規則を固定する。
+//   - 外せる (ok) のは、同じキーのハッシュ・同じロールの発行が、読み取りの bulkExemptSkew 前から within 後までにあるときだけ。遅れは 0 以上 within 以下
+//   - 理由が no_issuance なのは、同じキー・同じロールで読み取りの bulkExemptLookback 前より新しい発行が 1 つも無いときだけ。それ以外の外せない理由は outside_window
+//   - 読み取りの bulkExemptLookback より古い発行・別のロール・別のキーの発行を足しても、結果は変わらない (引く範囲によって理由がぶれない)
+//   - キーの印の無い読み取りは no_key
+func FuzzSessionMatch(f *testing.F) {
+	f.Add(int64(-1), int64(0), int64(120), true, true, true)
+	f.Add(int64(-300), int64(0), int64(120), true, true, false)
+	f.Add(int64(5), int64(0), int64(120), true, false, true)
+	f.Add(int64(-43201), int64(-43199), int64(900), true, true, true)
+	f.Add(int64(0), int64(0), int64(1), false, true, true)
+	f.Fuzz(func(t *testing.T, off1, off2, withinSec int64, hasKey, sameRole, sameKey bool) {
+		const role = "arn:aws:iam::123456789012:role/example-app-task-execution"
+		const other = "arn:aws:iam::123456789012:role/example-other-task-execution"
+		within := time.Duration(withinSec%int64(15*60)) * time.Second
+		if within <= 0 {
+			within = time.Second
+		}
+		clamp := func(s int64) time.Duration { return time.Duration(s%int64(48*3600)) * time.Second }
+		at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+		key := keyHash(t, testKey(1))
+		e := record.TrailEvent{Time: at, Data: map[string]any{}}
+		if hasKey {
+			e.Data["session_key_hash"] = key
+		}
+		r := role
+		if !sameRole {
+			r = other
+		}
+		k := key
+		if !sameKey {
+			k = keyHash(t, testKey(2))
+		}
+		iss := map[string][]issuance{}
+		for _, o := range []time.Duration{clamp(off1), clamp(off2)} {
+			iss[k] = append(iss[k], issuance{role: r, at: at.Add(o)})
+		}
+		ok, reason, _, d := sessionMatch(e, role, iss, within)
+		if !hasKey {
+			if ok || reason != unmatchedNoKey {
+				t.Fatalf("キーの印が無い: ok=%v reason=%q", ok, reason)
+			}
+			return
+		}
+		wantOK, recent := false, false
+		if sameRole && sameKey {
+			for _, is := range iss[k] {
+				diff := at.Sub(is.at)
+				if diff <= bulkExemptLookback {
+					recent = true
+					if diff >= -bulkExemptSkew && diff <= within {
+						wantOK = true
+					}
+				}
+			}
+		}
+		if ok != wantOK {
+			t.Fatalf("ok=%v want %v (%+v within %v)", ok, wantOK, iss, within)
+		}
+		if ok && (d < 0 || d > within || reason != "") {
+			t.Fatalf("外せたときの遅れと理由: %v %q", d, reason)
+		}
+		if !ok {
+			want := unmatchedOutsideWindow
+			if !recent {
+				want = unmatchedNoIssuance
+			}
+			if reason != want {
+				t.Fatalf("理由 %q want %q (%+v)", reason, want, iss)
+			}
+		}
+		// 関係の無い発行を足しても変わらない
+		more := map[string][]issuance{}
+		for h, l := range iss {
+			more[h] = append([]issuance(nil), l...)
+		}
+		more[key] = append(more[key], issuance{role: role, at: at.Add(-bulkExemptLookback - time.Second)}, issuance{role: other, at: at})
+		more[keyHash(t, testKey(3))] = append(more[keyHash(t, testKey(3))], issuance{role: role, at: at})
+		ok2, reason2, _, d2 := sessionMatch(e, role, more, within)
+		if ok2 != ok || reason2 != reason || (ok && d2 != d) {
+			t.Fatalf("関係の無い発行で結果が変わった: %v %q %v → %v %q %v", ok, reason, d, ok2, reason2, d2)
+		}
+	})
+}
