@@ -484,6 +484,37 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	if hygiene {
 		d.hygieneCost(src, daily)
 	}
+	if src.Yields == config.YieldsHTTPAccess && d.cfg.Checks.SignupBurst.CountsPaths(src.ID) {
+		d.signupCost(src)
+	}
+}
+
+// signupCost は signup_burst の B (ADR 0098 の 5 節) の読み取りの費用を出す。
+//
+// 決定: B は時の単位で続きから読む (読んだ時を読み直さない) ので、何回 run しても 1 日に読むのは 1 日分 (+ request_lines の余白)。
+// 費用はプロファイルの数や間隔では増えない。ロググループの量は測らない (hygieneCost と同じ)。max_scan_gb が無ければ warn
+func (d *doctor) signupCost(src config.Source) {
+	var by []string
+	for _, name := range sortedProfiles(d.cfg) {
+		if d.profileNeeds(d.cfg.Profiles[name], record.KindHTTPSignup) {
+			by = append(by, name)
+		}
+	}
+	detail := "signup_burst: "
+	status := DoctorOK
+	if len(by) == 0 {
+		detail += "signup_burst を入れたプロファイルが無い (読まれない)"
+	} else {
+		detail += fmt.Sprintf("%s の run と collect --incremental が、読み終えた時を 1 時間ずつ 1 本で読む (読んだ時は読み直さない)。何回 run しても 1 日に読むのは 1 日分。"+
+			"初めての run は窓の始まりの日の頭から読む (Logs Insights の東京の単価 %.4f USD/GB)", strings.Join(by, "・"), InsightsUSDPerGB)
+	}
+	if src.MaxScanGB <= 0 {
+		status = DoctorWarn
+		detail += "。max_scan_gb が未設定: 上限なしで読む。設定する"
+	} else {
+		detail += fmt.Sprintf("。max_scan_gb %.0f は 1 回の収集の全部のクエリ (形式の集計と B) の合計に効く", src.MaxScanGB)
+	}
+	d.add(src, "signup_cost", status, "", detail)
 }
 
 // userOnlyRecords は、http_user だけを出すソース (yields: http_user。ADR 0075) を、どのプロファイルの run が引くかを出す。

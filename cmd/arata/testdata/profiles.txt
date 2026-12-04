@@ -17,6 +17,7 @@ profile daily (window 24h, max_catchup 7d)
   root_usage              hourly   event  explicit
   secret_access           daily    event  default-daily
   signin_session          daily    event  default-daily
+  signup_burst            hourly   event  explicit
   unknown_assume_role     hourly   event  explicit
   unused_region_activity  daily    event  default-daily
   user_denied             daily    event  default-daily
@@ -133,6 +134,13 @@ profile daily (window 24h, max_catchup 7d)
   rate_limited_ip.min_count                    既定値     20
   rate_limited_ip.shared_min_count             既定値     200
   rate_limited_ip.suggest_min_users            既定値     10
+  signup_burst.path_sources                    既定値     []
+  signup_burst.paths                           既定値     []
+  signup_burst.methods                         既定値     []
+  signup_burst.success_statuses                既定値     []
+  signup_burst.window                          既定値     10m
+  signup_burst.min_count                       既定値     3
+  signup_burst.shared_min_count                既定値     15
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA

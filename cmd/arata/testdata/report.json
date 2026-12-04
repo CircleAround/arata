@@ -176,6 +176,10 @@
         "reason": "checks.signin_session.session_lookback is not set (no default; set it to the longest sign-in session duration, e.g. 3d. See `arata help ai playbook signin_session`)"
       },
       {
+        "check": "signup_burst",
+        "reason": "checks.signup_burst.path_sources is empty (nothing to read; see `arata help ai playbook signup_burst`)"
+      },
+      {
         "check": "unused_region_activity",
         "reason": "no unused_region_event source"
       },
