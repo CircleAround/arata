@@ -892,6 +892,10 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			c.IPUsers = e.st
 			c.IPUsersRetentionDays = e.cfg.Retention.IPUserDaysDays()
 		}
+		if e.cfg.Checks.ClientMismatch.Covers(src.ID) && e.al != nil {
+			// allowlist の client_fingerprints の組には、止める案の IP を引かない (ADR 0100 の 5 節)
+			c.ClientAllowed = e.al.ClientFingerprintAllowed
+		}
 		// 怪しい IP の一覧の元の日の値は、一覧を作るときだけ出す (ADR 0069)
 		c.IPList = e.cfg.IPList != nil
 		if e.deps.Sleep != nil {

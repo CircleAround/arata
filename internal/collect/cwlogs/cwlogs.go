@@ -97,6 +97,8 @@ type Collector struct {
 	activityTruncated bool
 	// clientTruncated は client_mix (client.go) が行数の上限に当たった時があったか。
 	clientTruncated bool
+	// ClientAllowed は allowlist の client_fingerprints に (JA4, 系統) があるか (止める案の IP を引かない組。client_ip.go)。nil なら無い。
+	ClientAllowed func(fp, family string, at time.Time) bool
 }
 
 // 問い合わせ範囲が Insights に拒否される理由 (FormatStats.OutOfRange)。

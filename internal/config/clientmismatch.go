@@ -24,7 +24,12 @@ type ClientMismatch struct {
 	Families []ClientFamily `yaml:"families"`
 	// MinCount は 1 時間の (系統, JA4) の件数の下限。これより少ない組は判定しない (数は日の値に残る)。
 	MinCount int `yaml:"min_count"`
+	// MaxIPLookups は、1 日・1 ソースに、止める案の IP を知るために WAF のログを 1 時間分引き直す回数の上限 (ADR 0100 の 5 節。費用の上限)。
+	MaxIPLookups int `yaml:"max_ip_lookups"`
 }
+
+// MaxClientIPLookups は max_ip_lookups の上限 (1 日の時の数)。
+const MaxClientIPLookups = 24
 
 // ClientFamily は名乗りの系統 1 つ。
 type ClientFamily struct {
@@ -72,11 +77,15 @@ func (f ClientFamily) HasJA4(s string) bool { return containsString(f.JA4, s) }
 
 func (c *ClientMismatch) applyDefaults() {
 	setInt(&c.MinCount, 20)
+	setInt(&c.MaxIPLookups, 6)
 }
 
 func (c ClientMismatch) validate() error {
 	if c.MinCount < 1 {
 		return fmt.Errorf("min_count must be 1 or more (got %d)", c.MinCount)
+	}
+	if c.MaxIPLookups < 1 || c.MaxIPLookups > MaxClientIPLookups {
+		return fmt.Errorf("max_ip_lookups must be 1 to %d (got %d)", MaxClientIPLookups, c.MaxIPLookups)
 	}
 	if len(c.Families) > MaxClientFamilies {
 		return fmt.Errorf("families: up to %d (got %d; the query text must stay within the Logs Insights limit)", MaxClientFamilies, len(c.Families))
