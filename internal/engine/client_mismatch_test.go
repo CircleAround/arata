@@ -70,7 +70,7 @@ func TestClientMismatchAcrossProfiles(t *testing.T) {
 		t.Fatal("daily did not read client_mix")
 	}
 	got := classes(r.Report)
-	if got["client_mismatch/app_ios|t13d311100_eeeeeeeeeeee_ffffffffffff|2026-10-21"] != "new" || got["client_mismatch/browser|t13d311100_eeeeeeeeeeee|2026-10-21"] != "new" {
+	if got["client_mismatch/app_ios|t13d311100_eeeeeeeeeeee|2026-10-21"] != "new" || got["client_mismatch/browser|t13d311100_eeeeeeeeeeee|2026-10-21"] != "new" {
 		t.Fatalf("daily findings: %v", got)
 	}
 	// hourly は読んだ時を読み直さない (新しく読むのは 1 時間だけ)

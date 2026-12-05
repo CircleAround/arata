@@ -382,7 +382,9 @@ checks:
   client_mismatch:
     sources: []                                  # JA4 と UA の名乗りを数える wafv2 のソースの id。空なら読まない。集計条件
     families: []                                 # 名乗りの系統 (8 つまで。例 [{ name: app_ios, kind: app, claim: 'ExampleApp/[^ ]* \([^)]*ios', shape: '<UA の全体の正規表現>', ja4: [<本物のアプリの JA4>] }, { name: browser, kind: browser, claim: 'Mozilla/5\.0 ' }])。空なら何もしない。選び方は playbook。集計条件
-    min_count: 20                                # 1 時間の (系統, JA4) の件数の下限 (ブラウザは束ねた数)。これより少ない組は判定しない (仮の値。日の値 client_mix_hour で見直す)
+    min_count: 20                                # 1 時間の束 (系統, JA4 の a 部と b 部) の件数の下限。これより少ない束は判定しない (仮の値。日の値 client_mix_hour で見直す)
+    baseline_days: 14                            # ブラウザの束が常連か (前の日に 1 時間 min_count 以上の時があったか) を見る日数。常連は low、新顔は medium
+    min_baseline_days: 7                         # 常連かを決めるのに要る、記録のある前の日の数。足りない間のブラウザの束は low
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:

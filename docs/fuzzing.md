@@ -74,6 +74,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/record` `internal/report` | `FuzzMask` `FuzzFindingMasksIdentity` | 任意の文字列の間に置いたメールアドレス・セッション名 | レポートに元の形で残らない。冪等 |
 | `internal/report/schema` | `FuzzParse` `FuzzMarkdownLogValues` | report.json、ログ由来の値 | 読めたものは書き直しても同じ。report.md の行を増やせない (run と期間レポート) |
 | `internal/ja4` | `FuzzParse` | WAF のログの JA4 (`ja4Fingerprint`。ADR 0100) | 形に合う値だけを読む (`Valid` と一致)。読んだ値の proto は 3 つ、数は 0〜99、ALPN は 2 文字、a 部と b 部は元の頭の 23 文字 |
+| | `FuzzMatchPattern` | 設定の `client_mismatch.families[].ja4`・allowlist の `client_fingerprints` の書き方と、WAF のログの JA4 (ADR 0100 の追記) | 当たるのは、形の正しい JA4 と書き方 (`ValidPattern`) だけ。全体は完全一致、a 部と b 部は頭の 23 文字、b 部だけは 12〜23 文字目の一致 (c 部の同じ値では当たらない) |
 | `internal/allowlist` | `FuzzParse` `FuzzMatchPattern` | allowlist.yaml、glob | 主体の指定は 1 つ・arn_pattern はアカウントを固定。書いていないアカウントの主体を承認しない。行き先 (`assume_destinations`) のアカウントは 12 桁の数字だけ・note 必須で、呼び出し元の承認と行き先の既知が互いに効かない。人の多い送信元 (`shared_sources`) は note 必須で、当たるのは期限内・範囲内・`source_ips` に無い IP だけ。ブラウザ・アプリを名乗る道具 (`client_fingerprints`) は JA4 の形と note が必須で、外すのは期限内・同じ JA4・書いた系統 (省けば全部) だけ |
 | | `FuzzAppendDestination` | `approve --destination` が書く行き先 (アカウントは finding の data、ロールと note は人の入力) | 書けたなら読め、行き先がちょうど 1 件増え、ほかの節と元の行は変わらない。12 桁の数字でないアカウント・空の note は書かない |
 | | `FuzzAppendShared` | `approve --shared` が書く人の多い送信元 (範囲は finding の IP か人の入力、note は人の入力) | 書けたなら読め、`shared_sources` がちょうど 1 件増え、範囲は渡したネットワークの形そのもの。ほかの節と元の行は変わらない。広すぎる範囲・空の note・`source_ips` と重なる範囲は書かない |

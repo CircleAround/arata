@@ -23,7 +23,7 @@ const mismatchChecks = `  client_mismatch:
 func TestClientMismatchDefaults(t *testing.T) {
 	c := DefaultChecks().ClientMismatch
 	// sources と families は既定で空 (読まない。ADR 0014)。min_count は 3 節の仮の値
-	if len(c.Sources) != 0 || len(c.Families) != 0 || c.MinCount != 20 {
+	if len(c.Sources) != 0 || len(c.Families) != 0 || c.MinCount != 20 || c.BaselineDays != 14 || c.MinBaselineDays != 7 {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -56,6 +56,8 @@ func TestClientMismatchInvalid(t *testing.T) {
 		{"app に ja4 が無い", waf, app("        ja4: [t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb]\n", ""), "ja4"},
 		{"browser に shape", waf, mismatchChecks + "        shape: 'Mozilla'\n", "browser"},
 		{"JA4 の形", waf, app("t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", "t13d1516h2_AAAA"), "ja4"},
+		{"b 部の形", waf, app("t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", "'*_AAAAAAAAAAAA'"), "ja4"},
+		{"a 部だけ", waf, app("t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", "'t13d1516h2_*'"), "ja4"},
 		{"RE2 で読めない", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: 'Mozilla/(5'`), "claim"},
 		{"\" を含む (クエリの文を壊す)", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: 'Mozilla"5'`), `"`},
 		{"\\/ を含む (クエリでは / を \\/ に直す)", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: 'Mozilla\/5'`), `\/`},
@@ -66,6 +68,8 @@ func TestClientMismatchInvalid(t *testing.T) {
 		{"改行 (クエリの行を分ける)", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: "Mozilla\n5"`), "control"},
 		{"長すぎる", waf, app(`claim: 'Mozilla/5\.0 '`, "claim: '"+strings.Repeat("a", 257)+"'"), "256"},
 		{"min_count が負", waf, mismatchChecks + "    min_count: -1\n", "min_count"},
+		{"baseline_days が長すぎる", waf, mismatchChecks + "    baseline_days: 91\n", "baseline_days"},
+		{"min_baseline_days が baseline_days より長い", waf, mismatchChecks + "    baseline_days: 7\n    min_baseline_days: 8\n", "min_baseline_days"},
 	} {
 		_, err := Load(write(t, logsSource(c.src)+"checks:\n"+c.checks))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -85,7 +89,28 @@ func TestClientMismatchInvalid(t *testing.T) {
 
 // sources・families は集計条件 (クエリの形を決める)、min_count は判定だけ (overrides で変えられる)。
 func TestClientMismatchParams(t *testing.T) {
-	if !CollectionParams["sources"] || !CollectionParams["families"] || CollectionParams["min_count"] {
+	if !CollectionParams["sources"] || !CollectionParams["families"] || CollectionParams["min_count"] || CollectionParams["baseline_days"] || CollectionParams["min_baseline_days"] {
 		t.Fatal("params")
+	}
+}
+
+// 本物のアプリの一覧は、JA4 の全体のほかに、a 部と b 部 (`<a>_<b>`)、b 部だけ (`*_<b>`) で書ける (ADR 0100 の追記)。
+func TestClientMismatchJA4Patterns(t *testing.T) {
+	checks := strings.Replace(mismatchChecks, "ja4: [t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb]", "ja4: ['*_aaaaaaaaaaaa', t13d1717h2_cccccccccccc, t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb]", 1)
+	cfg, err := Load(write(t, logsSource("    format: wafv2\n")+"checks:\n"+checks))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.Checks.ClientMismatch.Families[0]
+	for fp, want := range map[string]bool{
+		"t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb": true,  // 全体
+		"t13d1999h2_aaaaaaaaaaaa_dddddddddddd": true,  // b 部
+		"t13d1717h2_cccccccccccc_eeeeeeeeeeee": true,  // a 部と b 部
+		"t13d1718h2_cccccccccccc_eeeeeeeeeeee": false, // a 部が違う
+		"t13d1516h2_bbbbbbbbbbbb_aaaaaaaaaaaa": false,
+	} {
+		if f.HasJA4(fp) != want {
+			t.Errorf("%s: %v", fp, !want)
+		}
 	}
 }
