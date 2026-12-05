@@ -1,6 +1,7 @@
 package cwlogs
 
 import (
+	"github.com/CircleAround/arata/internal/config"
 	"net/netip"
 	"sort"
 	"strings"
@@ -38,6 +39,7 @@ type signalInput struct {
 	resets  map[string][]signalSpan // 利用者 → via=reset の成功の auth の行
 	auths   map[string][]signalSpan // 利用者 → 成功の auth の行 (手段を問わない)
 	created map[string]time.Time    // 作った ID → 最初の登録の分
+	multi   *multiInput             // user_multi_source も同じソースを読むときの、時と利用者で束ねた送り元 (X の multi_source の材料。ADR 0099 の 6 節)
 }
 
 func newSignalInput() *signalInput {
@@ -355,6 +357,13 @@ func (c *Collector) emitSignals(day string, a *activityDay, in *signalInput, emi
 			seen[k] = true
 			if err := emit(day, MetricSignalIPs, k, float64(s.at.Unix())); err != nil {
 				return err
+			}
+			if in.multi != nil {
+				if n := len(countMulti(in.multi.hours[s.at.Truncate(time.Hour)][cd.user]).wide); n >= config.MultiSourceStoreMin {
+					if err := emit(day, MetricSignalIPWide, k, float64(n)); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if cd.d {

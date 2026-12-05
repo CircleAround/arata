@@ -66,8 +66,11 @@ const (
 	MetricLastSeenSince          = "user_last_seen_since"     // key なし。user_last_seen の始まりの日 (UNIX 秒)
 	MetricActivityTruncated      = "activity_truncated_hours" // key なし。A が行の上限に当たった時の数 (その日の D は少なめ・誤りうる)
 	// R・N と、X をチェックの側で決める候補 (ADR 0098 の 2 節。3 段目の後半)
-	MetricSignalUsers   = "inactive_signal_users"   // key = <kind>:<id>|<組>。R のある利用者と N+D の利用者。値は印の時刻 (UNIX 秒。R は再設定、N は戻った最初の要求)
-	MetricSignalIPs     = "inactive_signal_ips"     // key = <kind>:<id>|<reset か use>|<送り元>。候補の再設定と利用の送り元 (X の材料)。値は時刻 (UNIX 秒)
+	MetricSignalUsers = "inactive_signal_users" // key = <kind>:<id>|<組>。R のある利用者と N+D の利用者。値は印の時刻 (UNIX 秒。R は再設定、N は戻った最初の要求)
+	MetricSignalIPs   = "inactive_signal_ips"   // key = <kind>:<id>|<reset か use>|<送り元>。候補の再設定と利用の送り元 (X の材料)。値は時刻 (UNIX 秒)
+	// MetricSignalIPWide は key = <kind>:<id>|<reset か use>|<送り元>。その送り元の時の、その利用者の広い送り元 (/16・/32) の数 (X の multi_source の材料。ADR 0099 の 6 節)。
+	// user_multi_source も同じソースを読むときだけ、3 以上のときだけ出す
+	MetricSignalIPWide  = "inactive_signal_ip_wide"
 	MetricSignalPrev    = "inactive_signal_prev"    // key = <kind>:<id>。D の候補の前回の活動の日 (UNIX 秒。記録なしは 0)
 	MetricSignalDropped = "inactive_signal_dropped" // key なし。inactiveStoreTop を超えて残さなかった候補の数
 	MetricResetIPs      = "inactive_reset_ips"      // key = 送り元。reset_window の中で 2 つ以上の id を再設定した送り元と、その最大の id の数 (X の材料)
@@ -432,6 +435,9 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	signups := map[string]map[string]signupSeen{} // 日 → 作った <kind>:<id> → 最初の登録
 	act := map[string]*activityDay{}              // 日 → ふつうの活動
 	ms := newMultiInput()
+	if multi {
+		in.multi = ms
+	}
 	for _, raw := range rows {
 		r, ok := readActivityRow(raw)
 		if !ok {

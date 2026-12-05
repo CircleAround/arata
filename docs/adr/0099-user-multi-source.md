@@ -252,3 +252,6 @@ retention:
   signup の行を読まないソースでは (b) を使わず、coverage.notes に「signup の行を読まないので new_id を使わない」と出す。data は登録の時刻 (`created_at`) だけになり、`first_date` は出さない
 - 理由: `user_last_seen` は導入の日から記録を始めるので、記録の始まりから `dormant_days` の間は、久しぶりに戻った正規の利用者も「記録なし」になり、作ったばかりの id と区別できない。
   それを作ったばかりと同じに扱うと、/16 が 4 の正規の利用者が critical になる。0098 で「記録が無い = 休眠」を始まりから `dormant_days` の間「分からない」にしたのと同じ考え。決定の形 (critical は 4 と印の組) は変わらないので新しい ADR は作らない
+- 2026-12-05 (6 節・7 節の実装での追補): X の `multi_source` は、候補の再設定と利用の送り元ごとに、その送り元の時のその利用者の広い送り元の数で決める (収集が `inactive_signal_ip_wide` に出し、チェックが `critical_wide` と比べる。`source_ips` の送り元は X にしない)。
+  `block_hint` の `other_users_14d` は、`ip_user_days` が利用者と IP の組を持たない (この節の方針) ので「この利用者以外」に絞れない。この利用者が前の日に同じ IP を使っていれば、その日の数に入る (多めに出る。止めない向き)。
+  「時の部品が切れた日を含む」は `truncated_days` (数) で、根拠の 14 日のうち記録のある日の数を `days_with_data` で添える (入れたばかりの日を 0 と取り違えない)。`retention.ip_user_days` は 15d より短くできない (`config check` の誤り)。決定の形は変わらないので新しい ADR は作らない

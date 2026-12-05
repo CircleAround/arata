@@ -181,6 +181,18 @@ CREATE TABLE IF NOT EXISTS user_last_seen (
 );
 CREATE INDEX IF NOT EXISTS user_last_seen_last ON user_last_seen(source, last_date);
 
+-- IP ごとの、通った要求をした異なる利用者の数 (schema 11。ADR 0099 の 7 節)。時の部品 (user_activity) から日の値を作るときに作る派生の表。
+-- 持つのは IP と数だけ (利用者と IP の組は持たない)。(date, source) ごとに丸ごと置き換える。raw には書かない (rebuild は既存の SQLite から引き継ぐ)。
+-- 保持の期間 (retention.ip_user_days) より前の日は書くときに消す。
+CREATE TABLE IF NOT EXISTS ip_user_days (
+  date   TEXT NOT NULL,
+  source TEXT NOT NULL,
+  ip     TEXT NOT NULL,
+  users  INTEGER NOT NULL,
+  PRIMARY KEY (date, source, ip)
+);
+CREATE INDEX IF NOT EXISTS ip_user_days_ip ON ip_user_days(ip, date);
+
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL

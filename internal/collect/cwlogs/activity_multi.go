@@ -10,6 +10,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // user_multi_source (同じ利用者が 1 時間に多数の広い送り元から使われたこと。ADR 0099) の日の値。材料はクエリ A の (時, 送り元, 利用者) の行だけで、クエリを足さない。
@@ -85,15 +86,28 @@ type multiIP struct {
 type multiInput struct {
 	hours  map[time.Time]map[string]map[netip.Addr]*multiIP // 時 → 利用者 → IP
 	states map[string]map[string]map[string]float64         // 日 → 利用者 → state → 要求の数
+	// ipUsers は日 → IP → 通った要求をした利用者 (state・by の付いた要求と、登録・auth だけの行は数えない)。ip_user_days の材料 (ADR 0099 の 7 節)
+	ipUsers map[string]map[netip.Addr]map[string]bool
 }
 
 func newMultiInput() *multiInput {
-	return &multiInput{hours: map[time.Time]map[string]map[netip.Addr]*multiIP{}, states: map[string]map[string]map[string]float64{}}
+	return &multiInput{hours: map[time.Time]map[string]map[netip.Addr]*multiIP{}, states: map[string]map[string]map[string]float64{},
+		ipUsers: map[string]map[netip.Addr]map[string]bool{}}
 }
 
 func (m *multiInput) add(r activityRow) {
 	if r.user == "" || !r.ip.IsValid() {
 		return
+	}
+	if r.seen && r.passed > 0 {
+		day := r.t.Format(record.DateLayout)
+		if m.ipUsers[day] == nil {
+			m.ipUsers[day] = map[netip.Addr]map[string]bool{}
+		}
+		if m.ipUsers[day][r.ip] == nil {
+			m.ipUsers[day][r.ip] = map[string]bool{}
+		}
+		m.ipUsers[day][r.ip][r.user] = true
 	}
 	h := r.t.Truncate(time.Hour)
 	if m.hours[h] == nil {
@@ -129,6 +143,25 @@ func (m *multiInput) add(r activityRow) {
 		}
 		addFloatKey(m.states[day][r.user], r.state, r.n)
 	}
+}
+
+// putIPUsers は日 d の IP ごとの利用者の数を ip_user_days に置き換える (ADR 0099 の 7 節。ストアがあるときだけ)。
+// 持つのは IP と数だけ (利用者と IP の組は持たない)。
+func (c *Collector) putIPUsers(ctx context.Context, d time.Time, ms *multiInput) error {
+	if c.IPUsers == nil {
+		return nil
+	}
+	day := d.Format(record.DateLayout)
+	rows := make([]store.IPUserRow, 0, len(ms.ipUsers[day]))
+	for ip, users := range ms.ipUsers[day] {
+		rows = append(rows, store.IPUserRow{Date: day, Source: c.src.ID, IP: ip.String(), Users: len(users)})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].IP < rows[j].IP })
+	keep := ""
+	if c.IPUsersRetentionDays > 0 {
+		keep = d.AddDate(0, 0, -c.IPUsersRetentionDays).Format(record.DateLayout)
+	}
+	return c.IPUsers.ReplaceIPUserDay(ctx, c.src.ID, day, rows, keep)
 }
 
 // multiCount は利用者 1 人・1 時間の数。
@@ -175,6 +208,9 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 			continue // 読んでいない日は値を出さない (0 と取り違えない)
 		}
 		day := d.Format(record.DateLayout)
+		if err := c.putIPUsers(ctx, d, ms); err != nil {
+			return err
+		}
 		if c.prof.req == nil || len(c.prof.req.signupFields) == 0 {
 			if err := emit(day, MetricMultiNoSignup, "", 1); err != nil {
 				return err

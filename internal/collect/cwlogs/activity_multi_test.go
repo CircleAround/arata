@@ -1,7 +1,9 @@
 package cwlogs
 
 import (
+	"context"
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // user_multi_source (同じ利用者の 1 時間の多数の広い送り元。ADR 0099) の日の値。値はすべて架空。実 AWS には接続しない (cwlogstest.Sim)。
@@ -78,6 +81,8 @@ func multiCollectorSrc(t *testing.T, src config.Source, checks config.Checks, ls
 	}
 	col.Now = func() time.Time { return activityNow }
 	col.Parts = &memParts{}
+	col.IPUsers = &memIPUsers{}
+	col.IPUsersRetentionDays = 15
 	col.LastSeenRetentionDays = 400
 	col.Select(map[record.Kind]bool{record.KindHTTPUserActivity: true})
 	if ls != nil {
@@ -245,6 +250,19 @@ func FuzzActivityMulti(f *testing.F) {
 			}
 			ms.add(r)
 		}
+		// ip_user_days の材料: IP は正規の形、利用者は形に合う key だけ (ログ由来の任意の文字列を数えない)
+		for _, ips := range ms.ipUsers {
+			for a, users := range ips {
+				if !a.IsValid() || a.Is4In6() || a.Zone() != "" || len(users) == 0 {
+					t.Fatalf("ip_user_days の IP %v", a)
+				}
+				for u := range users {
+					if !validUserKey(u) {
+						t.Fatalf("ip_user_days の利用者 %q", u)
+					}
+				}
+			}
+		}
 		for _, users := range ms.hours {
 			for user, ips := range users {
 				if !validUserKey(user) {
@@ -265,4 +283,98 @@ func FuzzActivityMulti(f *testing.F) {
 			}
 		}
 	})
+}
+
+type memIPUsers struct {
+	days map[string]map[string]int // <source>|<日> → IP → 利用者の数
+	keep []string
+}
+
+func (m *memIPUsers) ReplaceIPUserDay(_ context.Context, source, date string, rows []store.IPUserRow, keepFrom string) error {
+	if m.days == nil {
+		m.days = map[string]map[string]int{}
+	}
+	d := map[string]int{}
+	for _, r := range rows {
+		d[r.IP] = r.Users
+	}
+	m.days[source+"|"+date] = d
+	m.keep = append(m.keep, keepFrom)
+	return nil
+}
+
+// IP ごとの、通った要求をした異なる利用者の数 (ip_user_days。ADR 0099 の 7 節)。state の付いた要求・by の付いた要求・拒まれただけの要求・登録の要求は数えない。
+func TestCollectIPUserDays(t *testing.T) {
+	col, _ := multiCollector(t, multiChecks(true), &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{}})
+	m := col.IPUsers.(*memIPUsers)
+	got := m.days["web|2026-10-21"]
+	want := map[string]int{
+		"203.0.113.1": 4, "198.51.100.2": 4, // 80・82・83・84 (81 は state、85 は by)
+		"192.0.2.3": 3, "192.168.0.4": 3, // 80・82・84
+		"10.1.0.5": 2, // 80 (通った GET)・84
+		"10.1.9.9": 1, "2001:db8:1::1": 1, "2001:db8:2::1": 1, "172.16.0.6": 1,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+	if len(m.keep) == 0 || m.keep[0] != "2026-10-06" {
+		t.Errorf("keepFrom (15 日): %v", m.keep)
+	}
+	// user_multi_source を書かないソースでは書かない
+	c := multiChecks(true)
+	c.UserMultiSource.Sources = nil
+	col, _ = multiCollector(t, c, &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{}})
+	if len(col.IPUsers.(*memIPUsers).days) != 0 {
+		t.Error("user_multi_source のソースだけ")
+	}
+}
+
+// 0098 の X の multi_source の材料 (ADR 0099 の 6 節): R・N の候補の再設定と利用の送り元ごとに、その時のその利用者の広い送り元の数。
+func TestCollectSignalIPWide(t *testing.T) {
+	ev := signalEvents()
+	n := 900
+	for i, ip := range []string{"192.0.2.60", "10.1.0.5", "192.168.0.4"} {
+		n++
+		ev = append(ev, userReq(day21(2, 25+5*i, 0), rid(n), "GET", "/items", ip, 200, "actor kind=user id=70")...)
+	}
+	run := func(c config.Checks) map[string]float64 {
+		sim := &cwlogstest.Sim{Events: ev}
+		f := &cwlogstest.Fake{}
+		f.On("as "+activityHits, sim.Response(nil))
+		col, err := New(signalSource(), c, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		col.Now = func() time.Time { return activityNow }
+		col.Parts = &memParts{}
+		col.Select(map[record.Kind]bool{record.KindHTTPUserActivity: true})
+		col.LastSeen = &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{"user:70": "2026-05-01", "user:71": "2026-10-20", "user:72": "2026-03-01"}}
+		sink := &sinkRecorder{}
+		if err := col.Collect(t.Context(), collect.Window{From: activityNow.Add(-time.Hour), To: activityNow}, sink); err != nil {
+			t.Fatal(err)
+		}
+		return sink.metrics()
+	}
+	m := run(multiChecks(true))
+	day := "2026-10-21"
+	// 70 は 02 時に 198.51 (再設定と利用)・192.0・10.1・192.168 の 4 つ
+	for _, k := range []string{"user:70|reset|198.51.100.30", "user:70|use|198.51.100.31"} {
+		if got := m[day+"|"+MetricSignalIPWide+"|"+k]; got != 4 {
+			t.Errorf("%s = %v", k, got)
+		}
+	}
+	// 3 より少ない時は出さない (71 は 198.51 の 1 つ、72 は 192.0 の 1 つ)
+	for k := range m {
+		if strings.Contains(k, "|"+MetricSignalIPWide+"|") && !strings.Contains(k, "user:70|") {
+			t.Errorf("出さない: %s", k)
+		}
+	}
+	// user_multi_source を書かないソースでは出さない
+	c := multiChecks(true)
+	c.UserMultiSource.Sources = nil
+	for k := range run(c) {
+		if strings.Contains(k, "|"+MetricSignalIPWide+"|") {
+			t.Errorf("出さない: %s", k)
+		}
+	}
 }

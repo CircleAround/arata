@@ -24,7 +24,9 @@
 - data: `user`、`date`、`source`、`wide_sources` (広い送り元の数)、`hour` (その時の始まり。RFC 3339)、`wide_sources_2h`、`ips` (IP の数)、`narrow_sources` (/24・/48 の数)、
   `sources` (送り元の並び。最初の時刻の順に最大 20: `ip`・`wide`・`first_at`・`requests`・`passed`・`cloud` (当たるときだけ `{provider, region}`)・`ip_list` (当たるときだけ一覧に載った理由))。
   critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`created_at` (`new_id` のとき。登録の時刻)、
-  `state` があれば `related: [user_inactive_access]`
+  `state` があれば `related: [user_inactive_access]`。
+  `block_hint` (止める案の材料): `ips` (送り元ごとの `ip` (/32・/128)・`other_users_14d` (評価する日の前の 14 日に、その IP から通った要求をした利用者の数の日ごとの和)・`days_seen_14d` (その IP を見た日の数))、
+  `basis` (`ip_user_days`)、`basis_days` (14)、`days_with_data` (根拠の 14 日のうち記録のある日の数。入れたばかりでは少ない)、`truncated_days` (行の上限に当たった日の数。あれば数は少なめ)
 
 ## まず確かめること
 
@@ -49,8 +51,10 @@
 
 緊急度の順。セッションの失効や WAF の変更は**人が判断して実行する**。LLM は提案まで。
 
-1. **封じ込め**: その利用者のセッション・token の失効。使い回された送り元を止めるなら、WAF の IP の集合に **/32 (IPv6 は /128) だけ**を足す。範囲 (/24・/16) では止めない
-   (使い回す側は送り元を数分ごとに替える。範囲で止めると同じ範囲の正規の利用者を巻き込み、効き目は短い)
+1. **封じ込め**: その利用者のセッション・token の失効。使い回された送り元を止めるなら、WAF の IP の集合に `block_hint.ips` の **/32 (IPv6 は /128) だけ**を足す。範囲 (/24・/16) では止めない
+   (使い回す側は送り元を数分ごとに替える。範囲で止めると同じ範囲の正規の利用者を巻き込み、効き目は短い)。
+   巻き添えは `other_users_14d` で見る。0 なら、この 14 日にほかの利用者はその IP から使っていない。この利用者自身が前の日に同じ IP を使っていればその日の数に入るので、1 以上でも巻き添えとは限らない。
+   多い IP (共有の出口・社内の NAT) は止めない。`days_with_data` が 14 より少なければ根拠が足りないことを添える
 2. **承認**: 対象外
 3. **expected_denied**: 対象外
 4. **片付け**: 片付けは下の「片付け」の節

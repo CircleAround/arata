@@ -25,6 +25,12 @@ type UserMultiSource struct {
 // MultiSourceStoreMin は、収集が日の値に残す利用者の 1 時間の広い送り元の数の下限 (critical_wide の下限でもある)。
 const MultiSourceStoreMin = 3
 
+// BlockHintDays は止める案 (block_hint) の巻き添えの根拠の日数 (評価する日の前の日。ADR 0099 の 7 節)。
+const BlockHintDays = 14
+
+// IPUserDaysDays は retention.ip_user_days の日数。
+func (r Retention) IPUserDaysDays() int { return int(r.IPUserDays / (24 * time.Hour)) }
+
 // maxWide は high_wide・critical_wide の上限 (1 時間に渡る事業者の数として十分に大きい値)。
 const maxWide = 64
 
