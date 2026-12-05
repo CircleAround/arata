@@ -48,6 +48,7 @@ func FuzzParse(f *testing.F) {
 		"shared_sources:\n  - cidr: 198.51.100.0/24\n    note: n\n    expires: 2026-11-08\n  - cidr: ::ffff:0.0.0.0/96\n    note: n\nsource_ips:\n  - cidr: 198.51.100.0/25\n",
 		"shared_sources: [{cidr: 2001:db8::/48, note: n}, {cidr: 0.0.0.0/0, note: \" \"}]\n", "shared_sources: &s [*s]\n",
 		clientYAML, "client_fingerprints: [{ja4: t13d311100_eeeeeeeeeeee_ffffffffffff, note: n, families: []}, {ja4: x, note: n}]\n",
+		"client_fingerprints:\n  - ja4: '*_eeeeeeeeeeee'\n    note: n\n  - ja4: t13d1516h2_aaaaaaaaaaaa\n    families: [browser]\n    note: n\n",
 		"client_fingerprints:\n  - ja4: t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb\n    families: [app_ios]\n    note: n\n    expires: 2026-11-08\n",
 		"oidc_subjects: &o [*o]\n", "principals:\n  - arn: arn:aws:iam::123456789012:role/gha-deploy\n    tags: [deploy]\noidc_subjects: []\n",
 	} {
@@ -269,8 +270,8 @@ func FuzzParse(f *testing.F) {
 		}
 		// client_fingerprints (ADR 0100 の 4 節): JA4 の形と note は必須。当たるのは、期限内で、JA4 が同じで、系統を書いていないか書いた系統だけ
 		for i := range l.ClientFingerprints {
-			if e := &l.ClientFingerprints[i]; !ja4.Valid(e.JA4) || strings.TrimSpace(e.Note) == "" {
-				t.Fatalf("client_fingerprints[%d]: JA4 の形でないか note の無い項目を受け付けた", i)
+			if e := &l.ClientFingerprints[i]; !ja4.ValidPattern(e.JA4) || strings.TrimSpace(e.Note) == "" {
+				t.Fatalf("client_fingerprints[%d]: JA4 の書き方でないか note の無い項目を受け付けた", i)
 			}
 		}
 		for _, fp := range []string{"t13d311100_eeeeeeeeeeee_ffffffffffff", "t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", "x", ""} {
@@ -281,7 +282,7 @@ func FuzzParse(f *testing.F) {
 				found := false
 				for i := range l.ClientFingerprints {
 					e := &l.ClientFingerprints[i]
-					found = found || e.JA4 == fp && e.active(at) && (len(e.Families) == 0 || slices.Contains(e.Families, fam))
+					found = found || ja4.MatchPattern(e.JA4, fp) && e.active(at) && (len(e.Families) == 0 || slices.Contains(e.Families, fam))
 				}
 				if !found {
 					t.Fatalf("書いていない組 (%q, %q) を外した", fp, fam)

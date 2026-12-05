@@ -24,10 +24,18 @@ const (
 )
 
 func clientConfig() config.ClientMismatch {
-	return config.ClientMismatch{Sources: []string{"waf"}, MinCount: 20, Families: []config.ClientFamily{
+	return config.ClientMismatch{Sources: []string{"waf"}, MinCount: 20, BaselineDays: 14, MinBaselineDays: 7, Families: []config.ClientFamily{
 		{Name: "app_ios", Kind: config.FamilyApp, Claim: "x", Shape: "x", JA4: []string{cmApp}},
 		{Name: "browser", Kind: config.FamilyBrowser, Claim: "x"},
 	}}
+}
+
+// putClientDays は from から n 日、client_mix を読んだ日の印 (client_mix_hours) を置く。
+func putClientDays(m metricSeed, from string, n int) {
+	d, _ := time.Parse("2006-01-02", from)
+	for i := 0; i < n; i++ {
+		m.put(d.AddDate(0, 0, i).Format("2006-01-02"), "waf", cwlogs.MetricClientMixHours, "", 24)
+	}
 }
 
 func putClient(m metricSeed, date, key string, n, ips float64, hours map[string]float64) {
@@ -60,6 +68,7 @@ func TestClientMismatch(t *testing.T) {
 	// sources に無いソースは見ない
 	m.put(d, "other", cwlogs.MetricClientMixHour, "browser|"+cmTool+"|-|02", 999)
 	m.put(d, "waf", cwlogs.MetricClientMixTruncated, "", 1)
+	putClientDays(m, "2026-10-13", 7) // B の常連かを決めるのに足りる日
 
 	al, err := allowlist.Parse([]byte("client_fingerprints:\n  - ja4: " + cmMonitor + "\n    families: [browser]\n    note: 表示の監視\n"))
 	if err != nil {
@@ -77,13 +86,15 @@ func TestClientMismatch(t *testing.T) {
 	if len(got) != 4 {
 		t.Fatalf("%d: %v", len(got), keysOf(got))
 	}
-	a := got["app_ios|"+cmApp+"|"+d]
+	// A も (系統, a 部と b 部) で束ねる (ADR 0100 の追記)
+	a := got["app_ios|t13d1516h2_aaaaaaaaaaaa|"+d]
 	if a.Severity != High || a.Data["mark"] != "A" || a.Data["requests"] != 30.0 || !strings.Contains(strings.Join(a.Data["reasons"].([]string), ","), "shape_mismatch") ||
 		strings.Contains(strings.Join(a.Data["reasons"].([]string), ","), "ja4_not_listed") {
 		t.Fatalf("%+v", a)
 	}
-	tool := got["app_ios|"+cmTool+"|"+d]
-	if tool.Severity != High || tool.Data["requests"] != 312.0 || tool.Data["ips"] != 40.0 || strings.Join(tool.Data["reasons"].([]string), ",") != "ja4_not_listed,shape_mismatch" {
+	tool := got["app_ios|t13d311100_eeeeeeeeeeee|"+d]
+	if tool.Severity != High || tool.Data["requests"] != 312.0 || tool.Data["ips"] != 40.0 || strings.Join(tool.Data["reasons"].([]string), ",") != "ja4_not_listed,shape_mismatch" ||
+		tool.Data["ja4_ab"] != "t13d311100_eeeeeeeeeeee" || tool.Data["ja4_count"] != 1 {
 		t.Fatalf("%+v", tool)
 	}
 	if s := tool.Data["shapes"].(map[string]float64); s["ok"] != 300 || s["ng"] != 12 {
@@ -99,7 +110,7 @@ func TestClientMismatch(t *testing.T) {
 		t.Fatal(tool.Summary)
 	}
 	b := got["browser|t13d311100_eeeeeeeeeeee|"+d]
-	if b.Severity != Medium || b.Data["mark"] != "B" || b.Data["ja4_count"] != 2 || b.Data["requests"] != 122.0 || b.Data["ips"] != 9.0 {
+	if b.Severity != Medium || b.Data["mark"] != "B" || b.Data["regular"] != false || b.Data["ja4_count"] != 2 || b.Data["requests"] != 122.0 || b.Data["ips"] != 9.0 {
 		t.Fatalf("%+v", b)
 	}
 	if js := b.Data["ja4s"].([]map[string]any); len(js) != 2 || js[0]["ja4"] != cmTool {
@@ -137,7 +148,103 @@ func TestClientMismatchDisabled(t *testing.T) {
 	}
 }
 
-// 止める案 (block_hint。ADR 0100 の 5 節): 規則の案は JA4 (B は a 部と b 部の頭) と名乗りの組。前の 14 日の client_mix で、規則に当たったはずの数と、
+// A の束: c 部だけ違う道具の JA4 は、JA4 ごとには min_count に届かなくても束で届く。一覧に当たるかは JA4 ごとに見て、
+// 一覧に当たり形の合う JA4 (前の版の収集が残した値でも) は数えない。
+func TestClientMismatchABundle(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	for _, c := range []string{"c1c1c1c1c1c1", "c2c2c2c2c2c2", "c3c3c3c3c3c3"} {
+		putClient(m, d, "app_ios|t13d311100_eeeeeeeeeeee_"+c+"|ok", 10, 2, map[string]float64{"02": 10})
+	}
+	putClient(m, d, "app_ios|t13d1516h2_aaaaaaaaaaaa_cccccccccccc|ok", 25, 9, map[string]float64{"03": 25})    // 一覧に無い c 部
+	putClient(m, d, "app_ios|t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb|ok", 100, 50, map[string]float64{"03": 100}) // 一覧の JA4 で形が ok: 数えない
+	putClient(m, d, "app_ios|t13d1999h2_dddddddddddd_cccccccccccc|ok", 90, 30, map[string]float64{"04": 90})   // b 部で一覧に当たる
+	cfg := clientConfig()
+	cfg.Families[0].JA4 = []string{cmApp, "*_dddddddddddd"}
+	obs, _, err := ClientMismatch{Config: cfg}.EvaluateWithNotes(context.Background(), st, appWindow, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Observation{}
+	for _, o := range obs {
+		got[o.Key] = o
+	}
+	if len(got) != 2 {
+		t.Fatalf("%v", keysOf(got))
+	}
+	tool := got["app_ios|t13d311100_eeeeeeeeeeee|"+d]
+	if tool.Severity != High || tool.Data["requests"] != 30.0 || tool.Data["ja4_count"] != 3 || tool.Data["peak_hour_requests"] != 30.0 || len(tool.Data["ja4s"].([]map[string]any)) != 3 {
+		t.Fatalf("%+v", tool.Data)
+	}
+	other := got["app_ios|t13d1516h2_aaaaaaaaaaaa|"+d]
+	if other.Data["requests"] != 25.0 || other.Data["ja4_count"] != 1 || strings.Join(other.Data["reasons"].([]string), ",") != "ja4_not_listed" {
+		t.Fatalf("%+v", other.Data)
+	}
+}
+
+// B の常連と新顔 (ADR 0100 の追記): 前の baseline_days の日に、束の 1 時間が min_count 以上の時が 1 度でもあれば常連で low、無ければ新顔で medium。
+// 記録のある前の日が min_baseline_days に満たない間は、新顔か分からないので low にし、coverage.notes に残りの日数を出す。A は変えない。
+func TestClientMismatchBRegular(t *testing.T) {
+	seed := func(t *testing.T, days int) *store.Dir {
+		st := newStore(t)
+		m := metricSeed{st, t}
+		d := "2026-10-21"
+		putClient(m, d, "browser|"+cmTool+"|-", 300, 9, map[string]float64{"02": 300})          // 常連 (10-15 にも出た)
+		putClient(m, d, "browser|"+cmToolH1+"|-", 300, 9, map[string]float64{"02": 300})        // 新顔 (前の日は min_count 未満)
+		putClient(m, d, "app_ios|"+cmTool+"|ok", 300, 9, map[string]float64{"02": 300})         // A は常連でも high
+		m.put("2026-10-15", "waf", cwlogs.MetricClientMixHour, "browser|"+cmToolC2+"|-|05", 25) // 同じ束の別の c 部
+		m.put("2026-10-15", "waf", cwlogs.MetricClientMixHour, "browser|"+cmToolH1+"|-|05", 19)
+		m.put("2026-10-15", "waf", cwlogs.MetricClientMixHour, "app_ios|"+cmTool+"|ok|05", 300)
+		m.put("2026-10-06", "waf", cwlogs.MetricClientMixHour, "browser|"+cmToolH1+"|-|05", 99) // 14 日より前
+		putClientDays(m, "2026-10-20", 1)
+		putClientDays(m, "2026-10-14", days-1)
+		return st
+	}
+	run := func(st *store.Dir) (map[string]Observation, []string) {
+		obs, notes, err := ClientMismatch{Config: clientConfig()}.EvaluateWithNotes(context.Background(), st, appWindow, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]Observation{}
+		for _, o := range obs {
+			got[o.Key] = o
+		}
+		return got, notes
+	}
+	d := "2026-10-21"
+	got, notes := run(seed(t, 7))
+	if o := got["browser|t13d311100_eeeeeeeeeeee|"+d]; o.Severity != Low || o.Data["regular"] != true || !strings.Contains(o.Summary, "前の 14 日にも") {
+		t.Fatalf("%+v", o)
+	}
+	if o := got["browser|t13d3111h1_eeeeeeeeeeee|"+d]; o.Severity != Medium || o.Data["regular"] != false {
+		t.Fatalf("%+v", o)
+	}
+	if o := got["app_ios|t13d311100_eeeeeeeeeeee|"+d]; o.Severity != High {
+		t.Fatalf("%+v", o)
+	}
+	if len(notes) != 0 {
+		t.Fatalf("%v", notes)
+	}
+	// 記録のある前の日が 3 日: 新顔か分からないので low。残りの日数を出す
+	got, notes = run(seed(t, 3))
+	if o := got["browser|t13d3111h1_eeeeeeeeeeee|"+d]; o.Severity != Low || o.Data["regular"] != nil {
+		t.Fatalf("%+v", o)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "あと 4 日") {
+		t.Fatalf("%v", notes)
+	}
+	for _, o := range got {
+		if row, ok := TriageRowOf(o.Check, o.Key, o.Severity); !ok || strings.Contains(strings.Join(row.Allowed, ","), TriageAck) {
+			t.Fatalf("%s %s: %+v", o.Key, o.Severity, row)
+		}
+	}
+}
+
+// 道具の束 (a 部と b 部)。
+const cmToolAB = "t13d311100_eeeeeeeeeeee"
+
+// 止める案 (block_hint。ADR 0100 の 5 節): 規則の案は束 (a 部と b 部) の頭の一致と名乗りの組 (A も B も束)。前の 14 日の client_mix で、規則に当たったはずの数と、
 // そのうち本物に見える数 (A は形が ok で一覧の JA4。B は分からないので null)。IP は収集が引いた /32 (IPv6 は /128) だけ。
 // 巻き添えの根拠は ip_user_days の前の 14 日の和 (ソースごとの最大)。表に記録の無い間は null。
 func TestClientMismatchBlockHint(t *testing.T) {
@@ -158,15 +265,15 @@ func TestClientMismatchBlockHint(t *testing.T) {
 	m.put("2026-10-19", "waf", cwlogs.MetricClientMix, "browser|"+cmToolC2+"|-", 20)
 	m.put("2026-10-20", "waf", cwlogs.MetricClientMixHours, "", 24)
 	// 収集が引いた IP (A) と、上限で引かなかった組 (B)
-	m.put(d, "waf", cwlogs.MetricClientIPHour, "app_ios|"+cmTool, h2)
-	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmTool+"|203.0.113.7", 120)
-	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmTool+"|2001:db8::5", 40)
-	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmTool+"|192.0.2.200", 30) // allowlist の source_ips
-	m.put(d, "waf", cwlogs.MetricClientIPSkipped, "browser|t13d311100_eeeeeeeeeeee", 1)
+	m.put(d, "waf", cwlogs.MetricClientIPHour, "app_ios|"+cmToolAB, h2)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|203.0.113.7", 120)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|2001:db8::5", 40)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|192.0.2.200", 30) // allowlist の source_ips
+	m.put(d, "waf", cwlogs.MetricClientIPSkipped, "browser|"+cmToolAB, 1)
 	// ip_user_days: 2 つのアプリのソースは IP ごとに大きい方を日ごとに足す
 	for _, r := range []struct {
 		src, date, ip string
-		users       int
+		users         int
 	}{{"app", "2026-10-20", "2001:db8::5", 3}, {"app2", "2026-10-20", "2001:db8::5", 5}, {"app", "2026-10-10", "2001:db8::5", 1}, {"app", "2026-10-21", "203.0.113.7", 9}} {
 		if err := st.ReplaceIPUserDay(t.Context(), r.src, r.date, []store.IPUserRow{{IP: r.ip, Users: r.users}}, ""); err != nil {
 			t.Fatal(err)
@@ -184,8 +291,8 @@ func TestClientMismatchBlockHint(t *testing.T) {
 	for _, o := range obs {
 		got[o.Key] = o
 	}
-	a := got["app_ios|"+cmTool+"|"+d].Data["block_hint"].(map[string]any)
-	if r := a["rule"].(map[string]any); r["ja4"] != cmTool || r["ua_claim_family"] != "app_ios" {
+	a := got["app_ios|"+cmToolAB+"|"+d].Data["block_hint"].(map[string]any)
+	if r := a["rule"].(map[string]any); r["ja4_prefix"] != cmToolAB || r["ua_claim_family"] != "app_ios" {
 		t.Fatalf("%+v", r)
 	}
 	if a["rule_matches_14d"] != 107.0 || a["rule_legit_requests_14d"] != 0.0 || a["basis_days"] != 14 || a["days_with_data"] != 1 || a["ip_lookup"] != "done" {
@@ -197,7 +304,7 @@ func TestClientMismatchBlockHint(t *testing.T) {
 		t.Fatalf("%+v", ips)
 	}
 	// 一覧の JA4 で形が崩れた組: 規則は本物のアプリにも当たる (本物に見える 5000 件)。IP は引いていない
-	listed := got["app_ios|"+cmApp+"|"+d].Data["block_hint"].(map[string]any)
+	listed := got["app_ios|t13d1516h2_aaaaaaaaaaaa|"+d].Data["block_hint"].(map[string]any)
 	if listed["rule_legit_requests_14d"] != 5000.0 || listed["rule_matches_14d"] != 5010.0 || listed["ip_lookup"] != "not_looked_up" {
 		t.Fatalf("%+v", listed)
 	}
@@ -219,9 +326,9 @@ func TestClientMismatchRelated(t *testing.T) {
 	m := metricSeed{st, t}
 	d := "2026-10-21"
 	putClient(m, d, "app_ios|"+cmTool+"|ok", 300, 40, map[string]float64{"02": 200})
-	m.put(d, "waf", cwlogs.MetricClientIPHour, "app_ios|"+cmTool, 1)
-	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmTool+"|203.0.113.7", 120)
-	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmTool+"|198.51.100.23", 20)
+	m.put(d, "waf", cwlogs.MetricClientIPHour, "app_ios|"+cmToolAB, 1)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|203.0.113.7", 120)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|198.51.100.23", 20)
 	m.put(d, "web", cwlogs.MetricSignupWindowMax, "203.0.113.7", 30)
 	m.put(d, "app", cwlogs.MetricMultiIPs, "user:80|198.51.100.23", 1)
 	m.put("2026-10-19", "web", cwlogs.MetricSignupWindowMax, "198.51.100.23", 30) // 別の日
@@ -242,8 +349,8 @@ func TestRelatedToClientMismatch(t *testing.T) {
 	st := newStore(t)
 	m := metricSeed{st, t}
 	d := "2026-10-21"
-	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmTool+"|198.51.100.77", 120)
-	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmTool+"|10.1.0.5", 20)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|198.51.100.77", 120)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|10.1.0.5", 20)
 	m.put(d, "web", cwlogs.MetricSignupWindowMax, "198.51.100.77", 30)
 	m.put(d, "web", cwlogs.MetricSignupCount, "198.51.100.77", 30)
 	m.put(d, "web", cwlogs.MetricSignupWindowMax, "198.51.100.40", 30)

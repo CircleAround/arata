@@ -26,6 +26,10 @@ type ClientMismatch struct {
 	MinCount int `yaml:"min_count"`
 	// MaxIPLookups は、1 日・1 ソースに、止める案の IP を知るために WAF のログを 1 時間分引き直す回数の上限 (ADR 0100 の 5 節。費用の上限)。
 	MaxIPLookups int `yaml:"max_ip_lookups"`
+	// BaselineDays は、B の束が常連か (前の日に min_count 以上の時があったか) を見る日数 (ADR 0100 の追記)。
+	BaselineDays int `yaml:"baseline_days"`
+	// MinBaselineDays は、常連かを決めるのに要る、記録のある前の日の数。足りない間の B は low (新顔か分からない)。
+	MinBaselineDays int `yaml:"min_baseline_days"`
 }
 
 // MaxClientIPLookups は max_ip_lookups の上限 (1 日の時の数)。
@@ -41,7 +45,7 @@ type ClientFamily struct {
 	Claim string `yaml:"claim"`
 	// Shape は本物の形 (UA の全体の正規表現。kind: app だけ)。
 	Shape string `yaml:"shape"`
-	// JA4 は本物のアプリの JA4 (完全一致。kind: app だけ)。
+	// JA4 は本物のアプリの JA4 (kind: app だけ)。全体 (完全一致)、a 部と b 部 (`<a>_<b>`)、b 部だけ (`*_<b>`) で書ける (ADR 0100 の追記)。
 	JA4 []string `yaml:"ja4"`
 }
 
@@ -73,11 +77,20 @@ func (c ClientMismatch) Family(name string) (ClientFamily, bool) {
 }
 
 // HasJA4 は s が本物のアプリの JA4 の一覧にあるか。
-func (f ClientFamily) HasJA4(s string) bool { return containsString(f.JA4, s) }
+func (f ClientFamily) HasJA4(s string) bool {
+	for _, p := range f.JA4 {
+		if ja4.MatchPattern(p, s) {
+			return true
+		}
+	}
+	return false
+}
 
 func (c *ClientMismatch) applyDefaults() {
 	setInt(&c.MinCount, 20)
 	setInt(&c.MaxIPLookups, 6)
+	setInt(&c.BaselineDays, 14)
+	setInt(&c.MinBaselineDays, 7)
 }
 
 func (c ClientMismatch) validate() error {
@@ -86,6 +99,12 @@ func (c ClientMismatch) validate() error {
 	}
 	if c.MaxIPLookups < 1 || c.MaxIPLookups > MaxClientIPLookups {
 		return fmt.Errorf("max_ip_lookups must be 1 to %d (got %d)", MaxClientIPLookups, c.MaxIPLookups)
+	}
+	if c.BaselineDays < 1 || c.BaselineDays > 90 {
+		return fmt.Errorf("baseline_days must be 1 to 90 (got %d)", c.BaselineDays)
+	}
+	if c.MinBaselineDays < 1 || c.MinBaselineDays > c.BaselineDays {
+		return fmt.Errorf("min_baseline_days must be 1 to baseline_days (%d) (got %d)", c.BaselineDays, c.MinBaselineDays)
 	}
 	if len(c.Families) > MaxClientFamilies {
 		return fmt.Errorf("families: up to %d (got %d; the query text must stay within the Logs Insights limit)", MaxClientFamilies, len(c.Families))
@@ -111,8 +130,8 @@ func (c ClientMismatch) validate() error {
 				return fmt.Errorf("families[%d] (%s): %w", i, f.Name, err)
 			}
 			for _, s := range f.JA4 {
-				if !ja4.Valid(s) {
-					return fmt.Errorf("families[%d] (%s): ja4 %q is not a JA4 fingerprint (e.g. t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb)", i, f.Name, s)
+				if !ja4.ValidPattern(s) {
+					return fmt.Errorf("families[%d] (%s): ja4 %q is not a JA4 fingerprint, its a and b parts, or its b part (e.g. t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb, t13d1516h2_aaaaaaaaaaaa, '*_aaaaaaaaaaaa')", i, f.Name, s)
 				}
 			}
 		case FamilyBrowser:

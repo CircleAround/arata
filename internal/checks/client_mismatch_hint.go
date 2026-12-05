@@ -18,8 +18,8 @@ import (
 // 止める案 (block_hint) と related (ADR 0100 の 3 節・5 節)。
 //
 // 決定 (ADR 0100 の 5 節の実装):
-//   - 規則の案は「JA4 がこの値 (B は a 部と b 部の頭の一致) かつ UA がこの系統を名乗る」。根拠は評価する日の前の 14 日の client_mix の日の値
-//     (rule_matches_14d: 規則に当たったはずの数、rule_legit_requests_14d: そのうち本物に見える数。A は形が ok で一覧の JA4、B は分からないので null)。
+//   - 規則の案は「JA4 の頭が束の a 部と b 部に一致 かつ UA がこの系統を名乗る」(A も B も束)。根拠は評価する日の前の 14 日の client_mix の日の値
+//     (rule_matches_14d: 規則に当たったはずの数、rule_legit_requests_14d: そのうち本物に見える数。A は形が ok で一覧に当たる JA4、B は分からないので null)。
 //     days_with_data は 14 日のうち client_mix を読んだ日の数 (入れたばかりの日を 0 と取り違えない)
 //   - IP は収集が引いた分だけ (client_ip。/32・/128)。ip_lookup は done・skipped (max_ip_lookups を超えた)・not_looked_up (まだ引いていない)。
 //     allowlist の source_ips の IP は出さない
@@ -67,7 +67,7 @@ type clientLooked struct {
 	ips     map[string]float64
 }
 
-// readClientIPs は日 → 組 (<系統>|<JA4 か a 部と b 部>) → 引いた状態。複数のソースは足す。
+// readClientIPs は日 → 束 (<系統>|<a 部と b 部>) → 引いた状態。複数のソースは足す。
 func readClientIPs(ctx context.Context, q store.Query, cfg config.ClientMismatch, dates []string) (map[string]map[string]*clientLooked, error) {
 	out := map[string]map[string]*clientLooked{}
 	get := func(date, k string) *clientLooked {
@@ -199,26 +199,22 @@ func (c ClientMismatch) readBasis(ctx context.Context, q store.Query, date strin
 
 // addBlockHint は o の data に止める案と related を足す。
 func (c ClientMismatch) addBlockHint(o Observation, g *clientGroup, b *clientBasis, l *clientLooked, al *allowlist.List) {
-	rule := map[string]any{"ua_claim_family": g.family}
-	var matches float64
+	// 規則は束 (a 部と b 部) の頭の一致と名乗りの組 (ADR 0100 の追記で A も束)
+	rule := map[string]any{"ja4_prefix": g.id, "ua_claim_family": g.family}
+	var matches, lv float64
+	f, _ := c.Config.Family(g.family)
+	for k, v := range b.mix {
+		if k[0] != g.family || !strings.HasPrefix(k[1], g.id+"_") {
+			continue
+		}
+		matches += v
+		if g.app && f.HasJA4(k[1]) {
+			lv += b.ok[k]
+		}
+	}
 	var legit any
 	if g.app {
-		rule["ja4"] = g.id
-		k := [2]string{g.family, g.id}
-		matches = b.mix[k]
-		f, _ := c.Config.Family(g.family)
-		lv := 0.0
-		if f.HasJA4(g.id) {
-			lv = b.ok[k]
-		}
 		legit = lv
-	} else {
-		rule["ja4_prefix"] = g.id
-		for k, v := range b.mix {
-			if k[0] == g.family && strings.HasPrefix(k[1], g.id+"_") {
-				matches += v
-			}
-		}
 	}
 	hint := map[string]any{"rule": rule, "rule_matches_14d": matches, "rule_legit_requests_14d": legit, "basis_days": config.BlockHintDays, "days_with_data": b.days}
 	switch {

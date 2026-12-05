@@ -63,6 +63,9 @@ func ipQueries(f *cwlogstest.Fake) []*cwl.StartQueryInput {
 	return out
 }
 
+// 道具の束 (a 部と b 部)。A も B も束で引く (ADR 0100 の追記)。
+const ja4ToolAB = "t13d311100_eeeeeeeeeeee"
+
 func TestClientIPLookup(t *testing.T) {
 	parts := &memParts{}
 	sink, f := clientIPCollector(t, parts, clientIPSetup{max: 6})
@@ -86,12 +89,12 @@ func TestClientIPLookup(t *testing.T) {
 	day := "2026-10-21"
 	got := sink.metrics()
 	want := map[string]float64{
-		day + "|" + MetricClientIP + "|app_ios|" + ja4Tool + "|203.0.113.7":           30,
-		day + "|" + MetricClientIP + "|app_ios|" + ja4Tool + "|2001:db8::5":           10,
+		day + "|" + MetricClientIP + "|app_ios|" + ja4ToolAB + "|203.0.113.7":        30,
+		day + "|" + MetricClientIP + "|app_ios|" + ja4ToolAB + "|2001:db8::5":        10,
 		day + "|" + MetricClientIP + "|browser|t13d311100_eeeeeeeeeeee|198.51.100.9": 140,
 		day + "|" + MetricClientIP + "|browser|t13d311100_eeeeeeeeeeee|192.0.2.4":    10, // IPv4 を写した IPv6 は IPv4 に
-		day + "|" + MetricClientIPHour + "|app_ios|" + ja4Tool:                        float64(h2.Unix()),
-		day + "|" + MetricClientIPHour + "|browser|t13d311100_eeeeeeeeeeee":           float64(h2.Unix()),
+		day + "|" + MetricClientIPHour + "|app_ios|" + ja4ToolAB:                     float64(h2.Unix()),
+		day + "|" + MetricClientIPHour + "|browser|t13d311100_eeeeeeeeeeee":          float64(h2.Unix()),
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -118,7 +121,7 @@ func TestClientIPLookupBudgetAndAllowlist(t *testing.T) {
 		t.Fatalf("%d lookups", n)
 	}
 	got := sink.metrics()
-	if got["2026-10-21|"+MetricClientIPSkipped+"|browser|t13d311100_eeeeeeeeeeee"] != 1 || got["2026-10-21|"+MetricClientIPHour+"|app_ios|"+ja4Tool] == 0 {
+	if got["2026-10-21|"+MetricClientIPSkipped+"|browser|t13d311100_eeeeeeeeeeee"] != 1 || got["2026-10-21|"+MetricClientIPHour+"|app_ios|"+ja4ToolAB] == 0 {
 		t.Fatalf("%v", got)
 	}
 	allowed := func(fp, family string, _ time.Time) bool { return fp == ja4Tool && family == "browser" }

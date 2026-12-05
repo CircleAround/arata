@@ -2,8 +2,8 @@ package engine
 
 import (
 	"context"
-	"strings"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,7 +72,7 @@ func TestClientMismatchAcrossProfiles(t *testing.T) {
 		t.Fatal("daily did not read client_mix")
 	}
 	got := classes(r.Report)
-	if got["client_mismatch/app_ios|t13d311100_eeeeeeeeeeee_ffffffffffff|2026-10-21"] != "new" || got["client_mismatch/browser|t13d311100_eeeeeeeeeeee|2026-10-21"] != "new" {
+	if got["client_mismatch/app_ios|t13d311100_eeeeeeeeeeee|2026-10-21"] != "new" || got["client_mismatch/browser|t13d311100_eeeeeeeeeeee|2026-10-21"] != "new" {
 		t.Fatalf("daily findings: %v", got)
 	}
 	// 止める案: 収集が 02 時を引き直した IP (/32) が付く

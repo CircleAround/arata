@@ -16,7 +16,7 @@ import (
 	"github.com/CircleAround/arata/internal/ja4"
 )
 
-// 止める案の IP を知るクエリ (ADR 0100 の 5 節)。client_mix は IP を返さないので、判定に届く組 (A は (系統, JA4)、B は (系統, a 部と b 部)) についてだけ、
+// 止める案の IP を知るクエリ (ADR 0100 の 5 節)。client_mix は IP を返さないので、判定に届く束 (系統, JA4 の a 部と b 部) についてだけ、
 // その組の件数の最も多い時の 1 時間を引き直し、IP ごとの件数の上位 20 を取る。
 //
 //	<wafHead> | filter action = "ALLOW" and ja4Fingerprint in ["<JA4>", …] [and <trusted_cidrs の外>]
@@ -33,8 +33,8 @@ import (
 const (
 	ClientIPPartsQuery = "client_ip"
 
-	MetricClientIP        = "client_ip"         // key = <系統>|<JA4 か a 部と b 部>|<IP>。引いた時のその IP の件数 (上位 20)
-	MetricClientIPHour    = "client_ip_hour"    // key = <系統>|<JA4 か a 部と b 部>。引いた時 (UNIX 秒)
+	MetricClientIP        = "client_ip"         // key = <系統>|<a 部と b 部>|<IP>。引いた時のその IP の件数 (上位 20)
+	MetricClientIPHour    = "client_ip_hour"    // key = <系統>|<a 部と b 部>。引いた時 (UNIX 秒)
 	MetricClientIPSkipped = "client_ip_skipped" // key は同じ。max_ip_lookups を超えて引かなかった組 (1)
 
 	clientIPTop = 20
@@ -82,7 +82,7 @@ func readClientIPRow(r map[string]string) (netip.Addr, float64, bool) {
 // clientCandidate は判定に届く組 (IP を引く候補)。
 type clientCandidate struct {
 	family config.ClientFamily
-	id     string // A は JA4、B は a 部と b 部
+	id     string // JA4 の a 部と b 部
 	fps    map[string]bool
 	hours  map[time.Time]float64
 }
@@ -114,11 +114,8 @@ func (c *Collector) clientCandidates(rows []map[string]string, d time.Time) []*c
 		if !clientMarked(f, r.ja4, r.shape) || c.ClientAllowed != nil && c.ClientAllowed(r.ja4, r.family, at) {
 			continue
 		}
-		id := r.ja4
-		if f.Kind == config.FamilyBrowser {
-			p, _ := ja4.Parse(r.ja4)
-			id = p.AB
-		}
+		p, _ := ja4.Parse(r.ja4)
+		id := p.AB // A も B も束 (ADR 0100 の追記)
 		g := groups[r.family+"|"+id]
 		if g == nil {
 			g = &clientCandidate{family: f, id: id, fps: map[string]bool{}, hours: map[time.Time]float64{}}
@@ -219,7 +216,7 @@ func (c *Collector) clientIPParts(ctx context.Context, from, to time.Time) (map[
 	for _, r := range rows {
 		k := r["grp"]
 		fam, id, ok := strings.Cut(k, "|")
-		if !ok || fam == "" || !(ja4.Valid(id) || validAB(id)) {
+		if !ok || fam == "" || !validAB(id) {
 			continue
 		}
 		t, ok := parseTime(r["t"])

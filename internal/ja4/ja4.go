@@ -41,3 +41,31 @@ func Parse(s string) (Fingerprint, bool) {
 
 // ToolALPN は ALPN が、今のブラウザが送らない値か (00 は送らない、h1 は http/1.1。ADR 0100 の 3 節の B)。
 func (f Fingerprint) ToolALPN() bool { return f.ALPN == "00" || f.ALPN == "h1" }
+
+// 一覧の書き方 (ADR 0100 の追記): JA4 の全体 (完全一致)、a 部と b 部 (`<a>_<b>`)、b 部だけ (`*_<b>`)。
+// b 部 (暗号スイートの並びのハッシュ) は、同じアプリなら版や端末が変わっても変わりにくい。a 部 (暗号・拡張の数) と c 部は分かれる。
+var (
+	abPattern = regexp.MustCompile(`^[tqd][0-9a-z]{2}[di][0-9]{4}[0-9a-z]{2}_[0-9a-f]{12}$`)
+	bPattern  = regexp.MustCompile(`^\*_[0-9a-f]{12}$`)
+)
+
+// ValidPattern は s が一覧の書き方のどれかか。
+func ValidPattern(s string) bool {
+	return Valid(s) || abPattern.MatchString(s) || bPattern.MatchString(s)
+}
+
+// MatchPattern は JA4 の fp が一覧の書き方 pattern に当たるか。どちらかの形が違えば当たらない。
+func MatchPattern(pattern, fp string) bool {
+	if !Valid(fp) {
+		return false
+	}
+	switch {
+	case Valid(pattern):
+		return pattern == fp
+	case abPattern.MatchString(pattern):
+		return fp[:23] == pattern
+	case bPattern.MatchString(pattern):
+		return fp[11:23] == pattern[2:]
+	}
+	return false
+}
