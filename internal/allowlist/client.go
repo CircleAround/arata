@@ -1,0 +1,69 @@
+package allowlist
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/CircleAround/arata/internal/ja4"
+)
+
+// ClientFingerprintEntry は client_fingerprints の 1 件。ブラウザ・アプリの UA を名乗る正規の道具 (表示の確かめの監視・社内の自動化) の JA4 (ADR 0100 の 4 節)。
+//
+// 決定 (ADR 0100 の 4 節の実装):
+//   - JA4 と名乗りの系統の組で外す。families を省くと全部の系統 (同じ JA4 の道具が別の系統を名乗る誤報も外す)
+//   - ja4 と note は必須。ja4 は JA4 の形だけ (完全一致)。expires は任意で、期限日の終わりまで有効 (ほかの節と同じ)
+type ClientFingerprintEntry struct {
+	JA4        string   `yaml:"ja4"`
+	Families   []string `yaml:"families"`
+	Note       string   `yaml:"note"`
+	ApprovedBy string   `yaml:"approved_by"`
+	ApprovedAt string   `yaml:"approved_at"`
+	Expires    string   `yaml:"expires"`
+
+	expires time.Time
+}
+
+var clientFamilyName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+// Subject は項目の対象の表示 (client_fingerprint:<ja4>)。
+func (e *ClientFingerprintEntry) Subject() string { return "client_fingerprint:" + e.JA4 }
+
+func (e *ClientFingerprintEntry) active(at time.Time) bool {
+	return e.expires.IsZero() || at.Before(e.expires)
+}
+
+func (e *ClientFingerprintEntry) validate() error {
+	if !ja4.Valid(e.JA4) {
+		return fmt.Errorf("ja4 %q is not a JA4 fingerprint (e.g. t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb)", e.JA4)
+	}
+	for _, f := range e.Families {
+		if !clientFamilyName.MatchString(f) {
+			return fmt.Errorf("families: %q is not a family name (checks.client_mismatch.families[].name)", f)
+		}
+	}
+	if strings.TrimSpace(e.Note) == "" {
+		return fmt.Errorf("note is required (which legitimate tool uses this fingerprint)")
+	}
+	if e.Expires != "" {
+		t, err := time.Parse("2006-01-02", e.Expires)
+		if err != nil {
+			return fmt.Errorf("expires %q: want YYYY-MM-DD", e.Expires)
+		}
+		e.expires = t.Add(24 * time.Hour) // 期限日の終わりまで有効
+	}
+	return nil
+}
+
+// ClientFingerprintAllowed は、JA4 と名乗りの系統の組が、at の時点で期限内の client_fingerprints の項目にあるか。
+func (l *List) ClientFingerprintAllowed(fp, family string, at time.Time) bool {
+	for i := range l.ClientFingerprints {
+		e := &l.ClientFingerprints[i]
+		if e.JA4 == fp && e.active(at) && (len(e.Families) == 0 || slices.Contains(e.Families, family)) {
+			return true
+		}
+	}
+	return false
+}

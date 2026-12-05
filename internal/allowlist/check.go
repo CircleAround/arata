@@ -128,6 +128,13 @@ func Check(b []byte, at time.Time) (*List, []Problem) {
 				"shared_sources[%d]: expired on %s: %s (the source is checked with the normal thresholds again; extend expires if it is still shared, or remove the entry)", i, e.Expires, e.CIDR)})
 		}
 	}
+	lines = entryLines(b, "client_fingerprints")
+	for i := range l.ClientFingerprints {
+		if e := &l.ClientFingerprints[i]; !e.active(at) {
+			out = append(out, Problem{Line: lines[i], Warn: true, Msg: fmt.Sprintf(
+				"client_fingerprints[%d]: expired on %s: %s (client_mismatch reports this fingerprint again; extend expires if the tool is still in use, or remove the entry)", i, e.Expires, e.JA4)})
+		}
+	}
 	return l, out
 }
 

@@ -40,7 +40,9 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	// 再設定の窓と復帰の間も、収集の側で決める印 (R・N) の形を決める (ADR 0098 の 2 節。X の材料は判定だけ)
 	"reset_window": true, "return_gap": true,
 	// 作ったばかりの id の長さも、収集の側で決める印 (new_id) の形を決める (ADR 0099 の 4 節。high_wide・critical_wide は判定だけ)
-	"new_within": true}
+	"new_within": true,
+	// client_mismatch の名乗りの系統も、クエリ client_mix の形と日の値の key を決める (ADR 0100 の 2 節。sources は上にある)
+	"families": true}
 
 // JudgmentParams は、CollectionParams と同じ名前でも判定にだけ使うパラメータ (<チェック>.<キー>)。overrides で変えられる。
 // 利用者ごとのチェックの window は日の値を足し上げる日数で、日の値の形を変えない (endpoint_abuse の window は集計の時間幅)。

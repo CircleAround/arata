@@ -205,6 +205,8 @@ type List struct {
 	OIDCSubjects []OIDCSubjectEntry `yaml:"oidc_subjects"`
 	// SharedSources は、NAT の内側に多くの利用者がいる送信元 (ADR 0094 の 1 節。shared.go)。外さず、別のしきい値で見る。
 	SharedSources []SharedSourceEntry `yaml:"shared_sources"`
+	// ClientFingerprints は、ブラウザ・アプリの UA を名乗る正規の道具の JA4 (ADR 0100 の 4 節。client.go)。client_mismatch で外す。
+	ClientFingerprints []ClientFingerprintEntry `yaml:"client_fingerprints"`
 
 	byARN map[string]*PrincipalEntry
 	// broad は account / arn_pattern のエントリ
@@ -346,6 +348,11 @@ func Parse(b []byte) (*List, error) {
 	for i := range l.SharedSources {
 		if err := l.SharedSources[i].validate(); err != nil {
 			return nil, entryErr("shared_sources", i, "%w", err)
+		}
+	}
+	for i := range l.ClientFingerprints {
+		if err := l.ClientFingerprints[i].validate(); err != nil {
+			return nil, entryErr("client_fingerprints", i, "%w", err)
 		}
 	}
 	return &l, nil
