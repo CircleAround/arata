@@ -525,6 +525,9 @@
         },
         "auth": {
           "$ref": "#/$defs/AuthCoverage"
+        },
+        "signups": {
+          "$ref": "#/$defs/SignupCoverage"
         }
       },
       "required": [
@@ -536,6 +539,31 @@
         "starts",
         "request_id_reused",
         "starts_untagged"
+      ]
+    },
+    "SignupCoverage": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "integer"
+        },
+        "via": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "by": {
+          "type": "integer"
+        },
+        "invalid": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "success",
+        "by",
+        "invalid"
       ]
     },
     "Silenced": {
@@ -855,6 +883,15 @@
         },
         "user_id_invalid": {
           "type": "integer"
+        },
+        "with_state": {
+          "type": "integer"
+        },
+        "states": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
         }
       },
       "required": [

@@ -105,8 +105,14 @@ func (r *Report) Markdown() string {
 				if q.Users != nil {
 					fmt.Fprintf(&b, "    - %s\n", q.Users.Summary(q.Starts))
 				}
+				if q.Users != nil && q.Users.WithState != nil {
+					fmt.Fprintf(&b, "    - %s\n", q.Users.StatesSummary())
+				}
 				if q.Auth != nil {
 					fmt.Fprintf(&b, "    - %s\n", q.Auth.Summary())
+				}
+				if q.Signups != nil {
+					fmt.Fprintf(&b, "    - %s\n", q.Signups.Summary())
 				}
 			}
 		}

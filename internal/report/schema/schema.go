@@ -251,6 +251,8 @@ type RequestCoverage struct {
 	Users *UserCoverage `json:"users,omitempty"`
 	// Auth はログインの結果の行 (auth) の集計 (request.auth を書いたソースだけ)。
 	Auth *AuthCoverage `json:"auth,omitempty"`
+	// Signups は登録の行 (signup) の集計 (request.signup を書いたソースだけ。ADR 0098 の 1 節)。アプリが行を出し始めたかを report で確かめる。
+	Signups *SignupCoverage `json:"signups,omitempty"`
 }
 
 // UserCoverage は、ユーザー ID の付いたリクエストの集計。数は「数えたリクエスト」(RequestCoverage.Starts) の単位。
@@ -268,6 +270,34 @@ type UserCoverage struct {
 	WithBy int64 `json:"with_by"`
 	// Invalid は行はあるが、値が形 (種類は小文字と _、ID は英数字・_・- の 64 文字まで) に合わず捨てたリクエストの数。
 	Invalid int64 `json:"user_id_invalid"`
+	// WithState は state (ふつうに使える状態でない利用者。actor の行の state=) の付いた数 (WithUser の内数)。States はその状態ごと。
+	// request.user_id に user_state を書いたソースだけ (ADR 0098 の 1 節)。アプリが state= を出し始めたかを report で確かめる。
+	WithState *int64           `json:"with_state,omitempty"`
+	States    map[string]int64 `json:"states,omitempty"`
+}
+
+// SignupCoverage は、登録の行 (signup) の集計。数は「数えたリクエスト」の単位。
+type SignupCoverage struct {
+	// Success は登録の成功の数。Via は経路ごと (経路の無いものは空の key)。
+	Success int64            `json:"success"`
+	Via     map[string]int64 `json:"via,omitempty"`
+	// By はそのうち担当が作った (by の付いた) 数。
+	By int64 `json:"by"`
+	// Invalid は行はあるが、値が形に合わず捨てたリクエストの数。
+	Invalid int64 `json:"invalid"`
+}
+
+// Summary は人が読む 1 行 (report.md と doctor)。
+func (s *SignupCoverage) Summary() string {
+	return fmt.Sprintf("登録 (signup): 成功 %d (%s)、担当が作った %d、形に合わず捨てた %d", s.Success, countsText(s.Via), s.By, s.Invalid)
+}
+
+// StatesSummary は state の付いたリクエストの 1 行 (state を読むソースだけ。読まなければ空)。
+func (u *UserCoverage) StatesSummary() string {
+	if u.WithState == nil {
+		return ""
+	}
+	return fmt.Sprintf("有効でない利用者 (state) のリクエスト %d (%s)", *u.WithState, countsText(u.States))
 }
 
 // AuthCoverage は、ログインの結果の行 (auth) の集計。

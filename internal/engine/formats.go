@@ -75,9 +75,19 @@ func requestCoverage(rs *collect.RequestStats) *report.RequestCoverage {
 		Starts: rs.Starts, Reused: rs.Reused, StartsUntagged: rs.StartsUntagged}
 	if u := rs.Users; u != nil {
 		rc.Users = &schema.UserCoverage{From: u.From, WithUser: u.Requests, Kinds: copyCounts(u.Kinds), WithBy: u.By, Invalid: u.Invalid}
+		if u.States != nil {
+			var n int64
+			for _, v := range u.States {
+				n += v
+			}
+			rc.Users.WithState, rc.Users.States = &n, copyCounts(u.States)
+		}
 	}
 	if a := rs.Auth; a != nil {
 		rc.Auth = &schema.AuthCoverage{Success: a.Success, Via: copyCounts(a.Via), Failure: a.Failure, Reasons: copyCounts(a.Reasons), Impersonate: a.Impersonate, Invalid: a.Invalid}
+	}
+	if s := rs.Signups; s != nil {
+		rc.Signups = &schema.SignupCoverage{Success: s.Success, Via: copyCounts(s.Via), By: s.By, Invalid: s.Invalid}
 	}
 	setCompleteRate(rc)
 	return rc
