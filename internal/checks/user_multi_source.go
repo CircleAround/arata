@@ -27,6 +27,9 @@ import (
 //   - finding は (利用者, 日) ごとに 1 つ (key は `<kind>:<id>|<日>`)。同じ利用者が 2 つのソースに出たら、広い送り元の多い方の値を使う
 //   - allowlist の source_ips の送り元は数えない。収集は IP を最大 20 まで残すので、IP の数がそれ以下 (全部残っている) のときだけ数え直す
 //   - クラウドの事業者の範囲 (ip_ranges) と怪しい IP の一覧 (ip_list) は送り元の data に添えるだけで、重大度を変えない (VPN の出口と重なる)
+//   - 止める案 (block_hint。7 節): 送り元の IP を /32 (IPv6 は /128) だけで出す。範囲は出さない。巻き添えの根拠は、評価する日の前の 14 日の
+//     ip_user_days (同じソース) の利用者の数の和 (other_users_14d) と、その IP を見た日の数。表は利用者と IP の組を持たないので、
+//     この利用者が前の日に同じ IP を使っていれば、その日の数に入る (多めに出る。止めない向き)
 //   - 片付け: high 以上は ack できない (ADR 0068。triage.go)
 //   - hourly と daily の両方に入る
 type UserMultiSource struct {
@@ -160,6 +163,9 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 				continue
 			}
 			if o, ok := c.observe(user, date, best, bestN, al, suspect[date]); ok {
+				if err := addBlockHint(ctx, q, o, best.source, date); err != nil {
+					return nil, nil, err
+				}
 				obs = append(obs, o)
 			}
 		}
@@ -317,6 +323,50 @@ func (c UserMultiSource) observe(user, date string, v *multiUser, n int, al *all
 	}
 	fp := fingerprint(sev, nil, strings.Join(reasons, ","))
 	return Observation{Check: c.Name(), Key: user + "|" + date, Severity: sev, Summary: summary, Fingerprint: fp, Data: data}, true
+}
+
+// addBlockHint は o の data に止める案 (block_hint) を足す (ADR 0099 の 7 節)。
+func addBlockHint(ctx context.Context, q store.Query, o Observation, source, date string) error {
+	d, err := time.Parse(record.DateLayout, date)
+	if err != nil {
+		return nil
+	}
+	from, to := d.AddDate(0, 0, -config.BlockHintDays).Format(record.DateLayout), d.AddDate(0, 0, -1).Format(record.DateLayout)
+	rows, err := q.IPUserDays(ctx, from, to)
+	if err != nil {
+		return err
+	}
+	users, days, dates := map[string]int{}, map[string]int{}, map[string]bool{}
+	for _, r := range rows {
+		if r.Source != source {
+			continue
+		}
+		users[r.IP] += r.Users
+		days[r.IP]++
+		dates[r.Date] = true
+	}
+	trunc, err := q.Metrics(ctx, store.MetricFilter{Metric: cwlogs.MetricActivityTruncated, From: from, To: to, Sources: []string{source}})
+	if err != nil {
+		return err
+	}
+	truncDays := map[string]bool{}
+	for _, m := range trunc {
+		if m.Value > 0 {
+			truncDays[m.Date] = true
+		}
+	}
+	srcs, _ := o.Data["sources"].([]map[string]any)
+	ips := make([]map[string]any, 0, len(srcs))
+	for _, s := range srcs {
+		ip, _ := s["ip"].(string)
+		a, err := netip.ParseAddr(ip)
+		if err != nil {
+			continue
+		}
+		ips = append(ips, map[string]any{"ip": netip.PrefixFrom(a, a.BitLen()).String(), "other_users_14d": users[ip], "days_seen_14d": days[ip]})
+	}
+	o.Data["block_hint"] = map[string]any{"ips": ips, "basis": "ip_user_days", "basis_days": config.BlockHintDays, "days_with_data": len(dates), "truncated_days": len(truncDays)}
+	return nil
 }
 
 var multiReasonLabels = map[string]string{"state": "有効でない", "new_id": "作ったばかり", "takeover_mark": "乗っ取りの印のある"}

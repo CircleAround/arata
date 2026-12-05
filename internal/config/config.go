@@ -176,6 +176,8 @@ type Retention struct {
 	IPList time.Duration `yaml:"-"`
 	// UserLastSeen は利用者の最後の活動の日 (user_last_seen) の保持の期間 (ADR 0098 の 4 節)。last_date がこれより古い行は消す。
 	UserLastSeen time.Duration `yaml:"-"`
+	// IPUserDays は IP ごとの利用者の数 (ip_user_days) の保持の期間 (ADR 0099 の 7 節)。これより前の日の行は書くときに消す。
+	IPUserDays time.Duration `yaml:"-"`
 
 	RawJSONLRaw     string `yaml:"raw_jsonl"`
 	EventsRaw       string `yaml:"events"`
@@ -184,10 +186,11 @@ type Retention struct {
 	RunsRaw         string `yaml:"runs"`
 	IPListRaw       string `yaml:"ip_list"`
 	UserLastSeenRaw string `yaml:"user_last_seen"`
+	IPUserDaysRaw   string `yaml:"ip_user_days"`
 }
 
 // DefaultRetention は保持期間の既定値 (設計書 5-3)。
-var DefaultRetention = Retention{RawJSONLRaw: "365d", EventsRaw: "90d", MetricsRaw: "400d", FindingsRaw: "180d", RunsRaw: "400d", IPListRaw: "30d", UserLastSeenRaw: "400d"}
+var DefaultRetention = Retention{RawJSONLRaw: "365d", EventsRaw: "90d", MetricsRaw: "400d", FindingsRaw: "180d", RunsRaw: "400d", IPListRaw: "30d", UserLastSeenRaw: "400d", IPUserDaysRaw: "15d"}
 
 // DefaultRegion は aws.region の既定値。
 const DefaultRegion = "ap-northeast-1"
@@ -342,6 +345,7 @@ func (c *Config) applyDefaults() error {
 		{&c.Retention.RunsRaw, &c.Retention.Runs, DefaultRetention.RunsRaw},
 		{&c.Retention.IPListRaw, &c.Retention.IPList, DefaultRetention.IPListRaw},
 		{&c.Retention.UserLastSeenRaw, &c.Retention.UserLastSeen, DefaultRetention.UserLastSeenRaw},
+		{&c.Retention.IPUserDaysRaw, &c.Retention.IPUserDays, DefaultRetention.IPUserDaysRaw},
 	}
 	for _, d := range defaults {
 		if *d.raw == "" {
@@ -495,6 +499,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateUserLastSeen(); err != nil {
+		return err
+	}
+	if err := c.validateIPUserDays(); err != nil {
 		return err
 	}
 	if err := c.validateSuspectIPReasons(); err != nil {

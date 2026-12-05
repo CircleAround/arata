@@ -82,6 +82,10 @@ type Collector struct {
 	LastSeen LastSeenStore
 	// LastSeenRetentionDays は user_last_seen を残す日数 (retention.user_last_seen。0 なら消さない)。
 	LastSeenRetentionDays int
+	// IPUsers は IP ごとの利用者の数 (ip_user_days。ADR 0099 の 7 節) の置き場所 (engine がストアを渡す)。nil なら書かない。
+	IPUsers IPUserStore
+	// IPUsersRetentionDays は ip_user_days を残す日数 (retention.ip_user_days。0 なら消さない)。
+	IPUsersRetentionDays int
 	// readFrom は時の単位で読む収集の、読んでいる範囲の始まりの日 (部分の行をその日より前だけ消す)。
 	readFrom time.Time
 	// coveredTo は時の単位で読んだ終わり (CoveredTo)。limited は max_collect で止めたか (Limited)。

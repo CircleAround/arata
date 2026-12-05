@@ -34,6 +34,8 @@ type UserInactiveAccess struct {
 	// IPList は怪しい IP の一覧の設定 (ADR 0069)、Ranges はクラウドの事業者の範囲 (ADR 0095)。どちらも nil なら X に使わない。
 	IPList *config.IPList
 	Ranges *ipranges.Table
+	// Multi は user_multi_source の設定 (印 X の multi_source。ADR 0099 の 6 節)。同じソースを読むときだけ、critical_wide を使う。
+	Multi config.UserMultiSource
 }
 
 const (
