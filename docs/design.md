@@ -796,8 +796,16 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 | `client_mix_invalid` | なし | JA4 の形でない値の要求の数 |
 | `client_mix_hours` | なし | その日のうち読み終えた時の数 |
 | `client_mix_truncated` | なし | 行の上限に当たった時の数 (あるときだけ) |
+| `client_ip` | `<系統>\|<a 部と b 部>\|<IP>` | 止める案のために引いた時の、その IP の件数 (上位 20) |
+| `client_ip_hour` | `<系統>\|<a 部と b 部>` | 引いた時 (UNIX 秒) |
+| `client_ip_skipped` | 同じ | `max_ip_lookups` を超えて引かなかった束 (1) |
 
-- doctor: `client_cost` (時の部品のクエリの費用)、wafv2 の `cost` の行の client_mix の 1 日分、`client_ja4` (直近 1 時間の通した要求のうち JA4 のある割合)
+- 止める案の IP を知るクエリ (ADR 0100 の 5 節): 判定に届く束 (A・B とも (系統, a 部と b 部)。`min_count` と allowlist の `client_fingerprints` を収集の側でも見る) についてだけ、
+  その束の件数の最も多い 1 時間を `filter action = "ALLOW" and ja4Fingerprint in [<束の JA4>]` と系統の名乗り (`filter ispresent(cm_<系統>)`) で引き直し、`stats count(*) as n by ip` の上位 20 を取る。
+  1 日・1 ソースに `max_ip_lookups` (仮 6、1〜24) 束まで。A を先に、同じ印なら件数の多い時の多い束から。結果は時の部品 (`metric_parts` の (source, `client_ip`, hour)) に置き、引いた束は引き直さない
+- 決定: JA4 は時の部品から読んだ値も形 (`ja4.Valid`) を確かめ直してから文に入れる。IP は netip の正規の形だけを残す
+
+- doctor: `client_cost` (時の部品のクエリの費用)、wafv2 の `cost` の行の client_mix の 1 日分と、IP を知るクエリの最大 (`max_ip_lookups` × 1 時間)、`client_ja4` (直近 1 時間の通した要求のうち JA4 のある割合)
 - 未確認 (実データで確かめる): `httpRequest.headers` の形と UA の取り出し、`ispresent` を `fields` で作って stats の軸にできるか、`ja4Fingerprint` の無い割合、1 時間の行の数、`min_count` (仮 20)
 
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)

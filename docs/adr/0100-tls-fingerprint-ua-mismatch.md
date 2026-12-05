@@ -281,3 +281,14 @@ client_fingerprints:
     片付けの表は high・medium・low のどれも snooze・resolve (Key に日が入るので上がる余地が無い)。`baseline_days`・`min_baseline_days` は判定だけの値 (overrides で変えられる)
   - **なぜ**: 本番では、1 時間に `min_count` を大きく超える B の束が毎日いくつもあり、顔ぶれは日によってほとんど変わらなかった。今の形では毎日同じ medium が並び、新しく現れた束が埋もれる
   - **却下した案**: `min_count` を上げるだけ (大きな新顔も落ちうる)。常連を毎回 allowlist に書く (運用が重く、顔ぶれが変わると漏れる)
+- 2026-12-05 (5 節と 3 節の related の実装。決定の形は変わらないので新しい ADR は作らない):
+  - 規則の案 (`block_hint.rule`) は、A も束 (系統, a 部と b 部) になったので、どちらも `ja4_prefix` (a 部と b 部の頭の一致) と `ua_claim_family` にする (5 節の例の `ja4` (全体) は使わない)。
+    `rule_legit_requests_14d` は、A では束の中で一覧に当たり形が `ok` の要求の数 (b 部で一覧を書いたときは 0 でないことがある。そのときは規則が本物のアプリに当たる)
+  - IP を知るクエリは**収集の側**で流す (判定は AWS に触れない)。結果は時の部品 (`client_ip`) に置き、引いた束は引き直さない (結果が 0 行でも)。判定に届くかは収集の側でも、
+    全体の checks: の `min_count` と allowlist の `client_fingerprints` で見る (届かない束・外す JA4 には費用をかけない。overrides で `min_count` を上げたプロファイルの分も引くことがある)
+  - 引き直しは JA4 だけでなく、**系統の名乗り** (`claim`) でも絞る (5 節は `filter ja4Fingerprint = …` だけ)。規則の案と同じ組にし、同じ JA4 の正直な道具 (系統を名乗らない) の IP を混ぜないため
+  - `max_ip_lookups` (仮 6) は集計条件 (1〜24)。上限を超えた束は引かず `ip_lookup: skipped` にする。まだ引いていない束は `not_looked_up`
+  - `other_users_14d` は、WAF のソースとアプリのソースの対応を設定に持たないので、記録のある全部のソースの `ip_user_days` の、日ごとのソースの最大の和にする。どのソースにも 14 日の記録が無ければ `null`。
+    allowlist の `source_ips` の IP は `ips` に出さない
+  - `related`: 引いた IP が同じ日の signup_burst (`signup_window_max` の送り元) か user_multi_source (`multi_source_ips` の送り元) にあれば、client_mismatch の finding に `related` と `related_ips` を付け、
+    signup_burst・user_multi_source の finding の `related` に `client_mismatch` を足す (同じ送り元・同じ日)
