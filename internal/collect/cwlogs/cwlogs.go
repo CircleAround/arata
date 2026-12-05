@@ -95,6 +95,8 @@ type Collector struct {
 	signupTruncated bool
 	// activityTruncated は A (user_activity。activity.go) が行数の上限に当たった時があったか。
 	activityTruncated bool
+	// clientTruncated は client_mix (client.go) が行数の上限に当たった時があったか。
+	clientTruncated bool
 }
 
 // 問い合わせ範囲が Insights に拒否される理由 (FormatStats.OutOfRange)。
@@ -160,6 +162,9 @@ func (c *Collector) Yields() []record.Kind {
 	if signup {
 		out = append(out, record.KindHTTPSignup)
 	}
+	if c.clientSelected() {
+		out = append(out, record.KindWAFClient)
+	}
 	return out
 }
 
@@ -201,6 +206,11 @@ func (c *Collector) Queries() map[string]string {
 	}
 	if c.activityCovered() {
 		if q, err := ActivityQuery(c.prof); err == nil {
+			out[q.Name] = q.Query
+		}
+	}
+	if c.clientCovered() {
+		if q, err := ClientMixQuery(c.prof, c.checks); err == nil {
 			out[q.Name] = q.Query
 		}
 	}
@@ -340,6 +350,9 @@ func (c *Collector) QueryCount() int {
 	if c.activityCovered() {
 		n++ // A (同じく時の単位で続きから読む)
 	}
+	if c.clientCovered() {
+		n++ // client_mix (同じく時の単位で続きから読む。ADR 0100 の 7 節)
+	}
 	return n
 }
 
@@ -377,6 +390,12 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 	// A も同じく時の単位で続きから読む (activity.go)
 	if c.activitySelected() {
 		if err := c.collectActivity(ctx, w, sink); err != nil {
+			return err
+		}
+	}
+	// client_mix (ADR 0100) も時の単位で続きから読む (client.go)
+	if c.clientSelected() {
+		if err := c.collectClient(ctx, w, sink); err != nil {
 			return err
 		}
 	}

@@ -43,6 +43,7 @@ const logsGuideChecks = `checks:
   user_denied: { sources: [app_user] }
   signup_burst: { path_sources: [nginx, alb], sources: [app_state], paths: [/users], methods: [POST], success_statuses: [201] }
   user_inactive_access: { sources: [app_state], states: [withdrawn] }
+  client_mismatch: { sources: [waf], families: [{ name: browser, kind: browser, claim: 'Mozilla' }] }
 `
 
 // logsGuideTable は「チェックと記録の対応」の表を、Registry (チェックの Needs / StoredNeeds) とソースの種類 (kindsOf) から作る。

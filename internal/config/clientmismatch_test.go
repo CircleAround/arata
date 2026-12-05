@@ -58,6 +58,12 @@ func TestClientMismatchInvalid(t *testing.T) {
 		{"JA4 の形", waf, app("t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", "t13d1516h2_AAAA"), "ja4"},
 		{"RE2 で読めない", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: 'Mozilla/(5'`), "claim"},
 		{"\" を含む (クエリの文を壊す)", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: 'Mozilla"5'`), `"`},
+		{"\\/ を含む (クエリでは / を \\/ に直す)", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: 'Mozilla\/5'`), `\/`},
+		{"名前付きの捕捉 (クエリの項目と重なる)", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: 'Mozilla(?<x>/5)'`), "named"},
+		{"名前付きの捕捉 (P)", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: 'Mozilla(?P<x>/5)'`), "named"},
+		{"\\Q (包みを文字にする)", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: 'Mozilla\Qx'`), `\Q`},
+		{"包みを閉じる括弧", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: 'a)|(b'`), "claim"},
+		{"改行 (クエリの行を分ける)", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: "Mozilla\n5"`), "control"},
 		{"長すぎる", waf, app(`claim: 'Mozilla/5\.0 '`, "claim: '"+strings.Repeat("a", 257)+"'"), "256"},
 		{"min_count が負", waf, mismatchChecks + "    min_count: -1\n", "min_count"},
 	} {

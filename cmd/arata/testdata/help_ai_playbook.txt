@@ -21,6 +21,7 @@ LLM はこの手順に沿って、根拠 (finding の `data`) と利用者の事
 | access_analyzer | 外部からアクセスできる資源 | `arata help ai playbook access_analyzer` |
 | access_denied | 拒否された API 呼び出しの急増 | `arata help ai playbook access_denied` |
 | ai_path_usage | AI・監査用の主体の利用 | `arata help ai playbook ai_path_usage` |
+| client_mismatch | TLS の指紋 (JA4) と User-Agent の名乗りが食い違う | `arata help ai playbook client_mismatch` |
 | cost_anomaly | 費用の異常 (急増) | `arata help ai playbook cost_anomaly` |
 | credential_hygiene | 認証情報の衛生 | `arata help ai playbook credential_hygiene` |
 | defense_evasion | 監査・検知の仕組みを止める・弱める操作 | `arata help ai playbook defense_evasion` |

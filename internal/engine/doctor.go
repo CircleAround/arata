@@ -480,6 +480,9 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	if prof.Yields == record.KindWAFAction {
 		daily = d.wafCost(ctx, src, c)
 		d.wafResources(ctx, src)
+		if c.ClientCovered() {
+			d.clientShare(ctx, src, c)
+		}
 	}
 	if hygiene {
 		d.hygieneCost(src, daily)
@@ -490,6 +493,10 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	// A (user_activity。ADR 0098 の 5 節): user_inactive_access・user_multi_source (ADR 0099) か、signup の行で数える signup_burst のソース
 	if d.cfg.Checks.UserInactiveAccess.Covers(src.ID) || d.cfg.Checks.UserMultiSource.Covers(src.ID) || d.cfg.Checks.SignupBurst.CountsLines(src.ID) {
 		d.partCost(src, "activity_cost", "user_activity (user_inactive_access・user_multi_source・signup_burst の signup の行)", record.KindHTTPUserActivity, record.KindHTTPSignup)
+	}
+	// client_mix (client_mismatch。ADR 0100 の 7 節): wafv2 のソースの 5 本目のクエリ。時の単位で続きから読む
+	if prof.Yields == record.KindWAFAction && d.cfg.Checks.ClientMismatch.Covers(src.ID) && len(d.cfg.Checks.ClientMismatch.Families) > 0 {
+		d.partCost(src, "client_cost", "client_mix (client_mismatch)", record.KindWAFClient)
 	}
 }
 

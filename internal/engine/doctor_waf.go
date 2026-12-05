@@ -55,6 +55,10 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 		how = fmt.Sprintf("推定: 解釈率のサンプルのクエリの直近 %s のスキャン量から。少なく出ることがある (sandbox で約 75%%)", d.window)
 	}
 	n := c.QueryCount()
+	client := c.ClientCovered()
+	if client {
+		n-- // client_mix は時の単位で続きから読む (1 日に 1 日分)。下で別に足す
+	}
 	var parts []string
 	perRunMax, perDayUSD := 0.0, 0.0
 	for _, name := range sortedProfiles(d.cfg) {
@@ -85,6 +89,12 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 		perRunMax += gb
 		perDayUSD += gb * InsightsUSDPerGB
 		parts = append(parts, fmt.Sprintf("count_suspect: 1 日に最大 %d 本 × 1 日分 (約 %.2f GB、約 %.2f USD/日)", l.CountSuspect.MaxQueries, gb, gb*InsightsUSDPerGB))
+	}
+	// 決定 (ADR 0100 の 7 節): client_mix は何回 run しても 1 日に 1 日分を読む。1 回の量は読んでいない時の分 (ふつうは 1 時間か窓の長さ)
+	if client && len(parts) > 0 {
+		gb := daily / 1e9
+		perDayUSD += gb * InsightsUSDPerGB
+		parts = append(parts, fmt.Sprintf("client_mix (client_mismatch): 1 日に 1 日分 (約 %.2f GB、約 %.2f USD/日。時の単位で続きから読む)", gb, gb*InsightsUSDPerGB))
 	}
 	detail := fmt.Sprintf("1 日のログ 約 %.2f GB (%s)", daily/1e9, how)
 	if len(parts) == 0 {
@@ -305,4 +315,37 @@ func sourceIDCandidates(arn, account string) []string {
 		}
 	}
 	return out
+}
+
+// clientShare は、直近 1 時間の通した要求のうち JA4 (ja4Fingerprint) のある要求の割合を出す (client_mismatch。ADR 0100 の 7 節)。
+// JA4 の無い要求 (TLS でない・WAF が計算できない) は client_mix に入らない。割合が低ければ、client_mismatch は一部の要求しか見ていない。
+func (d *doctor) clientShare(ctx context.Context, src config.Source, c *cwlogs.Collector) {
+	rows, err := c.Query(ctx, cwlogs.ClientShareQuery(c.Profile()), d.now.Add(-time.Hour), d.now)
+	if err != nil {
+		d.addErr(src, "client_ja4", err)
+		return
+	}
+	var total, with float64
+	if len(rows) > 0 {
+		fmt.Sscan(rows[0]["total"], &total)
+		fmt.Sscan(rows[0]["with_ja4"], &with)
+	}
+	// 結果の値は信用しない (数でない・負・total より多い値は直す)
+	if !(total >= 0) || math.IsInf(total, 0) {
+		total = 0
+	}
+	if !(with >= 0) || with > total {
+		with = math.Min(math.Max(with, 0), total)
+		if math.IsNaN(with) {
+			with = 0
+		}
+	}
+	switch {
+	case total == 0:
+		d.add(src, "client_ja4", DoctorOK, "", "client_mismatch: 直近 1 時間に通した要求が無い (JA4 のある割合は分からない)")
+	case with == 0:
+		d.add(src, "client_ja4", DoctorWarn, "", fmt.Sprintf("client_mismatch: 直近 1 時間に通した要求 %.0f 件のどれにも ja4Fingerprint が無い (WAF のログの形を確かめる)", total))
+	default:
+		d.add(src, "client_ja4", DoctorOK, "", fmt.Sprintf("client_mismatch: 直近 1 時間に通した要求 %.0f 件のうち、JA4 のある要求 %.0f 件 (%.0f%%)。JA4 の無い要求は数えない", total, with, with/total*100))
+	}
 }

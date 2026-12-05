@@ -147,7 +147,7 @@ func (e *Engine) CollectIncremental(ctx context.Context) (*CollectResult, error)
 	from := now
 	used := map[record.Kind]bool{}
 	for _, p := range e.cfg.Profiles {
-		for _, k := range []record.Kind{record.KindHTTPSignup, record.KindHTTPUserActivity} {
+		for _, k := range []record.Kind{record.KindHTTPSignup, record.KindHTTPUserActivity, record.KindWAFClient} {
 			used[k] = used[k] || e.neededKinds(p)[k]
 		}
 	}

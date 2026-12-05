@@ -13,7 +13,8 @@ import (
 // 決定 (ADR 0100 の 2 節):
 //   - sources と families は既定で空 (クエリを流さない。ADR 0014)。雛形は families: [] を書き出し、playbook に本物のアプリの JA4 を選ぶ手順を書く
 //   - families の正規表現は Insights の文に入れる。RE2 で読めること・`"` を含まないこと・256 文字までを確かめる。
-//     `/` は書ける (UA の名乗りに `/` が入るため。ADR 0100 の例も `ExampleApp/...`)。クエリに入れるときに `\/` に直す (collect/cwlogs の client.go)
+//     `/` は書ける (UA の名乗りに `/` が入るため。ADR 0100 の例も `ExampleApp/...`)。クエリに入れるときに `\/` に直す (collect/cwlogs の client.go)。
+//     そのため `\/` は書けない (直すと `\\/` になる)。名前付きの捕捉も書けない (クエリの項目になり、系統の印と重なる)
 //   - kind: app は claim・shape・ja4 が必須。kind: browser は claim だけ (ブラウザの UA の形と JA4 は版・OS で広い)
 //   - sources と families は収集の条件 (クエリの形を決める。CollectionParams)。min_count は判定だけで、overrides で変えられる
 type ClientMismatch struct {
@@ -89,7 +90,7 @@ func (c ClientMismatch) validate() error {
 			return fmt.Errorf("families[%d]: name %q is listed twice", i, f.Name)
 		}
 		seen[f.Name] = true
-		if err := validateClientRegex("claim", f.Claim); err != nil {
+		if err := ValidateClientRegex("claim", f.Claim); err != nil {
 			return fmt.Errorf("families[%d] (%s): %w", i, f.Name, err)
 		}
 		switch f.Kind {
@@ -97,7 +98,7 @@ func (c ClientMismatch) validate() error {
 			if f.Shape == "" || len(f.JA4) == 0 {
 				return fmt.Errorf("families[%d] (%s): kind app needs claim, shape and ja4 (the genuine app's User-Agent shape and JA4)", i, f.Name)
 			}
-			if err := validateClientRegex("shape", f.Shape); err != nil {
+			if err := ValidateClientRegex("shape", f.Shape); err != nil {
 				return fmt.Errorf("families[%d] (%s): %w", i, f.Name, err)
 			}
 			for _, s := range f.JA4 {
@@ -116,16 +117,31 @@ func (c ClientMismatch) validate() error {
 	return nil
 }
 
-func validateClientRegex(field, re string) error {
+// ValidateClientRegex は系統の正規表現 (claim・shape) が Insights の文に入れられるかを確かめる (ADR 0100 の 2 節)。
+// クエリはこれを `(?:<re>)` で包み、`/` を `\/` に直して /.../ に入れる (collect/cwlogs の client.go)。包んだ形で RE2 に読めることを見るので、
+// 包みを壊す値 (`\Q` で後ろを文字にする、閉じていない括弧) も拒む。
+func ValidateClientRegex(field, re string) error {
 	switch {
 	case re == "":
 		return fmt.Errorf("%s is required", field)
 	case len(re) > maxClientRegexLen:
 		return fmt.Errorf("%s is longer than %d characters", field, maxClientRegexLen)
+	case strings.ContainsFunc(re, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+		return fmt.Errorf("%s must not contain control characters (use \\n or \\t in the regex)", field)
 	case strings.Contains(re, `"`):
 		return fmt.Errorf("%s must not contain \" (it goes into the Logs Insights query text)", field)
+	case strings.Contains(re, `\/`):
+		return fmt.Errorf("%s must not contain \\/ (write / as is; it is escaped when the query is built)", field)
+	case strings.Contains(re, "(?<") || strings.Contains(re, "(?P<"):
+		return fmt.Errorf("%s must not have named groups (they would become fields of the query; use (?:...))", field)
+	}
+	if strings.Contains(re, `\Q`) {
+		return fmt.Errorf("%s must not contain \\Q (it would quote the rest of the query's regex)", field)
 	}
 	if _, err := regexp.Compile(re); err != nil {
+		return fmt.Errorf("%s: %w", field, err)
+	}
+	if _, err := regexp.Compile("^(?:" + re + ")$"); err != nil {
 		return fmt.Errorf("%s: %w", field, err)
 	}
 	return nil
