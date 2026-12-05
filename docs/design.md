@@ -774,6 +774,32 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - doctor: `activity_cost` の行に user_multi_source も入る (A は 1 本のまま)
 - 未確認 (実データで確かめる): 正規の利用者の広い送り元の分布 (`multi_source_dist`)、`high_wide`・`critical_wide` の値 (仮の値)、`new_within` の長さ、IP の 256・残す利用者の 500 で足りるか
 
+### 2-13. TLS の指紋と UA の名乗りの数 (client_mix。ADR 0100)
+
+`client_mismatch` の材料。wafv2 のソースに、許可した要求の (時, JA4, 名乗った系統, 形) を数えるクエリ **client_mix** を 1 本足す。例の値は架空。
+
+- 流すのは `checks.client_mismatch.sources` に書いた wafv2 のソースで、`families` を書いたときだけ (既定は空で、読まない。ADR 0014)。記録の種類は `waf_client` (日の値だけ)
+- クエリ: `filter action = "ALLOW" and ispresent(ja4Fingerprint)` (`trusted_cidrs` の外) で、`@message` のヘッダーの並びから User-Agent を 512 文字まで取り出し、系統ごとの `claim` (頭から)・`shape` (全体。kind: app だけ) を当てる。
+  stats の軸は (時, `ja4Fingerprint`, UA の有無, 系統ごとの当たり)。**UA の原文は結果に出さない**
+- 決定: 系統の正規表現は `(?:…)` で包み、`/` を `\/` に直して入れる。`config check` が `"`・`\/`・`\Q`・名前付きの捕捉・制御文字を拒み、包んだ形でも RE2 で読めることを確かめる (`/.../` から抜け出せない。ファズで確かめる)
+- 決定: 時の単位で、クエリごとに続きから読む (2-11 の時の部品。`metric_parts` の (source, `client_mix`, hour))。`collect: hourly` か否かを問わない。行の上限に当たった時は分けずに少なめに数え、日の値に残す
+- 決定: JA4 は形 (`^[tqd][0-9a-z]{2}[di][0-9]{4}[0-9a-z]{2}_[0-9a-f]{12}_[0-9a-f]{12}$`。`internal/ja4`) を確かめてから key に置く。合わない値は数だけ残す。複数の系統を名乗れば先に書いた系統
+- 日の値 (From は `waf_client`):
+
+| metric | key | 値 |
+|---|---|---|
+| `client_mix` | `<系統>\|<JA4>\|<形>` (形は `ok`・`ng`・`-` (形を持たない系統)) | その日の件数 |
+| `client_mix_ips` | 同じ | 時の異なり IP の最大 (概数) |
+| `client_mix_hour` | `<系統>\|<JA4>\|<形>\|<時 00〜23>` | 印の候補 (A: 形が合わないか JA4 が一覧に無い、B: ブラウザで ALPN が `00`・`h1`) の組の、時ごとの件数 |
+| `client_mix_unclaimed` | `<JA4>` | どの系統も名乗らない要求の数 (上位 200) |
+| `client_mix_no_ua` | なし | UA の無い要求の数 |
+| `client_mix_invalid` | なし | JA4 の形でない値の要求の数 |
+| `client_mix_hours` | なし | その日のうち読み終えた時の数 |
+| `client_mix_truncated` | なし | 行の上限に当たった時の数 (あるときだけ) |
+
+- doctor: `client_cost` (時の部品のクエリの費用)、wafv2 の `cost` の行の client_mix の 1 日分、`client_ja4` (直近 1 時間の通した要求のうち JA4 のある割合)
+- 未確認 (実データで確かめる): `httpRequest.headers` の形と UA の取り出し、`ispresent` を `fields` で作って stats の軸にできるか、`ja4Fingerprint` の無い割合、1 時間の行の数、`min_count` (仮 20)
+
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
 **ここは提案。** (第 1 段の plain・既定の項目は実環境で確かめた。9 章の「記録の集め方」の決定) 案の比較 (S3 を直接読む、Athena、S3 Select)・費用の見積もり・出典は ADR 0046 (状態: 提案)。実際のログで確かめて採用を決めたら、この節を仕様に書き直す。
@@ -1258,7 +1284,17 @@ shared_sources:                  # NAT の内側に多くの利用者がいる�
     approved_by: alice
     approved_at: 2026-11-28
     expires: 2026-12-20          # 任意。過ぎたら普通の送信元に戻る
+client_fingerprints:             # ブラウザ・アプリの UA を名乗る正規の道具の JA4 (ADR 0100 の 4 節)。client_mismatch で外す
+  - ja4: t13d311100_eeeeeeeeeeee_ffffffffffff
+    families: [browser]          # 省くと全部の系統
+    note: 表示の監視
+    approved_by: alice
+    approved_at: 2026-12-05
+    expires: 2027-06-05          # 任意
 ```
+
+決定 (client_fingerprints。ADR 0100 の 4 節の実装): `ja4` (JA4 の形だけ。完全一致) と `note` は必須。(JA4, 系統) の組で外し、`families` を省くと全部の系統。
+`expires` は期限日の終わりまで有効で、過ぎたら `config check` が warn にし、client_mismatch はまた報告する。approve は書かない (人が書く)。
 
 決定 (shared_sources。ADR 0094 の 1 節の実装):
 - `cidr` と `note` は必須 (note は「なぜ人が多いのか」で、後から外す判断の材料)。`expires` は期限日の終わりまで有効で、過ぎたら普通の送信元に戻る。
@@ -1518,6 +1554,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0098 の 3 節 | high |
 | user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節 | critical |
 | user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。hourly と daily の両方に入る。決定: ADR 0099 | critical |
+| client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B。a 部と b 部で束ねる) で medium。1 時間の件数が `min_count` (仮 20) 未満の組は判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
 | admin_ops_unknown | daily | regex (admin) | 実行ユーザーが admin_users に無い | high |
@@ -1566,6 +1603,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_burst | event | `<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
 | user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
 | user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば同じ Key のまま critical に上がる |
+| client_mismatch | event | A は `<系統>\|<JA4>\|<日>`、B は `<系統>\|<JA4 の a 部と b 部>\|<日>` | 重大度 + A の理由 (B は ALPN) | 材料は 2-13 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める) |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 
 - 決定: `sources` が空なら Disabled (skip し、理由を出す)。Disabled のチェックの要る記録は run も doctor も引かない (default-daily に入っても、sources を書くまでユーザー ID のソースを引かない。ADR 0014)

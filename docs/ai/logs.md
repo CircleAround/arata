@@ -18,7 +18,7 @@ arata のチェックは、設定の `sources` に書いた記録からしか動
 | cloudwatch-logs (alb_access / json / nginx_access / regex / request_lines) | http_access | login_bruteforce (daily), probe_paths (daily), endpoint_abuse (daily), rate_limited_ip (daily) |
 | cloudtrail-unused-regions | unused_region_event | unused_region_activity (daily) |
 | cost-anomaly | cost_anomaly | cost_anomaly (daily) |
-| cloudwatch-logs (wafv2) | waf_action | waf_block_trend (daily) |
+| cloudwatch-logs (wafv2) | waf_action, waf_client | waf_block_trend (daily), client_mismatch (hourly) |
 | iam-credential-report | iam_credential_report | credential_hygiene (weekly) |
 | guardduty | guardduty | guardduty_findings (weekly) |
 | posture | posture_item | posture (weekly) |

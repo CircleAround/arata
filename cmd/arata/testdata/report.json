@@ -152,6 +152,10 @@
     ],
     "checks_skipped": [
       {
+        "check": "client_mismatch",
+        "reason": "checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`)"
+      },
+      {
         "check": "cost_anomaly",
         "reason": "no cost_anomaly source"
       },

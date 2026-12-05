@@ -30,9 +30,12 @@ const (
 	// KindHTTPUserActivity は有効でない利用者 (state) の要求の、利用者ごとの数 (user_inactive_access。ADR 0098 の 2 節)。
 	// ストアに置くのは日の値 (metrics の From) だけ。http_signup と同じく、クエリ A を時の単位で続きから読むために分ける。
 	KindHTTPUserActivity Kind = "http_user_activity"
-	KindMetric           Kind = "metric"
-	KindPostureItem      Kind = "posture_item"
-	KindGuardDuty        Kind = "guardduty"
+	// KindWAFClient は WAF のログの、TLS の指紋 (JA4) と User-Agent の名乗りの組ごとの数 (client_mismatch。ADR 0100)。
+	// ストアに置くのは日の値 (metrics の From) だけ。wafv2 の集計 (waf_action) と分けるのは、このクエリだけを時の単位で続きから読むため。
+	KindWAFClient   Kind = "waf_client"
+	KindMetric      Kind = "metric"
+	KindPostureItem Kind = "posture_item"
+	KindGuardDuty   Kind = "guardduty"
 	// KindCredentialReport は IAM 認証情報レポートの 1 行 (ユーザー 1 人)。
 	KindCredentialReport Kind = "iam_credential_report" // #nosec G101 -- 名前に credential を含むだけの種類の識別子で、秘密の値ではない
 	// KindAccessAnalyzer は IAM Access Analyzer の ACTIVE な finding 1 件。

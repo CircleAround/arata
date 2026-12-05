@@ -44,6 +44,8 @@ type Checks struct {
 	UserInactiveAccess UserInactiveAccess `yaml:"user_inactive_access"`
 	// UserMultiSource は同じ利用者が 1 時間に多数の広い送り元から使われたことを見る hourly のチェック (ADR 0099。multisource.go)。
 	UserMultiSource UserMultiSource `yaml:"user_multi_source"`
+	// ClientMismatch は TLS の指紋 (JA4) と User-Agent の名乗りの食い違いを見る hourly のチェック (ADR 0100。clientmismatch.go)。
+	ClientMismatch ClientMismatch `yaml:"client_mismatch"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene"`
 	Posture           Posture           `yaml:"posture"`
@@ -592,6 +594,7 @@ func (c *Checks) applyDefaults() {
 		ua.ReturnGap = "24h"
 	}
 	c.UserMultiSource.applyDefaults()
+	c.ClientMismatch.applyDefaults()
 	if len(c.UnusedRegionActivity.ComputeAPIs) == 0 {
 		c.UnusedRegionActivity.ComputeAPIs = DefaultComputeAPIs
 	}
@@ -732,6 +735,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.UserMultiSource.validate(); err != nil {
 		return fmt.Errorf("user_multi_source: %w", err)
+	}
+	if err := c.ClientMismatch.validate(); err != nil {
+		return fmt.Errorf("client_mismatch: %w", err)
 	}
 	if err := c.UnusedRegionActivity.validate(); err != nil {
 		return fmt.Errorf("unused_region_activity: %w", err)

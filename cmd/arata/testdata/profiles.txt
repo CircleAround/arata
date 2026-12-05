@@ -2,6 +2,7 @@ profile daily (window 24h, max_catchup 7d)
   CHECK                   CADENCE  MODE   VIA
   access_denied           daily    event  default-daily
   ai_path_usage           daily    event  default-daily
+  client_mismatch         hourly   event  explicit
   cost_anomaly            daily    event  default-daily
   defense_evasion         daily    event  default-daily
   ecs_exec                hourly   event  explicit
@@ -156,6 +157,9 @@ profile daily (window 24h, max_catchup 7d)
   user_multi_source.high_wide                  既定値     5
   user_multi_source.critical_wide              既定値     4
   user_multi_source.new_within                 既定値     24h
+  client_mismatch.sources                      既定値     []
+  client_mismatch.families                     既定値     []
+  client_mismatch.min_count                    既定値     20
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA

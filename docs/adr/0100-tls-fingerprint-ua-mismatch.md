@@ -244,3 +244,23 @@ client_fingerprints:
 - Insights の `parse` の正規表現で、設定の `claim`・`shape` の書き方 (RE2 との違い) と、`ispresent(<parse の名前>)` を stats の軸にできるか
 - `ja4Fingerprint` が無い要求の割合 (HTTP の要求・計算できない要求)
 - 系統を 8 つ書いたとき、クエリの文の長さと 1 時間の行の数
+
+## 追記
+
+- 2026-12-05 (実装の PR で決めた。開発リードの了承): 2 節の正規表現は、**`/` を書ける**ようにする (2 節の例の `ExampleApp/...` が `/` を含み、UA の名乗りに `/` は欠かせない)。
+  クエリに入れるときに `/` を `\/` に直し、`(?:…)` で包む。`config check` は `"`・`\/`・`\Q`・名前付きの捕捉 (`(?<`・`(?P<`)・制御文字 (改行など) を拒み、包んだ形でも RE2 で読めることを確かめる。
+  クエリの `/.../` から抜け出せないことはファズテスト (`FuzzClientRegexLiteral`) が確かめる
+- 2026-12-05 (同じ。開発リードの了承): 3 節の「medium は ack できる」は、片付けの規則 (ack は同じ Key で重い重大度に上がりうる行だけ。0068) に合わない。B の Key (系統, a 部と b 部, 日) は high にならないので、
+  **B の medium も snooze・resolve だけ**にする。続く正規の道具は allowlist の `client_fingerprints` に書く (playbook の片付けの手順の先頭に書く)
+- 2026-12-05 (実装での追補。決定の形は変わらないので新しい ADR は作らない):
+  - min_count は、A は (系統, JA4) の、B は束 (系統, a 部と b 部) の 1 時間の件数で見る。c 部だけ違う JA4 を多く使う道具は、JA4 ごとには下限に届かないことがあるため。
+    `client_fingerprints` で外す JA4 は、束に足す前に外す
+  - クエリは系統の当たりを `| fields ispresent(cm_<系統>) as c_<系統>, …` で作ってから stats の軸にする (1 節の例の `by ispresent(…)` の形ではなく、ほかのクエリで使っている形)。
+    列の名前は系統の名前から作る (位置ではなく)。系統を並べ替えても、残した時の部品を別の系統と取り違えない
+  - 日の値に、印の候補 (A・B の条件に当たる組。allowlist は見ない) の時ごとの件数 `client_mix_hour` (key `<系統>|<JA4>|<形>|<時>`)、読んだ時の数 `client_mix_hours`、
+    JA4 の形でない要求の数 `client_mix_invalid`、行の上限に当たった時の数 `client_mix_truncated` を足す。判定の下限は `client_mix_hour` で見る
+  - 行の上限に当たった時を分けて引き直すこと (1 節) は、この PR では入れない。当たった時は少なめに数え、coverage.notes に出す。実データで当たるかを見てから足す
+  - allowlist の `source_ips` は、クエリの中では外さない (収集は allowlist を知らない。allowlist を直すと日の値の形が変わるのを避ける)。`trusted_cidrs` は外す。
+    判定のクエリは IP を返さないので、判定の側でも外せない。IP を知るクエリ (5 節) を入れるときに、止める案の IP から外す
+  - 5 節の止める案 (`block_hint`)・IP を知るクエリ (`max_ip_lookups`)・`related` は、次の PR で入れる。この PR の設定は `max_ip_lookups` を持たない
+  - doctor は、`client_cost` (時の部品のクエリの費用) と、wafv2 の `cost` の行に client_mix の 1 日分を出し、`client_ja4` の行に直近 1 時間の通した要求のうち JA4 のある割合を出す
