@@ -20,7 +20,8 @@
   `cloud` (`{provider, region}`。設定の `ip_ranges` を書き、IP がクラウドの事業者の範囲に当たるときだけ。重大度は変えない。`arata help ai ip_ranges`)、
   `created_ids` (signup の行で数えたときだけ。その日にその IP で作られた `<kind>:<id>`。時刻の順に最大 20)、`via` (同じく。経路ごとの数。経路の無い登録は `none`)、
   `first_use` (同じく。作った ID ごとの、同じ日の登録の後の最初の利用: `id`・`first_ip`・`at`・`same_ip` (登録の送り元と同じか)。利用が無い ID は無い。日をまたいでは追わない)、
-  `related: [user_inactive_access]` と `related_users` (作られた ID が同じ日に user_inactive_access の印 S (有効でない状態の要求) か R (再設定の後の利用) を持つとき)
+  `related: [user_inactive_access]` と `related_users` (作られた ID が同じ日に user_inactive_access の印 S (有効でない状態の要求) か R (再設定の後の利用) を持つとき)。
+  送り元の IP が、同じ日に client_mismatch が止める案のために引いた IP にあれば `related` に `client_mismatch` (アプリやブラウザを名乗る道具から来た。その finding の `block_hint` を見る)
 - 材料は Logs Insights のクエリ (パスで数える形は signup_paths、signup の行で数える形は user_activity) を時の単位で続きから読んで作る (同じ時を 2 度読まない)。1 日に読む量は、そのソースの 1 日分
 
 ## まず確かめること

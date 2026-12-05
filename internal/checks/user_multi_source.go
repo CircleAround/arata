@@ -148,6 +148,10 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 	if err != nil {
 		return nil, nil, err
 	}
+	tools, err := clientIPsOn(ctx, q, dates)
+	if err != nil {
+		return nil, nil, err
+	}
 	var obs []Observation
 	for _, date := range dates {
 		for _, user := range sortedMapKeys(per[date]) {
@@ -163,6 +167,11 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 				continue
 			}
 			if o, ok := c.observe(user, date, best, bestN, al, suspect[date]); ok {
+				hit := false
+				for ip := range best.first {
+					hit = hit || tools[date][ip]
+				}
+				addClientRelated(o, hit)
 				if err := addBlockHint(ctx, q, o, best.source, date); err != nil {
 					return nil, nil, err
 				}

@@ -23,7 +23,7 @@ const mismatchChecks = `  client_mismatch:
 func TestClientMismatchDefaults(t *testing.T) {
 	c := DefaultChecks().ClientMismatch
 	// sources と families は既定で空 (読まない。ADR 0014)。min_count は 3 節の仮の値
-	if len(c.Sources) != 0 || len(c.Families) != 0 || c.MinCount != 20 || c.BaselineDays != 14 || c.MinBaselineDays != 7 {
+	if len(c.Sources) != 0 || len(c.Families) != 0 || c.MinCount != 20 || c.MaxIPLookups != 6 || c.BaselineDays != 14 || c.MinBaselineDays != 7 {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -68,6 +68,8 @@ func TestClientMismatchInvalid(t *testing.T) {
 		{"改行 (クエリの行を分ける)", waf, app(`claim: 'Mozilla/5\.0 '`, `claim: "Mozilla\n5"`), "control"},
 		{"長すぎる", waf, app(`claim: 'Mozilla/5\.0 '`, "claim: '"+strings.Repeat("a", 257)+"'"), "256"},
 		{"min_count が負", waf, mismatchChecks + "    min_count: -1\n", "min_count"},
+		{"max_ip_lookups が負", waf, mismatchChecks + "    max_ip_lookups: -1\n", "max_ip_lookups"},
+		{"max_ip_lookups が多すぎる", waf, mismatchChecks + "    max_ip_lookups: 25\n", "max_ip_lookups"},
 		{"baseline_days が長すぎる", waf, mismatchChecks + "    baseline_days: 91\n", "baseline_days"},
 		{"min_baseline_days が baseline_days より長い", waf, mismatchChecks + "    baseline_days: 7\n    min_baseline_days: 8\n", "min_baseline_days"},
 	} {
@@ -89,7 +91,7 @@ func TestClientMismatchInvalid(t *testing.T) {
 
 // sources・families は集計条件 (クエリの形を決める)、min_count は判定だけ (overrides で変えられる)。
 func TestClientMismatchParams(t *testing.T) {
-	if !CollectionParams["sources"] || !CollectionParams["families"] || CollectionParams["min_count"] || CollectionParams["baseline_days"] || CollectionParams["min_baseline_days"] {
+	if !CollectionParams["sources"] || !CollectionParams["families"] || !CollectionParams["max_ip_lookups"] || CollectionParams["min_count"] || CollectionParams["baseline_days"] || CollectionParams["min_baseline_days"] {
 		t.Fatal("params")
 	}
 }

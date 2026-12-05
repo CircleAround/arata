@@ -24,7 +24,7 @@
 - data: `user`、`date`、`source`、`wide_sources` (広い送り元の数)、`hour` (その時の始まり。RFC 3339)、`wide_sources_2h`、`ips` (IP の数)、`narrow_sources` (/24・/48 の数)、
   `sources` (送り元の並び。最初の時刻の順に最大 20: `ip`・`wide`・`first_at`・`requests`・`passed`・`cloud` (当たるときだけ `{provider, region}`)・`ip_list` (当たるときだけ一覧に載った理由))。
   critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`created_at` (`new_id` のとき。登録の時刻)、
-  `state` があれば `related: [user_inactive_access]`。
+  `state` があれば `related: [user_inactive_access]`。送り元の IP が、同じ日に client_mismatch が止める案のために引いた IP にあれば `related` に `client_mismatch`。
   `block_hint` (止める案の材料): `ips` (送り元ごとの `ip` (/32・/128)・`other_users_14d` (評価する日の前の 14 日に、その IP から通った要求をした利用者の数の日ごとの和)・`days_seen_14d` (その IP を見た日の数))、
   `basis` (`ip_user_days`)、`basis_days` (14)、`days_with_data` (根拠の 14 日のうち記録のある日の数。入れたばかりでは少ない)、`truncated_days` (行の上限に当たった日の数。あれば数は少なめ)
 

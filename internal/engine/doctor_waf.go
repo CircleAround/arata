@@ -93,8 +93,11 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 	// 決定 (ADR 0100 の 7 節): client_mix は何回 run しても 1 日に 1 日分を読む。1 回の量は読んでいない時の分 (ふつうは 1 時間か窓の長さ)
 	if client && len(parts) > 0 {
 		gb := daily / 1e9
-		perDayUSD += gb * InsightsUSDPerGB
-		parts = append(parts, fmt.Sprintf("client_mix (client_mismatch): 1 日に 1 日分 (約 %.2f GB、約 %.2f USD/日。時の単位で続きから読む)", gb, gb*InsightsUSDPerGB))
+		lookups := float64(d.cfg.Checks.ClientMismatch.MaxIPLookups)
+		ipGB := gb / 24 * lookups
+		perDayUSD += (gb + ipGB) * InsightsUSDPerGB
+		parts = append(parts, fmt.Sprintf("client_mix (client_mismatch): 1 日に 1 日分 (約 %.2f GB、約 %.2f USD/日。時の単位で続きから読む)。"+
+			"止める案の IP を知るクエリは 1 日に最大 %.0f 回 × 1 時間 (約 %.2f GB、約 %.2f USD/日。判定に届く組のある日だけ)", gb, gb*InsightsUSDPerGB, lookups, ipGB, ipGB*InsightsUSDPerGB))
 	}
 	detail := fmt.Sprintf("1 日のログ 約 %.2f GB (%s)", daily/1e9, how)
 	if len(parts) == 0 {

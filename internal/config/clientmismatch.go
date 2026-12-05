@@ -24,11 +24,16 @@ type ClientMismatch struct {
 	Families []ClientFamily `yaml:"families"`
 	// MinCount は 1 時間の (系統, JA4) の件数の下限。これより少ない組は判定しない (数は日の値に残る)。
 	MinCount int `yaml:"min_count"`
+	// MaxIPLookups は、1 日・1 ソースに、止める案の IP を知るために WAF のログを 1 時間分引き直す回数の上限 (ADR 0100 の 5 節。費用の上限)。
+	MaxIPLookups int `yaml:"max_ip_lookups"`
 	// BaselineDays は、B の束が常連か (前の日に min_count 以上の時があったか) を見る日数 (ADR 0100 の追記)。
 	BaselineDays int `yaml:"baseline_days"`
 	// MinBaselineDays は、常連かを決めるのに要る、記録のある前の日の数。足りない間の B は low (新顔か分からない)。
 	MinBaselineDays int `yaml:"min_baseline_days"`
 }
+
+// MaxClientIPLookups は max_ip_lookups の上限 (1 日の時の数)。
+const MaxClientIPLookups = 24
 
 // ClientFamily は名乗りの系統 1 つ。
 type ClientFamily struct {
@@ -83,6 +88,7 @@ func (f ClientFamily) HasJA4(s string) bool {
 
 func (c *ClientMismatch) applyDefaults() {
 	setInt(&c.MinCount, 20)
+	setInt(&c.MaxIPLookups, 6)
 	setInt(&c.BaselineDays, 14)
 	setInt(&c.MinBaselineDays, 7)
 }
@@ -90,6 +96,9 @@ func (c *ClientMismatch) applyDefaults() {
 func (c ClientMismatch) validate() error {
 	if c.MinCount < 1 {
 		return fmt.Errorf("min_count must be 1 or more (got %d)", c.MinCount)
+	}
+	if c.MaxIPLookups < 1 || c.MaxIPLookups > MaxClientIPLookups {
+		return fmt.Errorf("max_ip_lookups must be 1 to %d (got %d)", MaxClientIPLookups, c.MaxIPLookups)
 	}
 	if c.BaselineDays < 1 || c.BaselineDays > 90 {
 		return fmt.Errorf("baseline_days must be 1 to 90 (got %d)", c.BaselineDays)

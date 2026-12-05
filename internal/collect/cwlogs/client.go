@@ -131,6 +131,10 @@ func (c *Collector) collectClient(ctx context.Context, w collect.Window, sink co
 	if err != nil || first.IsZero() {
 		return err
 	}
+	// 止める案の IP (ADR 0100 の 5 節)。読んだ日の、判定に届く組だけを引く
+	if err := c.lookupClientIPs(ctx, DayStart(first), to); err != nil {
+		return err
+	}
 	return c.emitClient(ctx, DayStart(first), to, sink)
 }
 
@@ -268,6 +272,9 @@ func (c *Collector) emitClient(ctx context.Context, from, to time.Time, sink col
 			if err := emit(day, MetricClientMixHour, k, hourly[k]); err != nil {
 				return err
 			}
+		}
+		if err := c.emitClientIPs(ctx, d, func(name, key string, v float64) error { return emit(day, name, key, v) }); err != nil {
+			return err
 		}
 		top := sortedKeys(unclaimed)
 		sort.SliceStable(top, func(i, j int) bool { return unclaimed[top[i]] > unclaimed[top[j]] })

@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -237,5 +238,134 @@ func TestClientMismatchBRegular(t *testing.T) {
 		if row, ok := TriageRowOf(o.Check, o.Key, o.Severity); !ok || strings.Contains(strings.Join(row.Allowed, ","), TriageAck) {
 			t.Fatalf("%s %s: %+v", o.Key, o.Severity, row)
 		}
+	}
+}
+
+// 道具の束 (a 部と b 部)。
+const cmToolAB = "t13d311100_eeeeeeeeeeee"
+
+// 止める案 (block_hint。ADR 0100 の 5 節): 規則の案は束 (a 部と b 部) の頭の一致と名乗りの組 (A も B も束)。前の 14 日の client_mix で、規則に当たったはずの数と、
+// そのうち本物に見える数 (A は形が ok で一覧の JA4。B は分からないので null)。IP は収集が引いた /32 (IPv6 は /128) だけ。
+// 巻き添えの根拠は ip_user_days の前の 14 日の和 (ソースごとの最大)。表に記録の無い間は null。
+func TestClientMismatchBlockHint(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	h2 := float64(time.Date(2026, 10, 21, 2, 0, 0, 0, time.UTC).Unix())
+	putClient(m, d, "app_ios|"+cmTool+"|ok", 300, 40, map[string]float64{"02": 200})
+	putClient(m, d, "app_ios|"+cmApp+"|ng", 30, 5, map[string]float64{"02": 25})
+	putClient(m, d, "browser|"+cmTool+"|-", 112, 9, map[string]float64{"02": 112})
+	// 前の 14 日 (10-07〜10-20) の client_mix。10-06 は外
+	m.put("2026-10-20", "waf", cwlogs.MetricClientMix, "app_ios|"+cmTool+"|ok", 100)
+	m.put("2026-10-08", "waf", cwlogs.MetricClientMix, "app_ios|"+cmTool+"|ng", 7)
+	m.put("2026-10-06", "waf", cwlogs.MetricClientMix, "app_ios|"+cmTool+"|ok", 999)
+	m.put("2026-10-20", "waf", cwlogs.MetricClientMix, "app_ios|"+cmApp+"|ok", 5000)
+	m.put("2026-10-20", "waf", cwlogs.MetricClientMix, "app_ios|"+cmApp+"|ng", 10)
+	m.put("2026-10-20", "waf", cwlogs.MetricClientMix, "browser|"+cmTool+"|-", 50)
+	m.put("2026-10-19", "waf", cwlogs.MetricClientMix, "browser|"+cmToolC2+"|-", 20)
+	m.put("2026-10-20", "waf", cwlogs.MetricClientMixHours, "", 24)
+	// 収集が引いた IP (A) と、上限で引かなかった組 (B)
+	m.put(d, "waf", cwlogs.MetricClientIPHour, "app_ios|"+cmToolAB, h2)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|203.0.113.7", 120)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|2001:db8::5", 40)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|192.0.2.200", 30) // allowlist の source_ips
+	m.put(d, "waf", cwlogs.MetricClientIPSkipped, "browser|"+cmToolAB, 1)
+	// ip_user_days: 2 つのアプリのソースは IP ごとに大きい方を日ごとに足す
+	for _, r := range []struct {
+		src, date, ip string
+		users         int
+	}{{"app", "2026-10-20", "2001:db8::5", 3}, {"app2", "2026-10-20", "2001:db8::5", 5}, {"app", "2026-10-10", "2001:db8::5", 1}, {"app", "2026-10-21", "203.0.113.7", 9}} {
+		if err := st.ReplaceIPUserDay(t.Context(), r.src, r.date, []store.IPUserRow{{IP: r.ip, Users: r.users}}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	al, err := allowlist.Parse([]byte("source_ips:\n  - cidr: 192.0.2.200/32\n    note: 社内\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, _, err := ClientMismatch{Config: clientConfig()}.EvaluateWithNotes(context.Background(), st, appWindow, al)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Observation{}
+	for _, o := range obs {
+		got[o.Key] = o
+	}
+	a := got["app_ios|"+cmToolAB+"|"+d].Data["block_hint"].(map[string]any)
+	if r := a["rule"].(map[string]any); r["ja4_prefix"] != cmToolAB || r["ua_claim_family"] != "app_ios" {
+		t.Fatalf("%+v", r)
+	}
+	if a["rule_matches_14d"] != 107.0 || a["rule_legit_requests_14d"] != 0.0 || a["basis_days"] != 14 || a["days_with_data"] != 1 || a["ip_lookup"] != "done" {
+		t.Fatalf("%+v", a)
+	}
+	ips := a["ips"].([]map[string]any)
+	if len(ips) != 2 || ips[0]["ip"] != "203.0.113.7/32" || ips[0]["requests"] != 120.0 || ips[0]["other_users_14d"] != 0 ||
+		ips[1]["ip"] != "2001:db8::5/128" || ips[1]["other_users_14d"] != 6 {
+		t.Fatalf("%+v", ips)
+	}
+	// 一覧の JA4 で形が崩れた組: 規則は本物のアプリにも当たる (本物に見える 5000 件)。IP は引いていない
+	listed := got["app_ios|t13d1516h2_aaaaaaaaaaaa|"+d].Data["block_hint"].(map[string]any)
+	if listed["rule_legit_requests_14d"] != 5000.0 || listed["rule_matches_14d"] != 5010.0 || listed["ip_lookup"] != "not_looked_up" {
+		t.Fatalf("%+v", listed)
+	}
+	b := got["browser|t13d311100_eeeeeeeeeeee|"+d].Data["block_hint"].(map[string]any)
+	if r := b["rule"].(map[string]any); r["ja4_prefix"] != "t13d311100_eeeeeeeeeeee" || r["ua_claim_family"] != "browser" {
+		t.Fatalf("%+v", r)
+	}
+	if b["rule_matches_14d"] != 70.0 || b["rule_legit_requests_14d"] != nil || b["ip_lookup"] != "skipped" {
+		t.Fatalf("%+v", b)
+	}
+	if _, ok := b["ips"]; ok {
+		t.Fatalf("%+v", b)
+	}
+}
+
+// related (ADR 0100 の 3 節): 引いた IP が、同じ日の signup_burst・user_multi_source の送り元にあれば指す。
+func TestClientMismatchRelated(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	putClient(m, d, "app_ios|"+cmTool+"|ok", 300, 40, map[string]float64{"02": 200})
+	m.put(d, "waf", cwlogs.MetricClientIPHour, "app_ios|"+cmToolAB, 1)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|203.0.113.7", 120)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|198.51.100.23", 20)
+	m.put(d, "web", cwlogs.MetricSignupWindowMax, "203.0.113.7", 30)
+	m.put(d, "app", cwlogs.MetricMultiIPs, "user:80|198.51.100.23", 1)
+	m.put("2026-10-19", "web", cwlogs.MetricSignupWindowMax, "198.51.100.23", 30) // 別の日
+	obs, _, err := ClientMismatch{Config: clientConfig()}.EvaluateWithNotes(context.Background(), st, appWindow, nil)
+	if err != nil || len(obs) != 1 {
+		t.Fatal(err, obs)
+	}
+	if r := obs[0].Data["related"]; fmt.Sprint(r) != "[signup_burst user_multi_source]" {
+		t.Fatalf("%v", obs[0].Data)
+	}
+	if r := obs[0].Data["related_ips"]; fmt.Sprint(r) != "map[signup_burst:[203.0.113.7] user_multi_source:[198.51.100.23]]" {
+		t.Fatalf("%v", r)
+	}
+}
+
+// 逆向きの related: signup_burst と user_multi_source は、送り元が client_mismatch の引いた IP なら client_mismatch を指す。
+func TestRelatedToClientMismatch(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|198.51.100.77", 120)
+	m.put(d, "waf", cwlogs.MetricClientIP, "app_ios|"+cmToolAB+"|10.1.0.5", 20)
+	m.put(d, "web", cwlogs.MetricSignupWindowMax, "198.51.100.77", 30)
+	m.put(d, "web", cwlogs.MetricSignupCount, "198.51.100.77", 30)
+	m.put(d, "web", cwlogs.MetricSignupWindowMax, "198.51.100.40", 30)
+	m.put(d, "web", cwlogs.MetricSignupCount, "198.51.100.40", 30)
+	sb := evaluate(t, SignupBurst{Config: signupConfig("web")}, st, appAllowlist(t))
+	if r := fmt.Sprint(sb["198.51.100.77|"+d].Data["related"]); r != "[client_mismatch]" {
+		t.Fatalf("%v", sb["198.51.100.77|"+d].Data)
+	}
+	if _, ok := sb["198.51.100.40|"+d].Data["related"]; ok {
+		t.Fatalf("%v", sb["198.51.100.40|"+d].Data)
+	}
+	h := time.Date(2026, 10, 21, 2, 0, 0, 0, time.UTC)
+	putMulti(m, d, "app", "user:80", multiSeed{wide: 6, hour: h, ips: []string{"192.0.2.10", "198.51.100.2", "192.168.0.4", "10.1.0.5", "172.16.0.6", "2001:db8::1"}})
+	ms := evaluate(t, UserMultiSource{Config: multiConfig("app")}, st, nil)
+	if r := fmt.Sprint(ms["user:80|"+d].Data["related"]); r != "[client_mismatch]" {
+		t.Fatalf("%v", ms["user:80|"+d].Data)
 	}
 }

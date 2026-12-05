@@ -149,12 +149,17 @@ func (c ClientMismatch) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 			}
 		}
 	}
+	looked, err := readClientIPs(ctx, q, c.Config, dates)
+	if err != nil {
+		return nil, nil, err
+	}
 	base, err := c.readBaseline(ctx, q, dates, al)
 	if err != nil {
 		return nil, nil, err
 	}
 	var obs []Observation
 	for _, date := range dates {
+		var basis *clientBasis
 		short := false
 		for _, k := range sortedMapKeys(groups[date]) {
 			g := groups[date][k]
@@ -164,6 +169,11 @@ func (c ClientMismatch) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 			}
 			if peak < float64(c.Config.MinCount) {
 				continue
+			}
+			if basis == nil {
+				if basis, err = c.readBasis(ctx, q, date); err != nil {
+					return nil, nil, err
+				}
 			}
 			o := c.observe(g, date, peak)
 			if !g.app {
@@ -180,6 +190,7 @@ func (c ClientMismatch) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 					o.Data["regular"] = false
 				}
 			}
+			c.addBlockHint(o, g, basis, looked[date][k], al)
 			obs = append(obs, o)
 		}
 		if short {

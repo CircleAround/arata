@@ -150,6 +150,10 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 	if err != nil {
 		return nil, err
 	}
+	tools, err := clientIPsOn(ctx, q, dates)
+	if err != nil {
+		return nil, err
+	}
 	var obs []Observation
 	for _, date := range dates {
 		ips := make([]string, 0, len(vals[date]))
@@ -172,7 +176,9 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 				}
 			}
 			sort.Strings(v.related)
-			obs = append(obs, c.observe(ip, date, *v, minCount, shared))
+			o := c.observe(ip, date, *v, minCount, shared)
+			addClientRelated(o, tools[date][ip])
+			obs = append(obs, o)
 		}
 	}
 	return obs, nil

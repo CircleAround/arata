@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,7 @@ func TestClientMismatchAcrossProfiles(t *testing.T) {
 			cwlogstest.Rows("t", t, "ja4", "t13d311100_eeeeeeeeeeee_ffffffffffff", "has_ua", "1", "c_app_ios", "0", "s_app_ios", "0", "c_browser", "1", "n", "120", "ips", "9"),
 		}
 	}})
+	h.logs.On("stats count(*) as n by ip", cwlogstest.Response{Rows: []map[string]string{cwlogstest.Rows("ip", "198.51.100.9", "n", "100")}})
 	e := h.open(t)
 	r, err := e.Run(ctx, "sdaily")
 	if err != nil {
@@ -72,6 +74,16 @@ func TestClientMismatchAcrossProfiles(t *testing.T) {
 	got := classes(r.Report)
 	if got["client_mismatch/app_ios|t13d311100_eeeeeeeeeeee|2026-10-21"] != "new" || got["client_mismatch/browser|t13d311100_eeeeeeeeeeee|2026-10-21"] != "new" {
 		t.Fatalf("daily findings: %v", got)
+	}
+	// 止める案: 収集が 02 時を引き直した IP (/32) が付く
+	for _, f := range r.Report.Findings.New {
+		if f.Check != "client_mismatch" {
+			continue
+		}
+		bh, _ := f.Data["block_hint"].(map[string]any)
+		if bh == nil || bh["ip_lookup"] != "done" || !strings.Contains(fmt.Sprint(bh["ips"]), "198.51.100.9/32") {
+			t.Fatalf("%s: %+v", f.Key, f.Data)
+		}
 	}
 	// hourly は読んだ時を読み直さない (新しく読むのは 1 時間だけ)
 	h.now = h.now.Add(time.Hour)
@@ -101,7 +113,7 @@ func TestDoctorClientMismatch(t *testing.T) {
 	}
 	for item, wants := range map[string][]string{
 		"waf/client_cost": {"client_mix", "hourly", "sdaily", "1 時間ずつ"},
-		"waf/cost":        {"client_mix (client_mismatch): 1 日に 1 日分"},
+		"waf/cost":        {"client_mix (client_mismatch): 1 日に 1 日分", "止める案の IP を知るクエリは 1 日に最大 6 回 × 1 時間"},
 		"waf/client_ja4":  {"200 件", "150 件 (75%)"},
 	} {
 		for _, want := range wants {

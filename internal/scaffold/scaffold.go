@@ -165,6 +165,7 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"user_multi_source.new_within":                "作ったばかりの id (登録の時刻からの長さ。1h〜7d)。集計条件",
 	"client_mismatch.sources":                     "JA4 と UA の名乗りを数える wafv2 のソースの id。空なら読まない。集計条件",
 	"client_mismatch.families":                    "名乗りの系統 (8 つまで。例 [{ name: app_ios, kind: app, claim: 'ExampleApp/[^ ]* \\([^)]*ios', shape: '<UA の全体の正規表現>', ja4: [<本物のアプリの JA4>] }, { name: browser, kind: browser, claim: 'Mozilla/5\\.0 ' }])。空なら何もしない。選び方は playbook。集計条件",
+	"client_mismatch.max_ip_lookups":              "止める案の IP を知るために WAF のログを 1 時間分引き直す、1 日・1 ソースの回数の上限 (1〜24。high を先に。仮の値)。集計条件",
 	"client_mismatch.min_count":                   "1 時間の束 (系統, JA4 の a 部と b 部) の件数の下限。これより少ない束は判定しない (仮の値。日の値 client_mix_hour で見直す)",
 	"client_mismatch.baseline_days":               "ブラウザの束が常連か (前の日に 1 時間 min_count 以上の時があったか) を見る日数。常連は low、新顔は medium",
 	"client_mismatch.min_baseline_days":           "常連かを決めるのに要る、記録のある前の日の数。足りない間のブラウザの束は low",
