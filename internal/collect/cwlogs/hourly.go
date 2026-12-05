@@ -10,6 +10,7 @@ import (
 	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // 時の単位で続きだけを読む (sources[].collect: hourly。ADR 0065)。
@@ -35,6 +36,11 @@ type PartStore interface {
 // LastSeenStore は利用者の最後の活動の日の置き場所 (store.Store.TouchUsers。ADR 0098 の 4 節)。
 type LastSeenStore interface {
 	TouchUsers(ctx context.Context, source, date string, users []string, keepFrom string) (prev map[string]string, since string, err error)
+}
+
+// IPUserStore は IP ごとの利用者の数の置き場所 (store.Store.ReplaceIPUserDay。ADR 0099 の 7 節)。
+type IPUserStore interface {
+	ReplaceIPUserDay(ctx context.Context, source, date string, rows []store.IPUserRow, keepFrom string) error
 }
 
 // DefaultPartRetentionDays は部分の行を残す日数の既定。

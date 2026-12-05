@@ -144,3 +144,52 @@ func TestUserMultiSourceNoSignupNote(t *testing.T) {
 		t.Fatalf("%q", notes)
 	}
 }
+
+// 止める案 (block_hint。ADR 0099 の 7 節): 送り元の IP を /32 (IPv6 は /128) だけで出し、巻き添えの根拠として、
+// 評価する日の前の 14 日の ip_user_days (同じソース) の利用者の数の和と、その IP を見た日の数を添える。範囲は出さない。
+func TestUserMultiSourceBlockHint(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	h := time.Date(2026, 10, 21, 2, 0, 0, 0, time.UTC)
+	putMulti(m, d, "app", "user:80", multiSeed{wide: 5, hour: h, ips: []string{"192.0.2.10", "198.51.100.2", "192.168.0.4", "10.1.0.5", "2001:db8::1"}})
+	put := func(src, date string, rows ...store.IPUserRow) {
+		t.Helper()
+		if err := st.ReplaceIPUserDay(t.Context(), src, date, rows, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("app", "2026-10-06", store.IPUserRow{IP: "198.51.100.2", Users: 9}) // 15 日前: 根拠の外 (前の 14 日は 10-07〜10-20)
+	put("app", "2026-10-08", store.IPUserRow{IP: "198.51.100.2", Users: 2})
+	put("app", "2026-10-20", store.IPUserRow{IP: "198.51.100.2", Users: 1}, store.IPUserRow{IP: "2001:db8::1", Users: 3})
+	put("app", "2026-10-21", store.IPUserRow{IP: "198.51.100.2", Users: 50}) // 評価する日: 根拠の外
+	put("other", "2026-10-20", store.IPUserRow{IP: "192.0.2.10", Users: 7})  // ほかのソース: 数えない
+	m.put("2026-10-20", "app", cwlogs.MetricActivityTruncated, "", 1)        // 時の部品が切れた日を含む
+	obs := evaluate(t, UserMultiSource{Config: multiConfig("app")}, st, nil)
+	bh, ok := obs["user:80|2026-10-21"].Data["block_hint"].(map[string]any)
+	if !ok {
+		t.Fatalf("%+v", obs["user:80|2026-10-21"].Data)
+	}
+	ips := bh["ips"].([]map[string]any)
+	byIP := map[string]map[string]any{}
+	for _, e := range ips {
+		byIP[e["ip"].(string)] = e
+	}
+	if len(ips) != 5 || bh["basis"] != "ip_user_days" || bh["basis_days"] != 14 || bh["days_with_data"] != 2 || bh["truncated_days"] != 1 {
+		t.Fatalf("%+v", bh)
+	}
+	if e := byIP["198.51.100.2/32"]; e["other_users_14d"] != 3 || e["days_seen_14d"] != 2 {
+		t.Fatalf("%+v", e)
+	}
+	if e := byIP["2001:db8::1/128"]; e["other_users_14d"] != 3 || e["days_seen_14d"] != 1 {
+		t.Fatalf("%+v", e)
+	}
+	if e := byIP["192.0.2.10/32"]; e["other_users_14d"] != 0 || e["days_seen_14d"] != 0 {
+		t.Fatalf("%+v", e)
+	}
+	for ip := range byIP {
+		if !strings.HasSuffix(ip, "/32") && !strings.HasSuffix(ip, "/128") {
+			t.Fatalf("範囲を出さない: %s", ip)
+		}
+	}
+}

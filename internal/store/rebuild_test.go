@@ -79,6 +79,10 @@ func buildHistory(t *testing.T, st *Dir) {
 	if _, _, err := st.TouchUsers(ctx, "web", "2026-10-21", []string{"user:42"}, ""); err != nil {
 		t.Fatal(err)
 	}
+	// IP ごとの利用者の数も raw に書かないので引き継ぐ (ADR 0099 の 7 節)
+	if err := st.ReplaceIPUserDay(ctx, "web", "2026-10-21", []IPUserRow{{IP: "198.51.100.7", Users: 2}}, ""); err != nil {
+		t.Fatal(err)
+	}
 
 	// run 1 (init 相当。主体は baseline)
 	if err := st.BeginRun(ctx, Run{ID: "r1", Profile: "init", WindowFrom: c1.Add(-24 * time.Hour), WindowTo: c1, StartedAt: c1, Status: "running"}); err != nil {
@@ -257,7 +261,7 @@ func TestRebuildFromScratch(t *testing.T) {
 	got := dump(t, dir)
 	diffTables(t, before, got, "events", "principal_ips", "metrics", "snapshot_items")
 	// raw に無いものは空から。主体は既定で unknown (一度全部報告される)
-	for _, tb := range []string{"runs", "findings", "finding_events", "meta", "ip_list_days", "user_last_seen"} {
+	for _, tb := range []string{"runs", "findings", "finding_events", "meta", "ip_list_days", "user_last_seen", "ip_user_days"} {
 		if len(got[tb]) != 0 {
 			t.Errorf("%s must be empty: %v", tb, got[tb])
 		}

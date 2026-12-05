@@ -36,7 +36,7 @@ type rebuildOutput struct {
 	Backup          string         `json:"backup,omitempty"`
 }
 
-var carriedOver = []string{"runs", "findings", "finding_events", "meta", "principal status", "ip_list_days"}
+var carriedOver = []string{"runs", "findings", "finding_events", "meta", "principal status", "ip_list_days", "user_last_seen", "ip_user_days"}
 
 func newRebuildCmd(d *Deps, g *globalFlags) *subcmd.Command {
 	var o store.RebuildOptions

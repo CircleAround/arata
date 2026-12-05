@@ -887,6 +887,11 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			c.LastSeen = e.st
 			c.LastSeenRetentionDays = int(e.cfg.Retention.UserLastSeen / (24 * time.Hour))
 		}
+		if e.cfg.Checks.UserMultiSource.Covers(src.ID) {
+			// IP ごとの利用者の数 (ADR 0099 の 7 節)。user_multi_source の止める案の巻き添えの根拠
+			c.IPUsers = e.st
+			c.IPUsersRetentionDays = e.cfg.Retention.IPUserDaysDays()
+		}
 		// 怪しい IP の一覧の元の日の値は、一覧を作るときだけ出す (ADR 0069)
 		c.IPList = e.cfg.IPList != nil
 		if e.deps.Sleep != nil {

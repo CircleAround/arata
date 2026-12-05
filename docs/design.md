@@ -765,6 +765,12 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (チェック): その日の最も多い時の広い送り元が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・new_id・R・N・D) があれば critical。
   2 つのソースは足さずに多い方。allowlist の `source_ips` の送り元は、残した IP が全部のときだけ数え直して除く。クラウドの範囲と怪しい IP の一覧は `sources[]` に添えるだけ。
   `high_wide`・`critical_wide` は判定だけのパラメータ (overrides で変えられる)、`sources`・`new_within` は集計条件
+- 決定 (X の multi_source。ADR 0099 の 6 節): 収集は R・N の候補の再設定と利用の送り元ごとに、その時のその利用者の広い送り元の数を `inactive_signal_ip_wide`
+  (key = `<kind>:<id>|<reset か use>|<送り元>`。3 以上のときだけ) に出す。`user_multi_source` も同じソースを読むときだけ。
+  user_inactive_access のチェックは、その数が `user_multi_source.critical_wide` 以上の送り元に X の理由 `multi_source` を付ける (allowlist の `source_ips` の送り元は付けない)
+- 決定 (止める案。ADR 0099 の 7 節): finding の data に `block_hint` (`ips`: 送り元ごとの `ip` (/32・/128)・`other_users_14d`・`days_seen_14d`、`basis: ip_user_days`、`basis_days: 14`、
+  `days_with_data` (根拠の 14 日のうち ip_user_days の行のある日の数)、`truncated_days` (A が行の上限に当たった日の数))。根拠は評価する日の前の 14 日の、同じソースの `ip_user_days`。
+  表は利用者と IP の組を持たないので、この利用者が前の日に同じ IP を使っていれば、その日の数に入る (多めに出る。止めない向き)
 - doctor: `activity_cost` の行に user_multi_source も入る (A は 1 本のまま)
 - 未確認 (実データで確かめる): 正規の利用者の広い送り元の分布 (`multi_source_dist`)、`high_wide`・`critical_wide` の値 (仮の値)、`new_within` の長さ、IP の 256・残す利用者の 500 で足りるか
 
@@ -1120,6 +1126,7 @@ SQLite ファイルは数十 MB 程度に収まる想定 (集計のみ保存す�
 | `metric_parts` | source, query, hour, date, rows | 決定 (ADR 0065。schema 7): 時の単位で読む cloudwatch-logs のソース (`collect: hourly`) の、Logs Insights のクエリが返した行 (部分の行) を (source, query, hour) ごとに丸ごと置き換えて残す。日の値 (`metrics`) はその日の全部の時の行から作る。raw には書かない作業用の行で、rebuild は既存の SQLite から引き継ぐ。確定した日から 3 日より古いものは書くときに消す。決定 (実データで直した): ただし 1 回の収集で読んでいる範囲 (その始まりの日から) の行は消さない。3 日より長い範囲を 1 回で読むと (`collect --window 8d`・追いつき)、後の時を書くときに前の日の行が消え、その日の値が空になった |
 | `ip_list_days` | date, source, reason, ip, count | 決定 (ADR 0069。schema 9): 怪しい IP の一覧。収集が成功した cloudwatch-logs のソースについて、読んだ日の一覧を日の値 (`waf_block_ip_suspect`・`waf_allow_probe_ip`・`probe_hits`・`sign_in_failures`) から作り直し、(date, source) ごとに丸ごと置き換える (日の値の作り直しで二重に数えない)。IP は `netip` で読み直した正規の形だけ。allowlist の `source_ips` の IP は載せない。first_seen・last_seen・件数は読むときに組み立てる。raw には書かず、rebuild は既存の SQLite から引き継ぐ。決定: 保持の期間 (`retention.ip_list`) より前の日の行は、書くときに全部のソースについて消す (prune がまだ無いので `metric_parts` と同じく書くときに消す)。run の stats の `ip_list` に理由ごとの載った (日, ソース, IP) の数・読めなかった値の数・既知の送信元の数・sign_in_failure の日 / 窓の載り方の数を残す |
 | `user_last_seen` | source, kind, id, first_date, last_date, prev_date | 決定 (ADR 0098 の 4 節。schema 10): 利用者の最後の活動の日 (印 D の材料)。A (2-11) を時ごとに読んだとき、その時のふつうの利用者 (state なし。by の要求は外してある) で進める。持つのは種類・内部の ID・日だけ (時刻・送り元・パスは持たない)。ADR の表に `prev_date` (last_date の前の活動の日) を足した: 同じ日のほかの時を読んでも「その日より前の最後の日」を返すため。読み残した前の日を後で読んだときは last_date を戻さず、分からなければ「?」(休眠と取り違えない)。始まりの日は `meta` の `user_last_seen_since:<source>`。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.user_last_seen` より古い last_date の行は、書くときに消す |
+| `ip_user_days` | date, source, ip, users | 決定 (ADR 0099 の 7 節。schema 11): IP ごとの、通った要求をした異なる利用者の数 (`user_multi_source` の止める案の巻き添えの根拠)。`user_multi_source` のソースで、A (2-11) から日の値を作るとき、その日の行から (date, source) ごとに丸ごと置き換える。数えるのは state の無い利用者の通った要求だけ (state・`by` の付いた要求、登録・auth だけの行は数えない)。持つのは IP と数だけ (利用者と IP の組は持たない)。IP は `netip` の正規の形だけ (ストアでも確かめ直す)。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.ip_user_days` より前の日の行は、書くときに全部のソースについて消す |
 | `findings` | id, check, key, severity, first_seen, last_seen, last_changed, status (open/resolved/acked/snoozed), reported_at, fingerprint, data, suppressed_severity | 差分判定の中核。決定: `fingerprint` 列を追加 (4-2)。決定: `suppressed_severity` (ack / snooze したときの重大度。open / resolved では空) を追加 (schema 5、ADR 0022)。移行では既存の acked / snoozed の行に今の severity を入れる |
 | `posture` | check, resource, value, first_seen, last_changed | 姿勢チェックの現在値。決定: 作らず `snapshot_items` にまとめた (ADR 0015) |
 | `snapshot_items` | kind, source, key, data, collected_at | 決定: アカウント単位の状態 (認証情報レポート・GuardDuty・Access Analyzer・姿勢・WAF の WebACL の設定) の最新のスナップショット。収集が成功したときだけ (kind, source) 単位で丸ごと置き換える (ADR 0015)。決定 (ADR 0033): 置き換えたら raw に `snapshot_replaced` の行 (置き換えた収集の時刻と件数) を書く (0 件の置き換えと失敗した収集を rebuild が見分ける) |
@@ -1138,6 +1145,7 @@ retention:
   runs:      400d
   ip_list:   30d       # 怪しい IP の一覧 (ADR 0069)。書くときに消す。ip_list.active 以上
   user_last_seen: 400d # 利用者の最後の活動の日 (ADR 0098)。書くときに消す。日の単位で、user_inactive_access.dormant_days 以上
+  ip_user_days: 15d    # IP ごとの利用者の数 (ADR 0099)。書くときに消す。日の単位で 15d 以上 (止める案の根拠は評価する日の前の 14 日)
 ```
 
 `prune` は `run` の最後に自動で走り、`arata prune --dry-run` で対象を確認できる。

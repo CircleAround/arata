@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,6 +23,8 @@ import (
 //   - X は、候補の再設定と利用の送り元が、怪しい IP の一覧 (suspect_ip_reasons の理由で、評価する日にアクティブ)・クラウドの事業者の範囲 (cloud_ranges)・
 //     その日に reset_window の中で 2 つ以上の id を再設定した送り元 (収集の inactive_reset_ips)・その日の signup_burst の送り元、のどれかに当たるとき。
 //     allowlist の source_ips の送り元は X にしない
+//   - X の multi_source (ADR 0099 の 6 節): 候補の再設定か利用の送り元の時に、その利用者が user_multi_source の critical_wide 以上の広い送り元から使われた
+//     (収集の inactive_signal_ip_wide。user_multi_source も同じソースを読むときだけ)
 //   - 同じ利用者・同じ日の S と重なれば 1 つの finding にまとめる (重大度は重い方。critical は critical のまま)
 //   - 作られた ID が同じ日の signup_burst の送り元のものなら、related に signup_burst を、signup_ip にその送り元を書く
 
@@ -31,6 +34,7 @@ const (
 	xCloud       = "cloud"
 	xResetMany   = "reset_many"
 	xSignupBurst = "signup_burst"
+	xMultiSource = "multi_source"
 )
 
 // signalCandidate は候補 1 人の、ある日の値 (ソースをまたいで足したもの)。
@@ -38,6 +42,7 @@ type signalCandidate struct {
 	flags   map[string]bool
 	at      float64
 	ips     map[string]map[string]float64 // reset・use → 送り元 → 時刻
+	wide    map[string]float64            // reset・use|送り元 → その時の広い送り元の数 (X の multi_source)
 	prev    float64
 	hasPrev bool
 	source  string
@@ -58,7 +63,7 @@ func orderedSignals(flags map[string]bool) []string {
 func (c UserInactiveAccess) candidates(ctx context.Context, q store.Query, dates []string) (map[string]map[string]*signalCandidate, map[string]map[string]bool, error) {
 	cands := map[string]map[string]*signalCandidate{}
 	resetMany := map[string]map[string]bool{} // 日 → 送り元
-	for _, name := range []string{cwlogs.MetricSignalUsers, cwlogs.MetricSignalIPs, cwlogs.MetricSignalPrev, cwlogs.MetricResetIPs} {
+	for _, name := range []string{cwlogs.MetricSignalUsers, cwlogs.MetricSignalIPs, cwlogs.MetricSignalIPWide, cwlogs.MetricSignalPrev, cwlogs.MetricResetIPs} {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
 		if err != nil {
 			return nil, nil, err
@@ -88,7 +93,7 @@ func (c UserInactiveAccess) candidates(ctx context.Context, q store.Query, dates
 					cands[m.Date] = map[string]*signalCandidate{}
 				}
 				if v == nil {
-					v = &signalCandidate{flags: map[string]bool{}, ips: map[string]map[string]float64{}, source: m.Source}
+					v = &signalCandidate{flags: map[string]bool{}, ips: map[string]map[string]float64{}, wide: map[string]float64{}, source: m.Source}
 					cands[m.Date][ks[0]] = v
 				}
 				for _, f := range strings.Split(ks[1], "+") {
@@ -108,6 +113,10 @@ func (c UserInactiveAccess) candidates(ctx context.Context, q store.Query, dates
 				}
 				if t, ok := v.ips[ks[1]][ks[2]]; !ok || m.Value < t {
 					v.ips[ks[1]][ks[2]] = m.Value
+				}
+			case cwlogs.MetricSignalIPWide:
+				if len(ks) == 3 && c.Multi.Covers(m.Source) {
+					v.wide[ks[1]+"|"+ks[2]] = max(v.wide[ks[1]+"|"+ks[2]], m.Value)
 				}
 			case cwlogs.MetricSignalPrev:
 				v.prev, v.hasPrev = m.Value, true
@@ -214,8 +223,14 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 			x := map[string][]string{}
 			for _, role := range []string{"reset", "use"} {
 				for ip := range v.ips[role] {
-					if r := reasons(date, ip); len(r) > 0 {
-						x[ip] = r
+					r := reasons(date, ip)
+					if c.Multi.CriticalWide > 0 && v.wide[role+"|"+ip] >= float64(c.Multi.CriticalWide) && !(al != nil && al.SourceIPAllowed(ip)) {
+						r = append(r, xMultiSource)
+					}
+					for _, reason := range r {
+						if !slices.Contains(x[ip], reason) {
+							x[ip] = append(x[ip], reason)
+						}
 					}
 				}
 			}

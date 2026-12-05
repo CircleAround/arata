@@ -167,6 +167,14 @@ type IPListRow struct {
 	Count  float64
 }
 
+// IPUserRow は IP ごとの、通った要求をした異なる利用者の数の 1 行 (ip_user_days。ADR 0099 の 7 節)。IP は正規の形 (netip.Addr.String())。
+type IPUserRow struct {
+	Date   string
+	Source string
+	IP     string
+	Users  int
+}
+
 // Query は読み取り側。チェックの Evaluate にはこれだけを渡す。
 type Query interface {
 	Events(ctx context.Context, from, to time.Time, f EventFilter) ([]record.TrailEvent, error)
@@ -191,6 +199,8 @@ type Query interface {
 	HistorySince(ctx context.Context) (time.Time, error)
 	// IPListDays は怪しい IP の一覧の、date が [from, to] の行 (ADR 0069)。空の from / to は条件にしない。
 	IPListDays(ctx context.Context, from, to string) ([]IPListRow, error)
+	// IPUserDays は IP ごとの利用者の数の、date が [from, to] の行 (ADR 0099 の 7 節)。空の from / to は条件にしない。
+	IPUserDays(ctx context.Context, from, to string) ([]IPUserRow, error)
 }
 
 // StatusUpdate は SetFindingStatuses の 1 件 (引数の意味は SetFindingStatus と同じ)。
@@ -241,6 +251,9 @@ type Store interface {
 	// 記録が無ければ ""、date より前の日が分からなければ "?" (読み残した前の日を後で読んだとき)。since はこのソースの表の始まりの日 (無ければ date で始める)。
 	// keepFrom (空でなければ) より前に最後の活動の日がある行は消す。
 	TouchUsers(ctx context.Context, source, date string, users []string, keepFrom string) (prev map[string]string, since string, err error)
+	// ReplaceIPUserDay は (source, date) の IP ごとの利用者の数を丸ごと置き換え、keepFrom より前の日の行を消す (ADR 0099 の 7 節)。
+	// rows の Date・Source は使わない。形に合わない IP・負の数の行は書かない。
+	ReplaceIPUserDay(ctx context.Context, source, date string, rows []IPUserRow, keepFrom string) error
 	// AddFindingEvents は状態遷移を追記する。
 	AddFindingEvents(ctx context.Context, evs []FindingEvent) error
 	// Path はストアのファイルがあるローカルのディレクトリ (s3 では一時ディレクトリ)。

@@ -167,3 +167,43 @@ func TestSignupBurstRelatedAndFirstUse(t *testing.T) {
 		t.Fatalf("%+v", o.Data)
 	}
 }
+
+// X の理由 multi_source (ADR 0099 の 6 節): 候補の再設定か利用の送り元の時に、その利用者が critical_wide 以上の広い送り元から使われた。
+// user_multi_source も同じソースを読むときだけ。allowlist の source_ips の送り元は X にしない。
+func TestUserInactiveAccessXMultiSource(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	at := func(h, mi int) time.Time { return time.Date(2026, 10, 21, h, mi, 0, 0, time.UTC) }
+	putCand(m, d, "user:77", "R", at(6, 0), "", "reset", "192.0.2.210", "use", "192.0.2.211") // R+X (multi_source)
+	m.put(d, "app", cwlogs.MetricSignalIPWide, "user:77|use|192.0.2.211", 4)
+	putCand(m, d, "user:78", "R", at(7, 0), "", "reset", "192.0.2.212", "use", "192.0.2.213") // critical_wide に届かない: 報告しない
+	m.put(d, "app", cwlogs.MetricSignalIPWide, "user:78|use|192.0.2.213", 3)
+	putCand(m, d, "user:79", "R", at(8, 0), "", "reset", "192.0.2.214", "use", "203.0.113.20") // source_ips の送り元は X にしない
+	m.put(d, "app", cwlogs.MetricSignalIPWide, "user:79|use|203.0.113.20", 6)
+
+	c, _ := signalChecks(t, st)
+	c.Multi = config.UserMultiSource{Sources: []string{"app"}, HighWide: 5, CriticalWide: 4, NewWithin: "24h"}
+	obs, _, err := c.EvaluateWithNotes(t.Context(), st, appWindow, appAllowlist(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Observation{}
+	for _, o := range obs {
+		got[o.Key] = o
+	}
+	if k := keysOf(got); k != "user:77|2026-10-21" {
+		t.Fatalf("obs: %s", k)
+	}
+	o := got["user:77|2026-10-21"]
+	x, _ := o.Data["x_reasons"].(map[string][]string)
+	if o.Severity != High || strings.Join(x["192.0.2.211"], ",") != "multi_source" || strings.Join(o.Data["signals"].([]string), ",") != "R,X" {
+		t.Fatalf("%+v", o.Data)
+	}
+	// user_multi_source を読まない設定では multi_source を使わない
+	c.Multi = config.UserMultiSource{}
+	obs, _, err = c.EvaluateWithNotes(t.Context(), st, appWindow, appAllowlist(t))
+	if err != nil || len(obs) != 0 {
+		t.Fatalf("%v %+v", err, obs)
+	}
+}

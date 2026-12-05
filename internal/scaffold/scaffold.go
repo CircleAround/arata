@@ -533,6 +533,7 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	w("  runs: %s\n", r.RunsRaw)
 	cm("  ip_list: "+r.IPListRaw, "怪しい IP の一覧の保持の期間 M。M より前の日の行は書くときに消す")
 	cm("  user_last_seen: "+r.UserLastSeenRaw, "利用者の最後の活動の日 (user_inactive_access の休眠)。最後の活動がこれより古い利用者の行は消す。dormant_days より短くできない")
+	cm("  ip_user_days: "+r.IPUserDaysRaw, "IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠。IP と数だけ)。これより前の日の行は消す。15d より短くできない")
 	return []byte(b.String())
 }
 

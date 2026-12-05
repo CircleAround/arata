@@ -144,6 +144,19 @@ func (c *Config) validateUserLastSeen() error {
 	return nil
 }
 
+// validateIPUserDays は retention.ip_user_days を確かめる (ADR 0099 の 7 節)。止める案の根拠は評価する日の前の BlockHintDays 日なので、
+// その日を足した長さより短くできない。
+func (c *Config) validateIPUserDays() error {
+	r := c.Retention
+	if r.IPUserDays%(24*time.Hour) != 0 {
+		return fmt.Errorf("config: retention.ip_user_days must be whole days (got %q)", r.IPUserDaysRaw)
+	}
+	if r.IPUserDays < time.Duration(BlockHintDays+1)*24*time.Hour {
+		return fmt.Errorf("config: retention.ip_user_days (%s) must be at least %dd (block_hint reads the %d days before the evaluated day; ADR 0099)", r.IPUserDaysRaw, BlockHintDays+1, BlockHintDays)
+	}
+	return nil
+}
+
 // validateInactiveSources は user_inactive_access.sources・user_multi_source.sources・signup_burst.sources が、A を流せる request_lines のソースかを確かめる。
 func (c *Config) validateInactiveSources() error {
 	byID := map[string]Source{}

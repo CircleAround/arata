@@ -62,3 +62,26 @@ func TestUserMultiSourceParams(t *testing.T) {
 		}
 	}
 }
+
+// retention.ip_user_days (IP ごとの利用者の数。ADR 0099 の 7 節): 既定 15d。止める案の根拠 (評価する日の前の 14 日) に要る長さより短くできない。
+func TestIPUserDaysRetention(t *testing.T) {
+	if DefaultRetention.IPUserDaysRaw != "15d" {
+		t.Fatalf("既定: %q", DefaultRetention.IPUserDaysRaw)
+	}
+	cfg, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"retention:\n  ip_user_days: 30d\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Retention.IPUserDays != 30*24*time.Hour || cfg.Retention.IPUserDaysDays() != 30 {
+		t.Fatalf("%v", cfg.Retention.IPUserDays)
+	}
+	for _, c := range []struct{ name, body, want string }{
+		{"14 日の根拠より短い", "retention:\n  ip_user_days: 14d\n", "retention.ip_user_days"},
+		{"日の単位でない", "retention:\n  ip_user_days: 400h\n", "ip_user_days"},
+	} {
+		_, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+c.body))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
