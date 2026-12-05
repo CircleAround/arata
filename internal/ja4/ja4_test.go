@@ -69,3 +69,67 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+// 本物のアプリの一覧の書き方 (ADR 0100 の追記): JA4 の全体 (完全一致)、a 部と b 部 (`<a>_<b>`)、b 部だけ (`*_<b>`)。
+func TestPattern(t *testing.T) {
+	for _, s := range []string{"t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", "t13d1516h2_aaaaaaaaaaaa", "*_aaaaaaaaaaaa"} {
+		if !ValidPattern(s) {
+			t.Errorf("%q", s)
+		}
+	}
+	for _, s := range []string{"", "*", "*_AAAAAAAAAAAA", "*_aaaaaaaaaaaa_bbbbbbbbbbbb", "t13d1516h2_*", "t13d1516h2", "*_aaaaaaaaaaa", "?_aaaaaaaaaaaa", "t13d1516h2_aaaaaaaaaaaa_"} {
+		if ValidPattern(s) {
+			t.Errorf("must be invalid: %q", s)
+		}
+	}
+	for _, c := range []struct {
+		pattern, fp string
+		want        bool
+	}{
+		{"t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", "t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", true},
+		{"t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", "t13d1516h2_aaaaaaaaaaaa_cccccccccccc", false},
+		{"t13d1516h2_aaaaaaaaaaaa", "t13d1516h2_aaaaaaaaaaaa_cccccccccccc", true},
+		{"t13d1516h2_aaaaaaaaaaaa", "t13d1517h2_aaaaaaaaaaaa_cccccccccccc", false},
+		{"*_aaaaaaaaaaaa", "t13d1517h2_aaaaaaaaaaaa_cccccccccccc", true},
+		{"*_aaaaaaaaaaaa", "q13i0310h3_aaaaaaaaaaaa_dddddddddddd", true},
+		{"*_aaaaaaaaaaaa", "t13d1516h2_bbbbbbbbbbbb_aaaaaaaaaaaa", false}, // c 部に同じ値があっても当たらない
+		{"*_aaaaaaaaaaaa", "not-ja4_aaaaaaaaaaaa_x", false},
+		{"bad", "t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", false},
+	} {
+		if got := MatchPattern(c.pattern, c.fp); got != c.want {
+			t.Errorf("%s ~ %s: %v", c.pattern, c.fp, got)
+		}
+	}
+}
+
+// 守る規則: パニックしない。当たるのは、形の正しい JA4 と書き方だけ。全体は完全一致、a 部と b 部は頭の 23 文字、b 部だけは 12〜23 文字目の一致。
+func FuzzMatchPattern(f *testing.F) {
+	f.Add("*_aaaaaaaaaaaa", "t13d1517h2_aaaaaaaaaaaa_cccccccccccc")
+	f.Add("t13d1516h2_aaaaaaaaaaaa", "t13d1516h2_aaaaaaaaaaaa_cccccccccccc")
+	f.Add("t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb", "t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb")
+	f.Add("*", "t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb")
+	f.Fuzz(func(t *testing.T, pattern, fp string) {
+		if !MatchPattern(pattern, fp) {
+			return
+		}
+		if !ValidPattern(pattern) || !Valid(fp) {
+			t.Fatalf("%q ~ %q", pattern, fp)
+		}
+		switch len(pattern) {
+		case 36:
+			if pattern != fp {
+				t.Fatalf("%q ~ %q", pattern, fp)
+			}
+		case 23:
+			if fp[:23] != pattern {
+				t.Fatalf("%q ~ %q", pattern, fp)
+			}
+		case 14:
+			if fp[11:23] != pattern[2:] {
+				t.Fatalf("%q ~ %q", pattern, fp)
+			}
+		default:
+			t.Fatalf("%q ~ %q", pattern, fp)
+		}
+	})
+}

@@ -100,9 +100,9 @@ var triageTable = map[string][]TriageRow{
 	"user_inactive_access": {row(false, noAck, Critical, High), keyRow(unknownStateKeyPrefix, noAck, Medium), row(true, withAck, Medium)},
 	// user_multi_source (ADR 0099): high と critical だけ。ack は止める (ADR 0068)
 	"user_multi_source": {row(false, noAck, Critical, High)},
-	// client_mismatch (ADR 0100): A は high、B は medium。どちらも同じ Key で上がらない (Key が印ごとに別) ので ack は止める。
+	// client_mismatch (ADR 0100): A は high、B は medium (新顔) か low (常連・前の日の記録が足りない)。どれも同じ Key で上がらない (Key に日が入る) ので ack は止める。
 	// ADR 0100 の 3 節は「medium は ack できる」としたが、片付けの規則 (ack は上がる余地のある行だけ) に合わせた (ADR 0100 の追記)
-	"client_mismatch": {row(false, noAck, High, Medium)},
+	"client_mismatch": {row(false, noAck, High, Medium, Low)},
 }
 
 // TriageChecks は表のあるチェック (名前順)。

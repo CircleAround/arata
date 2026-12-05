@@ -160,6 +160,8 @@ profile daily (window 24h, max_catchup 7d)
   client_mismatch.sources                      既定値     []
   client_mismatch.families                     既定値     []
   client_mismatch.min_count                    既定値     20
+  client_mismatch.baseline_days                既定値     14
+  client_mismatch.min_baseline_days            既定値     7
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA

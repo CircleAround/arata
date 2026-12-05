@@ -71,3 +71,29 @@ func TestClientFingerprintCheckExpired(t *testing.T) {
 		t.Fatalf("%+v", ps)
 	}
 }
+
+// client_fingerprints も、b 部だけ (`*_<b>`)・a 部と b 部 (`<a>_<b>`) で書ける (ADR 0100 の追記。束で数えるので、外すのも束で)。
+func TestClientFingerprintPatterns(t *testing.T) {
+	l, err := Parse([]byte("client_fingerprints:\n  - ja4: '*_eeeeeeeeeeee'\n    families: [browser]\n    note: 監視\n  - ja4: t12d311100_dddddddddddd\n    note: 社内\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		fp, fam string
+		want    bool
+	}{
+		{"t13d311100_eeeeeeeeeeee_ffffffffffff", "browser", true},
+		{"t13d1516h2_eeeeeeeeeeee_cccccccccccc", "browser", true},
+		{"t13d311100_eeeeeeeeeeee_ffffffffffff", "app_ios", false},
+		{"t12d311100_dddddddddddd_cccccccccccc", "app_ios", true},
+		{"t12d311101_dddddddddddd_cccccccccccc", "app_ios", false},
+	} {
+		if got := l.ClientFingerprintAllowed(c.fp, c.fam, at); got != c.want {
+			t.Errorf("%s %s: %v", c.fp, c.fam, got)
+		}
+	}
+	if _, err := Parse([]byte("client_fingerprints:\n  - ja4: '*'\n    note: x\n")); err == nil {
+		t.Fatal("* must be rejected")
+	}
+}

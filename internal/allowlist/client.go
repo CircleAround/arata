@@ -14,7 +14,7 @@ import (
 //
 // 決定 (ADR 0100 の 4 節の実装):
 //   - JA4 と名乗りの系統の組で外す。families を省くと全部の系統 (同じ JA4 の道具が別の系統を名乗る誤報も外す)
-//   - ja4 と note は必須。ja4 は JA4 の形だけ (完全一致)。expires は任意で、期限日の終わりまで有効 (ほかの節と同じ)
+//   - ja4 と note は必須。ja4 は JA4 の全体 (完全一致)、a 部と b 部 (`<a>_<b>`)、b 部だけ (`*_<b>`) (ADR 0100 の追記。束で数えるので外すのも束で)。expires は任意で、期限日の終わりまで有効 (ほかの節と同じ)
 type ClientFingerprintEntry struct {
 	JA4        string   `yaml:"ja4"`
 	Families   []string `yaml:"families"`
@@ -36,8 +36,8 @@ func (e *ClientFingerprintEntry) active(at time.Time) bool {
 }
 
 func (e *ClientFingerprintEntry) validate() error {
-	if !ja4.Valid(e.JA4) {
-		return fmt.Errorf("ja4 %q is not a JA4 fingerprint (e.g. t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb)", e.JA4)
+	if !ja4.ValidPattern(e.JA4) {
+		return fmt.Errorf("ja4 %q is not a JA4 fingerprint, its a and b parts, or its b part (e.g. t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb, t13d1516h2_aaaaaaaaaaaa, '*_aaaaaaaaaaaa')", e.JA4)
 	}
 	for _, f := range e.Families {
 		if !clientFamilyName.MatchString(f) {
@@ -61,7 +61,7 @@ func (e *ClientFingerprintEntry) validate() error {
 func (l *List) ClientFingerprintAllowed(fp, family string, at time.Time) bool {
 	for i := range l.ClientFingerprints {
 		e := &l.ClientFingerprints[i]
-		if e.JA4 == fp && e.active(at) && (len(e.Families) == 0 || slices.Contains(e.Families, family)) {
+		if ja4.MatchPattern(e.JA4, fp) && e.active(at) && (len(e.Families) == 0 || slices.Contains(e.Families, family)) {
 			return true
 		}
 	}
