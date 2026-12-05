@@ -689,12 +689,12 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 	if rc.Auth != nil {
 		detail += "。" + rc.Auth.Summary()
 	}
-	// ADR 0098 の 1 節: state と登録の行
-	if u := st.Users; u != nil && u.States != nil {
-		detail += "。有効でない利用者 (state) のリクエスト: " + countsLine(u.States)
+	// ADR 0098 の 1 節: state と登録の行 (report の coverage.formats と同じ 1 行)
+	if rc.Users != nil && rc.Users.WithState != nil {
+		detail += "。" + rc.Users.StatesSummary()
 	}
-	if sg := st.Signups; sg != nil {
-		detail += fmt.Sprintf("。登録 (signup): 成功 %d (%s)、担当が作った %d、形に合わず捨てた %d", sg.Success, countsLine(sg.Via), sg.By, sg.Invalid)
+	if rc.Signups != nil {
+		detail += "。" + rc.Signups.Summary()
 	}
 	var warns []string
 	if u := rc.Users; u != nil {
@@ -1008,25 +1008,4 @@ func MinSeverityStateChecks(cfg *config.Config, reg *checks.Registry) []string {
 		}
 	}
 	return out
-}
-
-// countsLine は key ごとの数を key の順に並べる (空の key は「なし」)。
-func countsLine(m map[string]int64) string {
-	if len(m) == 0 {
-		return "-"
-	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		name := k
-		if name == "" {
-			name = "なし"
-		}
-		parts = append(parts, fmt.Sprintf("%s=%d", name, m[k]))
-	}
-	return strings.Join(parts, " ")
 }

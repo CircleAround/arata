@@ -143,7 +143,7 @@ profiles:
 - `arata config check` (オフライン。キャプチャの名前、`$` で終わるか)
 - `arata doctor` の `requests` の行に、ID の付いたリクエストの数と割合・種類ごとの数・`by` の数・`state` ごとの数・捨てた数・auth の成功 (手段ごと)・失敗 (理由ごと)・登録の数が出る。
   「行の種類」の `user_id` / `auth` / `signup` が 0 なら、正規表現が当たっていないか、アプリがまだ行を出していない。「緩い形」(`actor kind=` などを含む行の数) が当たった数を大きく上回れば warn (正規表現が狭い)
-- report.json の `coverage.formats[].requests.users` (`with_user`・`user_rate`・`kinds`・`with_by`・`user_id_invalid`) と `.auth` (`success`・`via`・`failure`・`reasons`・`impersonate`・`invalid`)。
+- report.json の `coverage.formats[].requests.users` (`with_user`・`user_rate`・`kinds`・`with_by`・`user_id_invalid`・`with_state`・`states`)、`.auth` (`success`・`via`・`failure`・`reasons`・`impersonate`・`invalid`)、`.signups` (`success`・`via`・`by`・`invalid`)。
   日次の集計は `user_requests` (種類ごと)・`user_requests_by`・`user_requests_state` (state ごと)・`user_id_invalid`・`auth_success` (手段ごと)・`auth_via_unknown`・`auth_failures` (理由ごと)・`auth_impersonate`・`auth_invalid`・`signup_success` (経路ごと)・`signup_by`・`signup_invalid`
 - **ID の付いたリクエストが 0 件の run** では、ユーザー ID の要るチェックは skip され、`coverage.checks_skipped` に理由が出る (「取れなくなった」を「何も起きていない」と取り違えない)。段 0 のチェックは動く
 - ユーザー ID の要るチェックが見るのは、ID の付いたリクエストだけ。`user_rate` が「見ている範囲」の広さ

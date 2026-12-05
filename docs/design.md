@@ -517,7 +517,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   - `request.signup` (`user_id` が要る): `signup_result` (`success` だけ)・`signup_kind`・`signup_id` が必須。種類と ID (by も) は actor と同じく同じ行の組。日の値は `signup_success` (key = 経路)・`signup_by`・`signup_invalid`
   - 緩い形の数: 解釈率のクエリだけが `actor kind=`・`auth result=`・`signup result=` を含む行を数え、doctor の「行の種類」に並べる。決定: 緩い形が当たった数を 10 行を超え、かつ 1 割を超えて上回れば warn
     (利用者の入力にも当たるので、小さな差は見ない。判定には使わない)
-- **coverage と doctor**: `coverage.formats[].requests` に `users` (`from`・`with_user`・`user_rate`・`kinds`・`with_by`・`user_id_invalid`) と `auth` (`success`・`via`・`failure`・`reasons`・`impersonate`・`invalid`)。
+- **coverage と doctor**: `coverage.formats[].requests` に `users` (`from`・`with_user`・`user_rate`・`kinds`・`with_by`・`user_id_invalid`。`user_state` を読む設定なら `with_state`・`states`) と `auth` (`success`・`via`・`failure`・`reasons`・`impersonate`・`invalid`)、signup の行を読む設定なら `signups` (`success`・`via`・`by`・`invalid`。ADR 0098 の 1 節。決定: アプリが state= と signup の行を出し始めたかを、report だけで確かめられるようにする。doctor の `requests` の行も同じ 1 行)。
   run の stats (`request_stats`) にも割合を残す。doctor の `requests` の行は同じ数を出し、「行の種類」に `user_id`・`auth` の当たった数を足す。
   `from: debug_sql` の間は取れていても warn (誤設定に頼る取り方で、直されれば予告なく 0 件になる)、ID が 0 件・形に合わない値を捨てたときも warn
 - **決定: 監査のワークフローは `users`・`auth` の数をログに出す** (`arata-audit.yml` の `user-coverage`): daily の実行には成果物が残らないので、集計が貯まっているかをストアを読まずに確かめられるようにする。
