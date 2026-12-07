@@ -133,3 +133,4 @@
 | [0108](0108-wordscan-pr-range.md) | 禁止語の検査 (`words`) も、PR ではその PR のコミット (`wordscan -range base..head`) と枝の名前だけを読み、main への push・定期実行・手動は全履歴。手元の `make scan-sensitive-push` も送るコミットの禁止語を読む | 採用 |
 | [0109](0109-source-volume-drop.md) | ソースの日の量の急落を知らせる (`source_volume_drop`)。cloudwatch-logs のソースの日の行の数を、同じ曜日 (4 週) と直近 14 日の、読み終えた日の中央値の小さいほうと比べ、減るほうだけ (30% 以下で medium、5% 以下で high)。行の無い日を見分けるため、読み終えた時の数 (`lines_hours`) を日の値に残す。state モード、daily | 採用 |
 | [0111](0111-repo-init-forking-check.md) | `arata repo init` の Terraform は fork の禁止 (`allow_forking`) を宣言から外し、`check` ブロックと `arata repo check --github` で確かめる。非公開の fork を禁じた組織では、作成の後に値を送ると 422 で止まるため。0059 の宣言の表の一部を置き換える | 採用 |
+| [0112](0112-endpoint-denied-spike.md) | 入口の束 (ログイン・登録・再設定・API など) ごとの拒否 (400・401・403・422) の件数と異なる送り元の数を、時間帯ごとの平常帯と 60 分の滑る窓で比べる (`endpoint_denied_spike`。送り元も増えたら high)。クエリ B に列を足して部品で続きから読み (B のあるソースは読む量が増えない)、ALB はターゲットのステータスで数える。S3 だけの ALB のログは後の段 | 提案 |
