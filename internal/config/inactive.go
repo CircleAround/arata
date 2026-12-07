@@ -35,6 +35,10 @@ type UserInactiveAccess struct {
 	SuspectIPReasons []string `yaml:"suspect_ip_reasons"`
 	// CloudRanges は印 X にクラウドの事業者の範囲 (ADR 0095。ip_ranges) を使うか。ip_ranges が無ければ使わない。判定だけ。
 	CloudRanges bool `yaml:"cloud_ranges"`
+	// RelayRanges は、中継の出口 (ADR 0104。ip_ranges の icloud_relay) を、印 X の ip_list・cloud の理由にしないか。判定だけ。
+	// 決定 (ADR 0104 の 4 節): 中継の出口は多数の正規の利用者が共有するので、一覧に当たっても「怪しい送り元」の根拠にならない。
+	// 外した理由は data の relay に残す (X を強い印・弱い印に分ける ADR が使えるように)。既定を持たない (雛形が true を書く)
+	RelayRanges bool `yaml:"relay_ranges"`
 	// PassedExempt は、その状態の利用者がその入口に来て通っても passed に数えない規則 (ADR 0105)。既定は空 (ADR 0014)。収集の条件。
 	// 凍結 (suspended など) の利用者にも、アプリが壊れないよう少数の入口 (サインアウト、版の確認など) を通す作りのため。
 	PassedExempt []PassedExempt `yaml:"passed_exempt"`
