@@ -54,6 +54,8 @@ ATP と ACFP を Count で入れて動いている環境の WAF のログで、�
   - ログイン: `atp:signal:missing_credential`・`atp:signal:credential_compromised`・`atp:aggregate:volumetric:session:creation:low`
 - `acfp:signal:registration_page` と `acfp:signal:creation_page` は、上の公式文書の一覧に無かったが付いている。登録のページ (GET) と作成のパス (POST) の要求を見分ける印に使える (3 節)
 - `signal:missing_credential` は、ルールグループの設定にある利用者名・パスワードの項目の名前が実際のフォームと合っていないときに付く。多ければ、資格の検査 (`signal:credential_compromised` など) が効いていない合図 (3 節の「守りの設定のずれ」)
+- ただし、**設定の項目の名前がフォームと合っていても、`signal:missing_credential` は多く付いていた**。理由の一部は、Rails などのメソッドの上書き (`_method=put`): ログイン中のアカウントの編集が WAF からは作成のパスへの POST に見え、編集のフォームにはパスワードの欄が無い。
+  ほかに、ソーシャルの登録の続きのように、パスワードの無い送信もある見込み
 
 ### 今の仕組みの事実 (コードで確かめた)
 
@@ -218,9 +220,13 @@ checks:
   - 名前空間 (`atp`・`acfp`) ごとに、分母として「その名前空間のどれかのラベルが付いた要求」を数える (`strcontains(@message, '"name":"awswaf:managed:aws:<atp|acfp>:')`。列が 2 本増えるだけ。設定にその名前空間のラベルがあるときだけ)。
     ACFP は作成のパスの要求 (`signal:creation_page`) を設定に書いていれば、それを分母にする (登録のページの GET を混ぜない)
   - 日の値 `waf_label_ns` (key = `<WebACL>|<名前空間>`) を足し、coverage に `waf_labels.missing_credential_share` (WebACL と名前空間ごとの、`signal:missing_credential` の割合) を出す
-  - 割合が `missing_credential_share` (雛形 0.5) を超え、分母が `missing_credential_min` (雛形 20) 以上の日は、doctor の warn と、report の `proposals` の observation (`about: label_config_drift`、`reason: informational`。ADR 0023・0070 と同じ置き場所) にする。
+  - **割合は coverage に出すだけ**にする。doctor の warn と report の `proposals` の observation (`about: label_config_drift`、`reason: informational`。ADR 0023・0070 と同じ置き場所) は、
+    **ほぼ全部** (割合が `missing_credential_share` (雛形 0.95) 以上、分母が `missing_credential_min` (雛形 20) 以上) の日だけにする。設定が全く合っていないときだけ鳴らす。
     本文は「<WebACL> の <ATP|ACFP>: 要求の N% に missing_credential が付いた。ルールグループの設定の利用者名・パスワードの項目の名前が、フォームと合っていない疑い (資格の検査が効いていない)」。finding にはしない (守りの設定の点検の材料で、攻撃の合図ではない)
-  - 決定 (info に留める): 正しい設定でも、項目を送らない要求 (機械の探り、壊れたクライアント) には付く。割合で見て、片付けは設定を直すことで済む (片付けの操作が要らない置き場所にする)
+  - 決定 (ほぼ全部のときだけ鳴らす): 設定が正しくても、パスワードの無い正規の送信に `signal:missing_credential` が付く。メソッドの上書き (`_method=put`) で、ログイン中のアカウントの編集が作成のパスへの POST に見える。
+    ソーシャルの登録の続きのように、パスワードを送らない登録もある。WAF のログからは、本文の `_method` もログイン中かどうかも確かには分からないので、半分ほどの割合では設定のずれと区別できない (実運用のログで、合った設定のまま多く付いていた)。
+    設定の名前がずれていれば、ほぼ全部の要求に付く。割合は coverage で傾きを見る材料に留める
+  - 決定 (info に留める): 機械の探りや壊れたクライアントにも付く。片付けは設定を直すことで済む (片付けの操作が要らない置き場所にする)
 - 雛形の推奨 (ATP): `signal:credential_compromised`・`signal:missing_credential`・`aggregate:volumetric:session:creation:low`・`aggregate:attribute:compromised_credentials`・`aggregate:attribute:username_traversal`・`aggregate:attribute:password_traversal`・`aggregate:volumetric:ip:high`・`aggregate:volumetric:session`・`aggregate:volumetric:session:token_reuse:ip`
   (ACFP): `signal:registration_page`・`signal:creation_page`・`signal:missing_credential`・`risk_score:high`・`risk_score:medium`・`signal:automated_browser`・`signal:browser_inconsistency`・`signal:credential_compromised`・`aggregate:volumetric:ip:creation:high`・`aggregate:volumetric:session:creation:high`・`aggregate:volumetric:session:creation:token_reuse:ip`・`aggregate:attribute:username_traversal:creation:high`。
   CloudFront のときだけ応答の検査のラベルを足す。どれも `awswaf:managed:aws:<atp|acfp>:` を前に付けた完全な名前で書く
@@ -316,7 +322,7 @@ checks:
 | 段 | 中身 | 日数 |
 |---|---|---|
 | 1 | **b `trap_hit`**: `trap` の行 (設定・`config check`・値の規則・ファズ)、A の軸と印、日の値・coverage・doctor、チェック、playbook・threats、`help ai` の行の見本 | 3 |
-| 2 | **a の 1 段目**: `waf_managed_labels` の設定と雛形、1 本目のクエリの列、`waf_label`・`waf_label_hour`、doctor (`AvailableLabels`・応答の検査のラベル・全部 0 の日)、coverage、守りの設定のずれ (`missing_credential` の割合。coverage・doctor・`label_config_drift` の observation) | 2 |
+| 2 | **a の 1 段目**: `waf_managed_labels` の設定と雛形、1 本目のクエリの列、`waf_label`・`waf_label_hour`、doctor (`AvailableLabels`・応答の検査のラベル・全部 0 の日)、coverage、守りの設定のずれ (`missing_credential` の割合は coverage。ほぼ全部のときだけ doctor・`label_config_drift` の observation) | 2 |
 | 2b | **`arata backfill`** (1 本目のクエリだけ。再開・費用の見込み・同じ値の確かめ) | 1.5 |
 | 3 | **c `account_suspension`**: `suspension` の行、A の軸、`suspension_open` の表 (schema の版・保持・rebuild の引き継ぎ)、3 つの判定、`user_inactive_access` と `trap_hit` の `related`、`lock_without_suspension`、playbook | 3 |
 | 4 | **d の送り元の束と登録の方法**: `signup_prefix_*`・`signup_via_hour`、`signup_burst` の理由 2 つ、雛形、playbook の追記 | 1.5 |
@@ -357,7 +363,7 @@ checks:
   waf_managed_labels:
     sources: []
     labels: []
-    missing_credential_share: 0.5  # 守りの設定のずれ (割合の上限)
+    missing_credential_share: 0.95 # 守りの設定のずれ (この割合以上で doctor の warn と observation。下は coverage だけ)
     missing_credential_min: 20     # 割合を見る分母の下限
   waf_label_spike:
     labels: []                     # 急増を見るラベル (waf_managed_labels.labels の部分集合)
