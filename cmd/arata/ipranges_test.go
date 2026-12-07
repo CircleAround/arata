@@ -76,6 +76,36 @@ func TestIPRangesBuildRelay(t *testing.T) {
 	c.assertCodesInVocabulary()
 }
 
+// 匿名のネットワークの出口 (ADR 0107): --tor-exit は取った日 (--tor-exit-fetched) が要る。
+func TestIPRangesBuildTorExit(t *testing.T) {
+	c := newCLI(t)
+	out := filepath.Join(c.dir, "ip-ranges.tsv")
+	if code := c.run("ipranges", "build", "--aws", iprangesTestdata+"ip-ranges.json", "--tor-exit", iprangesTestdata+"torbulkexitlist",
+		"--tor-exit-fetched", "2026-12-07", "--out", out); code != 0 {
+		t.Fatalf("exit %d\n%s", code, c.stderr)
+	}
+	b, _ := os.ReadFile(out)
+	tb, err := ipranges.Parse(strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tb.HasAnonymous() || len(tb.Sources()) != 2 {
+		t.Fatalf("sources %+v", tb.Sources())
+	}
+	if !strings.Contains(c.stdout.String(), "tor_exit") {
+		t.Fatalf("stdout:\n%s", c.stdout)
+	}
+	for name, args := range map[string][]string{
+		"tor without fetched": {"--tor-exit", iprangesTestdata + "torbulkexitlist", "--out", out},
+		"fetched without tor": {"--aws", iprangesTestdata + "ip-ranges.json", "--tor-exit-fetched", "2026-12-07", "--out", out},
+	} {
+		if code := c.run(append([]string{"ipranges", "build"}, args...)...); code != 2 {
+			t.Errorf("%s: exit %d, want 2\n%s", name, code, c.stderr)
+		}
+	}
+	c.assertCodesInVocabulary()
+}
+
 func TestIPRangesBuildRejects(t *testing.T) {
 	c := newCLI(t)
 	out := filepath.Join(c.dir, "ip-ranges.tsv")

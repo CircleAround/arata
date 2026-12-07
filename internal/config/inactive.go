@@ -39,6 +39,11 @@ type UserInactiveAccess struct {
 	// 決定 (ADR 0104 の 4 節): 中継の出口は多数の正規の利用者が共有するので、一覧に当たっても「怪しい送り元」の根拠にならない。
 	// 外した理由は data の relay に残す (X を強い印・弱い印に分ける ADR が使えるように)。既定を持たない (雛形が true を書く)
 	RelayRanges bool `yaml:"relay_ranges"`
+	// StrongIPReasons は、怪しい IP の一覧の理由のうち強い X にするもの (ADR 0107 の 2 節。suspect_ip_reasons の部分集合)。判定だけ。
+	// 決定: 中継・共有の送り元は、この理由でも弱い X にする。ここに無い理由 (雛形では sign_in_failure) は弱い X。既定を持たない (雛形が [waf_block, probe] を書く)
+	StrongIPReasons []string `yaml:"strong_ip_reasons"`
+	// Anonymous は、匿名のネットワークの出口 (ip_ranges の tor_exit) を強い X にするか (ADR 0107 の 2 節)。false なら弱い X。判定だけ。既定を持たない (雛形が true を書く)
+	Anonymous bool `yaml:"anonymous"`
 	// PassedExempt は、その状態の利用者がその入口に来て通っても passed に数えない規則 (ADR 0105)。既定は空 (ADR 0014)。収集の条件。
 	// 凍結 (suspended など) の利用者にも、アプリが壊れないよう少数の入口 (サインアウト、版の確認など) を通す作りのため。
 	PassedExempt []PassedExempt `yaml:"passed_exempt"`
@@ -92,6 +97,11 @@ func (e PassedExempt) validate(u UserInactiveAccess) error {
 		return fmt.Errorf("path %q must be a glob like endpoint_abuse.paths (* is one segment, ** is zero or more, :id is digits or a UUID), not a regular expression", e.Path)
 	}
 	return nil
+}
+
+// StrongIPReason は怪しい IP の一覧の理由 r が強い X の理由か (ADR 0107)。
+func (u UserInactiveAccess) StrongIPReason(r string) bool {
+	return containsString(u.StrongIPReasons, r)
 }
 
 // ResetWindowDuration は reset_window の期間 (検証済みの前提。解釈できなければ 0)。
@@ -198,6 +208,12 @@ func (c *Config) validateSuspectIPReasons() error {
 	for _, r := range c.Checks.UserInactiveAccess.SuspectIPReasons {
 		if !containsString(written, r) {
 			return fmt.Errorf("config: checks.user_inactive_access.suspect_ip_reasons: %q is not a reason written in ip_list.reasons (%v)", r, written)
+		}
+	}
+	// strong_ip_reasons は suspect_ip_reasons の部分集合 (ADR 0107。X に使わない理由を強くしても何も起きない)
+	for _, r := range c.Checks.UserInactiveAccess.StrongIPReasons {
+		if !containsString(c.Checks.UserInactiveAccess.SuspectIPReasons, r) {
+			return fmt.Errorf("config: checks.user_inactive_access.strong_ip_reasons: %q is not in suspect_ip_reasons (%v)", r, c.Checks.UserInactiveAccess.SuspectIPReasons)
 		}
 	}
 	return nil

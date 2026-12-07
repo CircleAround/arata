@@ -1,9 +1,10 @@
-# クラウドの事業者の IP の範囲と中継の出口 (ip_ranges)
+# クラウドの事業者の IP の範囲と中継・匿名のネットワークの出口 (ip_ranges)
 
 ## 使い方
 
 `rate_limited_ip`・`login_bruteforce`・`signup_burst` の指摘に、その IP がクラウドの事業者 (AWS・Google Cloud・Azure・OCI) の範囲かを添え (ADR 0095)、
-`user_multi_source`・`user_inactive_access` で中継の出口 (iCloud プライベートリレー) を共有の出口として扱う (ADR 0104) ための一覧の、取り方・置き方・読み方。
+`user_multi_source`・`user_inactive_access` で中継の出口 (iCloud プライベートリレー) を共有の出口として扱い (ADR 0104)、
+`user_inactive_access` で匿名のネットワークの出口 (Tor の出口) を強い「怪しい送り元」として扱う (ADR 0107) ための一覧の、取り方・置き方・読み方。
 
 - arata は一覧を同梱せず、実行中に取りにも行かない。利用者 (人か、監査のリポジトリのワークフロー) が公開の一覧を取り、`arata ipranges build` で 1 つのファイルにまとめ、設定の `ip_ranges` で読ませる
 - 書かなければ引かない (`cloud` を添えない)。重大度・理由・報告の有無は、書いても変わらない (添えるだけ)
@@ -18,10 +19,13 @@
 | `azure` | `https://www.microsoft.com/download/details.aspx?id=56519` の頁から辿る `ServiceTags_Public_YYYYMMDD.json` | `AzureCloud` の範囲 | 含む `AzureCloud.<region>` の `region` (無ければ空) | `changeNumber` と、ファイルの名前の日付 |
 | `oci` | `https://docs.oracle.com/iaas/tools/public_ip_ranges.json` | タグ `OCI` (利用者の VCN) の範囲だけ | `region` | `last_updated_timestamp` |
 | `icloud_relay` (中継) | `https://mask-api.icloud.com/egress-ip-ranges.csv` (Apple の「Prepare your network or web server for iCloud Private Relay」の頁に書かれたもの) | 全部 (出口) | 国 (2 つ目の欄。空もある) | 取った日 (一覧に版が無い。`--icloud-relay-fetched` で渡す) |
+| `tor_exit` (匿名) | `https://check.torproject.org/torbulkexitlist` (Tor Project の出口の一覧のサービス TorDNSEL。1 行に 1 つの IP) | 全部 (出口。/32・/128) | 無し | 取った日 (一覧に版が無い。`--tor-exit-fetched` で渡す) |
 
 - Azure のファイルの URL は版ごとに変わる (週に 1 度ほど)。ファイルは**配布の名前のまま**置く (`arata ipranges build` が名前から版の日付を取る。名前が違えば止まる)
 - 範囲は (事業者, リージョン) ごとに、含まれる範囲を落とし、隣り合う範囲をまとめる。クラウドの 4 つで 1 万 6 千行・600KB ほど、中継で 2 万 8 千行・1MB ほど
-- 中継の出口は、クラウドの範囲とは別に引く (`cloud` に中継の出口は出ず、中継の出口を見る所にクラウドの範囲は出ない)
+- 中継の出口は、クラウドの範囲とは別に引く (`cloud` に中継の出口は出ず、中継の出口を見る所にクラウドの範囲は出ない)。匿名のネットワークの出口も同じく別に引く
+- Tor の出口は入れ替わる (一覧は 1 時間ほどで更新される)。月に 1 度の取り直しでは、月の終わりほど新しい出口が抜ける (抜けた出口は「匿名ではない」と出る。見落とす向き)。
+  一覧のデータは metrics.torproject.org で CC0 と書かれている (サイト全体の記述)。規約の判断は、ほかの一覧と同じく取る側 (利用者)
 - Cloudflare WARP の出口の一覧は公式には出ていないので、入れられない (ADR 0104 の 5 節)。`https://www.cloudflare.com/ips/` は Cloudflare の範囲 (CDN を含む) で、WARP の出口の一覧ではない
 
 ## 手で取る
@@ -37,15 +41,17 @@ url=$(grep -oE 'https://download\.microsoft\.com/download/[A-Za-z0-9/._-]+/Servi
 echo "$url"        # 1 つだけであること (0 個・2 個以上なら頁の形が変わった。頁を開いて URL を確かめる)
 get "${url##*/}" "$url"
 get egress-ip-ranges.csv https://mask-api.icloud.com/egress-ip-ranges.csv    # 約 12MB
+get torbulkexitlist https://check.torproject.org/torbulkexitlist
 cd ..
 arata ipranges build --aws ipranges/ip-ranges.json --gcp ipranges/cloud.json \
   --azure ipranges/ServiceTags_Public_*.json --oci ipranges/public_ip_ranges.json \
-  --icloud-relay ipranges/egress-ip-ranges.csv --icloud-relay-fetched "$(date -u +%Y-%m-%d)" --out ip-ranges.tsv
+  --icloud-relay ipranges/egress-ip-ranges.csv --icloud-relay-fetched "$(date -u +%Y-%m-%d)" \
+  --tor-exit ipranges/torbulkexitlist --tor-exit-fetched "$(date -u +%Y-%m-%d)" --out ip-ranges.tsv
 ```
 
 - どの事業者も省略できる (省いた事業者の IP は「クラウドではない」と出る)。読めない一覧が 1 つでもあれば、何も書かずに止まる (前のファイルはそのまま)
 - 同じ一覧からは同じファイルになる (build の時刻を書かない)。取り直して差分が無ければ、入れ替えの PR は要らない。
-  中継の一覧は取った日が版なので、別の日に取り直せば差分になる
+  中継と Tor の出口の一覧は取った日が版なので、別の日に取り直せば差分になる
 - 取った元の一覧 (`ipranges/`) はリポジトリに入れない。入れるのはまとめた `ip-ranges.tsv` だけ
 
 ## 監査のリポジトリで取り直す
@@ -82,6 +88,9 @@ ip_ranges: ip-ranges.tsv        # 設定のファイルからの相対 (監査�
   Apple は、1 つの出口を多数の利用者が共有することがあり、大きな NAT のように扱うよう勧めている。出口が怪しい IP の一覧に載っていても、その利用者の振る舞いとは限らない
 - `checks.user_multi_source.relay_ranges`・`checks.user_inactive_access.relay_ranges` (雛形は `true`。書かなければ今までどおり) が、中継の出口をまとめて数える・X にしないを決める
   (`arata help ai playbook user_multi_source`・`user_inactive_access`)。中継の一覧が無いのに書けば、coverage.notes に出る
+- user_inactive_access の怪しい送り元 (X) の強さは、`relay_ranges` によらず、中継の出口なら弱い (ADR 0107)
+- 匿名のネットワークの出口は data の `anonymous: {"provider": "tor_exit"}` (user_inactive_access の再設定と利用の送り元ごと)。
+  `checks.user_inactive_access.anonymous` (雛形は `true`) を書くと、強い X になる (書かなければ弱い X)。一覧が無いのに書けば、coverage.notes に出る
 
 ## 確かめ方と古さ
 
