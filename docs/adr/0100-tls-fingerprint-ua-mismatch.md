@@ -292,3 +292,27 @@ client_fingerprints:
     allowlist の `source_ips` の IP は `ips` に出さない
   - `related`: 引いた IP が同じ日の signup_burst (`signup_window_max` の送り元) か user_multi_source (`multi_source_ips` の送り元) にあれば、client_mismatch の finding に `related` と `related_ips` を付け、
     signup_burst・user_multi_source の finding の `related` に `client_mismatch` を足す (同じ送り元・同じ日)
+- 2026-12-07 (実データを見て決めた。開発リードの指示。決定の形は変わらないので新しい ADR は作らない): **WAF が検証済みのボットとして通した要求を B から外せる**ようにする
+  - **何を**: `checks.client_mismatch` に `exclude_waf_labels` (WAF のラベルの完全な名前の一覧) と `exclude_waf_rules` (`terminatingRuleId` の一覧) を足す。既定はどちらも空で、クエリは変わらない (0014)。
+    書くと、client_mix が `@message` の `"labels":[…]` の中の `"name":"<ラベル>"` と `"terminatingRuleId":"<規則>"` を正規表現で見て、当たった印 (`x_label`・`x_rule`) を stats の軸に足す。
+    B の候補 (ブラウザの名乗りで ALPN が `00`・`h1`) で印のある要求は、`client_mix`・`client_mix_hour` に入れず、新しい日の値 `client_mix_excluded` (key `<系統>|<JA4>`) に数える。
+    判定は、外した数を束の finding の data の `waf_excluded_requests` と、ソース・日ごとの coverage.notes に出す (見えないところで消さない)。
+    IP を知るクエリ (5 節) も、ブラウザの束では同じ要求を除く (検証済みのボットの IP を止める案に入れない)。B の規則の案 (`block_hint.rule`) には、
+    `except_labels` (外したラベルの要求に当てない) と `after_rules` (外した規則の後ろに置く) を添える (規則が検証済みのボットを止めないように。`rule_matches_14d` もそれらを数えていない)。
+    どちらも集計条件 (クエリの形と日の値を決める)
+  - **なぜ**: 本番の WAF のログで、B の low の大きい束が、WAF の Bot Control が検証済みのボット (`awswaf:managed:aws:bot-control:bot:verified`) と認め、利用者の規則で ALLOW した要求だった。
+    検索エンジンなどのボットはブラウザ (`Mozilla/5.0 (compatible; …)`) を名乗り、ALPN が `h1` などになりうる。毎日 B に出ると雑音になり、新顔が埋もれる。
+    Bot Control は、身元を確かめられたボットにこのラベルを付け、既定では止めない
+    (<https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-bot.html>。2026-12-07 に読んだ。`bot:user_triggered:verified`・`bot:developer_platform:verified` は
+    利用者が直接動かせるボットで、Bot Control も検証できないボットと同じに扱う、と同じ文書にある)
+  - **対象は B だけ**: A はアプリの名乗り (`kind: app`) で、検証済みのボットはアプリを名乗らない。A で外すと、アプリを名乗る道具が、利用者の規則の名前 (例 `allow-good-bots`) で
+    通った要求を、気付かずに外すことになる。B の候補でないブラウザの名乗り (ALPN `h2`) と、どの系統も名乗らない要求も、今までどおり数える (日の値の意味を変えない)
+  - **ラベルの読み方**: Insights は JSON の配列を `labels.0.name`・`labels.1.name` … に平坦化するが (<https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CWL_AnalyzeLogData-discoverable-fields.html>)、
+    ラベルの位置は要求ごとに違い、WAF は最初の 100 個まで書く (<https://docs.aws.amazon.com/waf/latest/developerguide/logging-fields.html>)。位置を並べると文が長くなるので、
+    `@message` を `"labels":\[[^\]]*"name":"(?:…)"` で見る。ラベルの名前は英数字・`_`・`-`・`:` だけ (API の `Label.Name`) で `]` を含まないので、配列の外に出ない。
+    名前の後ろの `"` まで当てて完全一致にする。要求の側 (ヘッダー・URI) の値は JSON の文字列の中で `"` が `\"` になるので、偽りの UA で `"labels":` や `"terminatingRuleId":` に当たらない
+    (テストで確かめる)。WAF のログは空白の無い JSON として読む (User-Agent の parse と同じ前提。実データで確かめる)
+  - `config check` は、ラベルを `^[0-9A-Za-z_:-]+$` (1024 文字まで)、規則を `^[0-9A-Za-z_-]+$` (128 文字まで。API の `Rule.Name`) で確かめ、それぞれ 20 個まで・名前の長さの和を 1,000 文字までにする
+    (クエリの文を Insights の上限に収める)。クエリの `/.../` から抜け出せないことはファズ (`FuzzClientExcludeLiteral`) が確かめる
+  - **却下した案**: (1) allowlist の `client_fingerprints` に検証済みのボットの JA4 を書く (ボットの JA4 は道具と同じ値になりうるので、JA4 で外すと同じ JA4 の道具も外れる。WAF が身元を確かめた印のほうが強い)。
+    (2) ラベルの前方一致 (`bot:verified` を頭に持つ物を全部外す。`bot:verified` の後ろに名前が続く別のラベルを気付かずに外す)。(3) 外した数を残さない (雑音は減るが、外す設定の誤りに気付けない)

@@ -44,7 +44,9 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	// client_mismatch の名乗りの系統も、クエリ client_mix の形と日の値の key を決める (ADR 0100 の 2 節。sources は上にある)
 	"families": true,
 	// 止める案の IP を引く回数も、日の値 (client_ip) の形を決める (ADR 0100 の 5 節)
-	"max_ip_lookups": true}
+	"max_ip_lookups": true,
+	// B から外す WAF のラベルと規則も、クエリ client_mix の形と日の値 (client_mix_excluded) を決める (ADR 0100 の追記)
+	"exclude_waf_labels": true, "exclude_waf_rules": true}
 
 // JudgmentParams は、CollectionParams と同じ名前でも判定にだけ使うパラメータ (<チェック>.<キー>)。overrides で変えられる。
 // 利用者ごとのチェックの window は日の値を足し上げる日数で、日の値の形を変えない (endpoint_abuse の window は集計の時間幅)。

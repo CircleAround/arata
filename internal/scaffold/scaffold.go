@@ -169,6 +169,8 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"client_mismatch.min_count":                   "1 時間の束 (系統, JA4 の a 部と b 部) の件数の下限。これより少ない束は判定しない (仮の値。日の値 client_mix_hour で見直す)",
 	"client_mismatch.baseline_days":               "ブラウザの束が常連か (前の日に 1 時間 min_count 以上の時があったか) を見る日数。常連は low、新顔は medium",
 	"client_mismatch.min_baseline_days":           "常連かを決めるのに要る、記録のある前の日の数。足りない間のブラウザの束は low",
+	"client_mismatch.exclude_waf_labels":          "ブラウザの束 (B) から外す要求の WAF のラベル (完全な名前。例 [awswaf:managed:aws:bot-control:bot:verified]。Bot Control の検証済みのボット)。外した数は client_mix_excluded に残る。空なら外さない。集計条件",
+	"client_mismatch.exclude_waf_rules":           "ブラウザの束 (B) から外す要求を終わらせた WAF の規則の名前 (terminatingRuleId。例 [allow-good-bots])。空なら外さない。集計条件",
 	"signup_burst.path_sources":                   "登録の成功をパス・メソッド・ステータスで数えるソースの id (http_access で ip・path・method・status を取り出すもの)。空なら読まない。集計条件",
 	"signup_burst.paths":                          "登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件",
 	"signup_burst.methods":                        "登録のメソッド。path_sources を書いたら必須。集計条件",

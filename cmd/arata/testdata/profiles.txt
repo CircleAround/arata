@@ -163,6 +163,8 @@ profile daily (window 24h, max_catchup 7d)
   client_mismatch.max_ip_lookups               既定値     6
   client_mismatch.baseline_days                既定値     14
   client_mismatch.min_baseline_days            既定値     7
+  client_mismatch.exclude_waf_labels           既定値     []
+  client_mismatch.exclude_waf_rules            既定値     []
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA
