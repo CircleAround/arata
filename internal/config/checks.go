@@ -46,6 +46,9 @@ type Checks struct {
 	UserMultiSource UserMultiSource `yaml:"user_multi_source"`
 	// TrapHit はアプリの罠に当たった送り元を見る hourly のチェック (ADR 0106 の 1 節。trap.go)。
 	TrapHit TrapHit `yaml:"trap_hit"`
+	// AccountSuspension はアプリの凍結の行を見る (ADR 0106 の 2 節。suspension.go)。account_suspension (急増・API の鍵) と
+	// account_suspension_open (解除されないまま残る凍結。state 型) の 2 つのチェックが読む。
+	AccountSuspension AccountSuspension `yaml:"account_suspension"`
 	// ClientMismatch は TLS の指紋 (JA4) と User-Agent の名乗りの食い違いを見る hourly のチェック (ADR 0100。clientmismatch.go)。
 	ClientMismatch ClientMismatch `yaml:"client_mismatch"`
 	// WAFManagedLabels は WAF のマネージドのルールグループのラベルの件数を記録する条件 (ADR 0106 の 3 節。waflabels.go)。チェックではない。
@@ -534,6 +537,7 @@ func (b Baseline) validate() error {
 
 func (c *Checks) applyDefaults() {
 	c.WAFManagedLabels.applyDefaults()
+	c.AccountSuspension.applyDefaults()
 	lb := &c.LoginBruteforce
 	if len(lb.Paths) == 0 {
 		lb.Paths = DefaultSignInPaths
@@ -743,6 +747,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.TrapHit.validate(); err != nil {
 		return fmt.Errorf("trap_hit: %w", err)
+	}
+	if err := c.AccountSuspension.validate(); err != nil {
+		return fmt.Errorf("account_suspension: %w", err)
 	}
 	if err := c.WAFManagedLabels.validate(); err != nil {
 		return fmt.Errorf("waf_managed_labels: %w", err)

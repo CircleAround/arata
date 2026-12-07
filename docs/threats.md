@@ -50,6 +50,8 @@
 |---|---|
 | access_analyzer | wfx-loot-2026-11 |
 | access_denied | artex-2026-10, ghostaction-2026-10, env-extortion-2024-08, scarleteel-2023-02 |
+| account_suspension | 対応する公開の事例はまだ無い |
+| account_suspension_open | 対応する公開の事例はまだ無い |
 | ai_path_usage | 対応する公開の事例はまだ無い |
 | client_mismatch | 対応する公開の事例はまだ無い |
 | cost_anomaly | 対応する公開の事例はまだ無い |

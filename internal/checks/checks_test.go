@@ -201,18 +201,18 @@ func TestDeniedEventsDoNotAffectOtherChecks(t *testing.T) {
 
 func TestRegistry(t *testing.T) {
 	r := NewRegistry()
-	if strings.Join(r.Names(), ",") != "root_usage,ecs_exec,unknown_assume_role,oidc_assume_role,new_principal,iam_changes,access_denied,defense_evasion,public_exposure,principal_new_source,secret_access,signin_session,login_bruteforce,probe_paths,endpoint_abuse,unused_region_activity,cost_anomaly,waf_block_trend,ai_path_usage,credential_hygiene,guardduty_findings,posture,access_analyzer,waf_review,log_hygiene,user_denied,user_id_enumeration,user_path_breadth,rate_limited_ip,signup_burst,user_inactive_access,user_multi_source,client_mismatch,trap_hit" {
+	if strings.Join(r.Names(), ",") != "root_usage,ecs_exec,unknown_assume_role,oidc_assume_role,new_principal,iam_changes,access_denied,defense_evasion,public_exposure,principal_new_source,secret_access,signin_session,login_bruteforce,probe_paths,endpoint_abuse,unused_region_activity,cost_anomaly,waf_block_trend,ai_path_usage,credential_hygiene,guardduty_findings,posture,access_analyzer,waf_review,log_hygiene,user_denied,user_id_enumeration,user_path_breadth,rate_limited_ip,signup_burst,user_inactive_access,user_multi_source,client_mismatch,trap_hit,account_suspension,account_suspension_open" {
 		t.Fatalf("%v", r.Names())
 	}
 	for _, n := range r.Names() {
 		c, _ := r.Get(n)
-		// アプリ層チェックも event 型。週次チェックはすべて state 型
-		if (n == "new_principal" || c.Cadence() == Weekly) != (c.Mode() == ModeState) {
+		// アプリ層チェックも event 型 (解除されないまま残る凍結の account_suspension_open だけ state 型。ADR 0106 の追記)。週次チェックはすべて state 型
+		if (n == "new_principal" || n == "account_suspension_open" || c.Cadence() == Weekly) != (c.Mode() == ModeState) {
 			t.Fatalf("%s mode %s", n, c.Mode())
 		}
 	}
 	d := r.Defaults()
-	if strings.Join(d["daily"], ",") != "access_denied,ai_path_usage,cost_anomaly,defense_evasion,endpoint_abuse,iam_changes,login_bruteforce,new_principal,principal_new_source,probe_paths,public_exposure,rate_limited_ip,secret_access,signin_session,unused_region_activity,user_denied,user_id_enumeration,user_path_breadth,waf_block_trend" || strings.Join(d["hourly"], ",") != "client_mismatch,ecs_exec,oidc_assume_role,root_usage,signup_burst,trap_hit,unknown_assume_role,user_inactive_access,user_multi_source" ||
+	if strings.Join(d["daily"], ",") != "access_denied,account_suspension_open,ai_path_usage,cost_anomaly,defense_evasion,endpoint_abuse,iam_changes,login_bruteforce,new_principal,principal_new_source,probe_paths,public_exposure,rate_limited_ip,secret_access,signin_session,unused_region_activity,user_denied,user_id_enumeration,user_path_breadth,waf_block_trend" || strings.Join(d["hourly"], ",") != "account_suspension,client_mismatch,ecs_exec,oidc_assume_role,root_usage,signup_burst,trap_hit,unknown_assume_role,user_inactive_access,user_multi_source" ||
 		strings.Join(d["weekly"], ",") != "access_analyzer,credential_hygiene,guardduty_findings,log_hygiene,posture,waf_review" {
 		t.Fatalf("%v", d)
 	}

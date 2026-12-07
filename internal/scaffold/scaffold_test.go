@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,7 +190,8 @@ checks:
 		"unused_check user_multi_source |hourly, fast, daily",
 		"unused_check client_mismatch |hourly, fast, daily",
 		"unused_check trap_hit |hourly, fast, daily",
-		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit",
+		"unused_check account_suspension |hourly, daily",
+		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension",
 		"missing_profile profiles.fast |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit",
 		"missing_profile profiles.weekly |credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene",
 		"param_changed checks.login_bruteforce.min_count 30|20",
@@ -544,7 +546,8 @@ func TestGenerateFastProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	fast := cfg.Profiles["fast"]
-	if fast.Window != time.Hour || fast.MinSeverity != "high" || strings.Join(fast.Checks, ",") != strings.Join(cfg.Profiles["hourly"].Checks, ",") ||
+	if fast.Window != time.Hour || fast.MinSeverity != "high" || strings.Join(fast.Checks, ",") != strings.TrimSuffix(strings.Join(cfg.Profiles["hourly"].Checks, ","), ",account_suspension") ||
+		slices.Contains(fast.Checks, "account_suspension") ||
 		!strings.Contains(strings.Join(fast.Checks, ","), "root_usage") || !strings.Contains(strings.Join(fast.Checks, ","), "client_mismatch") {
 		t.Fatalf("%+v", fast)
 	}

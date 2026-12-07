@@ -200,6 +200,14 @@
     ],
     "checks_skipped": [
       {
+        "check": "account_suspension",
+        "reason": "checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension`)"
+      },
+      {
+        "check": "account_suspension_open",
+        "reason": "checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`)"
+      },
+      {
         "check": "client_mismatch",
         "reason": "checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`)"
       },
