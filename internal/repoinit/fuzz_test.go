@@ -3,6 +3,8 @@ package repoinit
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -357,6 +359,37 @@ func FuzzGitHubSecretList(f *testing.F) {
 			if !cmdRE.MatchString(m.Command) {
 				t.Fatalf("unsafe command %q", m.Command)
 			}
+		}
+	})
+}
+
+// FuzzCheckForking は、GitHub の応答の allow_forking (信用しない入力) の読み方の規則を固定する (ADR 0111)。
+//   - 行は必ず 1 つ。ok は値がちょうど false のときだけ (形の違う値・無い値を「禁じている」と読まない)
+//   - ng は値がちょうど true のときだけ。それ以外は警告
+//   - 応答の値を、文や直し方のコマンドに写さない
+func FuzzCheckForking(f *testing.F) {
+	for _, s := range []string{"false", "true", "", "null", `"false"`, " false ", "0", "{}", "false\n$(id)", "\x00"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		o := NewCheck()
+		checkForking(o, exampleParams(), json.RawMessage(raw))
+		if len(o.Rows) != 1 || o.Rows[0].Item != ItemForking {
+			t.Fatalf("rows: %+v", o.Rows)
+		}
+		r := o.Rows[0]
+		v := strings.TrimSpace(raw)
+		if (r.Status == CheckOK) != (v == "false") || (r.Status == CheckNG) != (v == "true") {
+			t.Fatalf("%q → %s", raw, r.Status)
+		}
+		if r.Status != CheckOK && len(r.Fix) != 2 {
+			t.Fatalf("fix: %+v", r.Fix)
+		}
+		// 文と直し方は、同じ状態の決まった文と同じ (応答の値によって変わらない)
+		ref := NewCheck()
+		checkForking(ref, exampleParams(), json.RawMessage(map[string]string{CheckOK: "false", CheckNG: "true", CheckWarn: ""}[r.Status]))
+		if fmt.Sprint(r) != fmt.Sprint(ref.Rows[0]) {
+			t.Fatalf("応答の値で文が変わった: %q\n%+v\n%+v", raw, r, ref.Rows[0])
 		}
 	})
 }

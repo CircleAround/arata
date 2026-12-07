@@ -325,6 +325,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `REPO_SET_DIFFERS` / `REPO_NOTIFY_MISMATCH` / `REPO_FLASH_PROFILE` | 決定 (ADR 0060): `repo check` のファイルの検査。一式がこの版の一式と揃っていない (生成物の違い・残りもの・ワークフローの使う秘密・アカウントの設定が無い) / `aratam.yaml` が、ワークフローの渡す秘密 (bot トークン) で送る設定でない / 決定 (ADR 0082・0101): `--flash` の一式なのに、`arata.yaml` の `profiles.hourly` (15 分の取得では `profiles.fast`) に `min_severity` が無い |
 | `REPO_ENVIRONMENT_MISSING` / `REPO_ENVIRONMENT_OPEN` / `REPO_ENVIRONMENT_PROTECTED` | 決定 (ADR 0060): `repo check --github`。environment が無い / デプロイできるブランチが既定のブランチだけでない / レビュー担当か待ち時間が付いている (警告) |
 | `REPO_SECRET_MISSING` / `REPO_SECRET_UNUSED` / `REPO_SECRET_OUTSIDE_ENVIRONMENT` | 決定 (ADR 0060): `repo check --github`。使う秘密が environment に無い / 使わない秘密が残っている (警告) / リポジトリの (environment でない) 秘密が残っている (この一式の名前なら ng、ほかは警告) |
+| `REPO_FORKING_ALLOWED` | 決定 (ADR 0111): `repo check --github`。リポジトリの `allow_forking` が false でない (true なら ng、読めなければ警告)。Terraform の宣言は送らないので、ここが確かめる側 |
 | `GITHUB_API_FAILED` | 決定 (ADR 0060): `repo check --github` が GitHub の API を読めなかった (応答の本文は出さない) |
 | `LISTED_QUERY_FAILED` | 決定 (ADR 0069): 一覧の IP に絞った問い合わせ (count_rule_status の listed) が失敗した (警告)。ソースの失敗にはしない (失敗したソースは全部を引き直すので)。その日の印 (`waf_listed_ips_total`) を残さず、次の run で流し直す |
 | `CHECK_UNUSED` | 決定: どのプロファイルにも入っていないチェックがある (警告。run / evaluate / doctor が出す。3 章、ADR 0014) |

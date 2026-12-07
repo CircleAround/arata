@@ -249,6 +249,11 @@ func TestFilesFillInTheArguments(t *testing.T) {
 			t.Errorf("github/main.tf lacks %q", s)
 		}
 	}
+	// fork の禁止は宣言から送らず (非公開の fork を禁じた組織で、作成の後の PATCH が 422 になる。Issue #169)、check で確かめる (ADR 0111)
+	if regexp.MustCompile(`(?m)^\s*allow_forking\s*=`).MatchString(tf) || !strings.Contains(tf, `check "private_forking_forbidden"`) ||
+		!strings.Contains(tf, "condition     = github_repository.audit.allow_forking == false") {
+		t.Error("github/main.tf must not declare allow_forking, and must check it")
+	}
 	readme := string(byPath(t, files, "README.md").Body)
 	if !strings.Contains(readme, "arata repo init --owner example-org --repo security-audit --accounts prod,staging --audit-account 111122223333 --store-bucket example-arata-store --region ap-northeast-1 --alert-channel C0123456782 --schedule --collect-every 1h --flash --out .\n") {
 		t.Errorf("README must show the command that reproduces this set:\n%s", readme[:600])

@@ -82,7 +82,7 @@
 | [0056](0056-deploy-principal-not-lowered.md) | 既知デプロイ主体でも、アクセスキーの作成と、信頼ポリシーを外へ広げる変更は下げない。ロールの作成も信頼ポリシーを読んで報告する (`iam_changes`) | 採用 |
 | [0057](0057-runner-github-environment.md) | 実行の仕組みを GitHub の environment に対応させ、見本は秘密を environment に置く (`sub` は environment、ブランチは `ref` で絞る) | 採用 |
 | [0058](0058-threat-coverage-table.md) | 公開された攻撃の事例ごとに、arata で見える段階と見えない段階を、出典の URL 付きの対応表として持つ | 採用 |
-| [0059](0059-repo-init.md) | 監査を回すリポジトリの一式を `arata repo init` で書き出し、見本はその出力から作る (GitHub の設定は Terraform。秘密の箱は、既にある秘密を取り込んでから作る) | 採用 (秘密の箱と送り方の判別は 0060 で置き換え) |
+| [0059](0059-repo-init.md) | 監査を回すリポジトリの一式を `arata repo init` で書き出し、見本はその出力から作る (GitHub の設定は Terraform。秘密の箱は、既にある秘密を取り込んでから作る) | 採用 (秘密の箱と送り方の判別は 0060 で、fork の禁止の宣言は 0111 で置き換え) |
 | [0060](0060-repo-check-no-secret-boxes.md) | 秘密の箱をやめ、一式の送り方は bot だけにして、足りない秘密は `arata repo check` が登録のコマンドと一緒に出す | 採用 |
 | [0061](0061-slack-bot-only-webhook-deprecated.md) | Slack への送り方を bot にそろえ、aratam の Webhook の方式は非推奨にする (当面は動くまま残す) | 採用 |
 | [0062](0062-readonly-role-allowed-log-groups.md) | 読み取り専用ロールに、読ませるロググループの名前を受けるパラメータを足し、ログの中身を読む Allow をそのロググループだけに絞る | 採用 |
@@ -132,3 +132,4 @@
 | [0107](0107-reset-takeover-severity.md) | 再設定の後の利用 (R) の重さを印の強さで決める。怪しい送り元 (X) を強い・弱いに分け (中継・共有の送り元が一覧に当たっただけは弱い)、再設定の流れの形 (申し込み → メールのリンク → 更新) を要求のパスで見て、本人の形なら X を 1 段下げる。high は R と強い印 1 つか、R と弱い印 2 つ。R と弱い印 1 つは medium。再設定の後の書き込みの件数を data と通知に出す (0098 の 2 節の R+X・R+D・N+D+X の重大度と、0104 の「中継の出口は X にしない」を弱い X に置き換え。匿名のネットワークの範囲は 0104 の仕組みに足す) | 採用 |
 | [0108](0108-wordscan-pr-range.md) | 禁止語の検査 (`words`) も、PR ではその PR のコミット (`wordscan -range base..head`) と枝の名前だけを読み、main への push・定期実行・手動は全履歴。手元の `make scan-sensitive-push` も送るコミットの禁止語を読む | 採用 |
 | [0109](0109-source-volume-drop.md) | ソースの日の量の急落を知らせる (`source_volume_drop`)。cloudwatch-logs のソースの日の行の数を、同じ曜日 (4 週) と直近 14 日の、読み終えた日の中央値の小さいほうと比べ、減るほうだけ (30% 以下で medium、5% 以下で high)。行の無い日を見分けるため、読み終えた時の数 (`lines_hours`) を日の値に残す。state モード、daily | 採用 |
+| [0111](0111-repo-init-forking-check.md) | `arata repo init` の Terraform は fork の禁止 (`allow_forking`) を宣言から外し、`check` ブロックと `arata repo check --github` で確かめる。非公開の fork を禁じた組織では、作成の後に値を送ると 422 で止まるため。0059 の宣言の表の一部を置き換える | 採用 |

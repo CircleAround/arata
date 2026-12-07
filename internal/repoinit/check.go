@@ -50,6 +50,7 @@ const (
 	ItemSecret               = "secret"
 	ItemSecretUnused         = "secret_unused"
 	ItemRepositorySecret     = "repository_secret"
+	ItemForking              = "forking"
 	ItemFlash                = "flash"
 )
 
@@ -66,7 +67,7 @@ type CheckOutput struct {
 // CheckRow は検査 1 項目。
 type CheckRow struct {
 	Scope  string   `json:"scope" jsonschema:"enum=files|github" desc:"files = 手元のファイルの検査、github = GitHub の設定の検査 (--github)"`
-	Item   string   `json:"item" desc:"検査した項目 (files / terraform / workflow_secrets / notify / accounts / flash / github / environment / deployment_branches / environment_protection / secret / secret_unused / repository_secret)。開いた語彙"`
+	Item   string   `json:"item" desc:"検査した項目 (files / terraform / workflow_secrets / notify / accounts / flash / github / environment / deployment_branches / environment_protection / secret / secret_unused / repository_secret / forking)。開いた語彙"`
 	Target string   `json:"target,omitempty" desc:"対象 (ファイルのパス、アカウントの名前、秘密の名前)。項目の全体についての行には無い"`
 	Status string   `json:"status" jsonschema:"enum=ok|warn|ng|skip" desc:"ng が 1 つでもあれば終了コード 2。skip = 検査していない (--github を付けていない)"`
 	Code   string   `json:"code,omitempty" desc:"ログと同じ固定語彙の code (warn・ng の行)"`

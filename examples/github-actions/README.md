@@ -28,7 +28,7 @@ Slack へは bot トークンで送ります (arata の ADR 0061)。決めるの
 | [arata-check.yml](../audit-repo/.github/workflows/arata-check.yml) | PR で、設定と allowlist.yaml の形と、この一式が揃っていること (`arata repo check`) を検査する (下の「PR で設定を検査する」) |
 | [arata-notify-test.yml](../audit-repo/.github/workflows/arata-notify-test.yml) | 手動で、監査をせずに Slack へ試験メッセージを 1 通送る (通常用・緊急用・知らせ。下の「Slack への送信だけを確かめる」) |
 | [arata-collect.yml](../audit-repo/.github/workflows/arata-collect.yml) | `--collect-every` を付けたときだけ。取得 (`arata collect --incremental`) を短い間隔で回す (下の「取得だけを短い間隔で回す」)。`--flash` も付けると、取得の前に hourly を判定し、high 以上だけを知らせる (下の「取得の回に high 以上を知らせる」) |
-| [github/](../audit-repo/github) | GitHub の設定の Terraform (非公開、fork の禁止、main の保護、Actions の許可、environment `audit`)。秘密には触れない。下の「GitHub の設定を Terraform で当てる」 |
+| [github/](../audit-repo/github) | GitHub の設定の Terraform (非公開、main の保護、Actions の許可、environment `audit`。fork の禁止は確かめるだけ)。秘密には触れない。下の「GitHub の設定を Terraform で当てる」 |
 | [aws/<アカウント>/](../audit-repo/aws) | アカウントごとの `arata.yaml`・`allowlist.yaml`・`aratam.yaml` の雛形 (`arata config init`・`aratam config init` と同じ。`aratam.yaml` には、引数のチャンネル ID を書き入れる) |
 
 ```
@@ -429,7 +429,7 @@ terraform -chdir=github apply
 
 | 設定 | 中身 | 点検 (下の節) |
 |---|---|---|
-| リポジトリ | 非公開、fork の禁止。新しく作るときは最初のコミット付き (空のリポジトリには PR を出せないため) | 1 |
+| リポジトリ | 非公開。新しく作るときは最初のコミット付き (空のリポジトリには PR を出せないため)。fork の禁止は宣言に持たず、`check` で確かめる (非公開の fork を禁じた組織では値を送れない。ADR 0111) | 1 |
 | main のルールセット | PR 必須、削除と force push の禁止、必須のチェック (`check` = `arata-check.yml`)。迂回できる主体は置かない | 4 |
 | Actions の許可 | GitHub 製と `aws-actions/configure-aws-credentials` だけ。commit SHA の固定を必須 | 6 |
 | `GITHUB_TOKEN` | 既定は read。Actions に PR を承認させない | 6 |

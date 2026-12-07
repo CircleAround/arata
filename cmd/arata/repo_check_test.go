@@ -293,7 +293,7 @@ func (g *githubStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	const repo = "/repos/example-org/security-audit"
 	switch r.URL.Path {
 	case repo:
-		fmt.Fprint(w, `{"default_branch":"main"}`)
+		fmt.Fprint(w, `{"default_branch":"main","allow_forking":false}`)
 	case repo + "/environments/audit":
 		fmt.Fprint(w, `{"protection_rules":[{"type":"branch_policy"}],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`)
 	case repo + "/environments/audit/deployment-branch-policies":

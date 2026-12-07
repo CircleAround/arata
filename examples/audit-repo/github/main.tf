@@ -39,14 +39,16 @@ variable "required_approving_review_count" {
   }
 }
 
-# 非公開にし、fork を禁止する。allowlist にはアカウント ID や ARN が入る。
+# 非公開にする。allowlist にはアカウント ID や ARN が入る。
 # 新しく作るときは、最初のコミットを GitHub に作らせる (auto_init)。空のリポジトリには PR を出せないので、一式は最初の PR で入れる。
 # 既にあるリポジトリは、先に取り込む: terraform -chdir=github import github_repository.audit security-audit
+#
+# fork の禁止 (allow_forking) は宣言に書かない (ADR 0111)。非公開の fork を禁じた組織では、作成の後に値を送ると GitHub が 422 で断り、
+# 作りかけのリポジトリが tainted で残る。守りは組織の設定 (非公開の fork を禁じる) のほうが強い。値は下の check と arata repo check --github が確かめる
 resource "github_repository" "audit" {
-  name          = local.repository
-  visibility    = "private"
-  allow_forking = false
-  auto_init     = true
+  name       = local.repository
+  visibility = "private"
+  auto_init  = true
 
   lifecycle {
     # リポジトリそのものを消さない (terraform destroy や、この宣言の消し忘れで)
@@ -78,6 +80,15 @@ resource "github_repository" "audit" {
       topics,
       web_commit_signoff_required,
     ]
+  }
+}
+
+# 非公開の fork を禁じているか (ADR 0111)。plan と apply のたびに確かめ、違えば警告を出す (止めない)。
+# 直し方: 組織の設定で非公開の fork を禁じる (強い守り)。組織が許しているなら、このリポジトリだけ禁じる (arata repo check --github が手順を出す)
+check "private_forking_forbidden" {
+  assert {
+    condition     = github_repository.audit.allow_forking == false
+    error_message = "非公開の fork を許している (allow_forking が false でない)。組織の設定で非公開の fork を禁じるか、このリポジトリの fork を禁じる。手順は arata repo check --github が出す"
   }
 }
 
