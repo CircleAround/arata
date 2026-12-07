@@ -56,6 +56,13 @@ const (
 	rlTrap      = "rl_trap"       // 形に合った最後の組 (`<result> <name> <kind> <id> <reason か ->`)
 	rlTrapRaw   = rlPrefix + "tp" // 行の中で組にした一時フィールド
 	rlKindTrap  = "rl_kind_trap"
+	// 凍結の行 (ADR 0106 の 2 節)
+	rlSuspFlag  = "rl_kp"         // 凍結の行の印
+	rlSuspLines = "rl_susp_lines" // 1 つの request_id の凍結の行の数
+	rlSusps     = "rl_susps"      // そのうち 4 つの値が形に合った行の数
+	rlSusp      = "rl_susp"       // 形に合った最後の組 (`<action> <対象の ID> <by の種類> <by の ID>`)
+	rlSuspRaw   = rlPrefix + "sx" // 行の中で組にした一時フィールド
+	rlKindSusp  = "rl_kind_susp"
 	// 緩い形の数 (ADR 0098 の 1 節の「取り違えの備え」)。解釈率のクエリだけが数える
 	rlUserState = "rl_user_st" // actor の組の 3 つ目 (state。無ければ "-")
 )
@@ -69,6 +76,7 @@ var (
 	looseAuthLine   = looseLine{"rl_la", "auth result=", "rl_auth_loose", "rl_kind_auth_loose"}
 	looseSignupLine = looseLine{"rl_ls", "signup result=", "rl_signup_loose", "rl_kind_signup_loose"}
 	looseTrapLine   = looseLine{"rl_lt", "trap result=", "rl_trap_loose", "rl_kind_trap_loose"}
+	looseSuspLine   = looseLine{"rl_lp", "suspension action=", "rl_susp_loose", "rl_kind_susp_loose"}
 )
 
 // request_lines のソースが出す日次の metric (From は http_user)。
@@ -91,6 +99,13 @@ const (
 	MetricTrapSkip    = "trap_skip"    // そのうち skip の数 (key = <name>|<reason>。理由が無ければ空)
 	MetricTrapInvalid = "trap_invalid" // 罠の行はあるが、値が形に合わず捨てたリクエストの数 (key なし)
 	MetricTrapUnknown = "trap_unknown" // result か kind が形に合うが知らない値で、other に寄せた数 (key なし)
+	// ADR 0106 の 2 節 (凍結の行)
+	MetricSuspensionEvents  = "suspension_events"  // 凍結・解除の数 (key = <action>|<by の種類>。action は lock・release・other、種類は admin・api_key・system・other)
+	MetricSuspensionInvalid = "suspension_invalid" // 凍結の行はあるが、値が形に合わず捨てたリクエストの数 (key なし)
+	MetricSuspensionUnknown = "suspension_unknown" // action か by の種類が形に合うが知らない値で、other に寄せた数 (key なし)
+	// MetricTrapLockNoSuspension は罠の lock なのに、同じ要求に system の lock の凍結の行が無い数 (key なし。罠と凍結の両方の行を読むソースだけ。
+	// アプリの側の凍結の失敗か、行の出し忘れ。doctor が warn にする)
+	MetricTrapLockNoSuspension = "trap_lock_without_suspension"
 )
 
 // 値の形 (ADR 0052 の 4 節の表)。クエリの中の突き合わせ (Insights の正規表現) と Go の判定 (Valid*) は同じものを受ける (FuzzUserValues)。
@@ -110,6 +125,8 @@ const (
 	trapNamePattern   = `[a-z0-9_-]{1,64}`
 	trapKindPattern   = `[a-z_]{1,32}`
 	trapReasonPattern = `[a-z_]{1,64}`
+	// 凍結の行 (ADR 0106 の 2 節)。action と by の種類は形で受け、知っている値への寄せは Go の側 (ParseSuspension)
+	suspActionPattern = `[a-z_]{1,32}`
 	// userStateKeyPattern は state として数える値 (形に合い、active でないもの)。state=active は無いのと同じに読む。
 	// Insights の正規表現に「でない」が無いので、active と 6 文字目までのどこかで違う並びを書き並べる (ValidUserState と同じものを受ける。FuzzUserValues)
 	userStateKeyPattern = `[a-z_]{1,5}|[a-z_]{7,32}|[b-z_][a-z_]{5}|a[abd-z_][a-z_]{4}|ac[a-su-z_][a-z_]{3}|act[a-hj-z_][a-z_]{2}|acti[a-uw-z_][a-z_]|activ[a-df-z_]`
@@ -134,6 +151,7 @@ var valuePatterns = map[string]string{
 	"user_state": userStatePattern, "signup_result": signupResultPattern, "signup_kind": userKindPattern, "signup_id": userIDPattern,
 	"signup_via": signupViaPattern, "signup_by_kind": userKindPattern, "signup_by_id": userIDPattern,
 	"trap_result": trapResultPattern, "trap_name": trapNamePattern, "trap_kind": trapKindPattern, "trap_id": userIDPattern, "trap_reason": trapReasonPattern,
+	"susp_action": suspActionPattern, "susp_id": userIDPattern, "susp_by_kind": userKindPattern, "susp_by_id": userIDPattern,
 }
 
 // authVias は数えるときの手段の key (ADR 0098 の 1 節と、その追補の signup・confirm)。形に合うがほかの値は other に寄せる。
@@ -230,6 +248,49 @@ func ParseTrap(s string) (Trap, bool) {
 // trapTuplePattern は組の形 (クエリの中で組にするとき)。
 const trapTuplePattern = trapResultPattern + " " + trapNamePattern + " " + trapKindPattern + " " + userIDPattern + " (?:" + trapReasonPattern + "|-)"
 
+// 凍結の action と by の種類のうち、数えるときにそのまま key にする値 (ADR 0106 の 2 節)。ほかの形に合う値は other に寄せる。
+const (
+	SuspLock    = "lock"
+	SuspRelease = "release"
+	SuspSystem  = "system"
+)
+
+var (
+	suspActions = map[string]bool{SuspLock: true, SuspRelease: true}
+	suspByKinds = map[string]bool{"admin": true, "api_key": true, SuspSystem: true}
+)
+
+// Suspension は凍結の行 1 つを読んだもの (形に合った値だけ。Action と ByKind は知っている値か other)。
+type Suspension struct {
+	Action, ID, ByKind, ByID string
+	Unknown                  bool // Action か ByKind を other に寄せた
+}
+
+// ParseSuspension は組 `<action> <対象の ID> <by の種類> <by の ID>` を読む。形に合わなければ ok = false。
+// クエリの中の突き合わせと同じ形を受ける (FuzzSuspensionTuple)。
+func ParseSuspension(s string) (Suspension, bool) {
+	f := strings.Split(s, " ")
+	if len(f) != 4 || !lowerWord(f[0], 32) || !ValidUserID(f[1]) || !ValidUserKind(f[2]) || !ValidUserID(f[3]) {
+		return Suspension{}, false
+	}
+	sp := Suspension{Action: f[0], ID: f[1], ByKind: f[2], ByID: f[3]}
+	if !suspActions[sp.Action] {
+		sp.Action, sp.Unknown = otherKey, true
+	}
+	if !suspByKinds[sp.ByKind] {
+		sp.ByKind, sp.Unknown = otherKey, true
+	}
+	return sp, true
+}
+
+// systemLock は罠による凍結 (system の lock) か。
+func (s *Suspension) systemLock() bool {
+	return s != nil && s.Action == SuspLock && s.ByKind == SuspSystem
+}
+
+// suspTuplePattern は凍結の組の形 (クエリの中で組にするとき)。
+const suspTuplePattern = suspActionPattern + " " + userIDPattern + " " + userKindPattern + " " + userIDPattern
+
 // userProfile は request.user_id / request.auth から、行の parse と値の突き合わせを作る (どちらも無ければ何もしない)。
 func userProfile(st *requestStage, r *config.Request) error {
 	ug, err := r.UserGroups()
@@ -291,6 +352,17 @@ func userProfile(st *requestStage, r *config.Request) error {
 		expr := `coalesce(` + rlValid + `trap_result, ""), " ", coalesce(` + rlValid + `trap_name, ""), " ", coalesce(` + rlValid + `trap_kind, ""), " ", coalesce(` + rlValid + `trap_id, ""), " ", ` + reason
 		parts = append(parts, "fields concat("+expr+") as "+rlTrapRaw, "parse "+rlTrapRaw+" /^(?<"+rlValid+"trap>"+trapTuplePattern+")$/")
 	}
+	// 凍結の行 (ADR 0106 の 2 節)。4 つの値を同じ行の組として取る (どれかが形に合わなければ組にならない)
+	pg, err := r.SuspensionGroups()
+	if err != nil {
+		return err
+	}
+	if len(pg) > 0 {
+		st.suspFields = pg
+		add(rlSuspFlag, r.Suspension.Regex, pg)
+		expr := `coalesce(` + rlValid + `susp_action, ""), " ", coalesce(` + rlValid + `susp_id, ""), " ", coalesce(` + rlValid + `susp_by_kind, ""), " ", coalesce(` + rlValid + `susp_by_id, "")`
+		parts = append(parts, "fields concat("+expr+") as "+rlSuspRaw, "parse "+rlSuspRaw+" /^(?<"+rlValid+"susp>"+suspTuplePattern+")$/")
+	}
 	st.userPrelude = strings.Join(parts, "\n| ")
 	return nil
 }
@@ -318,6 +390,9 @@ func (st *requestStage) looseLines() []looseLine {
 	}
 	if len(st.trapFields) > 0 {
 		out = append(out, looseTrapLine)
+	}
+	if len(st.suspFields) > 0 {
+		out = append(out, looseSuspLine)
 	}
 	return out
 }
@@ -365,6 +440,9 @@ func (st *requestStage) userSplit() []string {
 	var out []string
 	if len(st.trapFields) > 0 {
 		out = append(out, "parse "+rlTrap+" /^(?<trap_result>"+trapResultPattern+") (?<trap_name>"+trapNamePattern+") (?<trap_kind>"+trapKindPattern+") (?<trap_id>"+userIDPattern+") (?<trap_reason>"+trapReasonPattern+"|-)$/")
+	}
+	if len(st.suspFields) > 0 {
+		out = append(out, "parse "+rlSusp+" /^(?<susp_action>"+suspActionPattern+") (?<susp_id>"+userIDPattern+") (?<susp_by_kind>"+userKindPattern+") (?<susp_by_id>"+userIDPattern+")$/")
 	}
 	if len(st.userFields) == 0 {
 		return out
@@ -415,6 +493,9 @@ func (st *requestStage) userAggs(lines bool) []string {
 	if len(st.trapFields) > 0 {
 		aggs = append(aggs, "count("+rlTrapFlag+") as "+rlTrapLines, "count("+rlValid+"trap) as "+rlTraps, "latest("+rlValid+"trap) as "+rlTrap)
 	}
+	if len(st.suspFields) > 0 {
+		aggs = append(aggs, "count("+rlSuspFlag+") as "+rlSuspLines, "count("+rlValid+"susp) as "+rlSusps, "latest("+rlValid+"susp) as "+rlSusp)
+	}
 	if lines {
 		for _, l := range st.looseLines() {
 			aggs = append(aggs, "count("+l.flag+") as "+l.lines)
@@ -460,6 +541,12 @@ func (st *requestStage) userLines() (aggs, group []string) {
 		aggs = append(aggs, "sum("+rlTrapLines+") as "+rlKindTrap)
 		group = append(group, "trap_result", "trap_name", "trap_kind", "trap_reason", rlTraps, rlTrapLines)
 	}
+	if len(st.suspFields) > 0 {
+		// 凍結の数は日の値に数えるだけなので、対象と操作者の ID は軸にしない (行を増やさない。操作者ごとの数は A が数える)。
+		// 罠の軸と同じ行にあるので、罠の lock と凍結の行の有無を突き合わせられる (lock_without_suspension)
+		aggs = append(aggs, "sum("+rlSuspLines+") as "+rlKindSusp)
+		group = append(group, "susp_action", "susp_by_kind", rlSusps, rlSuspLines)
+	}
 	for _, l := range st.looseLines() {
 		aggs = append(aggs, "sum("+l.lines+") as "+l.total)
 	}
@@ -483,6 +570,12 @@ func (st *requestStage) newStats(expected float64) collect.RequestStats {
 	}
 	if len(st.trapFields) > 0 {
 		rs.Traps = &collect.TrapStats{ByResult: map[string]int64{}, Hits: map[string]int64{}, Skips: map[string]int64{}}
+	}
+	if len(st.suspFields) > 0 {
+		rs.Suspensions = &collect.SuspensionStats{Events: map[string]int64{}}
+		if len(st.trapFields) > 0 {
+			rs.Suspensions.LockWithoutSuspension = new(int64)
+		}
 	}
 	if rs.Users != nil && st.hasUserField("user_state") {
 		rs.Users.States = map[string]int64{}
@@ -533,6 +626,13 @@ func readUserRow(r map[string]string, rr *requestRow) {
 	} else if num(r[rlTrapLines]) > 0 {
 		rr.TrapInvalid = true
 	}
+	// 凍結の行 (ADR 0106 の 2 節): 解釈率のクエリは ID を軸にしない (none を置いて同じ規則で読む)
+	if sp, ok := ParseSuspension(strings.Join([]string{r["susp_action"], "none", r["susp_by_kind"], "none"}, " ")); ok && num(r[rlSusps]) > 0 {
+		rr.Susp = &sp
+	} else if num(r[rlSuspLines]) > 0 {
+		rr.SuspInvalid = true
+	}
+	rr.LockNoSusp = rr.Trap != nil && rr.Trap.Result == TrapLock && !rr.SuspInvalid && !rr.Susp.systemLock()
 }
 
 // addKey は key ごとの数に n を足す。key の数が上限に達していれば otherKey にまとめる。
@@ -598,6 +698,21 @@ func addUserRow(st *collect.RequestStats, rr requestRow, hits int64) {
 			addTrap(t, *rr.Trap, hits)
 		case rr.TrapInvalid:
 			t.Invalid += hits
+		}
+	}
+	if s := st.Suspensions; s != nil {
+		switch {
+		case rr.Susp != nil:
+			s.Total += hits
+			s.Events[rr.Susp.Action+"|"+rr.Susp.ByKind] += hits
+			if rr.Susp.Unknown {
+				s.Unknown += hits
+			}
+		case rr.SuspInvalid:
+			s.Invalid += hits
+		}
+		if rr.LockNoSusp && s.LockWithoutSuspension != nil {
+			*s.LockWithoutSuspension += hits
 		}
 	}
 }
@@ -682,6 +797,9 @@ func (c *Collector) warnUsers() {
 	if t := rs.Traps; t != nil && t.Invalid > 0 {
 		c.Logger.Warn("trap lines that do not fit the allowed form were dropped", "code", codes.UserIDInvalid, "source", c.src.ID, "requests", t.Invalid)
 	}
+	if s := rs.Suspensions; s != nil && s.Invalid > 0 {
+		c.Logger.Warn("suspension lines that do not fit the allowed form were dropped", "code", codes.UserIDInvalid, "source", c.src.ID, "requests", s.Invalid)
+	}
 }
 
 // emitUsers は 1 日分のユーザー ID と auth の集計を日次の metric にする (From は http_user)。
@@ -753,6 +871,22 @@ func (c *Collector) emitUsers(ctx context.Context, day string, st *collect.Reque
 		}
 		if err := emit(MetricTrapUnknown, "", t.Unknown); err != nil {
 			return err
+		}
+	}
+	if s := st.Suspensions; s != nil {
+		if err := keyed(MetricSuspensionEvents, s.Events); err != nil {
+			return err
+		}
+		if err := emit(MetricSuspensionInvalid, "", s.Invalid); err != nil {
+			return err
+		}
+		if err := emit(MetricSuspensionUnknown, "", s.Unknown); err != nil {
+			return err
+		}
+		if s.LockWithoutSuspension != nil {
+			if err := emit(MetricTrapLockNoSuspension, "", *s.LockWithoutSuspension); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

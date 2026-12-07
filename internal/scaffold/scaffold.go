@@ -468,6 +468,8 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	w(`  #     #   regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] signup result=(?P<signup_result>success) kind=(?P<signup_kind>[a-z_]{1,32}) id=(?P<signup_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<signup_via>[a-z_]{1,32}))?(?: by=(?P<signup_by_kind>[a-z_]{1,32}):(?P<signup_by_id>[A-Za-z0-9_-]{1,64}))?$'` + "\n")
 	cm("  #     # trap:", "罠の当たりの行 (任意。user_id が要る。checks.trap_hit が読む。ADR 0106)")
 	w(`  #     #   regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] trap result=(?P<trap_result>[a-z_]{1,32}) name=(?P<trap_name>[a-z0-9_-]{1,64}) kind=(?P<trap_kind>[a-z_]{1,32}) id=(?P<trap_id>[A-Za-z0-9_-]{1,64})(?: reason=(?P<trap_reason>[a-z_]{1,64}))?$'` + "\n")
+	cm("  #     # suspension:", "凍結・解除の行 (任意。user_id が要る。罠と両方を読めば、罠の lock に凍結の行が無い要求を数える。ADR 0106)")
+	w(`  #     #   regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] suspension action=(?P<susp_action>[a-z_]{1,32}) id=(?P<susp_id>[A-Za-z0-9_-]{1,64}) by=(?P<susp_by_kind>[a-z_]{1,32}):(?P<susp_by_id>[A-Za-z0-9_-]{1,64})$'` + "\n")
 	cm(fmt.Sprintf("  #   # expected_complete_rate: %.1f", config.DefaultExpectedCompleteRate), "まとめられた割合 (最初の行のあるリクエスト / request_id の数) の閾値")
 	cm("  #   # path_ids:", "パスの中の ID の位置。利用者の総当たりのチェック (user_id_enumeration・user_path_breadth) が使う。書かなければそのチェックは skip。arata help ai user_id")
 	w(`  #   #   segments: ['[0-9]{1,20}', '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}']` + "\n")

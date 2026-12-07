@@ -199,6 +199,21 @@ type RequestStats struct {
 	Signups *SignupStats
 	// Traps は罠の当たりの行 (trap) の集計 (request.trap を書いたソースだけ。ADR 0106 の 1 節)。
 	Traps *TrapStats
+	// Suspensions は凍結の行 (suspension) の集計 (request.suspension を書いたソースだけ。ADR 0106 の 2 節)。
+	Suspensions *SuspensionStats
+}
+
+// SuspensionStats は凍結の行の集計 (ADR 0106 の 2 節)。数はどれも「数えたリクエスト」の単位。
+type SuspensionStats struct {
+	// Total は形に合った凍結の行のある要求の数。Events は <action>|<by の種類> ごとの数 (日の値 suspension_events)。
+	Total  int64
+	Events map[string]int64
+	// Unknown は action か by の種類が形に合うが知らない値で、other に寄せた数。
+	Unknown int64
+	// Invalid は行はあるが、値が形に合わず捨てたリクエストの数。
+	Invalid int64
+	// LockWithoutSuspension は罠の lock なのに、同じ要求に system の lock の凍結の行が無い数。罠の行も読むソースだけ (ほかは nil)。
+	LockWithoutSuspension *int64
 }
 
 // TrapStats は罠の当たりの行の集計 (ADR 0106 の 1 節)。数はどれも「数えたリクエスト」の単位。

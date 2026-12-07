@@ -28,7 +28,8 @@ import (
 //   - 証拠の集合 (names・kinds・results・ids) を data に置く (0103 の実装で証拠の表に写す)。件数は fingerprint に入れない
 //   - source_ips (allowlist) の送り元は数えない。shared_sources (ADR 0094) でも数える (罠は人の多い回線でもふつう当たらない)。印だけ付ける
 //   - 複数のソースの値は足す (別のソースは別のアプリのログ)
-//   - lock に対する凍結の行の有無 (lock_without_suspension) は、凍結の行を読む段 (ADR 0106 の 2 節) で足す
+//   - lock に凍結の行が無い当たり (lock_without_suspension。ADR 0106 の 2 節) は data と summary に添える。重大度は変えない
+//     (罠が凍結を言ったのに凍結の行が無いのは、アプリの側の凍結の失敗か行の出し忘れ。送り元の怪しさは変わらない。doctor が warn にする)
 type TrapHit struct {
 	Config config.TrapHit
 	// Ranges はクラウドの事業者の範囲 (ADR 0095)。nil なら data に cloud を添えない。
@@ -58,6 +59,7 @@ type trapValue struct {
 	ids                 map[string]float64 // ID → 最初の時刻 (UNIX 秒)
 	reasons             map[string]float64
 	first, last         float64
+	noSusp              float64 // lock なのに凍結の行が無い数
 }
 
 func (v *trapValue) severity() Severity {
@@ -109,7 +111,7 @@ func (c TrapHit) Evaluate(ctx context.Context, q store.Query, w collect.Window, 
 		v.names[parts[2]], v.kinds[parts[3]] = true, true
 	}
 	// 添える値 (当たりのある送り元だけ)
-	for _, name := range []string{cwlogs.MetricTrapIPIDs, cwlogs.MetricTrapIPReasons, cwlogs.MetricTrapIPFirst, cwlogs.MetricTrapIPLast} {
+	for _, name := range []string{cwlogs.MetricTrapIPIDs, cwlogs.MetricTrapIPReasons, cwlogs.MetricTrapIPFirst, cwlogs.MetricTrapIPLast, cwlogs.MetricTrapIPNoSuspension} {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
 		if err != nil {
 			return nil, err
@@ -133,6 +135,8 @@ func (c TrapHit) Evaluate(ctx context.Context, q store.Query, w collect.Window, 
 				}
 			case cwlogs.MetricTrapIPLast:
 				v.last = max(v.last, m.Value)
+			case cwlogs.MetricTrapIPNoSuspension:
+				v.noSusp += m.Value
 			}
 		}
 	}
@@ -223,11 +227,18 @@ func (c TrapHit) observe(ip, date, prefix string, siblings []string, v *trapValu
 	if v.last > 0 {
 		data["last_at"] = rfc3339(v.last)
 	}
+	if v.noSusp > 0 {
+		data["lock_without_suspension"] = v.noSusp
+	}
 	summary := fmt.Sprintf("罠の当たり: %s が %s に罠 %s に当たった (lock %.0f、record %.0f", ip, date, strings.Join(sortedKeys(v.names), "・"), v.lock, v.record)
 	if v.other > 0 {
 		summary += fmt.Sprintf("、知らない結果 %.0f", v.other)
 	}
-	summary += fmt.Sprintf("。利用者 %d 人)", len(ids))
+	summary += fmt.Sprintf("。利用者 %d 人", len(ids))
+	if v.noSusp > 0 {
+		summary += fmt.Sprintf("。凍結の行が無い lock %.0f", v.noSusp)
+	}
+	summary += ")"
 	if len(siblings) > 0 {
 		data["related"] = []string{trapHitName}
 		data["prefix"], data["same_prefix_ips"] = prefix, siblings

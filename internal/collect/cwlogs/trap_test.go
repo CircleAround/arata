@@ -329,11 +329,12 @@ func FuzzTrapTuple(f *testing.F) {
 	})
 }
 
-// actor (state・by)・auth・signup・罠を全部読むソースでも、A は長さの上限に収まる (超えれば config check と doctor が ng にする)。
+// actor (state・by)・auth・signup・罠・凍結を全部読むソースでも、A は長さの上限に収まる (超えれば config check と doctor が ng にする)。
 func TestActivityQueryAllLinesLength(t *testing.T) {
 	src := activitySource()
 	src.Request.Auth = &config.RequestAuth{Regex: authViaRegex}
 	src.Request.Trap = &config.RequestTrap{Regex: trapRegex}
+	src.Request.Suspension = &config.RequestSuspension{Regex: suspensionRegex}
 	c := activityChecks()
 	c.TrapHit = config.TrapHit{Sources: []string{"web"}}
 	col, err := New(src, c, &cwlogstest.Fake{})

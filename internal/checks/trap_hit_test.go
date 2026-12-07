@@ -126,3 +126,21 @@ func TestTrapHitDisabled(t *testing.T) {
 		t.Fatalf("%q", r)
 	}
 }
+
+// lock に凍結の行が無い当たり (ADR 0106 の 2 節) は data の lock_without_suspension に出る。重大度は変えない (lock は high のまま)。
+func TestTrapHitLockWithoutSuspension(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	putTrap(m, "2026-10-21", "web", "198.51.100.7", map[string]float64{"lock|fake_admin|path": 3}, nil, trapAt(21, 1, 0), trapAt(21, 2, 0))
+	m.put("2026-10-21", "web", cwlogs.MetricTrapIPNoSuspension, "198.51.100.7", 2)
+	putTrap(m, "2026-10-21", "web", "198.51.100.8", map[string]float64{"lock|fake_admin|path": 1}, nil, trapAt(21, 3, 0), trapAt(21, 3, 0))
+	m.put("2026-10-21", "other", cwlogs.MetricTrapIPNoSuspension, "198.51.100.8", 5) // sources に無いソース
+	obs := evaluate(t, TrapHit{Config: config.TrapHit{Sources: []string{"web"}}}, st, appAllowlist(t))
+	o := obs["ip|198.51.100.7|2026-10-21"]
+	if o.Severity != High || o.Data["lock_without_suspension"] != 2.0 || !strings.Contains(o.Summary, "凍結の行が無い lock 2") {
+		t.Fatalf("%v %+v %s", o.Severity, o.Data, o.Summary)
+	}
+	if _, ok := obs["ip|198.51.100.8|2026-10-21"].Data["lock_without_suspension"]; ok {
+		t.Fatal("無いときに出した")
+	}
+}

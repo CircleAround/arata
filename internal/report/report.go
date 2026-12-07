@@ -26,9 +26,10 @@ type (
 	Silenced       = schema.Silenced
 	FormatCoverage = schema.FormatCoverage
 	// RequestCoverage は request_lines 形式のリクエスト単位の集計。
-	RequestCoverage  = schema.RequestCoverage
-	WAFLabelCoverage = schema.WAFLabelCoverage
-	SkippedCheck     = schema.SkippedCheck
+	RequestCoverage    = schema.RequestCoverage
+	WAFLabelCoverage   = schema.WAFLabelCoverage
+	SuspensionCoverage = schema.SuspensionCoverage
+	SkippedCheck       = schema.SkippedCheck
 )
 
 // Input は Build への入力。

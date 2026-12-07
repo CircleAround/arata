@@ -296,6 +296,31 @@ type RequestCoverage struct {
 	Signups *SignupCoverage `json:"signups,omitempty"`
 	// Traps は罠の当たりの行 (trap) の集計 (request.trap を書いたソースだけ。ADR 0106 の 1 節)。アプリが行を出しているかを report で確かめる。
 	Traps *TrapCoverage `json:"traps,omitempty"`
+	// Suspensions は凍結の行 (suspension) の集計 (request.suspension を書いたソースだけ。ADR 0106 の 2 節)。アプリが行を出しているかを report で確かめる。
+	Suspensions *SuspensionCoverage `json:"suspensions,omitempty"`
+}
+
+// SuspensionCoverage は、凍結の行 (suspension) の集計。数は「数えたリクエスト」の単位。
+type SuspensionCoverage struct {
+	// Events は形に合った凍結の行のある要求の数。ByAction は <action>|<by の種類> ごと (action は lock・release・other、種類は admin・api_key・system・other)。
+	Events   int64            `json:"events"`
+	ByAction map[string]int64 `json:"by_action,omitempty"`
+	// Unknown は action か by の種類が形に合うが知らない値で、other に寄せた数 (アプリが新しい値を出した日)。
+	Unknown int64 `json:"unknown"`
+	// Invalid は行はあるが、値が形に合わず捨てたリクエストの数。
+	Invalid int64 `json:"invalid"`
+	// LockWithoutSuspension は罠の lock なのに、同じ要求に system の lock の凍結の行が無い数 (アプリの凍結の失敗か、行の出し忘れ)。
+	// 罠の行も読むソースだけ (ほかは出さない)。
+	LockWithoutSuspension *int64 `json:"lock_without_suspension,omitempty"`
+}
+
+// Summary は人が読む 1 行 (report.md と doctor)。
+func (s *SuspensionCoverage) Summary() string {
+	out := fmt.Sprintf("凍結 (suspension): %d (%s)、知らない値 %d、形に合わず捨てた %d", s.Events, countsText(s.ByAction), s.Unknown, s.Invalid)
+	if s.LockWithoutSuspension != nil {
+		out += fmt.Sprintf("、罠の lock に凍結の行が無い %d", *s.LockWithoutSuspension)
+	}
+	return out
 }
 
 // TrapCoverage は、罠の当たりの行 (trap) の集計。数は「数えたリクエスト」の単位。

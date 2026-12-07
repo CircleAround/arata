@@ -149,6 +149,13 @@ func requestCoverage(rs *collect.RequestStats) *report.RequestCoverage {
 	if t := rs.Traps; t != nil {
 		rc.Traps = &schema.TrapCoverage{Hits: t.Total, ByResult: copyCounts(t.ByResult), Unknown: t.Unknown, Invalid: t.Invalid}
 	}
+	if s := rs.Suspensions; s != nil {
+		rc.Suspensions = &schema.SuspensionCoverage{Events: s.Total, ByAction: copyCounts(s.Events), Unknown: s.Unknown, Invalid: s.Invalid}
+		if s.LockWithoutSuspension != nil {
+			n := *s.LockWithoutSuspension
+			rc.Suspensions.LockWithoutSuspension = &n
+		}
+	}
 	setCompleteRate(rc)
 	return rc
 }
@@ -204,6 +211,20 @@ func addRequestCoverage(t, q *report.RequestCoverage) *report.RequestCoverage {
 		tr := *t.Traps
 		tr.Hits, tr.Unknown, tr.Invalid, tr.ByResult = tr.Hits+q.Traps.Hits, tr.Unknown+q.Traps.Unknown, tr.Invalid+q.Traps.Invalid, addCounts(tr.ByResult, q.Traps.ByResult)
 		r.Traps = &tr
+	}
+	if t.Suspensions != nil && q.Suspensions != nil {
+		sp := *t.Suspensions
+		sp.Events, sp.Unknown, sp.Invalid, sp.ByAction = sp.Events+q.Suspensions.Events, sp.Unknown+q.Suspensions.Unknown, sp.Invalid+q.Suspensions.Invalid, addCounts(sp.ByAction, q.Suspensions.ByAction)
+		if a, b := t.Suspensions.LockWithoutSuspension, q.Suspensions.LockWithoutSuspension; a != nil || b != nil {
+			var n int64
+			for _, p := range []*int64{a, b} {
+				if p != nil {
+					n += *p
+				}
+			}
+			sp.LockWithoutSuspension = &n
+		}
+		r.Suspensions = &sp
 	}
 	return &r
 }

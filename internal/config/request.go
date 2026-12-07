@@ -56,6 +56,8 @@ type Request struct {
 	Signup *RequestSignup `yaml:"signup"`
 	// Trap は罠の当たりの行 (trap) の読み方 (ADR 0106 の 1 節)。書かなければ読まない。
 	Trap *RequestTrap `yaml:"trap"`
+	// Suspension は凍結の行 (suspension) の読み方 (ADR 0106 の 2 節)。書かなければ読まない。
+	Suspension *RequestSuspension `yaml:"suspension"`
 }
 
 // request.user_id.from の値。
@@ -163,6 +165,9 @@ func (s *Source) validateRequest() error {
 	if _, err := s.Request.TrapGroups(); err != nil {
 		return err
 	}
+	if _, err := s.Request.SuspensionGroups(); err != nil {
+		return err
+	}
 	// 決定 (ADR 0098 の 1 節): 登録の数は http_user の日の値なので、ユーザー ID の取り方が要る (無ければ数えても出さないソースになる)
 	if s.Request.Signup != nil && s.UserIDFrom() == UserIDFromNone {
 		return fmt.Errorf("request.signup needs request.user_id (from: app_line or debug_sql); the signup counts are http_user records")
@@ -170,6 +175,10 @@ func (s *Source) validateRequest() error {
 	// 決定 (ADR 0106 の 1 節): 罠の数は http_user の日の値で、罠の当たりは A (ユーザー ID の取り方の上に組む) に混ぜる
 	if s.Request.Trap != nil && s.UserIDFrom() == UserIDFromNone {
 		return fmt.Errorf("request.trap needs request.user_id (from: app_line or debug_sql); the trap counts are http_user records and the hits are read by query A")
+	}
+	// 決定 (ADR 0106 の 2 節): 凍結の数は http_user の日の値で、凍結の行は A (ユーザー ID の取り方の上に組む) に混ぜる
+	if s.Request.Suspension != nil && s.UserIDFrom() == UserIDFromNone {
+		return fmt.Errorf("request.suspension needs request.user_id (from: app_line or debug_sql); the suspension counts are http_user records and the lines are read by query A")
 	}
 	// 決定 (ADR 0075): http_user だけを出すソースは、ユーザー ID の取り方が要る (無ければ何も出さないソースになる)。
 	// auth の集計は http_user の metric なので、auth だけでも足りない

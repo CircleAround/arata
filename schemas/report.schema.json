@@ -535,6 +535,9 @@
         },
         "traps": {
           "$ref": "#/$defs/TrapCoverage"
+        },
+        "suspensions": {
+          "$ref": "#/$defs/SuspensionCoverage"
         }
       },
       "required": [
@@ -835,6 +838,34 @@
         "still_open",
         "max_severity",
         "collect_errors"
+      ]
+    },
+    "SuspensionCoverage": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "integer"
+        },
+        "by_action": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "unknown": {
+          "type": "integer"
+        },
+        "invalid": {
+          "type": "integer"
+        },
+        "lock_without_suspension": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "events",
+        "unknown",
+        "invalid"
       ]
     },
     "TrapCoverage": {

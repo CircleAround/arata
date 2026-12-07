@@ -120,6 +120,9 @@ func (r *Report) Markdown() string {
 				if q.Traps != nil {
 					fmt.Fprintf(&b, "    - %s\n", q.Traps.Summary())
 				}
+				if q.Suspensions != nil {
+					fmt.Fprintf(&b, "    - %s\n", q.Suspensions.Summary())
+				}
 			}
 		}
 	}
