@@ -232,6 +232,35 @@
         "formats"
       ]
     },
+    "Evidence": {
+      "type": "object",
+      "properties": {
+        "severity": {
+          "type": "string"
+        },
+        "sets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "levels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "severity"
+      ]
+    },
     "Finding": {
       "type": "object",
       "properties": {
@@ -277,6 +306,12 @@
         },
         "triage": {
           "$ref": "#/$defs/TriageInfo"
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence"
+        },
+        "evidence_grown": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -390,6 +425,9 @@
         },
         "outside_code": {
           "type": "string"
+        },
+        "waf_labels": {
+          "$ref": "#/$defs/WAFLabelCoverage"
         }
       },
       "required": [
@@ -529,6 +567,9 @@
         },
         "signups": {
           "$ref": "#/$defs/SignupCoverage"
+        },
+        "traps": {
+          "$ref": "#/$defs/TrapCoverage"
         }
       },
       "required": [
@@ -819,6 +860,9 @@
         },
         "deferred": {
           "type": "integer"
+        },
+        "settled_seen": {
+          "type": "integer"
         }
       },
       "required": [
@@ -829,6 +873,31 @@
         "still_open",
         "max_severity",
         "collect_errors"
+      ]
+    },
+    "TrapCoverage": {
+      "type": "object",
+      "properties": {
+        "hits": {
+          "type": "integer"
+        },
+        "by_result": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "unknown": {
+          "type": "integer"
+        },
+        "invalid": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hits",
+        "unknown",
+        "invalid"
       ]
     },
     "TriageInfo": {
@@ -901,6 +970,57 @@
         "user_rate",
         "with_by",
         "user_id_invalid"
+      ]
+    },
+    "WAFLabelCoverage": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "integer"
+        },
+        "days_with_any": {
+          "type": "integer"
+        },
+        "missing_credential_share": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WAFLabelShare"
+          }
+        }
+      },
+      "required": [
+        "days",
+        "days_with_any"
+      ]
+    },
+    "WAFLabelShare": {
+      "type": "object",
+      "properties": {
+        "web_acl": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "missing": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "share": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "web_acl",
+        "namespace",
+        "missing",
+        "total",
+        "share"
       ]
     },
     "Window": {

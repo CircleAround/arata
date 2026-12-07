@@ -135,6 +135,7 @@ func (e *Engine) Init(ctx context.Context, o InitOptions) (*InitResult, error) {
 				if f.OutsideCode != "" {
 					t.OutsideCode = f.OutsideCode
 				}
+				t.WAFLabels = addWAFLabelCoverage(t.WAFLabels, f.WAFLabels)
 				if q := f.Requests; q != nil && t.Requests != nil {
 					t.Requests = addRequestCoverage(t.Requests, q)
 				} else if q != nil {

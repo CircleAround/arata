@@ -22,7 +22,7 @@ import (
 const MaxInputBytes = 64 << 20
 
 // Input は利用者が手元に取った事業者の一覧 1 つ。Name は元のファイルの名前 (Azure は版の日付をここから取る)。
-// Fetched は一覧を取った日 (YYYY-MM-DD)。版も日付も持たない一覧 (iCloud プライベートリレー。ADR 0104) にだけ要り、ほかの一覧に渡すとエラー。
+// Fetched は一覧を取った日 (YYYY-MM-DD)。版も日付も持たない一覧 (iCloud プライベートリレー。ADR 0104。Tor の出口。ADR 0107) にだけ要り、ほかの一覧に渡すとエラー。
 type Input struct {
 	Provider string
 	Name     string
@@ -36,7 +36,7 @@ var azureNameRe = regexp.MustCompile(`^ServiceTags_Public_([0-9]{8})\.json$`)
 // 同じ事業者を 2 つ渡すとエラー。読めない一覧が 1 つでもあれば、何も作らずにエラーを返す (取れない事業者を黙って落とさない)。
 func Build(inputs []Input) (*Table, error) {
 	if len(inputs) == 0 {
-		return nil, errors.New("ipranges: no input (give at least one of --aws, --gcp, --azure, --oci, --icloud-relay)")
+		return nil, errors.New("ipranges: no input (give at least one of --aws, --gcp, --azure, --oci, --icloud-relay, --tor-exit)")
 	}
 	var sources []Source
 	var ranges []Range
@@ -68,12 +68,14 @@ func parseInput(in Input) (Source, []Range, error) {
 	if len(in.Data) > MaxInputBytes {
 		return Source{}, nil, fmt.Errorf("larger than %d bytes", MaxInputBytes)
 	}
-	if in.Fetched != "" && in.Provider != ICloudRelay {
-		return Source{}, nil, errors.New("the fetched date is only for a list without a version (icloud_relay)")
+	if in.Fetched != "" && in.Provider != ICloudRelay && in.Provider != TorExit {
+		return Source{}, nil, errors.New("the fetched date is only for a list without a version (icloud_relay, tor_exit)")
 	}
 	switch in.Provider {
 	case ICloudRelay:
 		return parseICloudRelay(in.Fetched, in.Data)
+	case TorExit:
+		return parseTorExit(in.Fetched, in.Data)
 	case AWS:
 		return parseAWS(in.Data)
 	case GCP:
@@ -330,6 +332,28 @@ func parseICloudRelay(fetched string, b []byte) (Source, []Range, error) {
 			return Source{}, nil, err
 		}
 		rs = append(rs, Range{Provider: ICloudRelay, Region: region, Prefix: p})
+	}
+	return Source{Version: "fetched=" + fetched, Date: fetched}, rs, nil
+}
+
+// parseTorExit: Tor の出口の一覧 (Tor Project の TorDNSEL の torbulkexitlist。ADR 0107)。1 行に 1 つの IP で、見出しも時刻も無い。
+// IP は /32 (IPv6 は /128) の範囲にする (隣り合う出口は mergeByRegion がまとめる)。空の行は読み飛ばす。CIDR・ゾーン付き・IPv4 に写した IPv6 は読まない
+// (公開の一覧の形と違う。取り違えた一覧を黙って読まない)。版は取った日 (fetched=YYYY-MM-DD)。出口は入れ替わるので、取り直しは中継と同じワークフローで行う。
+func parseTorExit(fetched string, b []byte) (Source, []Range, error) {
+	if !validDate(fetched) {
+		return Source{}, nil, errors.New("give the date the list was fetched (YYYY-MM-DD; the list has no version or date in it)")
+	}
+	var rs []Range
+	for i, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		a, err := netip.ParseAddr(line)
+		if err != nil || a.Zone() != "" || a.Is4In6() {
+			return Source{}, nil, fmt.Errorf("line %d: not the published list (one IP address per line)", i+1)
+		}
+		rs = append(rs, Range{Provider: TorExit, Prefix: netip.PrefixFrom(a, a.BitLen())})
 	}
 	return Source{Version: "fetched=" + fetched, Date: fetched}, rs, nil
 }

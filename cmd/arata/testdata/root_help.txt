@@ -32,7 +32,7 @@ Available Commands:
   evaluate    収集せずにチェックを走らせ、レポートを出す
   help        コマンドのヘルプ (arata help ai で AI 向けの使い方、arata help schema で出力の JSON Schema)
   init        ストアを作り、設定を検証し、ベースラインを収集する (findings は出さない)
-  ipranges    クラウドの事業者の IP の範囲と中継の出口の一覧 (ip_ranges) を、手元に取った公開の一覧からまとめる (ipranges build)
+  ipranges    クラウドの事業者の IP の範囲と中継・匿名のネットワークの出口の一覧 (ip_ranges) を、手元に取った公開の一覧からまとめる (ipranges build)
   profiles    プロファイルごとに実際に効いているチェックとパラメータ (由来: overrides / checks: / 既定値) を表示する
   rebuild     raw JSONL の原本から audit.sqlite を作り直す (findings・runs・主体の状態は既存の SQLite から引き継ぐ)
   repo        監査を回すリポジトリ (GitHub Actions で arata と aratam を定時に動かす) の一式を書き出す (repo init) / 一式と GitHub の設定を、読むだけで確かめる (repo check)

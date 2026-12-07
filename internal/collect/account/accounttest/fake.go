@@ -423,6 +423,8 @@ type WAF struct {
 	// LabelNamespaces はマネージドのルールグループ ("<vendor>/<name>") → ラベルの名前空間 (DescribeManagedRuleGroup の LabelNamespace)。
 	// 無いグループは WAFNonexistentItemException。DescribeErr があればどのグループもそのエラー
 	LabelNamespaces map[string]string
+	// AvailableLabels はマネージドのルールグループ → 付けうるラベル (DescribeManagedRuleGroup の AvailableLabels の Name)。
+	AvailableLabels map[string][]string
 	DescribeErr     error
 }
 
@@ -482,7 +484,11 @@ func (f wafFake) DescribeManagedRuleGroup(_ context.Context, in *wafv2.DescribeM
 	if !ok {
 		return nil, APIError{Code: "WAFNonexistentItemException"}
 	}
-	return &wafv2.DescribeManagedRuleGroupOutput{LabelNamespace: aws.String(ns)}, nil
+	out := &wafv2.DescribeManagedRuleGroupOutput{LabelNamespace: aws.String(ns)}
+	for _, l := range f.WAF.AvailableLabels[aws.ToString(in.VendorName)+"/"+aws.ToString(in.Name)] {
+		out.AvailableLabels = append(out.AvailableLabels, waftypes.LabelSummary{Name: aws.String(l)})
+	}
+	return out, nil
 }
 
 func (f wafFake) GetLoggingConfiguration(_ context.Context, in *wafv2.GetLoggingConfigurationInput, _ ...func(*wafv2.Options)) (*wafv2.GetLoggingConfigurationOutput, error) {

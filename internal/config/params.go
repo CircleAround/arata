@@ -37,6 +37,8 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	"states": true, "ignore_states": true,
 	// passed_exempt もクエリ A の形 (入口の印と、除外に当たって通った数) を決める (ADR 0105)
 	"passed_exempt": true,
+	// 再設定の流れの入口と、再設定の後の書き込みの入口も、クエリの形 (段の列・書き込みの列) を決める (ADR 0107 の 7 節)
+	"flow": true, "after_reset": true,
 	// 休眠の日数も日の値 (inactive_signals) の形を決める (ADR 0098 の 2 節の D)
 	"dormant_days": true,
 	// 再設定の窓と復帰の間も、収集の側で決める印 (R・N) の形を決める (ADR 0098 の 2 節。X の材料は判定だけ)
@@ -48,7 +50,9 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	// 止める案の IP を引く回数も、日の値 (client_ip) の形を決める (ADR 0100 の 5 節)
 	"max_ip_lookups": true,
 	// B から外す WAF のラベルと規則も、クエリ client_mix の形と日の値 (client_mix_excluded) を決める (ADR 0100 の追記)
-	"exclude_waf_labels": true, "exclude_waf_rules": true}
+	"exclude_waf_labels": true, "exclude_waf_rules": true,
+	// waf_managed_labels の数えるラベルも、クエリ waf_lines の列と日の値 (waf_label) の key を決める (ADR 0106 の 3 節。sources は上にある)
+	"labels": true}
 
 // JudgmentParams は、CollectionParams と同じ名前でも判定にだけ使うパラメータ (<チェック>.<キー>)。overrides で変えられる。
 // 利用者ごとのチェックの window は日の値を足し上げる日数で、日の値の形を変えない (endpoint_abuse の window は集計の時間幅)。

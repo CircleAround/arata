@@ -111,8 +111,9 @@ func TestUserMultiSourceRelayNote(t *testing.T) {
 	}
 }
 
-// user_inactive_access の relay_ranges: 中継の出口は、怪しい IP の一覧 (ip_list) に当たっても、クラウドの範囲に当たっても X にしない。
+// user_inactive_access の relay_ranges: 中継の出口は、怪しい IP の一覧 (ip_list) に当たっても、クラウドの範囲に当たっても x_reasons に入れない。
 // ほかの理由 (reset_many など) は今までどおり。中継の出口であることと、外した理由は data の relay に残す (ADR 0104 の 4 節)。
+// ADR 0107: 中継の出口の X は、外した組 (not_x) を含めて弱い X 1 つ。R と弱い X は medium、R と D と弱い X は high。
 func TestUserInactiveAccessRelay(t *testing.T) {
 	st := newStore(t)
 	m := metricSeed{st, t}
@@ -157,8 +158,16 @@ func TestUserInactiveAccessRelay(t *testing.T) {
 	for _, o := range obs {
 		got[o.Key] = o
 	}
-	if k := keysOf(got); k != "user:62|2026-10-21,user:63|2026-10-21" {
+	if k := keysOf(got); k != "user:60|2026-10-21,user:61|2026-10-21,user:62|2026-10-21,user:63|2026-10-21" {
 		t.Fatalf("obs: %s", k)
+	}
+	for key, want := range map[string]Severity{"user:60|2026-10-21": Medium, "user:61|2026-10-21": Medium, "user:62|2026-10-21": Medium, "user:63|2026-10-21": High} {
+		if o := got[key]; o.Severity != want || marksOf(o) == "" || strings.Contains(marksOf(o), "x=strong") {
+			t.Errorf("%s: %v %s, want %v with a weak X", key, o.Severity, marksOf(o), want)
+		}
+	}
+	if o := got["user:60|2026-10-21"]; o.Data["x_reasons"] != nil {
+		t.Fatalf("user:60: the relay exit must not be in x_reasons: %+v", o.Data)
 	}
 	o := got["user:62|2026-10-21"]
 	if x := o.Data["x_reasons"].(map[string][]string); strings.Join(x["10.9.0.3"], ",") != "reset_many" {

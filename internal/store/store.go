@@ -77,6 +77,20 @@ type Finding struct {
 	Data        map[string]any
 	// SuppressedSeverity は ack / snooze したときの重大度 (ADR 0022)。観測がこれより重くなったら再報告する。open / resolved では空。
 	SuppressedSeverity string
+	// Evidence は観測した証拠の和 (ADR 0103 の 1 節。checks.Evidence の JSON。ストアは中身を読まない)。空は「まだ作っていない」(schema 12 より前の行)。
+	Evidence string
+	// SettledEvidence は resolve / snooze の時点の証拠 (片付け済みの証拠。ADR 0103 の 2・3 節)。open・acked では空。
+	SettledEvidence string
+	// SettledAt は SettledEvidence を書いた時刻 (ゼロ値 = 書いていない)。古い版の resolve の見分けに使う (ADR 0103 の 9 節)。
+	SettledAt time.Time
+}
+
+// EvidenceUpdate は SetFindingEvidence の 1 件 (engine が data から作った証拠と、片付け済みの証拠)。
+type EvidenceUpdate struct {
+	ID              string
+	Evidence        string
+	SettledEvidence string
+	SettledAt       time.Time
 }
 
 // 人の片付けの操作の名前 (finding_actions の action。ADR 0068)。
@@ -108,7 +122,9 @@ type FindingAction struct {
 	Severity     string
 	StatusBefore string
 	SnoozeUntil  time.Time // snooze のときの期日
-	At           time.Time
+	// Evidence は操作したときの証拠の和 (ADR 0103 の 9 節)。schema 12 より前の操作と、証拠の無い finding では空。
+	Evidence string
+	At       time.Time
 }
 
 // FindingEvent は finding の状態遷移 1 件 (finding_events)。Severity / Summary / Data はその時点の値。
@@ -238,6 +254,8 @@ type Store interface {
 	SetFindingStatus(ctx context.Context, id, status string, snoozeUntil, at time.Time, act Action) error
 	// SetFindingStatuses は SetFindingStatus を複数の finding に、1 つのトランザクションで行う (全部か無しか)。同じ ID を 2 回含めない。
 	SetFindingStatuses(ctx context.Context, ups []StatusUpdate) error
+	// SetFindingEvidence は証拠と片付け済みの証拠を書き直す (engine の移行。ADR 0103 の 9 節)。1 つのトランザクションで書く。
+	SetFindingEvidence(ctx context.Context, ups []EvidenceUpdate) error
 	MarkReported(ctx context.Context, ids []string, at time.Time) error
 	// ReplaceSnapshot は (kind, source) のスナップショットを items で丸ごと置き換える (空なら空にする)。
 	// 置き換えたら raw に印 (record.SnapshotReplaced) を追記する (rebuild 用。ADR 0033)。項目そのものの raw への追記は呼び出し側 (AppendRaw)。

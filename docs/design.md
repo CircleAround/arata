@@ -304,6 +304,8 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `COLLECT_FAILED` | 決定: 上記に分類できない収集エラー (ネットワーク断など) |
 | `CONFIG_INVALID` | 決定: 設定ファイルの読み込み・検証エラー (終了コード 2) |
 | `ACK_REFUSED` | 決定 (ADR 0068): 片付けの表 (playbook の「片付け」。high・critical と、同じ Key で重大度の上がる余地の無い行) が許さない `arata ack` を止めた (終了コード 2。ストアは変えない)。標準出力に approve / snooze / resolve の使いどころと playbook の場所を出す。`--force --reason` でだけ通す |
+| `FINDING_RESOLVED` | 決定 (ADR 0103 の 3 節): 既に resolved の finding への `arata ack` / `snooze` を止めた (終了コード 2。ストアは変えない)。msg は `finding already resolved`、属性に `finding`・`check`・`status`・`resolved_at`。`resolve` は止めずに何もしない (冪等) |
+| `FINDING_NOT_FOUND` | 決定 (ADR 0103 の 3 節): 片付け (ack / snooze / resolve / approve) に渡した finding の ID がストアに無い (終了コード 2。ストアは変えない)。以前は CONFIG_INVALID |
 | `ROLE_POLICY_LARGE` | 決定 (ADR 0062): `arata config role-params` の一覧で、読み取り専用ロールのインラインポリシーが IAM の上限 (10,240 文字。空白は数えない) の 9 割を超える見込み。値は出す (警告。Deny の分は設定から分からないので見積もりに入れない) |
 | `REPORT_NOT_FOUND` | 決定: `arata report` で出す報告が無い (そのプロファイルの run がまだ無い。終了コード 2) |
 | `SOURCE_CATCHUP` / `SOURCE_CATCHUP_TRUNCATED` / `SOURCE_COLLECT_LIMITED` | 決定 (ADR 0038): 前に失敗したソースを取れていた位置から引き直している (警告) / 遅れが `max_catchup` を超え、古い分を取りこぼした (警告) / 決定 (ADR 0064): 1 回の収集が `max_collect` に当たり、そこまで集めて止めた (警告。run は partial。続きは次の回) |
@@ -746,8 +748,15 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 日の値 (3 段目の後半。From は `http_user_activity`): `inactive_signal_users` (key = `<kind>:<id>|<組>`、値は印の時刻)、`inactive_signal_ips` (key = `<kind>:<id>|<reset か use>|<ip>`。候補ごと・役割ごとに 5 まで)、
   `inactive_signal_prev` (key = `<kind>:<id>`。D の候補の前の日。記録なしは 0)、`inactive_signal_dropped`、`inactive_reset_ips` (key = ip。値は最大の id の数。100 まで)。候補は日ごとに時刻の順に 500 まで。
   From が `http_signup` の `signup_window_use` (key = `<ip>|<kind>:<id>|<利用の ip>`、値は時刻。残した ID の、同じ日の登録の後の最初の利用。日をまたいで追わない)
-- 決定 (チェック): high は R と D か X、N と D と X。X は、候補の送り元が怪しい IP の一覧 (`suspect_ip_reasons` の理由)・クラウドの範囲 (`cloud_ranges`)・`reset_many`・同じ日の signup_burst の送り元のどれかに当たるとき
-  (allowlist の `source_ips` は X にしない)。同じ利用者・同じ日の S にはまとめる。X を足した組の数は coverage.notes に出す。
+- 決定 (チェック。ADR 0107 で重さを置き換えた): 印に強い・弱いを持たせ、R と強い印 1 つ以上か弱い印 2 つ以上で high、R と弱い印 1 つで medium。N と D と強い X で high、弱い X で medium。
+  強い印は強い X と `inactive_state` (同じ日の S)、弱い印は弱い X と D。X は、候補の送り元が匿名のネットワークの出口 (`tor_exit`)・怪しい IP の一覧 (`suspect_ip_reasons` の理由)・クラウドの範囲 (`cloud_ranges`)・
+  `reset_many`・同じ日の signup_burst の送り元・`multi_source` のどれかに当たるとき (allowlist の `source_ips` は X にしない)。強さは、匿名なら `anonymous` で強い、
+  そうでなく送り元が中継の出口か `shared_sources` なら弱い、そうでなければ `strong_ip_reasons` の理由・`reset_many`・`signup_burst`・`multi_source` が強い、ほかは弱い。弱い X は 1 つ。
+  同じ利用者・同じ日の S にはまとめる。X を足した組の数と、報告した組の印ごとの数は coverage.notes に出す。
+- 決定 (再設定の流れと書き込み。ADR 0107 の 3 節・4 節・追記): `flow` を書いたソースでは、クエリ **C** (`reset_flow`。(1 分, 送り元) ごとの段 request・link・update の数) を A・B と同じく時の単位で続きから読み、
+  日の値 `reset_flow_steps` (key = `<段>|<送り元>|<分>`)・`reset_flow_hours` を作る。チェックが R の再設定の送り元と同じまとまり (/24・/64・中継の事業者) の、再設定の前の `flow.window` の段を数え、
+  `no_link`・`update_repeat` (強い)・`request_elsewhere` (弱い)・本人の形 (X を 1 段下げる) を決める。`after_reset` を書くと A に通った書き込みと入口の種類ごとの数の列が増え、
+  R の候補の再設定の後 `reset_window` の数を日の値 `inactive_signal_after` に出す (種類ごとの数が 1 以上なら強い印 `sensitive_after`)。`client_mismatch` との重なりは次の段
   `suspect_ip_reasons` と `cloud_ranges` は既定を持たない (雛形が `[sign_in_failure]`・`true` を書く。書かなくてもチェックは動き、その材料を使わない)。ADR 0098 の 7 節の案の `suspect_ip_list.reasons` は、パラメータの表が葉の項目を扱うので 1 段の `suspect_ip_reasons` にした
 - 決定 (related): `signup_burst` の作られた ID が同じ日に S か R を持てば、`signup_burst` に `related: [user_inactive_access]`・`related_users` を、
   `user_inactive_access` の finding に `related: [signup_burst]`・`signup_ip` を書く。`signup_burst` の `first_use` に、ID ごとの最初の利用の送り元・時刻・`same_ip` を書く
@@ -821,6 +830,51 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 
 - doctor: `client_cost` (時の部品のクエリの費用)、wafv2 の `cost` の行の client_mix の 1 日分と、IP を知るクエリの最大 (`max_ip_lookups` × 1 時間)、`client_ja4` (直近 1 時間の通した要求のうち JA4 のある割合)
 - 未確認 (実データで確かめる): `httpRequest.headers` の形と UA の取り出し、`ispresent` を `fields` で作って stats の軸にできるか、`ja4Fingerprint` の無い割合、1 時間の行の数、`min_count` (仮 20)
+
+### 2-14. 罠の当たり (`http_user` と `http_user_activity`。A。ADR 0106 の 1 節。実装の 1 段目)
+
+`trap_hit` の材料。アプリが罠 (ふつうの利用者が触れない入口・隠した項目・存在しない ID) に当たった要求に出す 1 行
+`trap result=<lock|record|skip> name=<罠の名前> kind=<form|path|api|id> id=<利用者の ID か none> [reason=<…>]` を、ソースの `request.trap.regex` で読む。例の値は架空。
+
+- 決定 (設定): `request.trap.regex` の名前付きキャプチャは `trap_result`・`trap_name`・`trap_kind`・`trap_id` (必須) と `trap_reason` (任意) だけ。`$` で終える。
+  `request.user_id` が要る (罠の数は http_user の日の値で、当たりは A に混ぜる)。`checks.trap_hit.sources` は request.trap を書き ip を取り出すソース (`config check` が確かめる)
+- 決定 (値の形): 5 つの値を同じ行の組 (`<result> <name> <kind> <id> <reason か ->`) にし、どれかが形に合わなければ組にしない (`trap_invalid` に数える)。
+  result・kind・reason は値の一覧ではなく形 (小文字と `_`) で受け、result の `lock`・`record`・`skip`、kind の `form`・`path`・`api`・`id` のほかは `other` に寄せて `trap_unknown` に数える。
+  名前は小文字・数字・`_`・`-` の 64 文字まで、ID は actor と同じ形。クエリの中の突き合わせと Go の判定 (`ParseTrap`) は同じものを受ける (`FuzzTrapTuple`)
+- 決定 (日の値。From は `http_user`。解釈率のクエリの 2 段目の軸に足す): `trap_hits` (key = `<result>|<name>`。名前は日ごとに 50 まで、超えた名前は other)、
+  `trap_skip` (key = `<name>|<reason>`)、`trap_invalid`、`trap_unknown`。report の `coverage.formats[].requests.traps` と、doctor の「行の種類」の `trap` (緩い形 `trap result=` の数と並べる)
+- 決定 (A に混ぜる): A の 2 段目の軸に `trap_result`・`trap_name`・`trap_kind`・`trap_id`・`trap_reason` を足す。ふつうの要求ではどれも null で行は増えず、当たった要求の分だけ行が割れる。
+  当たりは印 (`a_mark`) に数え、行の上限で落ちない側に置く。罠だけを読むソース (state も signup も読まない) でも A を流す (行は罠の当たった要求だけ)。最後の時刻のために `max(rl_first)` を足す
+- 決定 (送り元ごとの日の値。From は `http_user_activity`): `trap_ip_hits` (key = `<送り元>|<result>|<name>|<kind>`。skip は数えない)、`trap_ip_ids` (key = `<送り元>|<id>`。
+  値は最初の時刻。送り元ごとに早い順に 20 まで。`none` は入れない)、`trap_ip_reasons` (key = `<送り元>|<reason>`)、`trap_ip_first`・`trap_ip_last`、`trap_ip_dropped`、`trap_ip_hours`。
+  送り元は日ごとに lock の多い順・当たりの多い順に 500 まで
+- 決定 (lock に凍結の行が無い `lock_without_suspension`): 凍結の行 (ADR 0106 の 2 節) を読む段で足す。この段では数えない
+- 未確認 (実データで確かめる): null の軸が group by で行を落とさないこと (A の state・作った ID と同じ扱いのはず)、アプリの罠の行の 1 日の数
+
+### 2-15. WAF のマネージドのルールグループのラベルの件数 (`waf_managed_labels`。ADR 0106 の 3 節の 1 段目。実装の 2 段目)
+
+ATP・ACFP などのマネージドのルールグループが付けたラベルを、日と時で数える。チェックではない (finding を出さない)。急増の判定 (`waf_label_spike`) は後の段。
+
+| metric | key | 値 |
+|---|---|---|
+| `waf_label` | `<WebACL>\|<ラベル>\|<action>` | 設定のラベルの付いた要求の数 (action は終わりの action。Count のラベルは多くが `ALLOW`)。0 は書かない |
+| `waf_label_hour` | `<WebACL>\|<ラベル>\|<時 00〜23>` | 同じ数の時ごとの内訳 (急増の時間帯ごとの平常帯の材料)。`collect: hourly` のソースだけ |
+| `waf_label_ns` | `<WebACL>\|<名前空間 atp・acfp>` | missing_credential の割合の分母。ATP はどれかの ATP のラベルが付いた要求、ACFP は `signal:creation_page` を書いていればその要求 |
+
+- 決定 (クエリ): wafv2 の 1 本目のクエリ (`waf_lines`) に列を足す。`fields strcontains(@message, '"name":"<ラベル>"') as lf_<h>` と `sum(lf_<h>) as wl_<h>`。
+  行の軸 ((日, WebACL, ルール, action)) は変えず、読む量も本数も増えない。`sources` に無いソースのクエリは 1 文字も変わらない
+- 決定 (名前と列): ラベルは完全な名前 (awswaf: から) を形 (`awswaf:[A-Za-z0-9_:-]{1,200}`。60 個まで) で受ける。引用符・逆斜線を含まないので文字列から抜け出せない (`FuzzWAFManagedLabel`)。
+  名前の後ろの `"` まで当てる (完全一致)。要求の側の値は JSON の中で `"` が `\"` になるので当たらない (`FuzzWAFLabelColumn`)。
+  列の名前はラベルの名前の SHA-256 の頭 12 桁 (並べ替え・追加で時の部品の行の列を取り違えない。足した日は、足す前の時の分を数えない)
+- 決定 (長さ): 足した文が `ListedQueryLen` (9000 文字) を超えれば、`config check`・doctor が ng にし、run はそのソースを誤りにする (断られる文を送らない)
+- 決定 (coverage): `coverage.formats[].waf_labels` に、読んだ日の数・どれかのラベルが付いた日の数 (`days_with_any`)・WebACL と名前空間ごとの missing_credential の数と分母と割合
+- 決定 (doctor の `waf_labels`): 名前を、ログの宛先がこのロググループの WebACL のマネージドのグループの付けうるラベル (`DescribeManagedRuleGroup` の `AvailableLabels`。名前空間と同じ API で、権限は増えない。doctor だけが読み、snapshot には書かない) と突き合わせる。
+  応答の検査のラベルを CloudFront でない WebACL のソースに書いたら warn。費用の実測の 1 本を、ラベルの列を足した形で流し、直近 24h にどのラベルも付いていなければ warn、
+  missing_credential が「ほぼ全部」なら warn (下)。`--no-measure-scan` は数を見ない
+- 決定 (守りの設定のずれ): 割合は coverage に毎回出す。doctor の warn と waf_review (weekly) の observation (`about: label_config_drift`、`reason: informational`) は、
+  割合が `missing_credential_share` (雛形 0.95) 以上で分母が `missing_credential_min` (雛形 20) 以上の日だけ (合った設定でも、パスワードの無い正規の送信に多く付く。ADR 0106 の 3 節)
+- 決定 (雛形): 既定は空 (ADR 0014)。雛形が ATP と ACFP の推奨 (応答の検査のラベルを除く 21 個) を書き出す。`sources` を書くまで数えない
+- 未確認 (メンテの Insights で確かめる): `strcontains` を 20 本余り足した `waf_lines` の時間と受理、`"name":"<ラベル>"` の形が実際のログの書き方 (空白の有無) と合うか
 
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
@@ -1154,6 +1208,24 @@ type Observation struct {
 - `Fingerprint` が空でなければ changed 判定は Fingerprint の比較のみ (空なら Data 全体を比較)。イベント型は重大度 + 送信元 IP 集合 (+ 対象) のような安定した要素だけを Fingerprint に入れ、count / first_time / last_time は Data に残す。
 - `event` の finding は窓内に観測されなくても resolved にせず open のまま沈黙する (レポートの still_open にも出さない)。前回の窓より前が last_seen の finding が再観測されたら **recurred** として報告し Data を更新する。`state` は従来どおり未観測で resolved。
 - resolved だった finding が再観測されたら new。acked は再報告しない。snoozed は期日を過ぎた再観測で new として再報告する。
+  (event 型は ADR 0103 で次の「証拠」の規則に置き換えた。state 型はこのまま)
+- 決定 (ADR 0103。schema 12): 観測ごとに **証拠** (`checks.EvidenceOf`。重大度・名前付きの集合・名前付きの段) を作り、finding に観測した証拠の和 (`evidence`) を持つ。
+  「覆われている」は、重大度が重くなく、どの集合も部分集合で、どの段も前の値以下。量そのもの (件数・IP の数) は入れない。
+  既定は Fingerprint の重大度より後の部分を位置ごとの集合 (`fp1`・`fp2`…。`,` で分ける) にし、data の `last_time` を段 `through` (最後の記録の時刻)、
+  記録の日を集合 `dates` (data の `date` か `day`、無ければ `first_time` から `last_time` までの日) にする。どれも無い観測 (principal_new_source・cost_anomaly) は日を持たない (評価した窓の日は間隔で変わるので使わない。覆いは重大度と日以外の集合で、recurred は下の last_seen の境界で決める)。
+  チェックごとの足し方は `evidenceSpecs` (user_multi_source・user_inactive_access・signup_burst・ecs_exec・trap_hit) と playbook の「片付け」の証拠の文 (テストで突き合わせる)。
+  集合は 256 個・値は 200 バイトで切り、切った証拠は何にも覆われない
+  - event 型の resolved・期日を過ぎた snoozed: 片付け済みの証拠 (`settled_evidence`。resolve・snooze・approve・allowlist による解消の時点の証拠の和) に覆われれば
+    **settled** (finding を変えず、報告には `summary.settled_seen` の数だけ)。覆われなければ new で開き直し、data に `reopened`・`new_evidence` (片付け済みの証拠に無かった部分) を足す。
+    片付け済みの証拠が無い (schema 12 より前・古い版で片付けた) 行は今までどおり new
+  - event 型の open: 重大度が上がれば changed。覆われない観測は、記録の日が前の証拠の日にもその前の日にも無ければ recurred、それ以外は still_open に
+    `evidence_grown` を付ける (通知しない)。同じ重大度の Fingerprint の変化では changed にしない (data を書き直すのは Fingerprint が変わったときだけ。重大度は重い側を保つ)
+  - 決定: recurred を記録の日で決める (前回の窓の始まりで決めると、窓の短い hourly だけが同じ日に再発を出す)。前の証拠か観測に日が無い (移行の前の行、日の分からない観測) ときは下の last_seen の境界
+  - 決定: 窓の中の記録だけを見る event 型は、ADR 0103 の表の `records` (記録の識別子) の代わりに `through` を使う。同じ記録を別の窓 (hourly と daily) で評価し直しても変わらず、
+    片付けの後の新しい記録は進む。片付けの前に遅れて届いた古い時刻の記録は、片付けの後に来ても覆われる (見落としうるのは片付けた時刻より前の記録だけ)
+  - state 型は今までどおり (未観測で resolved、resolved の再観測は new)。未観測で resolved にした時点の証拠を片付け済みの証拠に残す
+  - 移行 (`Engine.reconcileEvidence`。評価の初めに毎回): 証拠の無い行は data と重大度から作る。片付け済みの証拠も時刻も無い resolved・snoozed は、その証拠を片付け済みにする
+    (resolved の行の data は片付けた時点のまま)。最後の resolve・snooze・approve の記録が `settled_at` より後の行 (古い版で片付けた) は、片付け済みの証拠を空にする。変えた数を INFO (`finding evidence migrated`) で出す
 - 決定 (ADR 0022): acked / 期日前の snoozed でも、観測の重大度が ack / snooze したときの重大度 (`suppressed_severity`) より重ければ **changed** として再報告し open に戻す (全チェック共通)。Data に `escalated_from_suppressed: true`・`suppressed_status`・`suppressed_severity` を、Summary の先頭に「(確認済み (ack) だったが重大度が medium → high に上昇)」を付ける。event 型の recurred の条件と重なっても changed。重大度が同じか軽ければ suppressed のまま。Fingerprint の変化 (IP の増減) では解かない
 - 判定に使う時刻は実行時刻 (now)。finding の `first_seen` / `last_changed` もこれで記録する。
 - recurred の境界は `last_seen < 今回の窓の From` (last_seen は前回観測した run の実行時刻)。前回の窓と今回の窓が連続していれば still_open、途切れていれば recurred。
@@ -1184,11 +1256,11 @@ SQLite ファイルは数十 MB 程度に収まる想定 (集計のみ保存す�
 | `ip_list_days` | date, source, reason, ip, count | 決定 (ADR 0069。schema 9): 怪しい IP の一覧。収集が成功した cloudwatch-logs のソースについて、読んだ日の一覧を日の値 (`waf_block_ip_suspect`・`waf_allow_probe_ip`・`probe_hits`・`sign_in_failures`) から作り直し、(date, source) ごとに丸ごと置き換える (日の値の作り直しで二重に数えない)。IP は `netip` で読み直した正規の形だけ。allowlist の `source_ips` の IP は載せない。first_seen・last_seen・件数は読むときに組み立てる。raw には書かず、rebuild は既存の SQLite から引き継ぐ。決定: 保持の期間 (`retention.ip_list`) より前の日の行は、書くときに全部のソースについて消す (prune がまだ無いので `metric_parts` と同じく書くときに消す)。run の stats の `ip_list` に理由ごとの載った (日, ソース, IP) の数・読めなかった値の数・既知の送信元の数・sign_in_failure の日 / 窓の載り方の数を残す |
 | `user_last_seen` | source, kind, id, first_date, last_date, prev_date | 決定 (ADR 0098 の 4 節。schema 10): 利用者の最後の活動の日 (印 D の材料)。A (2-11) を時ごとに読んだとき、その時のふつうの利用者 (state なし。by の要求は外してある) で進める。持つのは種類・内部の ID・日だけ (時刻・送り元・パスは持たない)。ADR の表に `prev_date` (last_date の前の活動の日) を足した: 同じ日のほかの時を読んでも「その日より前の最後の日」を返すため。読み残した前の日を後で読んだときは last_date を戻さず、分からなければ「?」(休眠と取り違えない)。始まりの日は `meta` の `user_last_seen_since:<source>`。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.user_last_seen` より古い last_date の行は、書くときに消す |
 | `ip_user_days` | date, source, ip, users | 決定 (ADR 0099 の 7 節。schema 11): IP ごとの、通った要求をした異なる利用者の数 (`user_multi_source` の止める案の巻き添えの根拠)。`user_multi_source` のソースで、A (2-11) から日の値を作るとき、その日の行から (date, source) ごとに丸ごと置き換える。数えるのは state の無い利用者の通った要求だけ (state・`by` の付いた要求、登録・auth だけの行は数えない)。持つのは IP と数だけ (利用者と IP の組は持たない)。IP は `netip` の正規の形だけ (ストアでも確かめ直す)。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.ip_user_days` より前の日の行は、書くときに全部のソースについて消す |
-| `findings` | id, check, key, severity, first_seen, last_seen, last_changed, status (open/resolved/acked/snoozed), reported_at, fingerprint, data, suppressed_severity | 差分判定の中核。決定: `fingerprint` 列を追加 (4-2)。決定: `suppressed_severity` (ack / snooze したときの重大度。open / resolved では空) を追加 (schema 5、ADR 0022)。移行では既存の acked / snoozed の行に今の severity を入れる |
+| `findings` | id, check, key, severity, first_seen, last_seen, last_changed, status (open/resolved/acked/snoozed), reported_at, fingerprint, data, suppressed_severity, evidence, settled_evidence, settled_at | 差分判定の中核。決定: `fingerprint` 列を追加 (4-2)。決定: `suppressed_severity` (ack / snooze したときの重大度。open / resolved では空) を追加 (schema 5、ADR 0022)。移行では既存の acked / snoozed の行に今の severity を入れる。決定 (ADR 0103。schema 12): `evidence` (観測した証拠の和。JSON)、`settled_evidence`・`settled_at` (resolve・snooze の時点の証拠と時刻。open・acked では空)。中身は engine が data から作る |
 | `posture` | check, resource, value, first_seen, last_changed | 姿勢チェックの現在値。決定: 作らず `snapshot_items` にまとめた (ADR 0015) |
 | `snapshot_items` | kind, source, key, data, collected_at | 決定: アカウント単位の状態 (認証情報レポート・GuardDuty・Access Analyzer・姿勢・WAF の WebACL の設定) の最新のスナップショット。収集が成功したときだけ (kind, source) 単位で丸ごと置き換える (ADR 0015)。決定 (ADR 0033): 置き換えたら raw に `snapshot_replaced` の行 (置き換えた収集の時刻と件数) を書く (0 件の置き換えと失敗した収集を rebuild が見分ける) |
 | `finding_events` | finding_id, check, key, class, severity, summary, at, run_id, profile, data | 決定: finding の状態遷移 (new / changed / recurred / resolved) の履歴。run の差分判定、人の resolve / approve、allowlist の編集による解消で追記する。期間レポートの元 (ADR 0016) |
-| `finding_actions` | finding_id, check, key, action (ack/snooze/resolve/approve), by, reason, forced, severity, status_before, snooze_until, at | 決定 (ADR 0068。schema 8): 人の片付けの操作の記録。1 回の操作を 1 行で追記し、書き換えない。状態の変更 (findings) と同じトランザクションで書く。`severity` と `status_before` は操作したときの値。最後の操作は finding ごとの最大の seq で引き、`arata review` に `last_action` として出す。`by` は `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (メールアドレス・氏名を受け付けない)、`reason` は 1 行・300 文字まで・制御文字と書式の文字を受け付けない。finding_events (観測による状態遷移。期間レポートが数える) には入れない。raw には無く、rebuild は既存の SQLite から引き継ぐ。schema 8 より前の操作には記録が無い。approve の `--expected-denied` (finding を resolved にしない) と、approve に伴って一緒に解消した他の finding は記録しない (allowlist.yaml の項目と `resolved_reason` が記録) |
+| `finding_actions` | finding_id, check, key, action (ack/snooze/resolve/approve), by, reason, forced, severity, status_before, snooze_until, at, evidence | 決定 (ADR 0068。schema 8): 人の片付けの操作の記録。1 回の操作を 1 行で追記し、書き換えない。状態の変更 (findings) と同じトランザクションで書く。`severity` と `status_before` は操作したときの値。最後の操作は finding ごとの最大の seq で引き、`arata review` に `last_action` として出す。`by` は `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (メールアドレス・氏名を受け付けない)、`reason` は 1 行・300 文字まで・制御文字と書式の文字を受け付けない。finding_events (観測による状態遷移。期間レポートが数える) には入れない。raw には無く、rebuild は既存の SQLite から引き継ぐ。schema 8 より前の操作には記録が無い。approve の `--expected-denied` (finding を resolved にしない) と、approve に伴って一緒に解消した他の finding は記録しない (allowlist.yaml の項目と `resolved_reason` が記録)。決定 (ADR 0103。schema 12): `evidence` は操作したときの証拠の和 |
 | `meta` | key, value | 決定: `history_since` (schema 4 以降の最初の run の開始時刻。これより前の状態遷移は残っていない) |
 
 ### 5-3. 保持期間 (自動削除)
@@ -1496,7 +1568,7 @@ client_fingerprints:             # ブラウザ・アプリの UA を名乗る�
    │     → 片付けの表 (checks.TriageRows。正は playbook の「片付け」) が許さなければ止める (ACK_REFUSED。approve / snooze / resolve を案内)。
    │       表は high・critical と、同じ Key で重大度の上がる余地の無い行で ack を許さない (一部の Key だけの行は Key の接頭辞で引く。ADR 0077)。review --format json の triage.allowed に許す操作。--force --reason でだけ通し、記録に forced (守りを越えたときだけ真。--force には --reason が要る。ADR 0068)
    ├─ arata snooze <finding-id> --until 2026-11-01   → 期日まで沈黙、期日に再報告
-   ├─ arata resolve <finding-id>     → resolved。再び観測されたら new
+   ├─ arata resolve <finding-id>     → resolved。その時点の証拠を片付け済みにする。新しい証拠が来たら new (同じ証拠では戻らない。ADR 0103)。resolved への resolve は何もしない
    │     (ack / snooze / resolve は ID を複数取る。全部を確かめてから 1 回で書き、1 件でも通らなければ何も書かない。ADR 0080)
    └─ 放置                              → その run で同じ内容で再び観測されれば still_open として報告に出る (event 型は観測の無い窓では出ない)。
                                            未対応の全部は arata review (ADR 0068 の追記)
@@ -1551,7 +1623,8 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
   `expected_denied` 付きで追記し、finding は resolved にしない (次の run で除いて数え直す。event 型なので閾値を下回れば open のまま沈黙する)。
   主体の項目が既にあれば書き換えずに止まり、足す行 (`expected_denied: [...]`) をエラーに示す。`--expected-denied` を付けない approve は拒否する。
 - 決定 (ADR 0022): ack / snooze はその時点の重大度を `suppressed_severity` に記録する。それより重い観測で再報告される (4-2)。
-- `snooze --until YYYY-MM-DD` はその日の 0 時 (UTC) まで沈黙し、以後の再観測で new として再報告する。`resolve` / `ack` / `snooze` は resolved の finding には使えない。
+- `snooze --until YYYY-MM-DD` はその日の 0 時 (UTC) まで沈黙し、以後は resolve と同じ (片付け済みの証拠に無いものが来たら new。event 型。ADR 0103 の 3 節)。
+  決定 (ADR 0103 の 3 節): resolved の finding への `ack` / `snooze` は `FINDING_RESOLVED` で止める。`resolve` は何もせずに通す (冪等。記録も書かない。`--format json` の result は `unchanged`)。無い ID は `FINDING_NOT_FOUND`。
 - `review` は既定で open / acked を重大度の高い順 → 初出の古い順に出す。`--status` で snoozed / resolved も出せる。approve できるものは対象 (`approve`) を示す。`--format table|json`。
 
 ## 7. チェック一覧 (初期セット)
@@ -1585,6 +1658,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0098 の 3 節 | high |
 | user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105 | critical |
 | user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。hourly と daily の両方に入る。決定: ADR 0099 | critical |
+| trap_hit | hourly | http_user_activity (`sources` のソース) | アプリの罠に当たった送り元。`lock` があれば high、`record` か知らない結果があれば medium。`skip` は報告しない。`names` で数える罠を絞れる。hourly と daily の両方に入る。決定: ADR 0106 の 1 節 | high |
 | client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B) で、前の `baseline_days` 日に無かった束 (新顔) は medium、あった束 (常連) と前の日の記録が `min_baseline_days` に満たない間は low。A・B とも (系統, a 部と b 部) で束ね、束の 1 時間の件数が `min_count` (仮 20) 未満なら判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
@@ -1634,6 +1708,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_burst | event | `<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
 | user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
 | user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば同じ Key のまま critical に上がる |
+| trap_hit | event | `ip\|<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-14 の日の値。複数のソースは足す。`source_ips` は対象外、`shared_sources` は数えて印を付ける。同じ /24・/48 の別の送り元の当たりを `related`・`same_prefix_ips` で指す。record の後に lock が来れば同じ Key のまま high に上がる。証拠の集合 (`names`・`kinds`・`results`・`ids`) を data に置く (ADR 0106 の 6 節) |
 | client_mismatch | event | `<系統>\|<JA4 の a 部と b 部>\|<日>` | 重大度 + A の理由 (B は ALPN) | 材料は 2-13 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める) |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 

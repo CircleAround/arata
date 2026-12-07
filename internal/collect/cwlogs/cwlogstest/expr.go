@@ -12,6 +12,8 @@ import (
 //   - concat に無い項目を渡さない (本物の null の扱いを確かめていない)。coalesce か if を通す
 //   - coalesce は最初の「ある」値 (空の文字列もある値)
 //   - `<項目> + <項目>` は数の和 (U1 の sort の順。片方が無ければ値なし)
+//   - strcontains(<項目>, '<文字列>') は、含めば "1"、含まなければ "0" (Insights の関数の説明どおり。ADR 0106 の 3 節のラベルの列)。
+//     文字列は一重引用符で包み、中に ' と \ を置かない (二重引用符は置ける。'"name":"<ラベル>"' の形)
 //   - concat の引数は MaxConcatArgs 個まで (本物は項目・式の引数が 11 個で「Too Many Arguments」の MalformedQueryException。
 //     2026-11-28 に確かめた。文字列だけなら 20 個でも通ったが、ここでは数え分けずに引数の数で止める)
 //
@@ -27,6 +29,13 @@ type simExpr struct {
 
 func parseExpr(s string) *simExpr {
 	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "'") {
+		if len(s) < 2 || !strings.HasSuffix(s, "'") || strings.ContainsAny(s[1:len(s)-1], `'\`) {
+			panic("sim: unsupported string literal: " + s)
+		}
+		v := s[1 : len(s)-1]
+		return &simExpr{lit: &v}
+	}
 	if strings.HasPrefix(s, `"`) {
 		if len(s) < 2 || !strings.HasSuffix(s, `"`) || strings.ContainsAny(s[1:len(s)-1], `"\`) {
 			panic("sim: unsupported string literal: " + s)
@@ -62,6 +71,10 @@ func parseExpr(s string) *simExpr {
 	case "ispresent":
 		if len(e.args) != 1 || e.args[0].fld == "" {
 			panic("sim: ispresent takes one field: " + s)
+		}
+	case "strcontains":
+		if len(e.args) != 2 || e.args[0].fld == "" || e.args[1].lit == nil {
+			panic("sim: strcontains takes a field and a string: " + s)
 		}
 	case "if":
 		if len(e.args) != 3 || e.args[0].fn != "ispresent" {
@@ -124,6 +137,15 @@ func (e *simExpr) eval(f map[string]string) (string, bool) {
 			}
 		}
 		return "", false
+	case "strcontains":
+		v, ok := f[e.args[0].fld]
+		if !ok {
+			return "", false
+		}
+		if strings.Contains(v, *e.args[1].lit) {
+			return "1", true
+		}
+		return "0", true
 	case "ispresent":
 		if _, ok := f[e.args[0].fld]; ok {
 			return "1", true
@@ -154,12 +176,16 @@ func isIdent(s string) bool {
 // splitTop は括弧と引用符の外の ", " で分ける。
 func splitTop(s string) []string {
 	var out []string
-	depth, quoted, start := 0, false, 0
+	depth, start := 0, 0
+	var quote byte // 開いている引用符 (0 なら外)
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; {
-		case c == '"':
-			quoted = !quoted
-		case quoted:
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
 		case c == '(':
 			depth++
 		case c == ')':

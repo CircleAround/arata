@@ -210,7 +210,17 @@ func newStatusCmd(d *Deps, g *globalFlags, use, status, short string) *subcmd.Co
 				if o.DryRun {
 					fmt.Fprintf(d.Stdout, "試し: %d 件を %s にします (ストアは変えていません)。\n", n, status)
 				} else {
-					fmt.Fprintf(d.Stdout, "%d 件を %s にしました。\n", n, status)
+					same := 0
+					for _, it := range b.Items {
+						if it.Change.Unchanged {
+							same++
+						}
+					}
+					if same > 0 {
+						fmt.Fprintf(d.Stdout, "%d 件を %s にしました (うち %d 件は既に resolved で、何も変えていません)。\n", n-same, status, same)
+					} else {
+						fmt.Fprintf(d.Stdout, "%d 件を %s にしました。\n", n, status)
+					}
 				}
 			}
 			return nil
@@ -233,6 +243,9 @@ func newStatusCmd(d *Deps, g *globalFlags, use, status, short string) *subcmd.Co
 // statusLine は 1 件の結果の行 (人向け)。
 func statusLine(c *engine.StatusChange, status string, dryRun bool) string {
 	f := c.Finding
+	if c.Unchanged {
+		return fmt.Sprintf("finding %s (%s) は既に resolved です。何も変えていません (片付けた時点の証拠では戻りません。新しい証拠が来たら新規として報告されます)。", f.ID, f.Check)
+	}
 	if dryRun {
 		msg := fmt.Sprintf("試し: finding %s (%s、重大度 %s、%s) を %s から %s にします (ストアは変えていません)。", f.ID, f.Check, f.Severity, f.Summary, c.Before, f.Status)
 		if status == store.FindingSnoozed {
@@ -275,7 +288,7 @@ func stoppedText(b *engine.StatusBatch, use string) string {
 		case it.Found == nil:
 			fmt.Fprintf(&sb, "  - %s: 見つかりません (arata review で ID を確かめる)\n", it.ID)
 		case it.Found.Status == store.FindingResolved:
-			fmt.Fprintf(&sb, "  - %s (%s): 既に resolved です (%s から外す)\n", it.ID, it.Found.Check, use)
+			fmt.Fprintf(&sb, "  - %s (%s): 既に resolved です。片付けた時点の証拠では戻らず、新しい証拠が来たら新規として報告されます (%s から外す)\n", it.ID, it.Found.Check, use)
 		default:
 			fmt.Fprintf(&sb, "  - %s: %v\n", it.ID, it.Err)
 		}

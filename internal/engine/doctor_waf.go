@@ -17,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/CircleAround/arata/internal/collect"
+	"github.com/CircleAround/arata/internal/collect/account"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
@@ -43,9 +44,22 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 	how := ""
 	if !d.opts.EstimateScan {
 		before := c.Scanned()
-		if _, err := c.Query(ctx, cwlogs.LinesQuery(c.Profile()), d.now.Add(-24*time.Hour), d.now); err != nil {
+		// 決定 (ADR 0106 の 3 節): ラベルを数えるソースは、同じ範囲にラベルの列を足した 1 本を流す (読む量は同じ)。その行で wafLabels が 24h の数を見る
+		q := cwlogs.LinesQuery(c.Profile())
+		w := d.cfg.Checks.WAFManagedLabels
+		if w.Enabled(src.ID) {
+			q = cwlogs.WAFLabelsQuery(c.Profile(), w)
+		}
+		rows, err := c.Query(ctx, q, d.now.Add(-24*time.Hour), d.now)
+		if err != nil {
 			d.addErr(src, "cost", err)
 			return 0
+		}
+		if w.Enabled(src.ID) {
+			if d.labelRows == nil {
+				d.labelRows = map[string][]map[string]string{}
+			}
+			d.labelRows[src.ID] = rows
 		}
 		daily = c.Scanned() - before
 		how = fmt.Sprintf("実測: 直近 24h (%s〜%s UTC) に解釈率の集計を流し、読み取り %.2f GB、その費用 約 %.2f USD", d.now.Add(-24*time.Hour).UTC().Format("01-02 15:04"),
@@ -211,16 +225,36 @@ func (d *doctor) profileNeeds(prof config.Profile, k record.Kind) bool {
 //   - waf-config のソースが設定に無くても、wafv2 のソースのリージョンで waf-config の collector を一時的に作って読む (読み取りだけ)
 //   - ログの httpSourceId と資源の ARN の対応は公式文書の説明と例で食い違う (ALB は load-balancer-id、API Gateway は説明が api-id で
 //     例が <アカウント>:<api-id>:<ステージ>)。両方の形を候補にして照合し、どれにも当たらなければ warn (照合は推定なので ng にしない)
-func (d *doctor) wafResources(ctx context.Context, src config.Source) {
-	if len(src.Resources) == 0 {
-		return
+//
+// wafConfigRead は WebACL の設定の読み取りの結果 (failed が空でなければ読めなかった。その説明)。
+type wafConfigRead struct {
+	items  []record.SnapshotItem
+	failed string
+}
+
+// wafConfig は wafv2 のソースのリージョンで waf-config の collector を一時的に作り、WebACL の設定を読む (読み取りだけ。ソースごとに 1 回)。
+// waf_managed_labels を数えるソースは、マネージドのグループの付けうるラベル (AvailableLabels) も読む (同じ API。ADR 0106 の 3 節)。
+func (d *doctor) wafConfig(ctx context.Context, src config.Source) wafConfigRead {
+	if r, ok := d.waf[src.ID]; ok {
+		return r
 	}
+	r := d.readWAFConfig(ctx, src)
+	if d.waf == nil {
+		d.waf = map[string]wafConfigRead{}
+	}
+	d.waf[src.ID] = r
+	return r
+}
+
+func (d *doctor) readWAFConfig(ctx context.Context, src config.Source) wafConfigRead {
 	e := &Engine{cfg: d.cfg, deps: d.deps, log: d.deps.Logger}
 	wsrc := config.Source{ID: src.ID, Kind: config.KindWAFConfig, Regions: src.Regions}
 	c, err := e.collector(ctx, wsrc)
 	if err != nil {
-		d.add(src, "resources", DoctorWarn, "", "WebACL の資源を読めない: "+err.Error())
-		return
+		return wafConfigRead{failed: err.Error()}
+	}
+	if w, ok := c.(*account.WAFConfig); ok {
+		w.ReadLabels = d.cfg.Checks.WAFManagedLabels.Enabled(src.ID)
 	}
 	var items []record.SnapshotItem
 	sink := collect.SinkFunc(func(_ context.Context, rec record.Record) error {
@@ -234,9 +268,25 @@ func (d *doctor) wafResources(ctx context.Context, src config.Source) {
 	})
 	if err := c.Collect(ctx, collect.Window{From: d.now.Add(-time.Hour), To: d.now}, sink); err != nil {
 		ce := collect.Classify(src.ID, "", err)
-		d.add(src, "resources", DoctorWarn, "", "WebACL の資源を読めない (waf-config と同じ wafv2 の読み取りが要る): "+ce.Err.Error())
+		return wafConfigRead{failed: "(waf-config と同じ wafv2 の読み取りが要る): " + ce.Err.Error()}
+	}
+	return wafConfigRead{items: items}
+}
+
+func (d *doctor) wafResources(ctx context.Context, src config.Source) {
+	if len(src.Resources) == 0 {
 		return
 	}
+	r := d.wafConfig(ctx, src)
+	if r.failed != "" {
+		sep := ": "
+		if strings.HasPrefix(r.failed, "(") {
+			sep = " "
+		}
+		d.add(src, "resources", DoctorWarn, "", "WebACL の資源を読めない"+sep+r.failed)
+		return
+	}
+	items := r.items
 	var acls, unknown []string
 	candidates := map[string]bool{}
 	for _, it := range items {

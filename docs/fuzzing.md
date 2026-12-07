@@ -31,7 +31,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/notify` | `FuzzParseSummary` | LLM の出力 (text の要約) | 検査を通った文だけが残る。重大度の床・approve の提案の制限。欠落の補完。本文は 3,800 字以内で、緊急の finding の行と LLM の注記が残る。URL・メンション・`<` `>`・目に見えない文字が無い |
 | | `FuzzParseBlockNotes` | LLM の出力 (blocks の要約と「→」) | 「まず対応」の id だけ・1 行・上限以内。Block Kit の上限。「まず対応」の finding が全部載る |
 | | `FuzzNotifyTextByCheck` | report.json のチェック名・重大度 (通知用の text の内訳) | 1 行で、`<` `>`・コード・太字の記号が残らない。チェック名は英数字と `_ . / -` だけ。並ぶのは上限の種類まで。上限以内なら件数の合計は新規 (info を除く) の数 |
-| | `FuzzLLMInput` | report.json (LLM に渡す前) | 読める JSON は読める JSON のまま。silenced と、finding の配列の各要素の triage が残らない。finding の数と id は変わらない |
+| | `FuzzLLMInput` | report.json (LLM に渡す前) | 読める JSON は読める JSON のまま。silenced と、finding の配列の各要素の triage・evidence (ADR 0103) が残らない。finding の数と id は変わらない |
 | | `FuzzParseWriteups` | LLM の出力 (WAF の提案の書き起こし) | BLOCK に強める記述・Block の action・コードフェンスが残らない (目に見えない文字を挟んでも)。規則の行が残る。waf-proposals.md の見出しを増やせない |
 | | `FuzzRunWithReport` | report.json | 通知の流れ全体 (provider: none、text と blocks、timezone は UTC と夏時間のあるゾーン) がパニックしない。Slack の上限。`<` `>` のエスケープ |
 | | `FuzzLogValuesStayInert` | ログ由来の値 (summary・key・data・path) | どの書式でも行を増やせない。目に見えない文字と `<` `>` が残らない (run と期間レポート) |
@@ -45,6 +45,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/collect/cwlogs` | `FuzzNormalizePath` `FuzzMaskSample` `FuzzHistPercentiles` `FuzzBrokenDay` | パス、ログの行、レートの度数・解釈率の行 (Insights の結果) | クエリ・フラグメントとメールアドレスの形が残らない。冪等。サンプル行は伏せてから切り、制御文字を残さない。分位数は p50 ≤ p99 ≤ max で、どれも度数の値。日ごとの解釈率の判定は、閾値を下回った最初の日を返し、それより前の日の行だけを残す (ADR 0096) |
 | | `FuzzSplitStream` `FuzzOutsideStreams` | 解釈率の行の印、ストリームの名前 (Insights の結果。ADR 0097) | 印が stream_prefix と同じ行だけが中 (印の列を除く)、印の無い行だけが外。行を増やさず、元の行を書き換えない。doctor が示す接頭辞は、形式に合う行があり、自分とほかのソースの接頭辞に当たらず、制御文字を含まず 140 文字以内 |
 | `internal/checks` (user_multi_source) | `FuzzRelayWideCount` | 日の値の key の送り元の IP (ログ由来) | 中継の出口をまとめた広い送り元の数は、まとめる前の数を超えない。残した IP が全部なら、中継でない広い送り元の数 + 中継の事業者の数 (とまとめる前の数の小さい方) に等しい。relay_sources の ips の和は中継の出口の数 (ADR 0104) |
+| `internal/checks` (証拠) | `FuzzEvidence` | finding の data・Fingerprint (ログ由来)、ストアの証拠の JSON | 切っていない証拠は自分を覆い、和は両方を覆う。重い重大度は軽い証拠に覆われない。JSON を往復しても変わらない。集合は 256 個・値は 200 バイト (正しい UTF-8) に収まり、切った証拠は何にも覆われない (ADR 0103) |
 | `internal/checks` (waf_review) | `FuzzLabelMatches` | WAF の設定のラベル・ルール名・LabelMatchStatement の鍵 | 前の名前空間を省いた鍵は、マネージドのグループのラベルにも WebACL の外のラベルにも一致しない (ADR 0070) |
 | | `FuzzQueryLiterals` | 設定の glob・接頭辞・正規表現 | Insights の `/.../` と `"..."` を抜け出さない。Go の regexp でも同じ意味 |
 | | `FuzzParseValues` | Insights の結果の値 | 時刻・日・件数 (有限で負でない)・IP の範囲 |
@@ -59,6 +60,9 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzActivityRows` | 有効でない利用者・ふつうの活動・signup の行の数 (user_activity の A) の結果の行と、書き添えた前の日・始まりの日 (ADR 0098) | 読んだ行の数は 1 以上の有限の値で上限で丸め、通った数は数を超えない。分は時の中。state のある身元は state が形に合い active でないときだけで、ふつうの活動 (D の材料) には数えない。書き添えの日は 2000 年以降の日付か、前の日の「記録なし」「分からない」だけ。印の組の key は決まった値だけ。日の値は有限で負でなく、key の各部分は ID・状態・IP の形 (ログ由来の任意の文字列が key にならない)。`inactive_first` の IP は netip の正規の形か空 |
 | | `FuzzActivityMulti` | A の行から作る (時, 利用者) の送り元の数と、IP ごとの利用者 (ip_user_days の材料) (ADR 0099) | ip_user_days の材料の IP は netip の正規の形、利用者は形に合う key だけ。利用者の key は形に合う。広い送り元 ≦ 狭い送り元 ≦ IP の数 ≦ 上限 (256)、IPv4 と IPv6 の広い送り元の和は広い送り元の数。送り元は netip の正規の形 (IPv4 を写した IPv6・zone を残さない)。通った数は要求の数を超えず、要求の数は 1 以上で上限で丸める |
 | | `FuzzActivitySignals` | A の auth の列 (成功の auth の相手・手段・最後の分) と、R・N・D の組み立て (ADR 0098 の 2 節) | 最後の分は最初の分より前にならず同じ時の中。auth の相手は形に合い `none` でないときだけ、手段は相手のあるときだけ。印の組の key は R・N・D の決まった並びだけ (X は付けない)。候補は R のある組か N+D だけ。送り元は netip の正規の形。再設定の多い送り元の数は 2 以上。値は有限で負でない |
+| | `FuzzWAFManagedLabel` | 数える WAF のラベルの名前 (`checks.waf_managed_labels.labels`。ADR 0106 の 3 節) | 通った名前は `awswaf:` で始まり 200 文字の後ろまでで、引用符・逆斜線・空白・`\|`・`,` を含まない (クエリの文字列 `'…'` から抜け出せない) |
+| | `FuzzWAFLabelColumn` | 同じ名前を入れた waf_lines の列 (Sim で流す) | 文を Sim が読め、名前の項目 `"name":"<名前>"` のある要求だけを数え、要求の側の値 (JSON の中で `\"` になった同じ文字列) は数えない。件数は行の数を超えない |
+| | `FuzzTrapTuple` | 罠の当たりの行の値 (A と解釈率のクエリの結果の行。ADR 0106 の 1 節) | Go の判定 (`ParseTrap`) が受ける組は、クエリの中で組にする形に全体一致するものと同じ。result・kind は知っている値か other で、寄せたときだけ unknown。値に区切り (`\|`・空白) を含まず、理由の `-` は空に読む。A の行からも同じ値を読む。送り元ごとの値は skip を数えず、ID に `none` を置かず、数は件数を超えない |
 | | `FuzzClientRegexLiteral` | 設定の `client_mismatch.families` の `claim`・`shape` (ADR 0100) | `config check` を通った正規表現は、クエリの `/.../` から抜け出さない (区切りの `/` は閉じの 1 つだけ)。改行を含まない |
 | | `FuzzReadClientIPRow` | 止める案の IP を知るクエリ (client_ip) の結果の行 (ADR 0100 の 5 節) | IP は netip の正規の形 (ゾーンなし、IPv4 に写した IPv6 は IPv4) だけ。件数は 1 以上の有限の整数で上限で丸める |
 | | `FuzzReadClientRow` | client_mix の結果の行 (JA4・系統の当たり・件数。ADR 0100) | 件数は 1 以上の有限の整数で上限で丸め、異なり IP は件数を超えない。key に置く JA4 は形に合うものだけ、系統は設定の名前、形は `ok`・`ng`・`-` だけ |

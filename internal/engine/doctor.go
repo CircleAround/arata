@@ -221,6 +221,10 @@ type doctor struct {
 	now    time.Time
 	window time.Duration
 	res    *DoctorResult
+	// waf はソースごとの WebACL の設定の読み取りの結果 (wafResources と wafLabels で 1 回だけ読む)。
+	waf map[string]wafConfigRead
+	// labelRows はソースごとの直近 24h のラベルの数の行 (費用の実測の 1 本。--no-measure-scan なら無い)。
+	labelRows map[string][]map[string]string
 }
 
 func (d *doctor) add(src config.Source, item, status, code, detail string) {
@@ -480,6 +484,7 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	if prof.Yields == record.KindWAFAction {
 		daily = d.wafCost(ctx, src, c)
 		d.wafResources(ctx, src)
+		d.wafLabels(ctx, src)
 		if c.ClientCovered() {
 			d.clientShare(ctx, src, c)
 		}
@@ -490,9 +495,9 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	if src.Yields == config.YieldsHTTPAccess && d.cfg.Checks.SignupBurst.CountsPaths(src.ID) {
 		d.signupCost(src)
 	}
-	// A (user_activity。ADR 0098 の 5 節): user_inactive_access・user_multi_source (ADR 0099) か、signup の行で数える signup_burst のソース
-	if d.cfg.Checks.UserInactiveAccess.Covers(src.ID) || d.cfg.Checks.UserMultiSource.Covers(src.ID) || d.cfg.Checks.SignupBurst.CountsLines(src.ID) {
-		d.partCost(src, "activity_cost", "user_activity (user_inactive_access・user_multi_source・signup_burst の signup の行)", record.KindHTTPUserActivity, record.KindHTTPSignup)
+	// A (user_activity。ADR 0098 の 5 節): user_inactive_access・user_multi_source (ADR 0099)・trap_hit (ADR 0106) か、signup の行で数える signup_burst のソース
+	if d.cfg.Checks.UserInactiveAccess.Covers(src.ID) || d.cfg.Checks.UserMultiSource.Covers(src.ID) || d.cfg.Checks.TrapHit.Covers(src.ID) || d.cfg.Checks.SignupBurst.CountsLines(src.ID) {
+		d.partCost(src, "activity_cost", "user_activity (user_inactive_access・user_multi_source・trap_hit・signup_burst の signup の行)", record.KindHTTPUserActivity, record.KindHTTPSignup)
 	}
 	// client_mix (client_mismatch。ADR 0100 の 7 節): wafv2 のソースの 5 本目のクエリ。時の単位で続きから読む
 	if prof.Yields == record.KindWAFAction && d.cfg.Checks.ClientMismatch.Covers(src.ID) && len(d.cfg.Checks.ClientMismatch.Families) > 0 {
@@ -707,6 +712,9 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 	if rc.Signups != nil {
 		detail += "。" + rc.Signups.Summary()
 	}
+	if rc.Traps != nil {
+		detail += "。" + rc.Traps.Summary()
+	}
 	var warns []string
 	if u := rc.Users; u != nil {
 		// 決定 (ADR 0051 の 4 節): debug_sql は取れていても warn を出し続ける (誤設定に頼る取り方で、直されれば予告なく 0 件になる)
@@ -719,8 +727,8 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 				"request.user_id の正規表現と、アプリがその行を出しているかを確認)")
 		}
 	}
-	if (rc.Users != nil && rc.Users.Invalid > 0) || (rc.Auth != nil && rc.Auth.Invalid > 0) || (st.Signups != nil && st.Signups.Invalid > 0) {
-		warns = append(warns, "ユーザー ID・auth・signup の行の、形に合わない値を捨てた (種類・state・手段は小文字と _、ID は英数字・_・- の 64 文字まで。メールアドレスなどは ID にしない)")
+	if (rc.Users != nil && rc.Users.Invalid > 0) || (rc.Auth != nil && rc.Auth.Invalid > 0) || (st.Signups != nil && st.Signups.Invalid > 0) || (st.Traps != nil && st.Traps.Invalid > 0) {
+		warns = append(warns, "ユーザー ID・auth・signup・trap の行の、形に合わない値を捨てた (種類・state・手段は小文字と _、ID は英数字・_・- の 64 文字まで。メールアドレスなどは ID にしない)")
 	}
 	if len(drift) > 0 {
 		warns = append(warns, "設定の正規表現に当たらないアプリの行がある: "+strings.Join(drift, ", ")+
@@ -728,6 +736,9 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 	}
 	if a := st.Auth; a != nil && a.ViaUnknown > 0 {
 		warns = append(warns, fmt.Sprintf("auth の知らない手段 (other に寄せた) の成功が %d 件 (アプリが新しい手段を出している。arata の数える手段は password・remember・otp・oauth・app・reset・signup・confirm・other)", a.ViaUnknown))
+	}
+	if t := st.Traps; t != nil && t.Unknown > 0 {
+		warns = append(warns, fmt.Sprintf("罠の行の知らない結果・種類 (other に寄せた) が %d 件 (アプリが新しい値を出している。arata の数える結果は lock・record・skip、種類は form・path・api・id。other の結果は record と同じ medium で報告する)", t.Unknown))
 	}
 	if len(missing) > 0 {
 		warns = append(warns, "当たらない行の種類: "+strings.Join(missing, ", "))

@@ -38,6 +38,8 @@
             "STORE_CORRUPT",
             "STORE_CONFLICT",
             "ACK_REFUSED",
+            "FINDING_RESOLVED",
+            "FINDING_NOT_FOUND",
             "STORE_UNAVAILABLE",
             "INTERRUPTED",
             "RUN_MISSED",
