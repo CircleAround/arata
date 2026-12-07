@@ -324,3 +324,16 @@ checks:
   5 節の日の値 `inactive_marks` は日の値にせず、coverage.notes の「報告した組の印」(ソースごと、`印=強さ` ごとの数) にした。X の強さは評価のたびに決まり (0098 の追記と同じ。材料が収集の後に変わる)、
   日の値にすると作り直しが要るため。`multi_source` の「広い送り元が中継・共有の範囲だけでない」は、材料に広い送り元の一覧が無いので、その送り元が中継・共有かで見る。
   雛形は `suspect_ip_reasons` に `waf_block`・`probe` を足す (`strong_ip_reasons` は `suspect_ip_reasons` の部分集合なので)。匿名のネットワークの出口は `anonymous` の真偽によらず X の理由 (`anonymous`) にし、`anonymous: true` で強い、書かなければ弱い。決定の形は変わらないので新しい ADR は作らない
+- 2026-12-07 (実装の 2 段目での追補。決定の形は変わらないので新しい ADR は作らない):
+  - **B を広げず、段の数は新しいクエリ C (`reset_flow`) で数える** (7 節の「クエリを足さず B を広げる」を置き換えた)。B を流すのは `signup_burst` をパスで数えるソース (signup の行の無いアプリ) だけで、
+    再設定の auth の行を出すアプリはふつう signup の行も出すので、B を広げても C を足しても 1 本増えるのは同じ。B を広げると B の部分の行の形・日の値・`signup_burst` の評価に手が入り、
+    登録の集中の検知を再設定の変更に巻き込む。**読む量**: C は A・B と同じく時の単位で続きから読むので、`flow.sources` に書いたソースの 1 日分だけ増える (`flow` を書かなければ増えない)。
+    C は (1 分, 送り元) ごとの段ごとの数 (`rf_n_request`・`rf_n_link`・`rf_n_update`) で、段の列ではなく段ごとの列にした (行が段の数だけ増えない)。日の値は `reset_flow_steps` (key = `<段>|<送り元>|<分>`。日に 5000 まで)
+  - **`client_mismatch` との重なりは、この段では入れない**。引いた IP (`client_ip`) は B の組の分も含み、A の finding に絞るには、このチェックの中で client_mismatch の評価 (JA4 の一覧・平常帯) をもう一度回す必要がある。
+    B の IP まで強い印にすると、今回の誤報と同じ向きの誤りを足しかねない。強い印が 1 つ欠けるだけで見落とす向き。**次の段の形**: client_mismatch が、A の finding の止める案の IP を data か日の値 (例 `client_mismatch_a_ips`。key = IP) に残し、このチェックがそれを読む
+  - 本人の形の条件 4 (強い形に当たらない) は、X を除く強い印で見る (強い X は本人の形で弱い X に下がるので)。本人の形で下げるのは R の重さの X だけで、N+D の重さは下げない
+  - 窓は [再設定の分 − `flow.window`, 再設定の分] (分の単位、両端を含む)。窓の始まりと終わりの日のどちらかで C を読んでいなければ「分からない」(`owner_shape: unknown`)。
+    data は `owner_shape` (`yes`・`no`・`unknown`)、`flow` (`window`・`group`・`request`・`link`・`update`・`link_lag_seconds`)。5 節の日の値 `reset_flow_link_lag` は日の値にせず data の `link_lag_seconds` にした (1 段目の `inactive_marks` と同じ理由)。
+    coverage.notes に、ソースごとの本人の形・本人の形でない・流れを見ていないの数を出す (`flow` を書いていなければ、その旨も)
+  - `after_reset` の入口は種類をまたいで 8 まで (A は `passed_exempt` の印も持ち、Insights の長さの上限に近い)。超える組み合わせは、今までどおり `config check` と doctor が長さで止める。
+    書き込み (`writes`) は通った POST・PUT・PATCH・DELETE (Insights の parse が否定の先読みを受けるかを確かめていないので、メソッドを並べた)。`after_reset` の種類ごとの数は日の値 `inactive_signal_after` (R の候補だけ)

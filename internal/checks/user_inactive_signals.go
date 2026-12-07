@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -63,7 +64,8 @@ const (
 	strengthWeak      = "weak"
 )
 
-var markLabels = map[string]string{markX: "怪しい送り元", markInactiveState: "有効でない状態のアカウント", markDormant: "休眠"}
+var markLabels = map[string]string{markX: "怪しい送り元", markInactiveState: "有効でない状態のアカウント", markDormant: "休眠",
+	markNoLink: "メールのリンクを開かない再設定", markUpdateRepeat: "更新の繰り返し", markRequestElsewhere: "別の送り元からの申し込み", markSensitiveAfter: "再設定の後の危ない書き込み"}
 
 // signalCandidate は候補 1 人の、ある日の値 (ソースをまたいで足したもの)。
 type signalCandidate struct {
@@ -230,6 +232,14 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 	if err != nil {
 		return nil, nil, err
 	}
+	flowIn, err := c.flowSteps(ctx, q, dates)
+	if err != nil {
+		return nil, nil, err
+	}
+	afters, err := c.afterResets(ctx, q, dates)
+	if err != nil {
+		return nil, nil, err
+	}
 	// source は送り元 1 つの X の理由・外した理由・強さ (at は送り元の時刻。shared_sources の期限を見る)
 	source := func(date, ip string, at float64, wide bool) xSource {
 		var x xSource
@@ -342,9 +352,50 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 			if _, ok := byKey[key]; ok && flags["R"] {
 				marks[markInactiveState] = strengthStrong // 同じ (利用者, 日) に S がある (states の状態の actor の行)
 			}
+			// 再設定の後の書き込みと、再設定の流れの形 (ADR 0107 の 3 節・4 節。R のときだけ)
+			var afterData, flowData map[string]any
+			afterLine, owner := "", ""
+			rMarks := marks
+			if flags["R"] {
+				rMarks = map[string]string{}
+				if a, ok := afters[date][user]; ok {
+					var sensitive bool
+					afterData, afterLine, sensitive = c.afterResetData(a)
+					if sensitive {
+						marks[markSensitiveAfter] = strengthStrong
+					}
+				}
+				owner = ownerShapeUnknown
+				if flowIn != nil {
+					rip, rat := earliestIP(v.ips["reset"])
+					addr, _ := netip.ParseAddr(rip)
+					maxU := c.Config.Flow.MaxUpdateAttempts
+					r := flowIn.evalFlow(addr, time.Unix(int64(rat), 0), c.Config.Flow.WindowDuration(), c.Ranges)
+					for k, st := range flowMarks(r, maxU) {
+						marks[k] = st
+					}
+					owner = ownerShape(r, maxU, marks)
+					if r.known {
+						flowData = map[string]any{"window": c.Config.Flow.Window, "group": r.group, "request": r.request, "link": r.link, "update": r.update}
+						if r.linkLag >= 0 {
+							flowData["link_lag_seconds"] = r.linkLag
+						}
+					}
+				}
+				for k, st := range marks {
+					rMarks[k] = st
+				}
+				if owner == ownerShapeYes {
+					discountX(rMarks) // 本人の形は送り元の疑いだけを 1 段下げる (D・状態・書き込みは下げない)
+				}
+				if combos[v.source] == nil {
+					combos[v.source] = map[string]float64{}
+				}
+				combos[v.source][flowNotePrefix+owner]++
+			}
 			var rSev, sev Severity
 			if flags["R"] {
-				rSev = resetSeverity(marks)
+				rSev = resetSeverity(rMarks)
 			}
 			sev = rSev
 			if flags["N"] && flags["D"] && marks[markX] != "" {
@@ -362,12 +413,26 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 			if marked[v.source] == nil {
 				marked[v.source] = map[string]float64{}
 			}
-			for name, st := range marks {
+			shown := marks
+			if flags["R"] && rSev != "" {
+				shown = rMarks // R の組を報告するときは、本人の形で下げた後の印を見せる
+			}
+			for name, st := range shown {
 				marked[v.source][name+"="+st]++
 			}
-			o := c.observeSignals(user, date, flags, v, x, sev, marks)
+			o := c.observeSignals(user, date, flags, v, x, sev, shown)
 			if rSev != "" {
 				o.Data["r_severity"] = string(rSev)
+			}
+			if owner != "" {
+				o.Data["owner_shape"] = owner
+			}
+			if flowData != nil {
+				o.Data["flow"] = flowData
+			}
+			if afterData != nil {
+				o.Data["after_reset"] = afterData
+				o.Summary += "。" + afterLine
 			}
 			if len(relay) > 0 {
 				o.Data["relay"] = relay
@@ -406,6 +471,9 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 
 // marksNotePrefix は combos の中で、報告した組の印ごとの数を表す key の頭 (EvaluateWithNotes が別の注記に分ける)。
 const marksNotePrefix = "mark:"
+
+// flowNotePrefix は combos の中で、R の候補の本人の形 (yes・no・unknown) ごとの数を表す key の頭 (ADR 0107 の 3 節)。
+const flowNotePrefix = "flow:"
 
 // resetSeverity は R の組の重さ (ADR 0107 の 5 節)。強い印 1 つ以上か弱い印 2 つ以上で high、弱い印 1 つで medium、印が無ければ報告しない ("")。
 func resetSeverity(marks map[string]string) Severity {

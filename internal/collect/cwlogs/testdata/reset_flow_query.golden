@@ -1,0 +1,17 @@
+parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| parse path /^(?<rf0_0>\/)password\/reset(?<rf0_0_g1>[?#].*)?$/
+| parse path /^(?<rf0_1>\/)api\/v1\/password\/reset(?<rf0_1_g1>[?#].*)?$/
+| parse path /^(?<rf1_0>\/)password\/reset\/edit(?<rf1_0_g1>[?#].*)?$/
+| parse path /^(?<rf2_0>\/)password\/reset(?<rf2_0_g1>[?#].*)?$/
+| parse path /^(?<rf2_1>\/)password\/reset(?<rf2_1_g1>[?#].*)?$/
+| parse path /^(?<rf2_2>\/)api\/v1\/users\/(?<rf2_2_g1>[0-9]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/password(?<rf2_2_g2>[?#].*)?$/
+| fields concat(coalesce(method, ""), " ", concat(coalesce(rf0_0, "-"), coalesce(rf0_1, "-"))) as rf_s0
+| parse rf_s0 /^(?<rf_request>(?:POST \/.|POST .\/))$/
+| fields concat(coalesce(method, ""), " ", coalesce(rf1_0, "-")) as rf_s1
+| parse rf_s1 /^(?<rf_link>(?:GET \/))$/
+| fields concat(coalesce(method, ""), " ", concat(coalesce(rf2_0, "-"), coalesce(rf2_1, "-"), coalesce(rf2_2, "-"))) as rf_s2
+| parse rf_s2 /^(?<rf_update>(?:PUT \/..|PATCH .\/.|PUT ..\/))$/
+| fields coalesce(rf_request, rf_link, rf_update) as rf_any
+| filter ispresent(rf_any)
+| stats count(rf_request) as rf_n_request, count(rf_link) as rf_n_link, count(rf_update) as rf_n_update by bin(1m) as t, ip
+| limit 10000

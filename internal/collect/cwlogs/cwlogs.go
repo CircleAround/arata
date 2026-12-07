@@ -93,6 +93,8 @@ type Collector struct {
 	limited   bool
 	// signupTruncated は B (signup_burst のパスで数える形。signup.go) が行数の上限に当たった時があったか。
 	signupTruncated bool
+	// resetFlowTruncated は C (再設定の流れの段。resetflow.go) が行数の上限に当たった時があったか。
+	resetFlowTruncated bool
 	// activityTruncated は A (user_activity。activity.go) が行数の上限に当たった時があったか。
 	activityTruncated bool
 	// clientTruncated は client_mix (client.go) が行数の上限に当たった時があったか。
@@ -158,7 +160,7 @@ func (c *Collector) Yields() []record.Kind {
 	}
 	// A (ADR 0098 の 2 節・3 節) から出す種類
 	inactive, signup := c.activityKinds()
-	if inactive || c.activityTrap() {
+	if inactive || c.activityTrap() || c.resetFlowSelected() {
 		out = append(out, record.KindHTTPUserActivity)
 	}
 	if signup {
@@ -208,6 +210,11 @@ func (c *Collector) Queries() map[string]string {
 	}
 	if c.activityCovered() {
 		if q, err := c.activityQuery(); err == nil {
+			out[q.Name] = q.Query
+		}
+	}
+	if c.resetFlowCovered() {
+		if q, err := ResetFlowQuery(c.prof, c.checks.UserInactiveAccess.Flow); err == nil {
 			out[q.Name] = q.Query
 		}
 	}
@@ -352,6 +359,9 @@ func (c *Collector) QueryCount() int {
 	if c.activityCovered() {
 		n++ // A (同じく時の単位で続きから読む)
 	}
+	if c.resetFlowCovered() {
+		n++ // C (再設定の流れの段。同じく時の単位で続きから読む。ADR 0107 の追記)
+	}
 	if c.clientCovered() {
 		n++ // client_mix (同じく時の単位で続きから読む。ADR 0100 の 7 節)
 	}
@@ -392,6 +402,12 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 	// A も同じく時の単位で続きから読む (activity.go)
 	if c.activitySelected() {
 		if err := c.collectActivity(ctx, w, sink); err != nil {
+			return err
+		}
+	}
+	// C (ADR 0107) も時の単位で続きから読む (resetflow.go)
+	if c.resetFlowSelected() {
+		if err := c.collectResetFlow(ctx, w, sink); err != nil {
 			return err
 		}
 	}
