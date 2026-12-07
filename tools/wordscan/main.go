@@ -10,7 +10,9 @@
 // モード:
 //
 //	tree     作業ツリーの、git の管理下と未追跡のファイル (.gitignore のものは読まない)
-//	history  全参照から届く全オブジェクト (削除されたファイル、コミットメッセージ、タグ) と参照の名前
+//	history  全参照から届く全オブジェクト (削除されたファイル、コミットメッセージ、タグ) と参照の名前。
+//	         -range <base>..<head> を付けると、その範囲のコミットから届き base から届かないオブジェクトだけを読み、参照の名前は読まない
+//	         (PR の検査。ほかの枝の 1 件で関係のない PR を落とさない。gitleaks と同じ。ADR 0088 の追記、Issue #175)
 //	dir      -dir の下のファイル。GitHub の本文を書き出したものに使う
 //
 // 出力は場所だけ。CI のログは公開されるので、語・一致した行・語を含むファイル名を出さない。
@@ -64,6 +66,7 @@ func realMain(args []string, env string, out io.Writer) int {
 	repo := flags.String("repo", ".", "git リポジトリ (tree / history)")
 	dir := flags.String("dir", "", "読むディレクトリ (dir)")
 	patternsFile := flags.String("patterns", "", "語の一覧のファイル。無ければ環境変数 SENSITIVE_PATTERNS")
+	rng := flags.String("range", "", "history で読むコミットの範囲 (<base>..<head>)。空なら全参照")
 	notes := flags.Bool("github-notes", false, "GitHub の自動生成のノートの @login を除いて照合する")
 	if err := flags.Parse(args); err != nil {
 		return exitError
@@ -88,12 +91,16 @@ func realMain(args []string, env string, out io.Writer) int {
 		return exitError
 	}
 
+	if *rng != "" && *mode != "history" {
+		fmt.Fprintln(out, "wordscan: -range は -mode history でだけ使えます")
+		return exitError
+	}
 	s := &scanner{ps: ps, notes: *notes, out: out}
 	switch *mode {
 	case "tree":
 		err = s.tree(*repo)
 	case "history":
-		err = s.history(*repo)
+		err = s.history(*repo, *rng)
 	case "dir":
 		err = s.dir(*dir)
 	default:
@@ -263,18 +270,28 @@ func (s *scanner) dir(root string) error {
 	})
 }
 
-func (s *scanner) history(repo string) error {
-	refs, err := gitOutput(repo, "for-each-ref", "--format=%(refname)")
-	if err != nil {
-		return err
-	}
-	for i, ref := range strings.Split(strings.TrimSpace(string(refs)), "\n") {
-		if s.nameMatches(ref) {
-			s.report("ref#%d: 参照の名前が一致", i+1)
+// history は rng が空なら全参照から届く全オブジェクトと参照の名前を、空でなければその範囲のオブジェクトだけを読む。
+// 範囲が読めなければ誤り (git rev-list が失敗する。読めない範囲を「0 件」で通さない)。
+func (s *scanner) history(repo, rng string) error {
+	revs := []string{"--all"}
+	if rng != "" {
+		if strings.HasPrefix(rng, "-") {
+			return errors.New("-range はコミットの範囲 (<base>..<head>) で指定します")
+		}
+		revs = []string{rng}
+	} else {
+		refs, err := gitOutput(repo, "for-each-ref", "--format=%(refname)")
+		if err != nil {
+			return err
+		}
+		for i, ref := range strings.Split(strings.TrimSpace(string(refs)), "\n") {
+			if s.nameMatches(ref) {
+				s.report("ref#%d: 参照の名前が一致", i+1)
+			}
 		}
 	}
 
-	objects, err := gitOutput(repo, "rev-list", "--objects", "--all")
+	objects, err := gitOutput(repo, append(append([]string{"rev-list", "--objects"}, revs...), "--")...)
 	if err != nil {
 		return err
 	}
@@ -322,6 +339,9 @@ func gitOutput(repo string, args ...string) ([]byte, error) {
 
 // catFile は git cat-file --batch でオブジェクトを 1 つのプロセスから読む。
 func catFile(repo string, oids []string, fn func(oid, kind string, content []byte)) error {
+	if len(oids) == 0 {
+		return nil // 空の範囲
+	}
 	cmd := exec.Command("git", "-C", repo, "cat-file", "--batch")
 	cmd.Stdin = strings.NewReader(strings.Join(oids, "\n") + "\n")
 	stdout, err := cmd.StdoutPipe()

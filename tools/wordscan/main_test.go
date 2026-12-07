@@ -321,3 +321,52 @@ func assertNoLeak(t *testing.T, out string) {
 		t.Errorf("output leaks the word:\n%s", out)
 	}
 }
+
+// PR ではその PR のコミット (base..head) だけを読む (Issue #175。gitleaks と同じ。ADR 0088)。
+// ほかの枝の 1 件で、関係のない PR を落とさない。範囲の外の物 (ほかの枝のファイル・メッセージ・枝の名前) は読まない。
+func TestHistoryRange(t *testing.T) {
+	dir := newRepo(t)
+	base := git(t, dir, "rev-parse", "HEAD")
+	// ほかの枝: 語を含むファイル・メッセージ・枝の名前
+	git(t, dir, "switch", "-q", "-c", "other-"+word)
+	write(t, dir, "other.txt", word+"\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "other "+word)
+	git(t, dir, "switch", "-q", "main")
+	// この PR の枝: きれいなコミット
+	git(t, dir, "switch", "-q", "-c", "feat/clean")
+	write(t, dir, "pr.txt", "fine\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "clean change")
+	head := git(t, dir, "rev-parse", "HEAD")
+	if code, out := run(t, word, "-mode", "history", "-repo", dir); code != exitHit {
+		t.Fatalf("全履歴ではほかの枝も読む: code %d\n%s", code, out)
+	}
+	if code, out := run(t, word, "-mode", "history", "-repo", dir, "-range", base+".."+head); code != exitOK {
+		t.Fatalf("範囲の外を読んだ: code %d\n%s", code, out)
+	}
+	// 範囲の中のファイル・削除したファイル・メッセージは読む
+	write(t, dir, "gone.txt", word+"\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "add")
+	git(t, dir, "rm", "-q", "gone.txt")
+	git(t, dir, "commit", "-q", "-m", "remove", "-m", "see "+word)
+	head = git(t, dir, "rev-parse", "HEAD")
+	code, out := run(t, word, "-mode", "history", "-repo", dir, "-range", base+".."+head)
+	if code != exitHit || !strings.Contains(out, "gone.txt:1") || !strings.Contains(out, "commit ") {
+		t.Fatalf("範囲の中のファイルとメッセージ: code %d\n%s", code, out)
+	}
+	assertNoLeak(t, out)
+	// 空の範囲は一致なし。読めない範囲と、オプションに見える範囲は入力のエラー (黙って通さない)
+	if code, out := run(t, word, "-mode", "history", "-repo", dir, "-range", head+".."+head); code != exitOK {
+		t.Errorf("空の範囲: code %d\n%s", code, out)
+	}
+	for _, r := range []string{"nope..HEAD", "--all", ""} {
+		if code, out := run(t, word, "-mode", "history", "-repo", dir, "-range", r); r != "" && code != exitError {
+			t.Errorf("範囲 %q: code %d\n%s", r, code, out)
+		}
+	}
+	if code, _ := run(t, word, "-mode", "tree", "-repo", dir, "-range", base+".."+head); code != exitError {
+		t.Errorf("-range は history だけ: code %d", code)
+	}
+}

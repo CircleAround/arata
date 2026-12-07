@@ -59,9 +59,11 @@ scan-sensitive: $(GITLEAKS)
 	$(GO) run ./tools/wordscan -patterns $(SENSITIVE_PATTERNS_FILE) -mode tree
 	$(GITLEAKS) git $(GITLEAKS_FLAGS) --pre-commit .
 
-## scan-sensitive-push: push の前に、送るコミット (上流が無ければ origin/main から) の秘密を調べる。禁止語は見ない
+## scan-sensitive-push: push の前に、送るコミット (上流が無ければ origin/main から) の秘密と禁止語を調べる (ADR 0108)
 scan-sensitive-push: $(GITLEAKS)
 	GITLEAKS=$(GITLEAKS) tools/scan-commits.sh --unpushed
+	if git rev-parse --verify --quiet '@{upstream}' >/dev/null 2>&1; then r='@{upstream}..HEAD'; else r=origin/main..HEAD; fi; \
+	$(GO) run ./tools/wordscan -patterns $(SENSITIVE_PATTERNS_FILE) -mode history -range "$$r"
 
 ## scan-sensitive-history: 全履歴の禁止語と秘密を調べる (main の CI と定期実行と同じ)
 scan-sensitive-history: $(GITLEAKS)
