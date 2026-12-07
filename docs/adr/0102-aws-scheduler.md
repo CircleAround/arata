@@ -38,14 +38,14 @@
 - **CodeBuild の計算の種類は Lambda (Arm、1 GB)**。手順は buildspec に、GitHub Actions のジョブと同じ順で書く (Release の取得と確かめ → `arata run` → `aratam notify` → 片付け)。
   arata・aratam のコードは変えない (CLI をそのまま呼ぶ)
 - 決定: CodeBuild にするのは、(1) 手順がシェルのままで、今のワークフローの step をほぼそのまま移せる。(2) Lambda の計算の種類は秒単位の課金で、15 分ごとの短い実行に向く。
-  (3) VPC もコンテナのイメージも要らず、配る物が CloudFormation 1 枚と buildspec だけになる。(4) プロジェクトの同時実行の上限を 1 にでき、`STORE_CONFLICT` を避けられる (下の 4 節)
+  (3) VPC もコンテナのイメージも要らず、配る物が CloudFormation 1 枚と buildspec だけになる。(4) 同時に動くビルドを 1 つにでき、`STORE_CONFLICT` を避けられる (下の 5 節)
 - 長い実行 (`init`・`rebuild`) はスケジュールに入れない。今と同じく人が手元か GitHub Actions で回す
 
 ### 2. 配るもの: `deploy/aws-scheduler/scheduler.yaml` (素の CloudFormation)
 
 0040 の `runner.yaml` と同じ考え (CDK にせず、利用者が AWS CLI だけで配る。Go のテストで守りを固定する)。1 回の `aws cloudformation deploy` で次を作る。
 
-- CodeBuild のプロジェクト (Lambda の計算の種類、Arm、1 GB。buildspec はテンプレートに埋める。同時実行の上限 1。タイムアウトはプロジェクトで決める)
+- CodeBuild のプロジェクト (Lambda の計算の種類、Arm、1 GB。buildspec はテンプレートに埋める。同時に動くビルドは 1 つ。Lambda の種類はタイムアウトを決められず、上限は 15 分。下の「時間の上限」)
 - 実行用ロール (CodeBuild が引き受ける)。権限は 0040 の実行用ロールと同じ範囲に、次だけを足す:
   - ストアのバケットの `config/` と `bin/` の読み取り (3 節)
   - Slack の bot のトークンを置いた SSM のパラメータ 1 つの `ssm:GetParameter` (と、その鍵の `kms:Decrypt`)
@@ -70,16 +70,37 @@
   buildspec は実行のたびに読み、aratam に環境変数で渡し、ログに出さない
   - Secrets Manager は 1 つ 1 か月の費用がかかり、トークン 1 つには要らない。却下 (検討した選択肢)
 
-### 4. 同時に動かさない (ストアの衝突)
+### 4. 時間の上限 (15 分) と、収まらない回
 
-- CodeBuild のプロジェクトの同時実行の上限を **1** にする。前の回が終わっていなければ、次の回の `StartBuild` は断られ、その回は飛ぶ。
-  判定の窓は前の回の `window_to` から続く (0082) ので、次の回が追いつき、取りこぼさない
+- CodeBuild の Lambda の種類は、15 分より長く動けず、タイムアウトを変えられない (https://docs.aws.amazon.com/codebuild/latest/userguide/lambda.html の
+  「AWS Lambda doesn't support caching, custom build timeouts, queue timeout, ... or runtimes longer than 15 minutes.」。2026-12-07 に読んだ)。EC2 の種類は 5〜2,160 分 (同じ日に limits.html で読んだ)
+- 1 回の時間の見積もり (実測):
+  - sandbox (CloudTrail だけ、記録の少ないアカウント。2026-12-07 に手元で測った。GitHub Actions の準備の時間を含まない): `run --profile hourly` 4〜10 秒、`run --profile daily` 37〜53 秒、`init --window 20d` 17 分
+  - 運用中の監査のリポジトリ 1 つ (GitHub Actions。直近の成功した 60 回、ジョブの作成から終わりまで。準備と Release の取得を含む): 定時の監査 39〜48 秒、取得 (`--collect-every`) 61〜84 秒
+  - 定時の回は 15 分に十分収まる。Logs Insights の重いクエリを持つアカウントで daily がどこまで延びるかは、段 1 の前に、その監査のリポジトリの実行の時間 (GitHub の記録) で確かめる
+- **収まらない回**: 初回の `init` (sandbox の 20 日分でも 17 分。LookupEvents の 1 秒 2 回の上限に縛られ、日数に比例する)、`rebuild`、定時が何日も止まった後の長い追いつき (`max_catchup` まで)
+  - 決定: これらはスケジュールで回さない。**GitHub Actions の手動の実行 (今の `arata-audit.yml` の `workflow_dispatch`。6 時間まで) か、手元で 1 度だけ**回す。`init` は途中で止まっても `--resume` で続きから再開できる (0034 の init の確定)
+  - 長い追いつきが 15 分を超えると、ビルドは `TIMED_OUT` で終わり、ストアは確定しない (0034。成功したときだけ確定)。次の回も同じ窓を読み直して同じく時間切れになり、**止まったまま**になる。
+    次の 2 つで見つけて人が手で 1 度回す: 失敗を数えるアラーム (8 節) と、静かな日の 1 行が来ないこと。buildspec は arata の前に残りの時間を見て、取得の窓を区切ることはしない (arata に時間の予算の考えを足す別の判断になる)
+  - 手順は `README.md` の「止まったとき」に書く (`arata repo init` が書き出す)
+
+### 5. 同時に動かさない (ストアの衝突)
+
+- 同時に動くビルドを **1 つ**にする。CodeBuild の Lambda の種類は、アカウントで同時に動かせるビルドの数の既定が、環境の種類ごと・リージョンごとに 1
+  (https://docs.aws.amazon.com/codebuild/latest/userguide/limits.html の「Concurrently running builds for Linux Lambda/1GB environment | Each supported Region: 1」。Arm の種類も同じ。2026-12-07 に読んだ)。
+  プロジェクトの `concurrentBuildLimit` が Lambda の種類に効くかは文書に書かれていないので、段 1 で確かめ、効くなら 1 を明示する
+  - Lambda の種類は待ち行列を持たない (同じ頁の「builds aren't waiting in queue」、queue timeout は使えない)。前の回が動いている間の `StartBuild` は断られる見込みで、その回は飛ぶ。
+    判定の窓は前の回の `window_to` から続く (0082) ので、次の回が追いつき、取りこぼさない
+  - ただし daily・weekly の回が `fast` の回とぶつかって飛ぶと、その日の報告が 1 日遅れる。daily・weekly の schedule は `fast` と重ならない分にし (`fast` が 10・25・40・55 分なら daily は 0 時 5 分など)、
+    Scheduler の再試行 (的の失敗を時間をおいて出し直す) を、`fast` は 0 回、daily・weekly は数回にする。Scheduler が `StartBuild` の拒否を再試行の対象にするかは段 1 で確かめる
+  - 同じアカウントで複数の監査対象を回す (0059 の matrix) と、既定の 1 がアカウント全体の 1 になり、監査対象の回が互いに断られる。監査対象を順に回す 1 つのビルドにする (今のワークフローの matrix を buildspec の中の繰り返しにする) か、上限の引き上げを申請する。
+    15 分の上限に収まる数か (下の「時間の上限」) と一緒に段 1 で決める
 - GitHub Actions の片付け (`arata-triage.yml`) は、AWS の定時の実行と同じストアを書く。2 つの仕組みをまたいで順に待たせる手段は無いので、
   ぶつかったら後の方が `STORE_CONFLICT` で何も上書きしない (0034)。片付けは人が起こすので、出直せば済む。定時の実行がぶつかったら次の回が追いつく
 - 決定: AWS に置くときは、**定時の実行をすべて AWS に移す** (fast だけでなく daily・weekly・取得も)。定時の仕組みが 2 つあると、互いに順に待てず、衝突が増えるため。
   `arata repo init` は、AWS を選んだ一式で GitHub Actions のワークフローに `schedule` を書かない
 
-### 5. `arata repo init` との関係
+### 6. `arata repo init` との関係
 
 - `arata repo init --scheduler aws|github` を足す (既定は無い。今の一式と同じにするなら `github`。ADR 0014)。`aws` のとき:
   - `arata-audit.yml`・`arata-collect.yml` に `schedule` を書かない (手動の実行は残す。試しと出し直しに使う)
@@ -89,7 +110,7 @@
 - `arata repo check` は、AWS を選んだ一式で、`scheduler.yaml` のスタックがあるか・SSM のパラメータがあるか (名前と最終更新日だけ。値は読まない) を確かめる。GitHub を読むだけの今の形 (0060) は変えない
 - `examples/audit-repo` は `--scheduler github` の出力のまま。`aws` の出力は別の例 (`examples/audit-repo-aws`) にし、`TestExampleIsTheOutput` で同じく固定する
 
-### 6. 費用の見積もり (1 アカウント、15 分ごと + daily + 毎時の取得)
+### 7. 費用の見積もり (1 アカウント、15 分ごと + daily + 毎時の取得)
 
 公開の価格 (2026-12-07 に読んだもの。東京の値は表から読めなかったので、us-east-1 の例の値で見る):
 
@@ -104,18 +125,33 @@
 - GitHub Actions の 15 分ごと (0101 の 4 節。1 か月 17〜35 USD) に比べて、1 桁小さい
 - 費用の大部分は 1 回の時間で決まる。ストアの出し入れ (SQLite の gzip の取得と確定) が長ければ、それが費用の大部分になる。0101 の未確認の点 (1 回の時間) と一緒に測る
 
-### 7. 失敗と、動いていないことの見張り
+### 8. 失敗と、動いていないことの見張り
 
 - GitHub Actions では失敗したジョブが GitHub の通知で届くが、CodeBuild の失敗は、何も置かなければ誰にも届かない。次の 2 つで見張る:
   - aratam の `on_quiet: short` にしておけば、新規の無い日も daily の回に「新規なし」の 1 行が出る (毎日の Slack の 1 行で死活を見る運用)。来なければ止まっている
   - テンプレートに、ビルドの失敗を数える CloudWatch のアラームを任意で置く (`AlarmTopicArn` を渡したときだけ。既定は置かない。ADR 0014)
 - ジョブの中の失敗の知らせ (「定時の通知が送れなかったことを知らせる」) は、buildspec に同じ形で移す
 
-### 8. 段
+### 9. 段
 
 1. `deploy/aws-scheduler/scheduler.yaml` と buildspec、Go のテスト (信頼・権限・同時実行の上限・既定の cron が無いこと・SSM の値をログに出さないこと)。sandbox に人が deploy して、`fast` と `daily` を 1 日回す
 2. `arata repo init --scheduler`、`arata-config-sync.yml`、`examples/audit-repo-aws`、`repo check` の AWS の項目
 3. 0101 の `fast` を AWS で常用にする手順を文書に書く。GitHub Actions の `*/15` は「試し」の位置に戻す
+
+#### 段 1 の sandbox での試しの粗い形
+
+AI は読み取りだけで、AWS への書き込みはすべてユーザーが行う (書き込みは 4 つなので、ドライランの付いたスクリプトに 1 本にまとめ、中身を見てもらってから `--apply` で流す)。
+
+| 順 | 書き込み (ユーザー) | 中身 |
+|---|---|---|
+| 1 | `aws ssm put-parameter --type SecureString` | Slack の bot のトークン (sandbox の試しの通知先) |
+| 2 | `aws s3 cp` (2 回) | 設定 (`config/<名前>/`) とバイナリ (`bin/<版>/` と SHA256SUMS) を、sandbox の既存のストアのバケットへ。段 2 では `arata-config-sync.yml` が代わる |
+| 3 | `aws cloudformation deploy` | `scheduler.yaml` (CodeBuild・2 つのロール・`fast` と `daily` の schedule・任意のアラーム) |
+
+- 確かめ (AI。読むだけ): `codebuild list-builds-for-project`・`batch-get-builds` で回ごとの時間と結果、ビルドのログ、ストアの報告。1 日回して、回の数・時間・飛んだ回・`STORE_CONFLICT` の有無・通知の数を表にする。
+  わざと daily を `fast` と同じ分に置く回を作り、飛び方と Scheduler の再試行を見る
+- 片付け (ユーザー。3 つ): `aws cloudformation delete-stack` (schedule が先に消えるので、それ以上は起きない)、`aws ssm delete-parameter`、`aws s3 rm --recursive` で `config/<名前>/` と `bin/` を消す。
+  ストアのバケットは 0040 のスタックの物なので残す。CodeBuild のログのロググループは、テンプレートで保持期間を付け、スタックの削除で一緒に消す
 
 ## 検討した選択肢
 
@@ -129,7 +165,7 @@
 - **CodeBuild のソースを GitHub にする (設定を AWS から GitHub へ取りに行く)**: GitHub の接続 (CodeConnections) とその資格を AWS に置くことになり、GitHub の障害で定時の実行が止まる。却下 (3 節)
 - **実行のたびに GitHub の Release から arata を取る (今のワークフローと同じ)**: 定時の実行が GitHub の取得に依る。却下 (3 節)
 - **Slack のトークンを Secrets Manager に置く**: 1 つ 1 か月の費用がかかり、回転 (rotation) も要らない。SSM の SecureString で足りる。却下
-- **`fast` だけを AWS に置き、daily・weekly は GitHub Actions に残す**: 定時の仕組みが 2 つになり、同じストアを順に待たずに書く。却下 (4 節)
+- **`fast` だけを AWS に置き、daily・weekly は GitHub Actions に残す**: 定時の仕組みが 2 つになり、同じストアを順に待たずに書く。却下 (5 節)
 - **Step Functions で手順を組む**: 手順ごとの再試行を細かく書けるが、手順はシェルの数行で、今のワークフローから離れる。費用と配る物が増える。却下
 - **CDK で配る**: 配る先に `cdk bootstrap` が要る。0040 と同じ理由で却下
 
@@ -143,7 +179,9 @@
 
 ## 未確認の点 (段 1 で、sandbox と文書で確かめる)
 
-- CodeBuild の Lambda の計算の種類の制約: ビルドの時間の上限、使えるディスク、使えるイメージ (curl・sha256sum・gzip があるか)。Lambda の種類で同時実行の上限 1 が効くか
-- 同時実行の上限で断られた `StartBuild` を、Scheduler がどう扱うか (再試行の方針と、再試行で溜まらないか)。Scheduler の再試行は 0 回にする案
+- CodeBuild の Lambda の計算の種類の制約: 使えるディスク (`/tmp` だけに書ける。大きさは文書に書かれていない。SQLite の gzip を展開できるか)、
+  用意されたイメージに `sha256sum`・`gzip` があるか (文書が挙げるのは AWS CLI v2・git・go・Python など)。無ければ go か Python で確かめるか、自前のイメージ (ECR) にする
+- プロジェクトの `concurrentBuildLimit` が Lambda の種類に効くか。前の回が動いている間の `StartBuild` が、どのエラーで断られるか
+- 断られた `StartBuild` を Scheduler が再試行するか (再試行の既定と、上限の設定)
 - 1 回の時間 (ストアの出し入れを含む)。0101 の未確認の点と一緒に測る
 - 東京の価格 (CodeBuild の Lambda の種類・SSM・CloudWatch Logs)。上の表は us-east-1 の例の値
