@@ -107,6 +107,8 @@ CREATE TABLE IF NOT EXISTS metric_parts (
   hour   TEXT NOT NULL,
   date   TEXT NOT NULL,
   rows   TEXT NOT NULL DEFAULT '[]',
+  -- 部品の長さ (分。schema 13。ADR 0101 の 1 節)。60 か 15。15 分の部品の hour は「YYYY-MM-DDTHH:MM」
+  minutes INTEGER NOT NULL DEFAULT 60,
   PRIMARY KEY (source, query, hour)
 );
 CREATE INDEX IF NOT EXISTS metric_parts_date ON metric_parts(source, date);
