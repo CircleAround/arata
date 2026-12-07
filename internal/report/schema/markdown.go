@@ -114,6 +114,9 @@ func (r *Report) Markdown() string {
 				if q.Signups != nil {
 					fmt.Fprintf(&b, "    - %s\n", q.Signups.Summary())
 				}
+				if q.Traps != nil {
+					fmt.Fprintf(&b, "    - %s\n", q.Traps.Summary())
+				}
 			}
 		}
 	}

@@ -49,6 +49,13 @@ const (
 	rlSignups     = "rl_signups"      // そのうち作った種類と ID が形に合った行の数
 	rlSignupBys   = "rl_signup_bys"   // by の種類と ID が形に合った行の数
 	rlKindSignup  = "rl_kind_signup"
+	// 罠の当たりの行 (ADR 0106 の 1 節)
+	rlTrapFlag  = "rl_kt"         // 罠の行の印
+	rlTrapLines = "rl_trap_lines" // 1 つの request_id の罠の行の数
+	rlTraps     = "rl_traps"      // そのうち 5 つの値が形に合った行の数
+	rlTrap      = "rl_trap"       // 形に合った最後の組 (`<result> <name> <kind> <id> <reason か ->`)
+	rlTrapRaw   = rlPrefix + "tp" // 行の中で組にした一時フィールド
+	rlKindTrap  = "rl_kind_trap"
 	// 緩い形の数 (ADR 0098 の 1 節の「取り違えの備え」)。解釈率のクエリだけが数える
 	rlUserState = "rl_user_st" // actor の組の 3 つ目 (state。無ければ "-")
 )
@@ -61,6 +68,7 @@ var (
 	looseUserLine   = looseLine{"rl_lu", "actor kind=", "rl_user_loose", "rl_kind_user_loose"}
 	looseAuthLine   = looseLine{"rl_la", "auth result=", "rl_auth_loose", "rl_kind_auth_loose"}
 	looseSignupLine = looseLine{"rl_ls", "signup result=", "rl_signup_loose", "rl_kind_signup_loose"}
+	looseTrapLine   = looseLine{"rl_lt", "trap result=", "rl_trap_loose", "rl_kind_trap_loose"}
 )
 
 // request_lines のソースが出す日次の metric (From は http_user)。
@@ -78,6 +86,11 @@ const (
 	MetricSignupSuccess     = "signup_success"      // 登録の成功の数 (key = 経路。無ければ空)
 	MetricSignupBy          = "signup_by"           // そのうち by (担当が作った) の付いた数 (key なし)
 	MetricSignupInvalid     = "signup_invalid"      // signup の行はあるが、値が形に合わず捨てたリクエストの数 (key なし)
+	// ADR 0106 の 1 節 (罠の当たり)
+	MetricTrapHits    = "trap_hits"    // 罠の当たりの数 (key = <result>|<name>。result は lock・record・skip・other、名前は MaxTrapNames 個まで)
+	MetricTrapSkip    = "trap_skip"    // そのうち skip の数 (key = <name>|<reason>。理由が無ければ空)
+	MetricTrapInvalid = "trap_invalid" // 罠の行はあるが、値が形に合わず捨てたリクエストの数 (key なし)
+	MetricTrapUnknown = "trap_unknown" // result か kind が形に合うが知らない値で、other に寄せた数 (key なし)
 )
 
 // 値の形 (ADR 0052 の 4 節の表)。クエリの中の突き合わせ (Insights の正規表現) と Go の判定 (Valid*) は同じものを受ける (FuzzUserValues)。
@@ -92,6 +105,11 @@ const (
 	userStatePattern    = `[a-z_]{1,32}`
 	signupResultPattern = `success`
 	signupViaPattern    = `[a-z_]{1,32}`
+	// 罠の行 (ADR 0106 の 1 節)。result・kind・reason は形で受け、知っている値への寄せは Go の側 (trapResultKey・trapKindKey)
+	trapResultPattern = `[a-z_]{1,32}`
+	trapNamePattern   = `[a-z0-9_-]{1,64}`
+	trapKindPattern   = `[a-z_]{1,32}`
+	trapReasonPattern = `[a-z_]{1,64}`
 	// userStateKeyPattern は state として数える値 (形に合い、active でないもの)。state=active は無いのと同じに読む。
 	// Insights の正規表現に「でない」が無いので、active と 6 文字目までのどこかで違う並びを書き並べる (ValidUserState と同じものを受ける。FuzzUserValues)
 	userStateKeyPattern = `[a-z_]{1,5}|[a-z_]{7,32}|[b-z_][a-z_]{5}|a[abd-z_][a-z_]{4}|ac[a-su-z_][a-z_]{3}|act[a-hj-z_][a-z_]{2}|acti[a-uw-z_][a-z_]|activ[a-df-z_]`
@@ -115,6 +133,7 @@ var valuePatterns = map[string]string{
 	"auth_by_kind": userKindPattern, "auth_by_id": userIDPattern, "auth_reason": authReasonPattern,
 	"user_state": userStatePattern, "signup_result": signupResultPattern, "signup_kind": userKindPattern, "signup_id": userIDPattern,
 	"signup_via": signupViaPattern, "signup_by_kind": userKindPattern, "signup_by_id": userIDPattern,
+	"trap_result": trapResultPattern, "trap_name": trapNamePattern, "trap_kind": trapKindPattern, "trap_id": userIDPattern, "trap_reason": trapReasonPattern,
 }
 
 // authVias は数えるときの手段の key (ADR 0098 の 1 節と、その追補の signup・confirm)。形に合うがほかの値は other に寄せる。
@@ -170,6 +189,47 @@ func validUserStateShape(s string) bool { return lowerWord(s, 32) }
 func validSignupResult(s string) bool   { return s == authSuccess }
 func validSignupVia(s string) bool      { return lowerWord(s, 32) }
 
+// 罠の結果と種類のうち、数えるときにそのまま key にする値 (ADR 0106 の 1 節)。ほかの形に合う値は other に寄せる。
+const (
+	TrapLock   = "lock"
+	TrapRecord = "record"
+	TrapSkip   = "skip"
+)
+
+var (
+	trapResults = map[string]bool{TrapLock: true, TrapRecord: true, TrapSkip: true}
+	trapKinds   = map[string]bool{"form": true, "path": true, "api": true, "id": true}
+)
+
+// Trap は罠の当たりの行 1 つを読んだもの (形に合った値だけ。Result と Kind は知っている値か other)。
+type Trap struct {
+	Result, Name, Kind, ID, Reason string // ID は "none" (利用者なし) のことがある。Reason は無ければ空
+	Unknown                        bool   // Result か Kind を other に寄せた
+}
+
+// ParseTrap は組 `<result> <name> <kind> <id> <reason か ->` を読む。形に合わなければ ok = false。
+// クエリの中の突き合わせと同じ形を受ける (FuzzTrapTuple)。
+func ParseTrap(s string) (Trap, bool) {
+	f := strings.Split(s, " ")
+	if len(f) != 5 || !lowerWord(f[0], 32) || !config.ValidTrapName(f[1]) || !lowerWord(f[2], 32) || !ValidUserID(f[3]) || f[4] != "-" && !lowerWord(f[4], 64) {
+		return Trap{}, false
+	}
+	t := Trap{Result: f[0], Name: f[1], Kind: f[2], ID: f[3]}
+	if f[4] != "-" {
+		t.Reason = f[4]
+	}
+	if !trapResults[t.Result] {
+		t.Result, t.Unknown = otherKey, true
+	}
+	if !trapKinds[t.Kind] {
+		t.Kind, t.Unknown = otherKey, true
+	}
+	return t, true
+}
+
+// trapTuplePattern は組の形 (クエリの中で組にするとき)。
+const trapTuplePattern = trapResultPattern + " " + trapNamePattern + " " + trapKindPattern + " " + userIDPattern + " (?:" + trapReasonPattern + "|-)"
+
 // userProfile は request.user_id / request.auth から、行の parse と値の突き合わせを作る (どちらも無ければ何もしない)。
 func userProfile(st *requestStage, r *config.Request) error {
 	ug, err := r.UserGroups()
@@ -216,6 +276,21 @@ func userProfile(st *requestStage, r *config.Request) error {
 			parts = append(parts, pr.fields()...)
 		}
 	}
+	// 罠の行 (ADR 0106 の 1 節)。5 つの値を同じ行の組として取る (どれかが形に合わなければ組にならない。理由の無い行は "-")
+	tg, err := r.TrapGroups()
+	if err != nil {
+		return err
+	}
+	if len(tg) > 0 {
+		st.trapFields = tg
+		add(rlTrapFlag, r.Trap.Regex, tg)
+		reason := `"-"`
+		if containsStr(tg, "trap_reason") {
+			reason = `coalesce(` + rlValid + `trap_reason, ` + rlPrefix + `trap_reason, "-")`
+		}
+		expr := `coalesce(` + rlValid + `trap_result, ""), " ", coalesce(` + rlValid + `trap_name, ""), " ", coalesce(` + rlValid + `trap_kind, ""), " ", coalesce(` + rlValid + `trap_id, ""), " ", ` + reason
+		parts = append(parts, "fields concat("+expr+") as "+rlTrapRaw, "parse "+rlTrapRaw+" /^(?<"+rlValid+"trap>"+trapTuplePattern+")$/")
+	}
 	st.userPrelude = strings.Join(parts, "\n| ")
 	return nil
 }
@@ -240,6 +315,9 @@ func (st *requestStage) looseLines() []looseLine {
 	}
 	if len(st.signupFields) > 0 {
 		out = append(out, looseSignupLine)
+	}
+	if len(st.trapFields) > 0 {
+		out = append(out, looseTrapLine)
 	}
 	return out
 }
@@ -284,10 +362,13 @@ func (st *requestStage) signupPairs() []actorPair {
 
 // userSplit は 1 段目の後に、組の列を種類と ID の列に分ける parse (user_kind・user_id・by_kind・by_id)。
 func (st *requestStage) userSplit() []string {
-	if len(st.userFields) == 0 {
-		return nil
-	}
 	var out []string
+	if len(st.trapFields) > 0 {
+		out = append(out, "parse "+rlTrap+" /^(?<trap_result>"+trapResultPattern+") (?<trap_name>"+trapNamePattern+") (?<trap_kind>"+trapKindPattern+") (?<trap_id>"+userIDPattern+") (?<trap_reason>"+trapReasonPattern+"|-)$/")
+	}
+	if len(st.userFields) == 0 {
+		return out
+	}
 	for _, pr := range st.pairs() {
 		if pr.state == "" {
 			out = append(out, "parse "+pr.out+" /^(?<"+pr.kind+">"+userKindPattern+") (?<"+pr.id+">"+userIDPattern+")$/")
@@ -331,6 +412,9 @@ func (st *requestStage) userAggs(lines bool) []string {
 			aggs = append(aggs, "count("+rlValid+"signup_by) as "+rlSignupBys)
 		}
 	}
+	if len(st.trapFields) > 0 {
+		aggs = append(aggs, "count("+rlTrapFlag+") as "+rlTrapLines, "count("+rlValid+"trap) as "+rlTraps, "latest("+rlValid+"trap) as "+rlTrap)
+	}
 	if lines {
 		for _, l := range st.looseLines() {
 			aggs = append(aggs, "count("+l.flag+") as "+l.lines)
@@ -371,6 +455,11 @@ func (st *requestStage) userLines() (aggs, group []string) {
 			group = append(group, rlSignupBys)
 		}
 	}
+	if len(st.trapFields) > 0 {
+		// 罠の当たりは日の値に数えるだけなので、ID は軸にしない (行を増やさない。送り元ごとの当たりは A が数える)
+		aggs = append(aggs, "sum("+rlTrapLines+") as "+rlKindTrap)
+		group = append(group, "trap_result", "trap_name", "trap_kind", "trap_reason", rlTraps, rlTrapLines)
+	}
 	for _, l := range st.looseLines() {
 		aggs = append(aggs, "sum("+l.lines+") as "+l.total)
 	}
@@ -391,6 +480,9 @@ func (st *requestStage) newStats(expected float64) collect.RequestStats {
 	}
 	if len(st.signupFields) > 0 {
 		rs.Signups = &collect.SignupStats{Via: map[string]int64{}}
+	}
+	if len(st.trapFields) > 0 {
+		rs.Traps = &collect.TrapStats{ByResult: map[string]int64{}, Hits: map[string]int64{}, Skips: map[string]int64{}}
 	}
 	if rs.Users != nil && st.hasUserField("user_state") {
 		rs.Users.States = map[string]int64{}
@@ -434,6 +526,12 @@ func readUserRow(r map[string]string, rr *requestRow) {
 		rr.SignupBy = num(r[rlSignupBys]) > 0
 	} else if num(r[rlSignupLines]) > 0 {
 		rr.SignupInvalid = true
+	}
+	// 罠の行 (ADR 0106 の 1 節): 解釈率のクエリは ID を軸にしない (none を置いて同じ規則で読む)
+	if tr, ok := ParseTrap(strings.Join([]string{r["trap_result"], r["trap_name"], r["trap_kind"], "none", r["trap_reason"]}, " ")); ok && num(r[rlTraps]) > 0 {
+		rr.Trap = &tr
+	} else if num(r[rlTrapLines]) > 0 {
+		rr.TrapInvalid = true
 	}
 }
 
@@ -494,6 +592,50 @@ func addUserRow(st *collect.RequestStats, rr requestRow, hits int64) {
 			s.Invalid += hits
 		}
 	}
+	if t := st.Traps; t != nil {
+		switch {
+		case rr.Trap != nil:
+			addTrap(t, *rr.Trap, hits)
+		case rr.TrapInvalid:
+			t.Invalid += hits
+		}
+	}
+}
+
+// addTrap は罠の当たり 1 つ (hits 件) を数える。名前は MaxTrapNames 個までで、超えた名前は other にまとめる。
+func addTrap(t *collect.TrapStats, tr Trap, hits int64) {
+	t.Total += hits
+	addKey(t.ByResult, tr.Result, hits)
+	if tr.Unknown {
+		t.Unknown += hits
+	}
+	name := tr.Name
+	if !trapNameSeen(t, name) && trapNameCount(t) >= config.MaxTrapNames {
+		name = otherKey
+	}
+	t.Hits[tr.Result+"|"+name] += hits
+	if tr.Result == TrapSkip {
+		t.Skips[name+"|"+tr.Reason] += hits
+	}
+}
+
+func trapNameSeen(t *collect.TrapStats, name string) bool {
+	for k := range t.Hits {
+		if _, n, _ := strings.Cut(k, "|"); n == name {
+			return true
+		}
+	}
+	return false
+}
+
+func trapNameCount(t *collect.TrapStats) int {
+	names := map[string]bool{}
+	for k := range t.Hits {
+		if _, n, _ := strings.Cut(k, "|"); n != otherKey {
+			names[n] = true
+		}
+	}
+	return len(names)
 }
 
 // userConfigured はユーザー ID を取り出す設定のあるソースか (http_user を出す)。
@@ -536,6 +678,9 @@ func (c *Collector) warnUsers() {
 	}
 	if s := rs.Signups; s != nil && s.Invalid > 0 {
 		c.Logger.Warn("signup lines that do not fit the allowed form were dropped", "code", codes.UserIDInvalid, "source", c.src.ID, "requests", s.Invalid)
+	}
+	if t := rs.Traps; t != nil && t.Invalid > 0 {
+		c.Logger.Warn("trap lines that do not fit the allowed form were dropped", "code", codes.UserIDInvalid, "source", c.src.ID, "requests", t.Invalid)
 	}
 }
 
@@ -593,6 +738,20 @@ func (c *Collector) emitUsers(ctx context.Context, day string, st *collect.Reque
 			return err
 		}
 		if err := emit(MetricSignupInvalid, "", s.Invalid); err != nil {
+			return err
+		}
+	}
+	if t := st.Traps; t != nil {
+		if err := keyed(MetricTrapHits, t.Hits); err != nil {
+			return err
+		}
+		if err := keyed(MetricTrapSkip, t.Skips); err != nil {
+			return err
+		}
+		if err := emit(MetricTrapInvalid, "", t.Invalid); err != nil {
+			return err
+		}
+		if err := emit(MetricTrapUnknown, "", t.Unknown); err != nil {
 			return err
 		}
 	}

@@ -19,6 +19,7 @@ profile daily (window 24h, max_catchup 7d)
   secret_access           daily    event  default-daily
   signin_session          daily    event  default-daily
   signup_burst            hourly   event  explicit
+  trap_hit                hourly   event  explicit
   unknown_assume_role     hourly   event  explicit
   unused_region_activity  daily    event  default-daily
   user_denied             daily    event  default-daily
@@ -160,6 +161,8 @@ profile daily (window 24h, max_catchup 7d)
   user_multi_source.critical_wide              既定値     4
   user_multi_source.new_within                 既定値     24h
   user_multi_source.relay_ranges               既定値     false
+  trap_hit.sources                             既定値     []
+  trap_hit.names                               既定値     []
   client_mismatch.sources                      既定値     []
   client_mismatch.families                     既定値     []
   client_mismatch.min_count                    既定値     20

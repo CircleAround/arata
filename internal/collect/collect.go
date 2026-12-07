@@ -181,6 +181,22 @@ type RequestStats struct {
 	Auth *AuthStats
 	// Signups は登録の行 (signup) の集計 (request.signup を書いたソースだけ。ADR 0098 の 1 節)。
 	Signups *SignupStats
+	// Traps は罠の当たりの行 (trap) の集計 (request.trap を書いたソースだけ。ADR 0106 の 1 節)。
+	Traps *TrapStats
+}
+
+// TrapStats は罠の当たりの行の集計 (ADR 0106 の 1 節)。数はどれも「数えたリクエスト」の単位。
+type TrapStats struct {
+	// Total は形に合った罠の当たりの数。ByResult は結果ごと (lock・record・skip・other)。
+	Total    int64
+	ByResult map[string]int64
+	// Hits は <result>|<name> ごとの数 (日の値 trap_hits)。Skips は skip の <name>|<reason> ごとの数 (trap_skip)。
+	Hits  map[string]int64
+	Skips map[string]int64
+	// Unknown は結果か種類が形に合うが知らない値で、other に寄せた数。
+	Unknown int64
+	// Invalid は行はあるが、値が形に合わず捨てたリクエストの数。
+	Invalid int64
 }
 
 // UserStats はユーザー ID (アプリの足した actor の行など) の付いたリクエストの集計。数はどれも「数えたリクエスト」(最初の行の数) の単位。

@@ -822,6 +822,26 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - doctor: `client_cost` (時の部品のクエリの費用)、wafv2 の `cost` の行の client_mix の 1 日分と、IP を知るクエリの最大 (`max_ip_lookups` × 1 時間)、`client_ja4` (直近 1 時間の通した要求のうち JA4 のある割合)
 - 未確認 (実データで確かめる): `httpRequest.headers` の形と UA の取り出し、`ispresent` を `fields` で作って stats の軸にできるか、`ja4Fingerprint` の無い割合、1 時間の行の数、`min_count` (仮 20)
 
+### 2-14. 罠の当たり (`http_user` と `http_user_activity`。A。ADR 0106 の 1 節。実装の 1 段目)
+
+`trap_hit` の材料。アプリが罠 (ふつうの利用者が触れない入口・隠した項目・存在しない ID) に当たった要求に出す 1 行
+`trap result=<lock|record|skip> name=<罠の名前> kind=<form|path|api|id> id=<利用者の ID か none> [reason=<…>]` を、ソースの `request.trap.regex` で読む。例の値は架空。
+
+- 決定 (設定): `request.trap.regex` の名前付きキャプチャは `trap_result`・`trap_name`・`trap_kind`・`trap_id` (必須) と `trap_reason` (任意) だけ。`$` で終える。
+  `request.user_id` が要る (罠の数は http_user の日の値で、当たりは A に混ぜる)。`checks.trap_hit.sources` は request.trap を書き ip を取り出すソース (`config check` が確かめる)
+- 決定 (値の形): 5 つの値を同じ行の組 (`<result> <name> <kind> <id> <reason か ->`) にし、どれかが形に合わなければ組にしない (`trap_invalid` に数える)。
+  result・kind・reason は値の一覧ではなく形 (小文字と `_`) で受け、result の `lock`・`record`・`skip`、kind の `form`・`path`・`api`・`id` のほかは `other` に寄せて `trap_unknown` に数える。
+  名前は小文字・数字・`_`・`-` の 64 文字まで、ID は actor と同じ形。クエリの中の突き合わせと Go の判定 (`ParseTrap`) は同じものを受ける (`FuzzTrapTuple`)
+- 決定 (日の値。From は `http_user`。解釈率のクエリの 2 段目の軸に足す): `trap_hits` (key = `<result>|<name>`。名前は日ごとに 50 まで、超えた名前は other)、
+  `trap_skip` (key = `<name>|<reason>`)、`trap_invalid`、`trap_unknown`。report の `coverage.formats[].requests.traps` と、doctor の「行の種類」の `trap` (緩い形 `trap result=` の数と並べる)
+- 決定 (A に混ぜる): A の 2 段目の軸に `trap_result`・`trap_name`・`trap_kind`・`trap_id`・`trap_reason` を足す。ふつうの要求ではどれも null で行は増えず、当たった要求の分だけ行が割れる。
+  当たりは印 (`a_mark`) に数え、行の上限で落ちない側に置く。罠だけを読むソース (state も signup も読まない) でも A を流す (行は罠の当たった要求だけ)。最後の時刻のために `max(rl_first)` を足す
+- 決定 (送り元ごとの日の値。From は `http_user_activity`): `trap_ip_hits` (key = `<送り元>|<result>|<name>|<kind>`。skip は数えない)、`trap_ip_ids` (key = `<送り元>|<id>`。
+  値は最初の時刻。送り元ごとに早い順に 20 まで。`none` は入れない)、`trap_ip_reasons` (key = `<送り元>|<reason>`)、`trap_ip_first`・`trap_ip_last`、`trap_ip_dropped`、`trap_ip_hours`。
+  送り元は日ごとに lock の多い順・当たりの多い順に 500 まで
+- 決定 (lock に凍結の行が無い `lock_without_suspension`): 凍結の行 (ADR 0106 の 2 節) を読む段で足す。この段では数えない
+- 未確認 (実データで確かめる): null の軸が group by で行を落とさないこと (A の state・作った ID と同じ扱いのはず)、アプリの罠の行の 1 日の数
+
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
 **ここは提案。** (第 1 段の plain・既定の項目は実環境で確かめた。9 章の「記録の集め方」の決定) 案の比較 (S3 を直接読む、Athena、S3 Select)・費用の見積もり・出典は ADR 0046 (状態: 提案)。実際のログで確かめて採用を決めたら、この節を仕様に書き直す。
@@ -1576,6 +1596,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0098 の 3 節 | high |
 | user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105 | critical |
 | user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。hourly と daily の両方に入る。決定: ADR 0099 | critical |
+| trap_hit | hourly | http_user_activity (`sources` のソース) | アプリの罠に当たった送り元。`lock` があれば high、`record` か知らない結果があれば medium。`skip` は報告しない。`names` で数える罠を絞れる。hourly と daily の両方に入る。決定: ADR 0106 の 1 節 | high |
 | client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B) で、前の `baseline_days` 日に無かった束 (新顔) は medium、あった束 (常連) と前の日の記録が `min_baseline_days` に満たない間は low。A・B とも (系統, a 部と b 部) で束ね、束の 1 時間の件数が `min_count` (仮 20) 未満なら判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
@@ -1625,6 +1646,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_burst | event | `<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
 | user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
 | user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば同じ Key のまま critical に上がる |
+| trap_hit | event | `ip\|<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-14 の日の値。複数のソースは足す。`source_ips` は対象外、`shared_sources` は数えて印を付ける。同じ /24・/48 の別の送り元の当たりを `related`・`same_prefix_ips` で指す。record の後に lock が来れば同じ Key のまま high に上がる。証拠の集合 (`names`・`kinds`・`results`・`ids`) を data に置く (ADR 0106 の 6 節) |
 | client_mismatch | event | `<系統>\|<JA4 の a 部と b 部>\|<日>` | 重大度 + A の理由 (B は ALPN) | 材料は 2-13 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める) |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 

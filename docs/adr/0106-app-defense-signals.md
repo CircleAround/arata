@@ -450,3 +450,18 @@ retention:
 - ACFP を登録のページと作成のパスに入れたとき、GET と POST のそれぞれに付くラベルの内訳 (1 段目の数の読み方)
 - 作成の POST と `signup` の行の時刻の差の散らばり (`join_window` の値)、同じ送り元・同じ分の作成の POST の重なり (`ambiguous` の割合)
 - `backfill` で 1 本目のクエリを過去の日に流したとき、今の日の値と同じ値になること (テストのシミュレーターと sandbox の両方で)
+
+## 追記
+
+### 段 1 (罠) の実装で決めたこと (2026-12-07)
+
+- **`lock_without_suspension` は段 3 (凍結) で足す**: lock の要求に同じ request_id の凍結の行があるかは、凍結の行の設定 (`request.suspension`。2 節) が無いと決められない。
+  段 1 では数えず、段 3 で A の同じ行に凍結の行の印を足して数える (開発リードの判断)。1 節の data の「`lock` に対する凍結の行の有無」と、doctor の warn も段 3 で入る
+- **知らない結果 (`other`) は record と同じ medium**: 0 節の「知らない値は `other` に寄せて数え、行ごと落とさない」に従い、報告もする (見落とさない向き)。
+  doctor が「罠の行の知らない結果・種類」を warn に出すので、アプリの新しい値はそこで気付く
+- **当たった利用者の ID は罠の行の `id` だけ**: 1 節の「利用者の種類は同じ要求の actor の行の `kind`」は使わない。罠だけを読むソース (state も signup も読まない) では A の軸に actor の種類が無く、
+  種類のために軸を足すと行が利用者ごとに割れる。data の `ids` は ID だけを並べる
+- **送り元ごとの日の値の名前**: 1 節の判定の材料は `trap_ip_hits`・`trap_ip_ids`・`trap_ip_reasons`・`trap_ip_first`・`trap_ip_last`・`trap_ip_dropped`・`trap_ip_hours`
+  (From は `http_user_activity`。設計書 2-14)。日の値 `trap_hits`・`trap_skip`・`trap_invalid`・`trap_unknown` (From は `http_user`) は 1 節のとおり
+- **送り元の束の `related`**: data の `related: [trap_hit]` と `prefix`・`same_prefix_ips` で指し合う (Key は送り元のまま)。JA4 の束ねは 1 節のとおり 6 段目
+- **証拠**: 6 節の集合 `names`・`kinds`・`results`・`ids` を data に置く。0103 の実装で証拠の表に写す

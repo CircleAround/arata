@@ -229,7 +229,7 @@ func (c *Config) validateIPUserDays() error {
 	return nil
 }
 
-// validateInactiveSources は user_inactive_access.sources・user_multi_source.sources・signup_burst.sources が、A を流せる request_lines のソースかを確かめる。
+// validateInactiveSources は user_inactive_access.sources・user_multi_source.sources・trap_hit.sources・signup_burst.sources が、A を流せる request_lines のソースかを確かめる。
 func (c *Config) validateInactiveSources() error {
 	byID := map[string]Source{}
 	for _, s := range c.Sources {
@@ -279,6 +279,19 @@ func (c *Config) validateInactiveSources() error {
 			if !s.extractsField(f) {
 				return fmt.Errorf("does not extract %s", f)
 			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// trap_hit は罠の行と、同じ要求の送り元を A で読む (ADR 0106 の 1 節)
+	err = check("trap_hit", c.Checks.TrapHit.Sources, func(s Source) error {
+		if s.Request.Trap == nil {
+			return fmt.Errorf("has no request.trap (trap_hit.sources reads the trap lines)")
+		}
+		if !s.extractsField("ip") {
+			return fmt.Errorf("does not extract ip")
 		}
 		return nil
 	})
