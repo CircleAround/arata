@@ -3,15 +3,18 @@ package ipranges
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -19,10 +22,12 @@ import (
 const MaxInputBytes = 64 << 20
 
 // Input は利用者が手元に取った事業者の一覧 1 つ。Name は元のファイルの名前 (Azure は版の日付をここから取る)。
+// Fetched は一覧を取った日 (YYYY-MM-DD)。版も日付も持たない一覧 (iCloud プライベートリレー。ADR 0104) にだけ要り、ほかの一覧に渡すとエラー。
 type Input struct {
 	Provider string
 	Name     string
 	Data     []byte
+	Fetched  string
 }
 
 var azureNameRe = regexp.MustCompile(`^ServiceTags_Public_([0-9]{8})\.json$`)
@@ -31,7 +36,7 @@ var azureNameRe = regexp.MustCompile(`^ServiceTags_Public_([0-9]{8})\.json$`)
 // 同じ事業者を 2 つ渡すとエラー。読めない一覧が 1 つでもあれば、何も作らずにエラーを返す (取れない事業者を黙って落とさない)。
 func Build(inputs []Input) (*Table, error) {
 	if len(inputs) == 0 {
-		return nil, errors.New("ipranges: no input (give at least one of --aws, --gcp, --azure, --oci)")
+		return nil, errors.New("ipranges: no input (give at least one of --aws, --gcp, --azure, --oci, --icloud-relay)")
 	}
 	var sources []Source
 	var ranges []Range
@@ -63,7 +68,12 @@ func parseInput(in Input) (Source, []Range, error) {
 	if len(in.Data) > MaxInputBytes {
 		return Source{}, nil, fmt.Errorf("larger than %d bytes", MaxInputBytes)
 	}
+	if in.Fetched != "" && in.Provider != ICloudRelay {
+		return Source{}, nil, errors.New("the fetched date is only for a list without a version (icloud_relay)")
+	}
 	switch in.Provider {
+	case ICloudRelay:
+		return parseICloudRelay(in.Fetched, in.Data)
 	case AWS:
 		return parseAWS(in.Data)
 	case GCP:
@@ -73,7 +83,7 @@ func parseInput(in Input) (Source, []Range, error) {
 	case OCI:
 		return parseOCI(in.Data)
 	}
-	return Source{}, nil, fmt.Errorf("unknown provider (want one of %s)", "aws, gcp, azure, oci")
+	return Source{}, nil, fmt.Errorf("unknown provider (want one of %s)", allProviders())
 }
 
 func decode(b []byte, v any) error {
@@ -270,11 +280,12 @@ func parseAzure(name string, b []byte) (Source, []Range, error) {
 	return Source{Version: "changeNumber=" + string(v.ChangeNumber), Date: date}, rs, nil
 }
 
-// containing は p を含む範囲 (p と同じか広い) のうち最も狭いもの。
+// containing は p を含むクラウドの範囲 (p と同じか広い) のうち最も狭いもの。
 func (t *Table) containing(p netip.Prefix) (Range, bool) {
-	lens := t.lens6
+	x := t.cloud
+	lens := x.lens6
 	if p.Addr().Is4() {
-		lens = t.lens4
+		lens = x.lens4
 	}
 	for _, bits := range lens {
 		if bits > p.Bits() {
@@ -284,11 +295,43 @@ func (t *Table) containing(p netip.Prefix) (Range, bool) {
 		if err != nil {
 			continue
 		}
-		if rs := t.byBits[q]; len(rs) > 0 {
+		if rs := x.byBits[q]; len(rs) > 0 {
 			return rs[0], true
 		}
 	}
 	return Range{}, false
+}
+
+// parseICloudRelay: iCloud プライベートリレーの出口の一覧 (egress-ip-ranges.csv。ADR 0104)。行は <CIDR>,<国>,<地域>,<都市>, の CSV で、見出しの行は無い。
+// リージョンは国 (2 文字の符号。空もある)。地域と都市は使わない (同じ国の隣り合う範囲はまとめる)。
+// 一覧の中に版も日付も無いので、版は取った日 (fetched=YYYY-MM-DD)、版の日も取った日 (doctor が古さを見る)。取った日は利用者が渡す。
+func parseICloudRelay(fetched string, b []byte) (Source, []Range, error) {
+	if !validDate(fetched) {
+		return Source{}, nil, errors.New("give the date the list was fetched (YYYY-MM-DD; the list has no version or date in it)")
+	}
+	r := csv.NewReader(bytes.NewReader(b))
+	r.FieldsPerRecord = -1
+	r.ReuseRecord = true
+	var rs []Range
+	for {
+		rec, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil || len(rec) < 2 {
+			return Source{}, nil, errors.New("not the CSV of the published list (<cidr>,<country>,<region>,<city>,)")
+		}
+		p, err := prefixOf(strings.TrimSpace(rec[0]))
+		if err != nil {
+			return Source{}, nil, err
+		}
+		region, err := regionOf(strings.TrimSpace(rec[1]))
+		if err != nil {
+			return Source{}, nil, err
+		}
+		rs = append(rs, Range{Provider: ICloudRelay, Region: region, Prefix: p})
+	}
+	return Source{Version: "fetched=" + fetched, Date: fetched}, rs, nil
 }
 
 // parseOCI: タグ OCI (利用者の VCN) の範囲だけ。リージョンは region。

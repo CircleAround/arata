@@ -95,7 +95,7 @@ func TestActivityQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, err := ActivityQuery(col.prof)
+	q, err := ActivityQuery(col.prof, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestActivityQuery(t *testing.T) {
 		t.Fatalf("name %q, len %d", q.Name, len(q.Query))
 	}
 	// state も signup も書かない設定では作らない
-	if _, err := ActivityQuery(probeSourceProfile(t)); err == nil {
+	if _, err := ActivityQuery(probeSourceProfile(t), nil); err == nil {
 		t.Fatal("state も signup も無い設定で A を作った")
 	}
 }

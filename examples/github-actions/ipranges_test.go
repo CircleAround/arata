@@ -10,7 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// arata-ipranges.yml (ADR 0095): クラウドの事業者の範囲の一覧を月に 1 度取り直し、差分があれば枝に push して Issue で知らせる。
+// arata-ipranges.yml (ADR 0095・0104): クラウドの事業者の範囲と中継の出口の一覧を月に 1 度取り直し、差分があれば枝に push して Issue で知らせる。
 // 実際の事業者の一覧・GitHub には繋がない (偽の curl・gh と、架空の一覧)。
 const iprangesFile = "arata-ipranges.yml"
 
@@ -146,6 +146,7 @@ case "$url" in
   https://docs.oracle.com/iaas/tools/public_ip_ranges.json) cp `+td+`/public_ip_ranges.json "$out" ;;
   'https://www.microsoft.com/download/details.aspx?id=56519') cp `+pageFile+` "$out" ;;
   https://download.microsoft.com/download/*/ServiceTags_Public_20261116.json) cp `+td+`/ServiceTags_Public_20261116.json "$out" ;;
+  https://mask-api.icloud.com/egress-ip-ranges.csv) cp `+td+`/egress-ip-ranges.csv "$out" ;;
   *) echo "unexpected $url" >&2; exit 99 ;;
 esac
 `)
@@ -176,7 +177,7 @@ func TestIPRangesFetch(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	o := outputsOf(t, tmp)
-	if filepath.Base(o["azure"]) != "ServiceTags_Public_20261116.json" || o["dir"] == "" {
+	if filepath.Base(o["azure"]) != "ServiceTags_Public_20261116.json" || o["dir"] == "" || len(o["fetched"]) != len("2026-12-01") {
 		t.Fatalf("outputs: %v", o)
 	}
 	for name, tc := range map[string]struct{ page, fail, want string }{
@@ -185,6 +186,7 @@ func TestIPRangesFetch(t *testing.T) {
 		"oci fails":            {azurePage, "https://docs.oracle.com/iaas/tools/public_ip_ranges.json", "OCI の一覧を取れない"},
 		"azure page fails":     {azurePage, "'https://www.microsoft.com/download/details.aspx?id=56519'", "Azure のダウンロードの頁を取れない"},
 		"azure file fails":     {azurePage, "https://download.microsoft.com/*", "Azure の一覧を取れない"},
+		"relay fails":          {azurePage, "https://mask-api.icloud.com/egress-ip-ranges.csv", "iCloud プライベートリレーの出口の一覧を取れない"},
 		"no azure url":         {"<html>moved</html>", "none", "1 つに決められない (0 個"},
 		"two azure urls":       {azurePage + `https://download.microsoft.com/download/1/ServiceTags_Public_20261117.json`, "none", "1 つに決められない (2 個"},
 		"not https azure url":  {`http://download.microsoft.com/download/0/ServiceTags_Public_20261116.json`, "none", "0 個"},
@@ -225,7 +227,8 @@ func TestIPRangesBuildDetectsChanges(t *testing.T) {
 			t.Fatalf("fetch: exit %d\n%s", code, out)
 		}
 		o := outputsOf(t, tmp)
-		out, code, tmp2 := runStepIn(t, repo, build, bin, "RANGES_FILE=ip-ranges.tsv", "DIR="+o["dir"], "AZURE="+o["azure"])
+		// 取った日は決まった値にする (同じ一覧からは同じファイル)
+		out, code, tmp2 := runStepIn(t, repo, build, bin, "RANGES_FILE=ip-ranges.tsv", "DIR="+o["dir"], "AZURE="+o["azure"], "FETCHED=2026-12-01")
 		if code != 0 {
 			t.Fatalf("build: exit %d\n%s", code, out)
 		}
@@ -235,7 +238,7 @@ func TestIPRangesBuildDetectsChanges(t *testing.T) {
 		t.Fatalf("a new file is a change: %v", o)
 	}
 	b, err := os.ReadFile(filepath.Join(repo, "ip-ranges.tsv"))
-	if err != nil || !strings.HasPrefix(string(b), "# arata ip_ranges 1\n") {
+	if err != nil || !strings.HasPrefix(string(b), "# arata ip_ranges 1\n") || !strings.Contains(string(b), "#source\ticloud_relay\tfetched=2026-12-01\t") {
 		t.Fatalf("file: %v\n%s", err, b)
 	}
 	git("add", "ip-ranges.tsv")
@@ -244,7 +247,7 @@ func TestIPRangesBuildDetectsChanges(t *testing.T) {
 		t.Fatalf("the same lists must not be a change: %v", o)
 	}
 	// 読めない一覧なら止まり、前のファイルは変わらない
-	out, code, _ := runStepIn(t, repo, build, bin, "RANGES_FILE=ip-ranges.tsv", "DIR="+t.TempDir(), "AZURE=/nonexistent/ServiceTags_Public_20261116.json")
+	out, code, _ := runStepIn(t, repo, build, bin, "RANGES_FILE=ip-ranges.tsv", "DIR="+t.TempDir(), "AZURE=/nonexistent/ServiceTags_Public_20261116.json", "FETCHED=2026-12-01")
 	if code == 0 {
 		t.Fatalf("broken input must fail\n%s", out)
 	}

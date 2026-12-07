@@ -30,10 +30,35 @@ type ClientMismatch struct {
 	BaselineDays int `yaml:"baseline_days"`
 	// MinBaselineDays は、常連かを決めるのに要る、記録のある前の日の数。足りない間の B は low (新顔か分からない)。
 	MinBaselineDays int `yaml:"min_baseline_days"`
+	// ExcludeWAFLabels は、B (ブラウザの名乗り) から外す要求の WAF のラベル (完全な名前。例 awswaf:managed:aws:bot-control:bot:verified)。
+	// WAF のログの labels[].name のどれかが一致した要求は、B の数に入れず、client_mix_excluded に数える (ADR 0100 の追記)。
+	ExcludeWAFLabels []string `yaml:"exclude_waf_labels"`
+	// ExcludeWAFRules は、B から外す要求を終わらせた WAF の規則の名前 (WAF のログの terminatingRuleId)。
+	ExcludeWAFRules []string `yaml:"exclude_waf_rules"`
 }
 
 // MaxClientIPLookups は max_ip_lookups の上限 (1 日の時の数)。
 const MaxClientIPLookups = 24
+
+// exclude_waf_labels・exclude_waf_rules の上限 (ADR 0100 の追記)。形は AWS WAF の API の Label.Name・Rule.Name のとおり
+// (ラベルは英数字・_・-・: の 1〜1024 文字、規則は英数字・_・- の 1〜128 文字)。クエリの /.../ に入れるので、/・"・\ を含まないことも見ている。
+// 数と長さの和は、クエリの文を 10,000 文字に収めるため。
+const (
+	MaxClientExcludes     = 20
+	maxClientExcludeChars = 1000
+	maxWAFLabelLen        = 1024
+	maxWAFRuleLen         = 128
+)
+
+var (
+	wafLabelName = regexp.MustCompile(`^[0-9A-Za-z_:-]+$`)
+	wafRuleName  = regexp.MustCompile(`^[0-9A-Za-z_-]+$`)
+)
+
+// ExcludesWAF は、WAF のラベルか規則で B から外す要求があるか (クエリに印の列を足すか)。
+func (c ClientMismatch) ExcludesWAF() bool {
+	return len(c.ExcludeWAFLabels) > 0 || len(c.ExcludeWAFRules) > 0
+}
 
 // ClientFamily は名乗りの系統 1 つ。
 type ClientFamily struct {
@@ -106,6 +131,9 @@ func (c ClientMismatch) validate() error {
 	if c.MinBaselineDays < 1 || c.MinBaselineDays > c.BaselineDays {
 		return fmt.Errorf("min_baseline_days must be 1 to baseline_days (%d) (got %d)", c.BaselineDays, c.MinBaselineDays)
 	}
+	if err := ValidateClientExcludes(c); err != nil {
+		return err
+	}
 	if len(c.Families) > MaxClientFamilies {
 		return fmt.Errorf("families: up to %d (got %d; the query text must stay within the Logs Insights limit)", MaxClientFamilies, len(c.Families))
 	}
@@ -141,6 +169,40 @@ func (c ClientMismatch) validate() error {
 		default:
 			return fmt.Errorf("families[%d] (%s): kind %q must be app or browser", i, f.Name, f.Kind)
 		}
+	}
+	return nil
+}
+
+// ValidateClientExcludes は exclude_waf_labels・exclude_waf_rules を確かめる (クエリ client_mix の /.../ に入れられるか)。
+func ValidateClientExcludes(c ClientMismatch) error {
+	if err := validateWAFNames("exclude_waf_labels", c.ExcludeWAFLabels, wafLabelName, maxWAFLabelLen); err != nil {
+		return err
+	}
+	if err := validateWAFNames("exclude_waf_rules", c.ExcludeWAFRules, wafRuleName, maxWAFRuleLen); err != nil {
+		return err
+	}
+	if n := len(strings.Join(c.ExcludeWAFLabels, "")) + len(strings.Join(c.ExcludeWAFRules, "")); n > maxClientExcludeChars {
+		return fmt.Errorf("exclude_waf_labels and exclude_waf_rules: up to %d characters in all (got %d; the query text must stay within the Logs Insights limit)", maxClientExcludeChars, n)
+	}
+	return nil
+}
+
+// validateWAFNames は exclude_waf_labels・exclude_waf_rules の値を確かめる。
+func validateWAFNames(field string, names []string, form *regexp.Regexp, maxLen int) error {
+	if len(names) > MaxClientExcludes {
+		return fmt.Errorf("%s: up to %d (got %d)", field, MaxClientExcludes, len(names))
+	}
+	seen := map[string]bool{}
+	for i, s := range names {
+		switch {
+		case len(s) > maxLen:
+			return fmt.Errorf("%s[%d]: longer than %d characters", field, i, maxLen)
+		case !form.MatchString(s):
+			return fmt.Errorf("%s[%d]: %q must match %s (the AWS WAF name; write the full name)", field, i, s, form)
+		case seen[s]:
+			return fmt.Errorf("%s: %q is listed twice", field, s)
+		}
+		seen[s] = true
 	}
 	return nil
 }

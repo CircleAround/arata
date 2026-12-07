@@ -18,11 +18,17 @@
   - `state` の付いた要求も数える (退会済みのアカウントの使い回しが、この指摘の主な形)。拒まれた要求も送り元に数える
   - 代わりにログインした操作 (`by` の付いた要求) は数えない。allowlist の `source_ips` の送り元は数えない
 - クラウドの事業者の範囲 (`ip_ranges`) と怪しい IP の一覧 (`ip_list`) は、送り元の data に添えるだけで、重大度を変えない (VPN の出口と重なる)
+- 中継の出口 (iCloud プライベートリレー。`ip_ranges` の `icloud_relay`。ADR 0104): `relay_ranges: true` (雛形の値) なら、同じ中継の事業者の出口を、まとめて 1 つの広い送り元として数える。
+  リレーは接続ごとに出口を替え、出口は事業者の広い範囲に散らばるので、1 人の正規の利用者でも 1 時間に多くの /16 から来る。
+  収集が残した IP (最大 20) が全部でないときは、残した IP のうち中継の出口だけがいる広い送り元を引いて事業者の数を足す (多めに数える向き)。
+  `ip_ranges` に中継の一覧が無ければまとめず、coverage.notes に出る
 - 数えるのは `checks.user_multi_source.sources` に書いた request_lines のソース (request.user_id に `user_state` を書いたもの)。既定は空で、書かなければ読まない
 - Key は `<kind>:<id>|<日>` (利用者ごと・日ごとに 1 つ。同じ利用者が 2 つのソースに出たら、広い送り元の多い方)
 - 材料は Logs Insights のクエリ (user_activity。user_inactive_access・signup_burst と同じもの) を時の単位で続きから読んで作る。このチェックのためにクエリは増えない
 - data: `user`、`date`、`source`、`wide_sources` (広い送り元の数)、`hour` (その時の始まり。RFC 3339)、`wide_sources_2h`、`ips` (IP の数)、`narrow_sources` (/24・/48 の数)、
-  `sources` (送り元の並び。最初の時刻の順に最大 20: `ip`・`wide`・`first_at`・`requests`・`passed`・`cloud` (当たるときだけ `{provider, region}`)・`ip_list` (当たるときだけ一覧に載った理由))。
+  `sources` (送り元の並び。最初の時刻の順に最大 20: `ip`・`wide`・`first_at`・`requests`・`passed`・`cloud` (当たるときだけ `{provider, region}`)・
+  `relay` (中継の出口のときだけ `{provider, region}`。region は国)・`ip_list` (当たるときだけ一覧に載った理由))。
+  中継の出口をまとめたときは `relay_sources` (事業者ごとの `ips` (残した IP のうち中継の出口の数)・`wide` (その広い送り元の数)) と `wide_sources_raw` (まとめる前の数)。
   critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`created_at` (`new_id` のとき。登録の時刻)、
   `state` があれば `related: [user_inactive_access]`。送り元の IP が、同じ日に client_mismatch が止める案のために引いた IP にあれば `related` に `client_mismatch`。
   `block_hint` (止める案の材料): `ips` (送り元ごとの `ip` (/32・/128)・`other_users_14d` (評価する日の前の 14 日に、その IP から通った要求をした利用者の数の日ごとの和)・`days_seen_14d` (その IP を見た日の数))、
@@ -37,7 +43,9 @@
    同じ request_id の行で、パス・メソッド・ステータスを見る
 4. 通った要求 (`passed`) が何をしたか (読んだだけか、送信・変更があったか) をアプリの管理者に確かめてもらう。利用者の特定はアプリの側で行い、レポートや通知に個人を書かない
 5. 同じ利用者・同じ日の user_inactive_access (`related`)、同じ送り元の signup_burst・login_bruteforce を `arata review --format json` で探す
-6. `cloud` や `ip_list` の当たる送り元が多いなら、プロキシやクラウドの出口を回している形。少ないなら、VPN の入り切りを繰り返す正規の利用者のこともある
+6. `cloud` や `ip_list` の当たる送り元が多いなら、プロキシやクラウドの出口を回している形。少ないなら、VPN の入り切りを繰り返す正規の利用者のこともある。
+   `relay` の当たる送り元は共有の出口で、多数の正規の利用者が使う。`ip_list` が当たっていても、その利用者の振る舞いとは限らない。
+   `relay_sources` があれば、中継をまとめても数が残った (中継のほかに多くの送り元がある) ことを意味する。中継の外の送り元を先に見る
 
 ## 判断の分かれ目
 

@@ -207,7 +207,7 @@ func (c *Collector) Queries() map[string]string {
 		}
 	}
 	if c.activityCovered() {
-		if q, err := ActivityQuery(c.prof); err == nil {
+		if q, err := c.activityQuery(); err == nil {
 			out[q.Name] = q.Query
 		}
 	}

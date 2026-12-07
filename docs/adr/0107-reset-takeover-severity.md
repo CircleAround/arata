@@ -15,7 +15,7 @@ ADR 0098 の 2 節の一部と、ADR 0104 の X の扱いの 1 点を置き換�
 例の値はすべて架空 (利用者は `user:42`、パスは `/password/reset`・`/password/reset/edit`・`/messages`、送り元は `203.0.113.x`・`198.51.100.x`)。
 
 関係する箇所: ADR 0069 (怪しい IP の一覧と理由)・0082 (hourly は high 以上)・0094 (`shared_sources`・`ip_users`)・0095 (クラウドの事業者の範囲)・0098 (印 S・R・N・D・X、クエリ A・B)・
-0099 (`multi_source`、`ip_user_days`)・0100 (`client_mismatch` の A と止める案の IP)・0101 (15 分の実行。提案)・0103 (finding の一生。提案)・0104 (中継の出口。PR #224)・0106 (守りの信号、WAF のラベル。提案)・0014 (暗黙の既定を持たない)・0037 (信用できない入力)。
+0099 (`multi_source`、`ip_user_days`)・0100 (`client_mismatch` の A と止める案の IP)・0101 (15 分の実行。提案)・0103 (finding の一生。提案)・0104 (中継の出口)・0105 (`passed_exempt`)・0106 (守りの信号、WAF のラベル。提案)・0014 (暗黙の既定を持たない)・0037 (信用できない入力)。
 
 ## 背景
 
@@ -122,6 +122,7 @@ R (再設定の後の利用) は、それだけでは報告しない (0098 の�
 | 強い X | 2 節 | — |
 
 - 決定 (`no_link` と `update_repeat` は `flow` を書いたソースだけ): 段のパスを書いていなければ、この 2 つは「分からない」で印にしない。本人の形も判定しない (X は下げない)。`coverage.notes` に「再設定の流れを見ていない」と出す
+- 決定 (`inactive_state` は `passed_exempt` (0105) と関わらない): 印は「その id が同じ日に `states` の状態の actor の行を持つ」で決め、通ったかどうかは見ない。`passed_exempt` は S の critical (通った要求) の数え方だけを変える。`ignore_states` の状態は印にしない
 - 決定 (`client_mismatch` の重なりは IP で取る): 0100 の材料 (`client_mix`) は IP を持たず、A の finding の止める案が引いた IP (`max_ip_lookups`) だけが IP を持つ。引いていない日・引けなかった IP は重ならない (見落とす向き。強い印の 1 つを失うだけ)
 - 決定 (WAF とアプリの要求は結ばない): 0098 の 3 節と同じく、WAF のログに request_id が無い。IP の一致で足りる重なりだけを使う
 

@@ -33,6 +33,8 @@ import (
 //   - 複数のソースに出た組は足す (件数は和、異なり IP は最大)
 //   - 片付け: どちらも同じ Key で上がらないので ack は止める (triage.go)。ずっと続く正規の道具は client_fingerprints に書く
 //   - hourly と daily の両方に入る
+//   - WAF のラベル・規則で B から外した要求 (exclude_waf_labels・exclude_waf_rules。収集の側で外し、client_mix_excluded に数える。ADR 0100 の追記) は、
+//     見えないところで消さない。束の finding の data の waf_excluded_requests と、ソース・日ごとの coverage.notes に出す
 type ClientMismatch struct {
 	Config config.ClientMismatch
 }
@@ -91,6 +93,11 @@ func (c ClientMismatch) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 			notes = append(notes, fmt.Sprintf("client_mismatch: %s の %s は client_mix が行の上限に当たった時が %.0f つあり、少なめに数えている", m.Source, m.Date, m.Value))
 		}
 	}
+	excluded, exNotes, err := c.readExcluded(ctx, q, dates)
+	if err != nil {
+		return nil, nil, err
+	}
+	notes = append(notes, exNotes...)
 	groups := map[string]map[string]*clientGroup{} // 日 → finding の Key の頭 → 値
 	hours, err := read(cwlogs.MetricClientMixHour)
 	if err != nil {
@@ -176,6 +183,9 @@ func (c ClientMismatch) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 				}
 			}
 			o := c.observe(g, date, peak)
+			if n := excluded[date][k]; n > 0 {
+				o.Data["waf_excluded_requests"] = n
+			}
 			if !g.app {
 				switch days := base.days(date); {
 				case days < c.Config.MinBaselineDays:
@@ -201,6 +211,43 @@ func (c ClientMismatch) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 	}
 	sort.Strings(notes)
 	return obs, notes, nil
+}
+
+// readExcluded は client_mix_excluded (B から外した要求) を、日 → 束 (<系統>|<a 部と b 部>) → 件数にし、ソース・日ごとの coverage.notes を作る。
+// 系統が設定のブラウザの系統で、JA4 の形の key だけを読む。
+func (c ClientMismatch) readExcluded(ctx context.Context, q store.Query, dates []string) (map[string]map[string]float64, []string, error) {
+	ms, err := q.Metrics(ctx, store.MetricFilter{Metric: cwlogs.MetricClientMixExcluded, From: dates[0], To: dates[len(dates)-1]})
+	if err != nil {
+		return nil, nil, err
+	}
+	out := map[string]map[string]float64{}
+	type at struct{ source, date string }
+	total, bundles := map[at]float64{}, map[at]map[string]bool{}
+	for _, m := range ms {
+		fam, fp, ok := strings.Cut(m.Key, "|")
+		f, known := c.Config.Family(fam)
+		p, valid := ja4.Parse(fp)
+		if !ok || !known || f.Kind != config.FamilyBrowser || !valid || !c.Config.Covers(m.Source) || !(m.Value > 0) {
+			continue
+		}
+		k := fam + "|" + p.AB
+		if out[m.Date] == nil {
+			out[m.Date] = map[string]float64{}
+		}
+		out[m.Date][k] += m.Value
+		a := at{m.Source, m.Date}
+		total[a] += m.Value
+		if bundles[a] == nil {
+			bundles[a] = map[string]bool{}
+		}
+		bundles[a][k] = true
+	}
+	var notes []string
+	for a, n := range total {
+		notes = append(notes, fmt.Sprintf("client_mismatch: %s の %s は、exclude_waf_labels・exclude_waf_rules に当たる要求 %.0f 件 (束 %d) を B から外している (WAF が検証済みのボットなどとして通した要求)",
+			a.source, a.date, n, len(bundles[a])))
+	}
+	return out, notes, nil
 }
 
 // bundleOf は時の値の組 (系統, JA4, 形) の束 (JA4 の a 部と b 部) を返す。数えない組 (系統が無い、JA4 の形でない、allowlist で外す、

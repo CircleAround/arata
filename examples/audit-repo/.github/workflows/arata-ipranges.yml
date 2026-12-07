@@ -1,5 +1,5 @@
-# クラウドの事業者の IP の範囲の一覧 (ip-ranges.tsv) を、月に 1 度取り直す (ADR 0095)。
-# 4 つの事業者 (AWS・Google Cloud・Azure・OCI) の公開の一覧を curl で取り、arata ipranges build でまとめ、
+# クラウドの事業者の IP の範囲と中継の出口の一覧 (ip-ranges.tsv) を、月に 1 度取り直す (ADR 0095・0104)。
+# 4 つの事業者 (AWS・Google Cloud・Azure・OCI) と iCloud プライベートリレーの出口の公開の一覧を curl で取り、arata ipranges build でまとめ、
 # 差分があれば枝 arata-ipranges/update に push して、PR を作る URL を書いた Issue を立てる (同じ題の Issue が開いていればコメントを足す)。
 # PR は人が作り、人がマージする。人が作った PR では、必須のチェック (arata-check.yml の check) も動く。
 # 取れない事業者が 1 つでもあれば、何も push せずに失敗する (一部の事業者だけが古いままの一覧を作らない)。
@@ -100,6 +100,7 @@ jobs:
       # https だけ (転送先も)、TLS 1.2 以上、1 つ 64MB まで。失敗は 3 回まで試し、それでも取れなければ止める。
       # Azure はファイルの URL が版ごとに変わるので、ダウンロードセンターの頁から ServiceTags_Public_<日付>.json の URL を 1 つだけ拾う
       # (0 個・2 個以上なら頁の形が変わったので止める)。ファイルは配布の名前のまま置く (arata ipranges build が名前から版の日付を取る)。
+      # iCloud プライベートリレーの出口の一覧には版も日付も無いので、取った日 (UTC) を版として build に渡す (ADR 0104。毎月の取り直しで差分になる)
       - id: fetch
         name: 事業者の一覧を取る
         run: |
@@ -121,17 +122,23 @@ jobs:
           fi
           name="${urls[0]##*/}"
           get "$dir/$name" "${urls[0]}" || { echo "::error::Azure の一覧を取れない"; exit 1; }
-          echo "azure=$dir/$name" >>"$GITHUB_OUTPUT"
-          echo "dir=$dir" >>"$GITHUB_OUTPUT"
+          get "$dir/egress-ip-ranges.csv" https://mask-api.icloud.com/egress-ip-ranges.csv || { echo "::error::iCloud プライベートリレーの出口の一覧を取れない"; exit 1; }
+          {
+            echo "azure=$dir/$name"
+            echo "fetched=$(date -u +%Y-%m-%d)"
+            echo "dir=$dir"
+          } >>"$GITHUB_OUTPUT"
 
-      # 4 つをまとめる。読めない一覧があれば、何も書かずに止まる (arata ipranges build)
+      # 5 つをまとめる。読めない一覧があれば、何も書かずに止まる (arata ipranges build)
       - id: build
         name: arata ipranges build
         env:
           DIR: ${{ steps.fetch.outputs.dir }}
           AZURE: ${{ steps.fetch.outputs.azure }}
+          FETCHED: ${{ steps.fetch.outputs.fetched }}
         run: |
-          arata ipranges build --aws "$DIR/ip-ranges.json" --gcp "$DIR/cloud.json" --azure "$AZURE" --oci "$DIR/public_ip_ranges.json" --out "$RANGES_FILE" </dev/null
+          arata ipranges build --aws "$DIR/ip-ranges.json" --gcp "$DIR/cloud.json" --azure "$AZURE" --oci "$DIR/public_ip_ranges.json" \
+            --icloud-relay "$DIR/egress-ip-ranges.csv" --icloud-relay-fetched "$FETCHED" --out "$RANGES_FILE" </dev/null
           if [ -z "$(git status --porcelain -- "$RANGES_FILE")" ]; then
             echo "一覧に差分はありません"
             echo "changed=false" >>"$GITHUB_OUTPUT"
@@ -149,7 +156,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -- "$RANGES_FILE"
-          git commit --quiet -m "クラウドの事業者の IP の範囲の一覧を取り直す (arata ipranges build)"
+          git commit --quiet -m "クラウドの事業者の IP の範囲と中継の出口の一覧を取り直す (arata ipranges build)"
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --force --quiet origin "HEAD:refs/heads/$BRANCH"
 
       # PR を作る URL を書いた Issue を立てる。同じ題の Issue が開いていれば、新しく立てずにコメントを足す。ラベルが無ければ作る。

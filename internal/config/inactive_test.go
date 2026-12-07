@@ -132,3 +132,50 @@ func TestUserInactiveAccessSignals(t *testing.T) {
 		}
 	}
 }
+
+// passed_exempt (ADR 0105): 凍結などの状態でもアプリが通す入口を、passed に数えない。
+func TestUserInactiveAccessPassedExempt(t *testing.T) {
+	if len(DefaultChecks().UserInactiveAccess.PassedExempt) != 0 {
+		t.Fatal("passed_exempt の既定は空 (ADR 0014)")
+	}
+	src := railsRequest + actorStateBlock
+	ok := inactiveChecks + "    passed_exempt:\n      - { states: [locked], method: GET, path: /api/app/version }\n      - { states: [locked, withdrawn], method: DELETE, path: '/api/sessions/:id' }\n"
+	cfg, err := Load(write(t, logsSource(src)+"checks:\n"+ok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex := cfg.Checks.UserInactiveAccess.PassedExempt
+	if len(ex) != 2 || ex[0].Method != "GET" || ex[0].Path != "/api/app/version" || len(ex[1].States) != 2 {
+		t.Fatalf("%+v", ex)
+	}
+	rule := func(s string) string { return inactiveChecks + "    passed_exempt:\n      - " + s + "\n" }
+	for _, c := range []struct{ name, checks, want string }{
+		{"states に無い状態", rule("{ states: [frozen], method: GET, path: /v }"), `"frozen" is not in states`},
+		{"ignore_states の状態", rule("{ states: [unconfirmed], method: GET, path: /v }"), `"unconfirmed" is not in states`},
+		{"states が空", rule("{ method: GET, path: /v }"), "states is required"},
+		{"method が空", rule("{ states: [locked], path: /v }"), "method is required"},
+		{"method の形", rule("{ states: [locked], method: get, path: /v }"), `method "get"`},
+		{"path が / で始まらない", rule("{ states: [locked], method: GET, path: v }"), "must start with /"},
+		{"path に問い合わせ", rule("{ states: [locked], method: GET, path: '/v?x=1' }"), "query"},
+		{"path に正規表現", rule("{ states: [locked], method: GET, path: '^/v$' }"), "glob"},
+		{"path に空白", rule("{ states: [locked], method: GET, path: '/a b' }"), "glob"},
+		{"同じ規則", rule("{ states: [locked], method: GET, path: /v }") + "      - { states: [locked], method: GET, path: /v }\n", "twice"},
+		{"知らない項目", rule("{ states: [locked], method: GET, path: /v, paths: [/w] }"), "paths"},
+	} {
+		_, err := Load(write(t, logsSource(src)+"checks:\n"+c.checks))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+	many := inactiveChecks + "    passed_exempt:\n"
+	for i := 0; i <= MaxPassedExempt; i++ {
+		many += "      - { states: [locked], method: GET, path: /v" + strings.Repeat("x", i+1) + " }\n"
+	}
+	if _, err := Load(write(t, logsSource(src)+"checks:\n"+many)); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Fatalf("多すぎる規則: %v", err)
+	}
+	// 収集の条件なので overrides では変えられない
+	if !CollectionParams["passed_exempt"] {
+		t.Fatal("passed_exempt は収集の条件")
+	}
+}

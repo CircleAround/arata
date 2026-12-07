@@ -286,7 +286,11 @@ LLM に求める出力:
   全文と対処手順: `arata review` ・ `arata help ai playbook <check>` | WAF の改善提案は別のメッセージ | <dir>/report.md   (context)
   ```
 
-- 通知用の text (プッシュ通知・検索): `arata daily (acme): 新規 3 件、最大 critical`。メンションは blocks の先頭の section に書く
+- 通知用の text (プッシュ通知・検索): `arata daily (acme): 新規 3 件、最大 critical（root_usage 1、login_bruteforce 1、new_principal 1）`。メンションは blocks の先頭の section に書く
+  - 決定: 1 行目で何が来たかが分かるように、新規の指摘をチェックごとの件数で括弧に並べる (規則。LLM に任せない)。
+    数えるのは「新規 N 件」の内訳として新規だけ (変化・再発・解消・未対応・情報と severity=info は数えない。期間レポートは events の新規)。
+    並べ方はチェックの最も重い重大度 → 件数の多い順 → チェック名。3 種まで並べ、残りは「ほか N 種」。
+    チェック名は report.json の値なので、英数字と `_ . / -` だけを残し 40 字で止める (空なら `?`)。全体は従来どおり 300 字で止める
 - まとめ方 (規則): (チェック、または チェック/key の種類 = key の最初の `|` より前) ごとの対応表 `groupRules`。
   見出し・単位・並べる値を決める (例: `credential_hygiene/no_mfa` = 「MFA の無いコンソールユーザー N 人」+ user、`credential_hygiene/unused_key` = 「使われていないアクセスキー N 本」+ user と days_unused、
   `new_principal`・`principal_new_source`・`secret_access`・`access_denied` = ARN の末尾 (外部アカウントは ID を添える)、`login_bruteforce`・`probe_paths` = IP と回数)。

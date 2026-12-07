@@ -20,8 +20,10 @@ import (
 //	<wafHead> | filter action = "ALLOW" and ispresent(ja4Fingerprint) [and <trusted_cidrs の外>]
 //	| parse @message /"name":"User-Agent","value":"(?<ua>…)/        (名前の大文字・小文字は問わない。512 文字まで)
 //	| parse ua /^(?<cm_<系統>>(?:<claim>))/ | parse ua /^(?<sm_<系統>>(?:<shape>))$/    (系統ごと。shape は kind: app だけ)
-//	| fields ispresent(ua) as has_ua, ispresent(cm_<系統>) as c_<系統>, ispresent(sm_<系統>) as s_<系統>, …
-//	| stats count(*) as n, count_distinct(ip) as ips by bin(1h) as t, ja4Fingerprint as ja4, has_ua, c_<系統>, s_<系統>, …
+//	[| parse @message /"labels":\[[^\]]*"name":"(?<x_waf_label>(?:<ラベル>|…))"/]          (exclude_waf_labels があるときだけ)
+//	[| parse @message /"terminatingRuleId":"(?<x_waf_rule>(?:<規則>|…))"/]                      (exclude_waf_rules があるときだけ)
+//	| fields ispresent(ua) as has_ua, ispresent(cm_<系統>) as c_<系統>, ispresent(sm_<系統>) as s_<系統>, … [, ispresent(x_waf_label) as x_label, ispresent(x_waf_rule) as x_rule]
+//	| stats count(*) as n, count_distinct(ip) as ips by bin(1h) as t, ja4Fingerprint as ja4, has_ua, c_<系統>, s_<系統>, … [, x_label, x_rule]
 //
 // 決定 (ADR 0100 の 1 節の実装):
 //   - UA の原文は Insights の外に出さない (stats の by に ua を置かない)。waf.go の「User-Agent は引かない」は、このクエリについて
@@ -34,6 +36,17 @@ import (
 //   - allowlist の source_ips はクエリの中で外さない (収集は allowlist を知らない。allowlist の変更で日の値の形が変わらないように)。
 //     ADR の 4 節の「数えない」は判定の側で守れないので、追記に書く。trusted_cidrs (集計条件) は外す (今の wafv2 の集計と同じ)
 //   - JA4 は形 (ja4.Valid) を確かめてから key に置く。合わない値は client_mix_invalid に数えるだけ (ADR 0037)
+//
+// 決定 (WAF が検証済みのボットとして通した要求を B から外す。ADR 0100 の追記):
+//   - exclude_waf_labels (ラベルの完全な名前) と exclude_waf_rules (terminatingRuleId) に当たる要求に印 (x_label・x_rule) を付け、stats の軸にする。
+//     外すのは B の候補 (kind: browser の名乗りで ALPN が 00・h1) だけ。外した要求は client_mix・client_mix_hour に入れず、client_mix_excluded に数える。
+//     A (アプリの名乗り) と、B の候補でない要求は印を見ない (今までどおり数える)
+//   - ラベルは Insights の平坦化 (labels.0.name、labels.1.name、…) では位置が決まらないので、@message の labels の配列を正規表現で見る。
+//     ラベルの名前は ] を含まない (Label.Name は英数字・_・-・:) ので、[^\]]* は配列の外に出ない。要求の側 (ヘッダー・URI) の値は JSON の文字列で、
+//     " が \" になるので、"labels": や "terminatingRuleId": に当たらない (偽りの UA で外させない。TestClientExcludeParseOnLogs)
+//   - 名前の後ろの " まで当てる (完全一致。bot:verified で bot:verified_x を外さない)
+//   - WAF のログは空白の無い JSON として読む (User-Agent の parse と同じ前提)
+//   - 外す物が無ければクエリは今までの形のまま (ADR 0014)
 const (
 	ClientPartsQuery = "client_mix"
 
@@ -45,8 +58,11 @@ const (
 	MetricClientMixInvalid   = "client_mix_invalid"   // key なし。JA4 の形でない値の要求の数
 	MetricClientMixHours     = "client_mix_hours"     // key なし。その日のうち、読み終えた時の数 (0〜24)
 	MetricClientMixTruncated = "client_mix_truncated" // key なし。行の上限に当たった時の数
+	MetricClientMixExcluded  = "client_mix_excluded"  // key = <系統>|<JA4>。exclude_waf_labels・exclude_waf_rules で B の候補から外した要求の数
 
 	clientTrunc        = "c_trunc" // 部分の行の書き添え (その時が行の上限に当たった)
+	clientExLabel      = "x_waf_label"
+	clientExRule       = "x_waf_rule"
 	clientUnclaimedTop = 200
 	// clientUAMax は UA の読む長さ。本物のアプリの UA は短い。長い UA は頭の 512 文字で当てる (形は合わない側に倒れる)
 	clientUAMax = 512
@@ -77,6 +93,13 @@ func ClientMixQuery(p Profile, c config.Checks) (MergedQuery, error) {
 			by = append(by, "s_"+f.Name)
 		}
 	}
+	if c.ClientMismatch.ExcludesWAF() {
+		for _, x := range clientExcludeParses(c.ClientMismatch) {
+			b.WriteString("\n" + x.parse)
+			flags = append(flags, "ispresent("+x.field+") as "+x.flag)
+			by = append(by, x.flag)
+		}
+	}
 	b.WriteString("\n| fields " + strings.Join(flags, ", "))
 	b.WriteString("\n| stats count(*) as n, count_distinct(ip) as ips by bin(1h) as t, ja4Fingerprint as ja4, " + strings.Join(by, ", "))
 	b.WriteString("\n| limit " + fmt.Sprint(MaxRows))
@@ -85,6 +108,28 @@ func ClientMixQuery(p Profile, c config.Checks) (MergedQuery, error) {
 		return MergedQuery{}, fmt.Errorf("client_mismatch: the query is %d characters (up to %d); shorten families", len(q), ListedQueryLen)
 	}
 	return MergedQuery{Name: ClientPartsQuery, Query: q, Metrics: []string{MetricClientMix}}, nil
+}
+
+// clientExclude は外す印の parse の 1 行と、その項目・印の列の名前。
+type clientExclude struct{ parse, field, flag string }
+
+// clientExcludeParses は exclude_waf_labels・exclude_waf_rules の parse の行 (書いた物だけ)。名前は config.ValidateClientExcludes を通ったもの。
+func clientExcludeParses(c config.ClientMismatch) []clientExclude {
+	alt := func(names []string) string {
+		q := make([]string, len(names))
+		for i, n := range names {
+			q[i] = regexLiteral(n)
+		}
+		return "(?:" + strings.Join(q, "|") + ")"
+	}
+	var out []clientExclude
+	if len(c.ExcludeWAFLabels) > 0 {
+		out = append(out, clientExclude{`| parse @message /"labels":\[[^\]]*"name":"(?<` + clientExLabel + `>` + alt(c.ExcludeWAFLabels) + `)"/`, clientExLabel, "x_label"})
+	}
+	if len(c.ExcludeWAFRules) > 0 {
+		out = append(out, clientExclude{`| parse @message /"terminatingRuleId":"(?<` + clientExRule + `>` + alt(c.ExcludeWAFRules) + `)"/`, clientExRule, "x_rule"})
+	}
+	return out
 }
 
 // ClientShareQuery は、通した要求の数と、そのうち JA4 のある要求の数 (doctor。ADR 0100 の 7 節)。
@@ -155,8 +200,10 @@ type clientRow struct {
 	hasUA   bool
 	family  string // 名乗った系統 (先に書いた系統。無ければ空)
 	shape   string // ok・ng (kind: app)、- (kind: browser)。系統が無ければ空
-	n, ips  float64
-	trunc   bool
+	// excluded は kind: browser の名乗りで、exclude_waf_labels か exclude_waf_rules に当たった (B の候補なら外す)。A では立てない
+	excluded bool
+	n, ips   float64
+	trunc    bool
 }
 
 // readClientRow は client_mix の結果の 1 行を読む。時刻・件数の読めない行は ok = false。
@@ -181,6 +228,7 @@ func readClientRow(r map[string]string, fams []config.ClientFamily) (clientRow, 
 			continue
 		}
 		out.family, out.shape = f.Name, "-"
+		out.excluded = f.Kind == config.FamilyBrowser && (flagOn(r["x_label"]) || flagOn(r["x_rule"]))
 		if f.Kind == config.FamilyApp {
 			out.shape = "ng"
 			if flagOn(r["s_"+f.Name]) {
@@ -220,7 +268,7 @@ func (c *Collector) emitClient(ctx context.Context, from, to time.Time, sink col
 			continue // 読んでいない日は値を出さない (0 と取り違えない)
 		}
 		day := d.Format(record.DateLayout)
-		mix, ipsMax, hourly, unclaimed := map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}
+		mix, ipsMax, hourly, unclaimed, excluded := map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}
 		var noUA, invalid float64
 		truncHours := map[time.Time]bool{}
 		for _, raw := range rows {
@@ -240,9 +288,15 @@ func (c *Collector) emitClient(ctx context.Context, from, to time.Time, sink col
 				unclaimed[r.ja4] += r.n
 			default:
 				k := r.family + "|" + r.ja4 + "|" + r.shape
+				f, _ := cm.Family(r.family)
+				marked := clientMarked(f, r.ja4, r.shape)
+				if marked && r.excluded {
+					excluded[r.family+"|"+r.ja4] += r.n // B から外す (ADR 0100 の追記)
+					continue
+				}
 				mix[k] += r.n
 				ipsMax[k] = math.Max(ipsMax[k], r.ips)
-				if f, _ := cm.Family(r.family); clientMarked(f, r.ja4, r.shape) {
+				if marked {
 					hourly[k+"|"+r.hour.Format("15")] += r.n
 				}
 			}
@@ -265,6 +319,11 @@ func (c *Collector) emitClient(ctx context.Context, from, to time.Time, sink col
 				return err
 			}
 			if err := emit(day, MetricClientMixIPs, k, ipsMax[k]); err != nil {
+				return err
+			}
+		}
+		for _, k := range sortedKeys(excluded) {
+			if err := emit(day, MetricClientMixExcluded, k, excluded[k]); err != nil {
 				return err
 			}
 		}

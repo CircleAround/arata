@@ -46,6 +46,36 @@ func TestIPRangesBuild(t *testing.T) {
 	c.assertCodesInVocabulary()
 }
 
+// 中継の出口 (ADR 0104): --icloud-relay は取った日 (--icloud-relay-fetched) が要る。
+func TestIPRangesBuildRelay(t *testing.T) {
+	c := newCLI(t)
+	out := filepath.Join(c.dir, "ip-ranges.tsv")
+	if code := c.run("ipranges", "build", "--aws", iprangesTestdata+"ip-ranges.json", "--icloud-relay", iprangesTestdata+"egress-ip-ranges.csv",
+		"--icloud-relay-fetched", "2026-12-01", "--out", out); code != 0 {
+		t.Fatalf("exit %d\n%s", code, c.stderr)
+	}
+	b, _ := os.ReadFile(out)
+	tb, err := ipranges.Parse(strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tb.HasRelay() || len(tb.Sources()) != 2 {
+		t.Fatalf("sources %+v", tb.Sources())
+	}
+	if !strings.Contains(c.stdout.String(), "icloud_relay") {
+		t.Fatalf("stdout:\n%s", c.stdout)
+	}
+	for name, args := range map[string][]string{
+		"relay without fetched": {"--icloud-relay", iprangesTestdata + "egress-ip-ranges.csv", "--out", out},
+		"fetched without relay": {"--aws", iprangesTestdata + "ip-ranges.json", "--icloud-relay-fetched", "2026-12-01", "--out", out},
+	} {
+		if code := c.run(append([]string{"ipranges", "build"}, args...)...); code != 2 {
+			t.Errorf("%s: exit %d, want 2\n%s", name, code, c.stderr)
+		}
+	}
+	c.assertCodesInVocabulary()
+}
+
 func TestIPRangesBuildRejects(t *testing.T) {
 	c := newCLI(t)
 	out := filepath.Join(c.dir, "ip-ranges.tsv")
