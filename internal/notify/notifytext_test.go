@@ -82,7 +82,7 @@ func TestNotifyTextByCheckOnlyNew(t *testing.T) {
 // 件数の合計は新規 (info を除く) の数に一致し (種類が上限以内のとき)、並ぶのは上限の種類まで。
 func FuzzNotifyTextByCheck(f *testing.F) {
 	f.Add("signup_burst", "high", "user_inactive_access", "medium", "signup_burst", "low")
-	f.Add("<!channel>", "critical", "a\nb‮", "info", "", "")
+	f.Add("<!channel>", "critical", "a\nb\u202e", "info", "", "")
 	f.Add("x`y`*z*", "bogus", "（ほか 1 種）", "high", "a、b 3", "low")
 	f.Fuzz(func(t *testing.T, c1, s1, c2, s2, c3, s3 string) {
 		in := runInput("high", nf("1", c1, s1), nf("2", c2, s2), nf("3", c3, s3))
