@@ -775,6 +775,11 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `wide_2h` は前後の時と合わせた 2 時間の多い方)、`multi_source_ips`・`multi_source_ip_requests`・`multi_source_ip_passed` (key = `…|<ip>`。その時の IP を最初の時刻の順に 20 まで)、
   `multi_source_marks` (key = `…|state`・`…|new_id`・`…|R`・`…|N`・`…|D`)、`multi_source_states`、`multi_source_dropped`、`multi_source_no_signup`。
   広い送り元が 3 以上の利用者だけを、日ごとに多い順に 500 まで残す
+- 決定 (窓。ADR 0101 の 2 節・5 節): 15 分の部品の時は、始点が UTC の 0・15・30・45 分の 60 分の窓 (続く 4 つの 15 分の箱の和。1 時間の部品の時の箱は入れない) で数える。
+  1 時間の部品の時は今までどおり正時の 1 時間の箱 (1 時間の部品からは 15 分の格子を作れない)。どちらかは部品の長さ (`PartSpans`) で決める。
+  `multi_source_wide` と `…|hour` は「その日の最も多い窓 (同じ数なら早い窓) とその始点」、`wide_2h` は窓の前か後の 1 時間と合わせた 2 時間 (8 つの箱) の多い方。
+  IP の上限 (256) は箱ごとと窓ごと (窓では最初の要求の早い順に 256)。窓は始点の日に属し、`critical_wide` (報告する最も低い数) 以上の窓が前の日から切れ目なく続く間は前の日の値に入れる
+  (さかのぼるのは 1 日だけ)。分布は始点の日の (利用者, 窓) の数で、15 分の窓では数が 4 倍になる
 - 決定 (分布): `multi_source_dist` (key = `<単位>|<統計>`。単位は `ip`・`p24`・`wide4`・`wide6`・`wide`、統計は `p50`・`p99`・`p999`・`max` と `ge3`〜`ge8` (その数以上の時がある利用者の数))。
   閾値を実データで決め直す材料として、報告しない日も残す
 - 決定 (作ったばかりの id): その時の終わりから `new_within` の中に登録 (signup の行) があれば `new_id` (値は登録の時刻)。A を `new_within` だけ前から読む。
