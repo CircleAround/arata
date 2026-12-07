@@ -78,6 +78,14 @@ func TestClientMixQueryLength(t *testing.T) {
 		name := "family_name_long_" + string(rune('a'+i)) + "_xxxxxxxxxxxxx"
 		c.ClientMismatch.Families = append(c.ClientMismatch.Families, config.ClientFamily{Name: name, Kind: config.FamilyApp, Claim: re, Shape: re, JA4: []string{ja4App}})
 	}
+	// B から外すラベルと規則も上限まで (数は 20 ずつ、長さは合わせて 1,000 文字まで。ADR 0100 の追記)
+	for i := 0; i < config.MaxClientExcludes; i++ {
+		c.ClientMismatch.ExcludeWAFLabels = append(c.ClientMismatch.ExcludeWAFLabels, strings.Repeat(string(rune('a'+i)), 23)+":x")
+		c.ClientMismatch.ExcludeWAFRules = append(c.ClientMismatch.ExcludeWAFRules, strings.Repeat(string(rune('a'+i)), 25))
+	}
+	if err := config.ValidateClientExcludes(c.ClientMismatch); err != nil {
+		t.Fatal(err)
+	}
 	q, err := ClientMixQuery(p, c)
 	if err != nil {
 		t.Fatal(err)
@@ -241,16 +249,22 @@ func TestCollectClientMixIncremental(t *testing.T) {
 }
 
 // 守る規則: パニックしない。読めた行の JA4 は形のとおり、系統は設定の名前、件数は 1 以上の整数。
+// 外す印 (excluded) は、ブラウザの系統を名乗り、x_label か x_rule が立った行だけ (アプリの名乗りは外さない。ADR 0100 の追記)。
 func FuzzReadClientRow(f *testing.F) {
-	f.Add(ja4App, "1", "1", "0", "0", "12", "3")
-	f.Add("x", "true", "true", "true", "", "1e400", "-1")
-	f.Add(ja4Tool, "0", "", "", "1", "NaN", "")
+	f.Add(ja4App, "1", "1", "0", "0", "12", "3", "1", "0")
+	f.Add("x", "true", "true", "true", "", "1e400", "-1", "", "true")
+	f.Add(ja4Tool, "0", "", "", "1", "NaN", "", "0", "0")
+	f.Add(ja4Tool, "1", "0", "0", "1", "40", "3", "1", "")
 	fams := clientChecks().ClientMismatch.Families
-	f.Fuzz(func(t *testing.T, ja4s, hasUA, cApp, sApp, cBrowser, n, ips string) {
-		r := map[string]string{"t": "2026-10-21 02:00:00.000", "ja4": ja4s, "has_ua": hasUA, "c_app_ios": cApp, "s_app_ios": sApp, "c_browser": cBrowser, "n": n, "ips": ips}
+	f.Fuzz(func(t *testing.T, ja4s, hasUA, cApp, sApp, cBrowser, n, ips, xl, xr string) {
+		r := map[string]string{"t": "2026-10-21 02:00:00.000", "ja4": ja4s, "has_ua": hasUA, "c_app_ios": cApp, "s_app_ios": sApp, "c_browser": cBrowser, "n": n, "ips": ips,
+			"x_label": xl, "x_rule": xr}
 		row, ok := readClientRow(r, fams)
 		if !ok {
 			return
+		}
+		if row.excluded != (row.family == "browser" && (flagOn(xl) || flagOn(xr))) {
+			t.Fatalf("excluded %v: %+v", row.excluded, row)
 		}
 		if row.n < 1 || row.n != float64(int64(row.n)) || row.ips < 0 || row.ips > row.n {
 			t.Fatalf("%+v", row)

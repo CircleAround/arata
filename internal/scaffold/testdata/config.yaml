@@ -374,11 +374,14 @@ checks:
     return_gap: 24h                              # 印 N の「間を空けて」(日の単位。1d〜dormant_days)。前の活動の日がその日 − 1 日 − この日数より前で、戻った最初の要求の前の reset_window に auth の成功が無い。集計条件
     suspect_ip_reasons: [sign_in_failure]        # 怪しい送り元 (印 X) に使う、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない
     cloud_ranges: true                           # 怪しい送り元 (印 X) にクラウドの事業者の範囲 (ip_ranges) を使う。ip_ranges が無ければ使わない (coverage に出す)
+    relay_ranges: true                           # 中継の出口 (ip_ranges の icloud_relay) を、怪しい送り元 (印 X) の ip_list・cloud の理由にしない (共有の出口。外した理由は data の relay に残す)。中継の一覧が無ければ何もしない
+    passed_exempt: []                            # その状態の利用者にもアプリが通す入口 (サインアウト・版の確認など)。当たって通った要求は passed に数えない (例 [{ states: [suspended], method: GET, path: /api/app/version }])。path は glob (全体一致、問い合わせは見ない)。method は必須。10 まで。空なら除外しない。集計条件 (ADR 0105)
   user_multi_source:
     sources: []                                  # 同じ利用者の送り元を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件
     high_wide: 5                                 # 1 時間の広い送り元 (/16・/32) がこれ以上で high (1 つのアプリの実データで、正規の利用者は 4 日で計 2 人。ほかのアプリでは日の値 multi_source_dist で見直す)
     critical_wide: 4                             # これ以上で、id に印 (state・作ってから new_within 以内・user_inactive_access の R・N・D) があれば critical (3〜high_wide)
     new_within: 24h                              # 作ったばかりの id (登録の時刻からの長さ。1h〜7d)。集計条件
+    relay_ranges: true                           # 同じ中継の事業者の出口 (ip_ranges の icloud_relay) を、まとめて 1 つの広い送り元として数える (data の relay_sources)。中継の一覧が無ければ何もしない (coverage に出す)
   client_mismatch:
     sources: []                                  # JA4 と UA の名乗りを数える wafv2 のソースの id。空なら読まない。集計条件
     families: []                                 # 名乗りの系統 (8 つまで。例 [{ name: app_ios, kind: app, claim: 'ExampleApp/[^ ]* \([^)]*ios', shape: '<UA の全体の正規表現>', ja4: [<本物のアプリの JA4>] }, { name: browser, kind: browser, claim: 'Mozilla/5\.0 ' }])。空なら何もしない。選び方は playbook。集計条件
@@ -386,6 +389,8 @@ checks:
     max_ip_lookups: 6                            # 止める案の IP を知るために WAF のログを 1 時間分引き直す、1 日・1 ソースの回数の上限 (1〜24。high を先に。仮の値)。集計条件
     baseline_days: 14                            # ブラウザの束が常連か (前の日に 1 時間 min_count 以上の時があったか) を見る日数。常連は low、新顔は medium
     min_baseline_days: 7                         # 常連かを決めるのに要る、記録のある前の日の数。足りない間のブラウザの束は low
+    exclude_waf_labels: []                       # ブラウザの束 (B) から外す要求の WAF のラベル (完全な名前。例 [awswaf:managed:aws:bot-control:bot:verified]。Bot Control の検証済みのボット)。外した数は client_mix_excluded に残る。空なら外さない。集計条件
+    exclude_waf_rules: []                        # ブラウザの束 (B) から外す要求を終わらせた WAF の規則の名前 (terminatingRuleId。例 [allow-good-bots])。空なら外さない。集計条件
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:

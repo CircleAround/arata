@@ -20,6 +20,9 @@ type UserMultiSource struct {
 	CriticalWide int `yaml:"critical_wide"`
 	// NewWithin は「作ったばかりの id」(登録の時刻からの長さ。時の単位で 1h〜7d)。
 	NewWithin string `yaml:"new_within"`
+	// RelayRanges は、同じ中継の事業者の出口 (ADR 0104。ip_ranges の icloud_relay) を、まとめて 1 つの広い送り元として数えるか。判定だけ。
+	// 既定を持たない (ADR 0014。雛形が true を書く)。ip_ranges に中継の一覧が無ければ何もしない (coverage.notes に出す)
+	RelayRanges bool `yaml:"relay_ranges"`
 }
 
 // MultiSourceStoreMin は、収集が日の値に残す利用者の 1 時間の広い送り元の数の下限 (critical_wide の下限でもある)。

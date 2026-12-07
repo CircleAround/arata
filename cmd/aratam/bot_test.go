@@ -159,7 +159,7 @@ func TestNotifyBotBlocks(t *testing.T) {
 	if err := json.Unmarshal(calls[0].raw, &p); err != nil {
 		t.Fatal(err)
 	}
-	if p.Text != "arata daily (acme): 新規 3 件、最大 critical" || len(p.Blocks) == 0 || p.Blocks[0].Type != "header" || calls[0].body["channel"] != urgentChannel {
+	if p.Text != "arata daily (acme): 新規 3 件、最大 critical（root_usage 1、login_bruteforce 1、new_principal 1）" || len(p.Blocks) == 0 || p.Blocks[0].Type != "header" || calls[0].body["channel"] != urgentChannel {
 		t.Fatalf("%s", calls[0].raw)
 	}
 

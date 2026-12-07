@@ -26,12 +26,14 @@ import (
 //   - states にも ignore_states にも無い state は、値ごと・日ごとに 1 つの medium (key は `unknown_state=<値>|<日>`。`=` は利用者の key に入らない)。
 //     黙って捨てると、アプリが新しい状態を足した日に S が見えなくなる
 //   - 片付け: critical は ack できない (ADR 0068)。medium は ack できる (triage.go)
+//   - passed_exempt (ADR 0105): 除外の入口に当たって通った要求 (inactive_passed_exempt) は passed に数えず、data の passed_exempt に残す。
+//     除外の分しか通っていない組は、すべて拒まれたのと同じ medium (fingerprint も同じ)。除外の外で 1 件でも通れば今どおり critical
 //   - hourly と daily の両方に入る。hourly は high 以上だけを記録・通知するので、medium は daily に残る (ADR 0082)
 type UserInactiveAccess struct {
 	Config config.UserInactiveAccess
 	// Signup は signup_burst の設定 (印 X の「同じ日の signup_burst の送り元」と related)。
 	Signup config.SignupBurst
-	// IPList は怪しい IP の一覧の設定 (ADR 0069)、Ranges はクラウドの事業者の範囲 (ADR 0095)。どちらも nil なら X に使わない。
+	// IPList は怪しい IP の一覧の設定 (ADR 0069)、Ranges はクラウドの事業者の範囲 (ADR 0095) と中継の出口 (ADR 0104)。どちらも nil なら X に使わない。
 	IPList *config.IPList
 	Ranges *ipranges.Table
 	// Multi は user_multi_source の設定 (印 X の multi_source。ADR 0099 の 6 節)。同じソースを読むときだけ、critical_wide を使う。
@@ -59,6 +61,7 @@ func (c UserInactiveAccess) Disabled() string {
 // inactiveUser は利用者 1 人の、ある日の値 (ソースと state をまたいで足したもの)。
 type inactiveUser struct {
 	n, passed float64
+	exempt    float64 // passed のうち除外の入口に当たった数 (ADR 0105)
 	states    map[string]bool
 	first     float64
 	ip        string
@@ -95,6 +98,9 @@ func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query
 	}
 	if c.Config.CloudRanges && c.Ranges == nil {
 		notes = append(notes, "user_inactive_access: cloud_ranges を書いたが ip_ranges が無いので、X にクラウドの事業者の範囲を使っていない (arata help ai ip_ranges)")
+	}
+	if c.Config.RelayRanges && !c.Ranges.HasRelay() {
+		notes = append(notes, "user_inactive_access: relay_ranges を書いたが ip_ranges に中継の出口の一覧 (icloud_relay) が無いので、X から中継の出口を外していない (arata help ai ip_ranges)")
 	}
 	if len(c.Config.SuspectIPReasons) > 0 && c.IPList == nil {
 		notes = append(notes, "user_inactive_access: suspect_ip_reasons を書いたが ip_list が無いので、X に怪しい IP の一覧を使っていない")
@@ -196,7 +202,7 @@ func (c UserInactiveAccess) evaluate(ctx context.Context, q store.Query, dates [
 		}
 		return v
 	}
-	for _, name := range []string{cwlogs.MetricInactiveRequests, cwlogs.MetricInactivePassed, cwlogs.MetricInactiveFirst} {
+	for _, name := range []string{cwlogs.MetricInactiveRequests, cwlogs.MetricInactivePassed, cwlogs.MetricInactivePassedExempt, cwlogs.MetricInactiveFirst} {
 		ms, err := read(name)
 		if err != nil {
 			return nil, err
@@ -213,6 +219,8 @@ func (c UserInactiveAccess) evaluate(ctx context.Context, q store.Query, dates [
 				v.n += m.Value
 			case cwlogs.MetricInactivePassed:
 				v.passed += m.Value
+			case cwlogs.MetricInactivePassedExempt:
+				v.exempt += m.Value
 			case cwlogs.MetricInactiveFirst:
 				if ip := ""; len(parts) == 3 {
 					ip = parts[2]
@@ -254,7 +262,13 @@ func (c UserInactiveAccess) evaluate(ctx context.Context, q store.Query, dates [
 
 func (c UserInactiveAccess) observe(user, date string, v inactiveUser) Observation {
 	states := sortedMapKeys(v.states)
-	data := map[string]any{"user": user, "date": date, "states": states, "requests": v.n, "passed": v.passed, "rejected": v.n - v.passed, "signals": []string{"S"}}
+	// 除外の数は通った数を超えない (日の値の壊れ・ソースの足し合わせで超えても、通った数で止める)
+	exempt := max(0, min(v.exempt, v.passed))
+	passed := v.passed - exempt
+	data := map[string]any{"user": user, "date": date, "states": states, "requests": v.n, "passed": passed, "rejected": v.n - v.passed, "signals": []string{"S"}}
+	if exempt > 0 {
+		data["passed_exempt"] = exempt
+	}
 	if v.first > 0 {
 		data["first_at"] = time.Unix(int64(v.first), 0).UTC().Format(time.RFC3339)
 	}
@@ -262,8 +276,15 @@ func (c UserInactiveAccess) observe(user, date string, v inactiveUser) Observati
 		data["first_ip"] = v.ip
 	}
 	sev := Critical
-	summary := fmt.Sprintf("有効でない利用者 (%s) の身元で要求が通った: %s (通った要求 %.0f 件、拒まれた %.0f 件)", strings.Join(states, "・"), user, v.passed, v.n-v.passed)
-	if v.passed == 0 {
+	summary := fmt.Sprintf("有効でない利用者 (%s) の身元で要求が通った: %s (通った要求 %.0f 件、拒まれた %.0f 件)", strings.Join(states, "・"), user, passed, v.n-v.passed)
+	if exempt > 0 {
+		summary = strings.TrimSuffix(summary, ")") + fmt.Sprintf("、除外の入口 %.0f 件)", exempt)
+	}
+	switch {
+	case passed == 0 && exempt > 0:
+		sev = Medium
+		summary = fmt.Sprintf("有効でない利用者 (%s) の身元の要求 %.0f 件: %s (除外の入口 (passed_exempt) %.0f 件のほかはすべて拒まれた。cookie や token がまだ使われている)", strings.Join(states, "・"), v.n, user, exempt)
+	case passed == 0:
 		sev = Medium
 		summary = fmt.Sprintf("有効でない利用者 (%s) の身元の要求 %.0f 件: %s (すべて拒まれた。cookie や token がまだ使われている)", strings.Join(states, "・"), v.n, user)
 	}

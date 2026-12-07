@@ -412,6 +412,7 @@
             "aws",
             "azure",
             "gcp",
+            "icloud_relay",
             "oci"
           ]
         },

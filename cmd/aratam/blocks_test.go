@@ -36,7 +36,7 @@ func TestNotifyBlocksSendsBlockKit(t *testing.T) {
 	if err := json.Unmarshal(raw[0], &p); err != nil {
 		t.Fatal(err)
 	}
-	if p.Text != "arata daily (acme): 新規 3 件、最大 critical" || len(p.Blocks) == 0 || p.Blocks[0].Type != "header" {
+	if p.Text != "arata daily (acme): 新規 3 件、最大 critical（root_usage 1、login_bruteforce 1、new_principal 1）" || len(p.Blocks) == 0 || p.Blocks[0].Type != "header" {
 		t.Fatalf("%s", raw[0])
 	}
 	if !strings.Contains(string(raw[0]), "まず対応") {

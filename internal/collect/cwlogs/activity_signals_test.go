@@ -61,7 +61,7 @@ func TestActivityQueryAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, err := ActivityQuery(col.prof)
+	q, err := ActivityQuery(col.prof, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

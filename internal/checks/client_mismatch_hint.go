@@ -21,6 +21,8 @@ import (
 //   - 規則の案は「JA4 の頭が束の a 部と b 部に一致 かつ UA がこの系統を名乗る」(A も B も束)。根拠は評価する日の前の 14 日の client_mix の日の値
 //     (rule_matches_14d: 規則に当たったはずの数、rule_legit_requests_14d: そのうち本物に見える数。A は形が ok で一覧に当たる JA4、B は分からないので null)。
 //     days_with_data は 14 日のうち client_mix を読んだ日の数 (入れたばかりの日を 0 と取り違えない)
+//   - B の規則の案は、exclude_waf_labels を except_labels (そのラベルの要求を除く)、exclude_waf_rules を after_rules (その規則の後ろに置く) として添える。
+//     rule_matches_14d もそれらを数えていない (client_mix に入れていない) ので、添えた条件の規則の数になる (ADR 0100 の追記)
 //   - IP は収集が引いた分だけ (client_ip。/32・/128)。ip_lookup は done・skipped (max_ip_lookups を超えた)・not_looked_up (まだ引いていない)。
 //     allowlist の source_ips の IP は出さない
 //   - other_users_14d は ip_user_days (user_multi_source のソースが作る) の前の 14 日の、日ごとのソースの最大の和。どのソースにも 14 日の記録が無ければ null。
@@ -201,6 +203,16 @@ func (c ClientMismatch) readBasis(ctx context.Context, q store.Query, date strin
 func (c ClientMismatch) addBlockHint(o Observation, g *clientGroup, b *clientBasis, l *clientLooked, al *allowlist.List) {
 	// 規則は束 (a 部と b 部) の頭の一致と名乗りの組 (ADR 0100 の追記で A も束)
 	rule := map[string]any{"ja4_prefix": g.id, "ua_claim_family": g.family}
+	if !g.app {
+		// B は exclude_waf_labels・exclude_waf_rules の要求を数えていない。規則もそれらに当てない (ADR 0100 の追記):
+		// except_labels はそのラベルの要求を除く条件、after_rules はその規則 (通す規則) の後ろに置くこと
+		if len(c.Config.ExcludeWAFLabels) > 0 {
+			rule["except_labels"] = append([]string(nil), c.Config.ExcludeWAFLabels...)
+		}
+		if len(c.Config.ExcludeWAFRules) > 0 {
+			rule["after_rules"] = append([]string(nil), c.Config.ExcludeWAFRules...)
+		}
+	}
 	var matches, lv float64
 	f, _ := c.Config.Family(g.family)
 	for k, v := range b.mix {
