@@ -180,7 +180,8 @@ func TestCollect(t *testing.T) {
 	}
 	m := sink.metrics()
 	if m["2026-10-21|lines_total|"] != 1000 || m["2026-10-20|sign_in_failures|198.51.100.7"] != 40 || m["2026-10-21|sign_in_failures|198.51.100.7"] != 12 ||
-		m["2026-10-21|probe_paths|/.env/<email>"] != 3 || m["2026-10-21|probe_hits|198.51.100.8"] != 3 || len(m) != 6 {
+		m["2026-10-21|probe_paths|/.env/<email>"] != 3 || m["2026-10-21|probe_hits|198.51.100.8"] != 3 ||
+		m["2026-10-20|lines_hours|"] != 24 || m["2026-10-21|lines_hours|"] != 9 || len(m) != 8 {
 		t.Fatalf("metrics: %v", m)
 	}
 	// 窓の始まりの日の 0 時から、窓の終わり (含まない) まで

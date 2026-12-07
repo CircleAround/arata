@@ -12,6 +12,7 @@ rails   cloudwatch-logs    match_rate  ok      -             0.97 (97/100 行、
 -       -                  check       warn    -             account_suspension_open は skip される: checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`) (profile daily)
 -       -                  check       warn    -             cost_anomaly は skip される: no cost_anomaly source (profile daily)
 -       -                  check       warn    -             signin_session は skip される: checks.signin_session.session_lookback is not set (no default; set it to the longest sign-in session duration, e.g. 3d. See `arata help ai playbook signin_session`) (profile daily)
+-       -                  check       warn    -             source_volume_drop は skip される: checks.source_volume_drop.sources is empty (nothing to read; see `arata help ai playbook source_volume_drop`) (profile daily)
 -       -                  check       warn    -             unused_region_activity は skip される: no unused_region_event source (profile daily)
 -       -                  check       warn    -             user_denied は skip される: checks.user_denied.sources is empty (nothing to read; see `arata help ai playbook user_denied`) (profile daily)
 -       -                  check       warn    -             user_id_enumeration は skip される: checks.user_id_enumeration.sources is empty (nothing to read; see `arata help ai playbook user_id_enumeration`) (profile daily)
@@ -20,4 +21,4 @@ rails   cloudwatch-logs    match_rate  ok      -             0.97 (97/100 行、
   記録の集め方: arata help ai logs (「チェックと記録の対応」)
 
 必要な IAM action: cloudtrail:LookupEvents, logs:DescribeLogGroups, logs:GetQueryResults, logs:StartQuery, logs:StopQuery
-結果: ng 0 / warn 9
+結果: ng 0 / warn 10

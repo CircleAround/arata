@@ -21,6 +21,7 @@ profile daily (window 24h, max_catchup 7d)
   secret_access            daily    event  default-daily
   signin_session           daily    event  default-daily
   signup_burst             hourly   event  explicit
+  source_volume_drop       daily    state  default-daily
   trap_hit                 hourly   event  explicit
   unknown_assume_role      hourly   event  explicit
   unused_region_activity   daily    event  default-daily
@@ -190,6 +191,13 @@ profile daily (window 24h, max_catchup 7d)
   client_mismatch.min_baseline_days            既定値     7
   client_mismatch.exclude_waf_labels           既定値     []
   client_mismatch.exclude_waf_rules            既定値     []
+  source_volume_drop.sources                   既定値     []
+  source_volume_drop.baseline_days             既定値     14
+  source_volume_drop.weekday_weeks             既定値     4
+  source_volume_drop.min_weekday_points        既定値     2
+  source_volume_drop.drop_ratio                既定値     0.3
+  source_volume_drop.stop_ratio                既定値     0.05
+  source_volume_drop.min_lines                 既定値     1000
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA

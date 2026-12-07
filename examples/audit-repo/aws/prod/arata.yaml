@@ -154,6 +154,7 @@ sources:
 #   trap_hit                 hourly  event  http_user_activity  アプリの罠 (ふつうの利用者が触れない入口・隠した項目・存在しない ID) に当たった送り元。lock は high、record は medium。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0106)
 #   account_suspension       hourly  event  http_user       アプリの凍結の急増 (by の種類ごとに時間帯の平常帯と比べる。medium) と、API の鍵による凍結 (鍵ごとの平常帯。平常の無い鍵は api_key_min_count。high)。sources が要る。クエリを足さない (ADR 0106)
 #   account_suspension_open  daily   state  http_user       解除されないまま open_days を過ぎた凍結が、種類ごとの max_open を超えた (state 型。low、罠の凍結 system は medium)。設定は account_suspension を読む (ADR 0106)
+#   source_volume_drop       daily   state                  cloudwatch-logs のソースの日の行の数が、同じ曜日と直近の中央値の小さいほうから大きく減った日 (ログの停止・形の変更・権限の外れ)。止まったは high、大きな減りは medium。sources が要る。ログを引かず、ほかのチェックの収集が残した日の値を読む (ADR 0109)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
 profiles:
   hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・trap_hit は時の単位で続きから読む)
@@ -220,6 +221,7 @@ profiles:
       - user_path_breadth        # ログインした利用者 1 人が触ったパスの型の多さ。sources と path_ids が要る (low)
       - rate_limited_ip          # アプリの回数の制限 (429) が 1 日に集まった IP。user_sources を書けば、同じ IP からログインできた利用者の数を添える (low)
       - account_suspension_open  # 解除されないまま open_days を過ぎた凍結が、種類ごとの max_open を超えた (state 型。low、罠の凍結 system は medium)。設定は account_suspension を読む (ADR 0106)
+      - source_volume_drop       # cloudwatch-logs のソースの日の行の数が、同じ曜日と直近の中央値の小さいほうから大きく減った日 (ログの停止・形の変更・権限の外れ)。止まったは high、大きな減りは medium。sources が要る。ログを引かず、ほかのチェックの収集が残した日の値を読む (ADR 0109)
     # records: [http_user]                       # チェックが要らなくてもこの run で引く記録の種類。yields: http_user のソースの日次の集計を貯める (ADR 0075)
     # overrides:                                 # このプロファイルでだけ判定のパラメータを変える (書かなければ checks: の値)
     #   login_bruteforce: { min_count: 50 }      # 集計条件 (paths / methods / statuses など) は変えられない
@@ -451,6 +453,14 @@ checks:
     sources: []                                  # 見る cloudwatch-logs のソースの id (例 [app_prod])。空なら何も読まない。weekly の run ごとに 1 本、種類ごとの行数だけを数える。集計条件
     kinds: []                                    # 数える種類: secret_aws_access_key / secret_slack_token / secret_private_key / presigned_url_long_term_key / presigned_url / unfiltered_param / debug_sql。集計条件
     param_fields: []                             # unfiltered_param が見る送信項目の名前 (例 [name, address, tel]。1〜64 字の英数字・_・-、32 個まで)。集計条件
+  source_volume_drop:
+    sources: []                                  # 量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。空なら何も見ない。ほかのチェックが読むソースだけが判定できる (どれも読まなければ coverage.notes に出る)。集計条件
+    baseline_days: 14                            # 平常帯 (中央値) に使う直近の日数 (7〜60)。読み終えた日だけを数える
+    weekday_weeks: 4                             # 同じ曜日の平常帯 (中央値) に使う週の数 (1〜8)。直近の平常帯と小さいほうで比べる
+    min_weekday_points: 2                        # 同じ曜日の平常帯を使うのに要る、読み終えた同じ曜日の日の数。足りなければ直近の平常帯だけと比べる
+    drop_ratio: 0.3                              # 行の数が平常帯のこの割合以下で medium (大きく減った)
+    stop_ratio: 0.05                             # 行の数が平常帯のこの割合以下で high (止まった)。drop_ratio より小さく
+    min_lines: 1000                              # 平常帯の行の数がこれ未満のソースは判定しない (少ないソースの割合は揺れで大きく動く)
 
 # クラウドの事業者の IP の範囲 (ADR 0095)。書けば rate_limited_ip・login_bruteforce の data に cloud (事業者とリージョン) を添える (重大度は変えない)。
 # 一覧は arata に同梱しない。書かなければ引かない。arata-ipranges.yml が月に 1 度このリポジトリの直下の ip-ranges.tsv を取り直し、Issue で知らせる。最初の PR をマージした後に、次の行のコメントを外す (手順: arata help ai ip_ranges)。
