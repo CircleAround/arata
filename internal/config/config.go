@@ -541,6 +541,9 @@ func (c *Config) Validate() error {
 	if err := c.validateSignupSources(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
+	if err := c.validateDeniedSources(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
 	if err := c.validateEndpointSources(); err != nil {
 		return fmt.Errorf("config: checks: endpoint_abuse: %w", err)
 	}
