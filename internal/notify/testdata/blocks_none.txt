@@ -1,4 +1,4 @@
-[通知] arata daily (acme): 新規 3 件、最大 critical
+[通知] arata daily (acme): 新規 3 件、最大 critical（root_usage 1、login_bruteforce 1、new_principal 1）
 <!channel>
 # 🚨 arata daily — acme
 *期間* 10/20 09:00 〜 10/21 09:00 (UTC) | *新規* 🚨 critical 1 ・ 🟠 medium 2 | 変化 1 件 ・ 再発 1 件 | 解消 1 件 ・ 未対応 1 件 | 本日報告済み 1 件 | 情報 1 件 (件数のみ)
