@@ -108,6 +108,8 @@ var triageTable = map[string][]TriageRow{
 	"client_mismatch": {row(false, noAck, High, Medium, Low)},
 	// trap_hit (ADR 0106 の 1 節): high (lock) は ack を止める (ADR 0068)。medium (record) は同じ Key のまま lock で high に上がるので ack できる
 	"trap_hit": {row(false, noAck, High), row(true, withAck, Medium)},
+	// signup_waf_risk (ADR 0106 の 3 節の 3 段目): high (後の動き) は ack を止める。medium は follow_days の間に後の動きが来れば同じ Key のまま high に上がるので ack できる
+	"signup_waf_risk": {row(false, noAck, High), row(true, withAck, Medium)},
 	// account_suspension (ADR 0106 の 2 節): 急増は medium、API の鍵は high。どちらも同じ Key で重大度が上がらない (Key に日と種類が入る) ので ack は止める
 	"account_suspension": {row(false, noAck, High, Medium)},
 	// 急増は medium のまま上がらない (ADR 0106 の 3 節。重さを上げる重なりは段 6 の signup_waf_risk が受け持つ)

@@ -154,6 +154,12 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return oidcUnknownKey, light[oidcUnknownKey], heavy[oidcUnknownKey]
 		},
 	},
+	// 危険な作成の要求に結べた登録 (medium) は、その利用者の罠の当たりで同じ Key のまま high
+	"signup_waf_risk": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			return "user:1|2026-10-21", wafRiskObs(t, false), wafRiskObs(t, true)
+		},
+	},
 }
 
 func TestTriageEscalation(t *testing.T) {

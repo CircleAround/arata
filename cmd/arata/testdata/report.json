@@ -240,6 +240,10 @@
         "reason": "checks.signup_burst.sources and path_sources are empty (nothing to read; see `arata help ai playbook signup_burst`)"
       },
       {
+        "check": "signup_waf_risk",
+        "reason": "checks.signup_waf_risk.labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook signup_waf_risk`)"
+      },
+      {
         "check": "source_volume_drop",
         "reason": "checks.source_volume_drop.sources is empty (nothing to read; see `arata help ai playbook source_volume_drop`)"
       },

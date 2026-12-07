@@ -28,6 +28,7 @@ arata のチェックは、設定の `sources` に書いた記録からしか動
 | cloudwatch-logs (request_lines) | http_user, http_user_activity | user_denied (daily), user_id_enumeration (daily), user_path_breadth (daily), user_inactive_access (hourly), user_multi_source (hourly), trap_hit (hourly), account_suspension (hourly), account_suspension_open (daily) |
 | cloudwatch-logs (alb_access / nginx_access / request_lines) | http_signup | signup_burst (hourly) |
 | cloudwatch-logs (どの形式も。ほかのチェックが読んだソース) | (日の値 lines_total・lines_hours を読むだけ) | source_volume_drop (daily) |
+| cloudwatch-logs (wafv2) + cloudwatch-logs (alb_access / nginx_access / request_lines) | waf_signup, http_signup | signup_waf_risk (hourly) |
 
 - `cloudtrail-lookup` (か `cloudtrail-s3`) だけで 10 個のチェックが動く。最初はこれとアカウント単位のソース (追加の準備が要らない) から始め、アプリ層 (`cloudwatch-logs`) を足していく
 - `http_access` は、送信元 IP・パス・ステータスが**同じ 1 行**にあるアクセスログ。ALB・nginx・アプリの JSON 行ログのどれか 1 つあればよい (同じリクエストを二重に数えないよう、1 つの入口につき 1 つ)。1 リクエストが複数行に分かれるアプリのログしか無いときは、`format: request_lines` でリクエスト単位にまとめて読む (書き方は `arata help ai request_lines`)。入口のログと並べてユーザー ID と auth だけを読むなら `yields: http_user` (`arata help ai user_id` の「入口のアクセスログと並べる」)
@@ -146,5 +147,4 @@ sources:
 - CIS AWS Foundations Benchmark (Logging・Monitoring の章): https://www.cisecurity.org/benchmark/amazon_web_services
 - 各サービスの公式文書: ALB のアクセスログ https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html /
   WAF のログを CloudWatch Logs へ https://docs.aws.amazon.com/waf/latest/developerguide/logging-cw-logs.html /
-  ECS の awslogs https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_awslogs.html /
-  CloudTrail のイベント履歴 https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html
+  ECS の awslogs https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_awslogs.html / CloudTrail のイベント履歴 https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html

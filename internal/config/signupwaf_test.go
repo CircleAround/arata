@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // WAF との突き合わせ (signup_waf・signup_waf_risk.labels・trap_hit.waf_paths。ADR 0106 の 3 節の 3 段目・1 節・4 節)。値はすべて架空。
@@ -19,6 +20,9 @@ func TestSignupWAF(t *testing.T) {
 	if sb.JA4MinCount != 5 || sb.JA4MinIPs != 3 || sb.JA4CommonShare != 0.05 || sb.JA4BaselineDays != 14 || sb.JA4MinBaselineDays != 7 {
 		t.Fatalf("JA4 の既定 (7 節の仮の値): %+v", sb)
 	}
+	if r := d.SignupWAFRisk; r.JoinWindow != "2m" || r.JoinWindowDuration() != 2*time.Minute || r.FollowDays != 3 || r.Enabled() {
+		t.Fatalf("signup_waf_risk の既定 (7 節): %+v", r)
+	}
 	waf := logsSource("    format: wafv2\n")
 	body := waf + "checks:\n  signup_waf:\n    sources: [web]\n    creation_paths: [/users, /api/signup]\n" +
 		"  signup_waf_risk:\n    labels: [" + acfpRisk + "]\n  trap_hit:\n    waf_paths: [/fake-admin]\n"
@@ -28,7 +32,7 @@ func TestSignupWAF(t *testing.T) {
 	}
 	c := cfg.Checks
 	if !c.SignupWAF.Enabled("web") || c.SignupWAF.Enabled("trail") || strings.Join(c.SignupWAF.CreationPaths, ",") != "/users,/api/signup" ||
-		strings.Join(c.SignupWAFRisk.Labels, ",") != acfpRisk || strings.Join(c.TrapHit.WAFPaths, ",") != "/fake-admin" {
+		strings.Join(c.SignupWAFRisk.Labels, ",") != acfpRisk || !c.SignupWAFRisk.Enabled() || strings.Join(c.TrapHit.WAFPaths, ",") != "/fake-admin" {
 		t.Fatalf("%+v %+v %+v", c.SignupWAF, c.SignupWAFRisk, c.TrapHit)
 	}
 	for _, x := range []struct{ name, src, checks, want string }{
@@ -43,6 +47,10 @@ func TestSignupWAF(t *testing.T) {
 		{"読まない罠の入口", waf, "  trap_hit:\n    waf_paths: [/fake-admin]\n", "signup_waf.sources"},
 		{"危険のラベルの形", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [/users]\n  signup_waf_risk:\n    labels: [risk_score:high]\n", "awswaf:"},
 		{"読まない危険のラベル", waf, "  signup_waf_risk:\n    labels: [" + acfpRisk + "]\n", "signup_waf.sources"},
+		{"突き合わせの幅", waf, "  signup_waf_risk:\n    join_window: 30s\n", "join_window"},
+		{"突き合わせの幅が広い", waf, "  signup_waf_risk:\n    join_window: 20m\n", "join_window"},
+		{"後の動きの日数", waf, "  signup_waf_risk:\n    follow_days: 30\n", "follow_days"},
+		{"後の動きの日数が負", waf, "  signup_waf_risk:\n    follow_days: -1\n", "follow_days"},
 		{"JA4 の割合", waf, "  signup_burst:\n    ja4_common_share: 1.5\n", "ja4_common_share"},
 		{"JA4 の送り元", waf, "  signup_burst:\n    ja4_min_ips: 1\n", "ja4_min_ips"},
 		{"JA4 の日数", waf, "  signup_burst:\n    ja4_min_baseline_days: 20\n", "ja4_min_baseline_days"},

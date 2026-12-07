@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"time"
 )
 
 // SignupWAF は WAF のログとの突き合わせのクエリ signup_waf (ADR 0106 の 3 節の 3 段目・4 節) を流す条件。チェックではない (waf_managed_labels と同じ置き場所)。
@@ -19,6 +20,28 @@ type SignupWAF struct {
 type SignupWAFRisk struct {
 	// Labels は危険のラベルの完全な名前 (awswaf: から)。signup_waf のクエリの列を決める (集計条件)。
 	Labels []string `yaml:"labels"`
+	// JoinWindow は危険な作成の POST と登録の成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m)。
+	JoinWindow string `yaml:"join_window"`
+	// FollowDays は後の動き (trap_hit・user_multi_source・user_inactive_access) を見る、登録の日からの日数 (1〜14)。
+	FollowDays int `yaml:"follow_days"`
+}
+
+// Enabled は signup_waf_risk を判定するか (危険のラベルを書いたとき。登録の側は signup_ids を残す)。
+func (s SignupWAFRisk) Enabled() bool { return len(s.Labels) > 0 }
+
+// JoinWindowDuration は JoinWindow の期間 (検証済みの前提。解釈できなければ 0)。
+func (s SignupWAFRisk) JoinWindowDuration() time.Duration {
+	d, _ := ParseDuration(s.JoinWindow)
+	return d
+}
+
+func (s *SignupWAFRisk) applyDefaults() {
+	if s.JoinWindow == "" {
+		s.JoinWindow = "2m"
+	}
+	if s.FollowDays == 0 {
+		s.FollowDays = 3
+	}
 }
 
 // MaxWAFPaths は作成のパス・罠の入口のパスの数の上限。MaxSignupWAFRiskLabels は危険のラベルの数の上限 (クエリの長さ)。
@@ -88,7 +111,14 @@ func (c *Config) validateSignupWAF() error {
 	if err := validateWAFPaths("trap_hit: waf_paths", c.Checks.TrapHit.WAFPaths); err != nil {
 		return err
 	}
-	labels := c.Checks.SignupWAFRisk.Labels
+	r := c.Checks.SignupWAFRisk
+	if w, err := ParseDuration(r.JoinWindow); err != nil || w < time.Minute || w > 10*time.Minute || w%time.Minute != 0 {
+		return fmt.Errorf("signup_waf_risk: join_window %q must be whole minutes between 1m and 10m (e.g. 2m)", r.JoinWindow)
+	}
+	if r.FollowDays < 1 || r.FollowDays > 14 {
+		return fmt.Errorf("signup_waf_risk: follow_days must be between 1 and 14 (got %d)", r.FollowDays)
+	}
+	labels := r.Labels
 	if len(labels) > MaxSignupWAFRiskLabels {
 		return fmt.Errorf("signup_waf_risk: labels: up to %d (got %d)", MaxSignupWAFRiskLabels, len(labels))
 	}

@@ -121,7 +121,8 @@ func NewRegistryFor(c config.Checks) *Registry {
 		RateLimitedIP{Config: c.RateLimitedIP}, SignupBurst{Config: c.SignupBurst, Inactive: c.UserInactiveAccess, Trap: c.TrapHit, WAF: c.SignupWAF},
 		UserInactiveAccess{Config: c.UserInactiveAccess, Signup: c.SignupBurst, Multi: c.UserMultiSource}, UserMultiSource{Config: c.UserMultiSource}, ClientMismatch{Config: c.ClientMismatch},
 		TrapHit{Config: c.TrapHit}, AccountSuspension{Config: c.AccountSuspension}, AccountSuspensionOpen{Config: c.AccountSuspension}, SourceVolumeDrop{Config: c.SourceVolumeDrop},
-		WAFLabelSpike{Config: c.WAFLabelSpike, Managed: c.WAFManagedLabels, Signup: c.SignupBurst}} {
+		WAFLabelSpike{Config: c.WAFLabelSpike, Managed: c.WAFManagedLabels, Signup: c.SignupBurst},
+		SignupWAFRisk{Config: c.SignupWAFRisk, WAF: c.SignupWAF}} {
 		r.Register(ch)
 	}
 	return r
