@@ -465,3 +465,16 @@ retention:
   (From は `http_user_activity`。設計書 2-14)。日の値 `trap_hits`・`trap_skip`・`trap_invalid`・`trap_unknown` (From は `http_user`) は 1 節のとおり
 - **送り元の束の `related`**: data の `related: [trap_hit]` と `prefix`・`same_prefix_ips` で指し合う (Key は送り元のまま)。JA4 の束ねは 1 節のとおり 6 段目
 - **証拠**: 6 節の集合 `names`・`kinds`・`results`・`ids` を data に置く。0103 の実装で証拠の表に写す
+
+### 段 2 (ラベルの件数の記録) の実装で決めたこと (2026-12-07)
+
+- **`waf_managed_labels` はチェックではない**: finding を出さず、日の値・coverage・doctor・observation だけ。`checks:` の下に置くが、プロファイルには入れない
+  (waf_review の `trusted_cidrs` と同じ、収集の条件の置き場所)。`sources`・`labels` は集計条件 (overrides で変えられない)
+- **列の名前はラベルの名前のハッシュから作る**: 3 節の「ラベルの名前の順で番号を決める」は、ラベルを足すと後ろの番号がずれ、同じ日の時の部品の行の列を別のラベルと取り違える。
+  名前の SHA-256 の頭 12 桁にする (ADR 0100 の系統の列の「位置でなく名前から」と同じ考えを、名前に使えない文字 `:`・`-` を避けて実現する)
+- **doctor の「全部 0 の日が続けば warn」は直近 24h で見る**: doctor はストアを開かない。費用の実測で既に直近 24h を読む 1 本に、ラベルの列を足して流す (読む量は同じ)。
+  日ごとの材料は run の coverage (`days_with_any` / `days`)。`--no-measure-scan` は数を見ない
+- **`AvailableLabels` は doctor だけが読む**: 名前空間と同じ `DescribeManagedRuleGroup` の応答にあり、権限は増えない。run の snapshot (waf_config) には書かない
+  (全部のルールの項目が増えて「変わった」にならないように)。名前空間の後ろだけの名前が返っても比べられるよう、完全な名前にそろえる
+- **observation (`label_config_drift`) は waf_review (weekly) が出す**: proposals は waf_review の置き場所なので、週の窓のうち「ほぼ全部」の日を WebACL と名前空間ごとに 1 つにまとめる
+- **長さ**: 60 個の長い名前では `waf_lines` が上限 (9000 文字) を超えうる。超えれば `config check`・doctor が ng、run はそのソースを誤りにする。雛形の推奨 (21 個) は収まる

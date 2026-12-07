@@ -41,6 +41,9 @@ type WAFConfig struct {
 	base
 	cloudfront  Clients
 	unavailable map[record.Kind]string
+	// ReadLabels は、マネージドのルールグループの付けうるラベル (DescribeManagedRuleGroup の AvailableLabels) を available_labels に入れるか
+	// (doctor が waf_managed_labels の名前を確かめるときだけ。ADR 0106 の 3 節)。run は入れない (snapshot の項目を増やさない。権限は名前空間と同じ API で増えない)。
+	ReadLabels bool
 }
 
 var (
@@ -234,7 +237,24 @@ func destinationName(arn string) string {
 func (c *WAFConfig) labelNamespace(ctx context.Context, sc wafScope, acl string, m *waftypes.ManagedRuleGroupStatement, rd map[string]any) {
 	out, err := sc.api.DescribeManagedRuleGroup(ctx, &wafv2.DescribeManagedRuleGroupInput{Scope: sc.scope, VendorName: m.VendorName, Name: m.Name, VersionName: m.Version})
 	if err == nil && aws.ToString(out.LabelNamespace) != "" {
-		rd["label_namespace"] = aws.ToString(out.LabelNamespace)
+		ns := aws.ToString(out.LabelNamespace)
+		rd["label_namespace"] = ns
+		if c.ReadLabels {
+			var names []string
+			for _, l := range out.AvailableLabels {
+				n := aws.ToString(l.Name)
+				if n == "" {
+					continue
+				}
+				// 決定: 名前は完全な名前 (awswaf: から) にそろえる。名前空間の後ろだけの名前が返っても比べられるように
+				if !strings.HasPrefix(n, "awswaf:") {
+					n = ns + n
+				}
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			rd["available_labels"] = strings.Join(names, ",")
+		}
 		return
 	}
 	rd["label_namespace_unknown"] = true

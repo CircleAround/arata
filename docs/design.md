@@ -845,6 +845,31 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (lock に凍結の行が無い `lock_without_suspension`): 凍結の行 (ADR 0106 の 2 節) を読む段で足す。この段では数えない
 - 未確認 (実データで確かめる): null の軸が group by で行を落とさないこと (A の state・作った ID と同じ扱いのはず)、アプリの罠の行の 1 日の数
 
+### 2-15. WAF のマネージドのルールグループのラベルの件数 (`waf_managed_labels`。ADR 0106 の 3 節の 1 段目。実装の 2 段目)
+
+ATP・ACFP などのマネージドのルールグループが付けたラベルを、日と時で数える。チェックではない (finding を出さない)。急増の判定 (`waf_label_spike`) は後の段。
+
+| metric | key | 値 |
+|---|---|---|
+| `waf_label` | `<WebACL>\|<ラベル>\|<action>` | 設定のラベルの付いた要求の数 (action は終わりの action。Count のラベルは多くが `ALLOW`)。0 は書かない |
+| `waf_label_hour` | `<WebACL>\|<ラベル>\|<時 00〜23>` | 同じ数の時ごとの内訳 (急増の時間帯ごとの平常帯の材料)。`collect: hourly` のソースだけ |
+| `waf_label_ns` | `<WebACL>\|<名前空間 atp・acfp>` | missing_credential の割合の分母。ATP はどれかの ATP のラベルが付いた要求、ACFP は `signal:creation_page` を書いていればその要求 |
+
+- 決定 (クエリ): wafv2 の 1 本目のクエリ (`waf_lines`) に列を足す。`fields strcontains(@message, '"name":"<ラベル>"') as lf_<h>` と `sum(lf_<h>) as wl_<h>`。
+  行の軸 ((日, WebACL, ルール, action)) は変えず、読む量も本数も増えない。`sources` に無いソースのクエリは 1 文字も変わらない
+- 決定 (名前と列): ラベルは完全な名前 (awswaf: から) を形 (`awswaf:[A-Za-z0-9_:-]{1,200}`。60 個まで) で受ける。引用符・逆斜線を含まないので文字列から抜け出せない (`FuzzWAFManagedLabel`)。
+  名前の後ろの `"` まで当てる (完全一致)。要求の側の値は JSON の中で `"` が `\"` になるので当たらない (`FuzzWAFLabelColumn`)。
+  列の名前はラベルの名前の SHA-256 の頭 12 桁 (並べ替え・追加で時の部品の行の列を取り違えない。足した日は、足す前の時の分を数えない)
+- 決定 (長さ): 足した文が `ListedQueryLen` (9000 文字) を超えれば、`config check`・doctor が ng にし、run はそのソースを誤りにする (断られる文を送らない)
+- 決定 (coverage): `coverage.formats[].waf_labels` に、読んだ日の数・どれかのラベルが付いた日の数 (`days_with_any`)・WebACL と名前空間ごとの missing_credential の数と分母と割合
+- 決定 (doctor の `waf_labels`): 名前を、ログの宛先がこのロググループの WebACL のマネージドのグループの付けうるラベル (`DescribeManagedRuleGroup` の `AvailableLabels`。名前空間と同じ API で、権限は増えない。doctor だけが読み、snapshot には書かない) と突き合わせる。
+  応答の検査のラベルを CloudFront でない WebACL のソースに書いたら warn。費用の実測の 1 本を、ラベルの列を足した形で流し、直近 24h にどのラベルも付いていなければ warn、
+  missing_credential が「ほぼ全部」なら warn (下)。`--no-measure-scan` は数を見ない
+- 決定 (守りの設定のずれ): 割合は coverage に毎回出す。doctor の warn と waf_review (weekly) の observation (`about: label_config_drift`、`reason: informational`) は、
+  割合が `missing_credential_share` (雛形 0.95) 以上で分母が `missing_credential_min` (雛形 20) 以上の日だけ (合った設定でも、パスワードの無い正規の送信に多く付く。ADR 0106 の 3 節)
+- 決定 (雛形): 既定は空 (ADR 0014)。雛形が ATP と ACFP の推奨 (応答の検査のラベルを除く 21 個) を書き出す。`sources` を書くまで数えない
+- 未確認 (メンテの Insights で確かめる): `strcontains` を 20 本余り足した `waf_lines` の時間と受理、`"name":"<ラベル>"` の形が実際のログの書き方 (空白の有無) と合うか
+
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
 **ここは提案。** (第 1 段の plain・既定の項目は実環境で確かめた。9 章の「記録の集め方」の決定) 案の比較 (S3 を直接読む、Athena、S3 Select)・費用の見積もり・出典は ADR 0046 (状態: 提案)。実際のログで確かめて採用を決めたら、この節を仕様に書き直す。

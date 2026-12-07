@@ -171,6 +171,10 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"user_multi_source.high_wide":                 "1 時間の広い送り元 (/16・/32) がこれ以上で high (1 つのアプリの実データで、正規の利用者は 4 日で計 2 人。ほかのアプリでは日の値 multi_source_dist で見直す)",
 	"user_multi_source.critical_wide":             "これ以上で、id に印 (state・作ってから new_within 以内・user_inactive_access の R・N・D) があれば critical (3〜high_wide)",
 	"user_multi_source.new_within":                "作ったばかりの id (登録の時刻からの長さ。1h〜7d)。集計条件",
+	"waf_managed_labels.sources":                  "マネージドのルールグループのラベルの件数を数える wafv2 のソースの id。空なら数えない (クエリは今の形のまま)。チェックではない (日の値 waf_label と coverage の waf_labels。ADR 0106)。集計条件",
+	"waf_managed_labels.labels":                   "数えるラベルの完全な名前 (awswaf: から。60 個まで)。雛形は ATP と ACFP の推奨 (入れていないグループのラベルは 0 のまま)。CloudFront の WebACL なら応答の検査のラベル (…:failed_login_response:high など) も足せる。集計条件",
+	"waf_managed_labels.missing_credential_share": "守りの設定のずれ: 名前空間 (ATP・ACFP) の要求のうち missing_credential の付いた割合がこれ以上の日に、doctor の warn と waf_review の observation (label_config_drift)。割合は coverage に毎回出る",
+	"waf_managed_labels.missing_credential_min":   "割合を見る分母 (ATP はどれかの ATP のラベルが付いた要求、ACFP は signal:creation_page の要求) の下限",
 	"client_mismatch.sources":                     "JA4 と UA の名乗りを数える wafv2 のソースの id。空なら読まない。集計条件",
 	"client_mismatch.families":                    "名乗りの系統 (8 つまで。例 [{ name: app_ios, kind: app, claim: 'ExampleApp/[^ ]* \\([^)]*ios', shape: '<UA の全体の正規表現>', ja4: [<本物のアプリの JA4>] }, { name: browser, kind: browser, claim: 'Mozilla/5\\.0 ' }])。空なら何もしない。選び方は playbook。集計条件",
 	"client_mismatch.max_ip_lookups":              "止める案の IP を知るために WAF のログを 1 時間分引き直す、1 日・1 ソースの回数の上限 (1〜24。high を先に。仮の値)。集計条件",
@@ -237,7 +241,25 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "user_inactive_access.states": []string{"withdrawn", "suspended", "deleted"},
 	"user_inactive_access.suspect_ip_reasons": []string{"waf_block", "probe", "sign_in_failure"}, "user_inactive_access.cloud_ranges": true,
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true,
-	"user_inactive_access.strong_ip_reasons": []string{"waf_block", "probe"}, "user_inactive_access.anonymous": true}
+	"user_inactive_access.strong_ip_reasons": []string{"waf_block", "probe"}, "user_inactive_access.anonymous": true,
+	"waf_managed_labels.labels": RecommendedWAFLabels}
+
+// RecommendedWAFLabels は雛形が書く、ATP と ACFP の推奨のラベル (ADR 0106 の 3 節)。応答の検査のラベルは CloudFront の WebACL だけで付くので書かない。
+// 決定 (ADR 0106 の 3 節): 既定は空 (ADR 0014)。雛形にだけ書く (sources を書くまで数えない)。
+var RecommendedWAFLabels = func() []string {
+	var out []string
+	for _, l := range []string{"signal:credential_compromised", "signal:missing_credential", "aggregate:volumetric:session:creation:low",
+		"aggregate:attribute:compromised_credentials", "aggregate:attribute:username_traversal", "aggregate:attribute:password_traversal",
+		"aggregate:volumetric:ip:high", "aggregate:volumetric:session", "aggregate:volumetric:session:token_reuse:ip"} {
+		out = append(out, config.WAFManagedNamespacePrefix("atp")+l)
+	}
+	for _, l := range []string{"signal:registration_page", "signal:creation_page", "signal:missing_credential", "risk_score:high", "risk_score:medium",
+		"signal:automated_browser", "signal:browser_inconsistency", "signal:credential_compromised", "aggregate:volumetric:ip:creation:high",
+		"aggregate:volumetric:session:creation:high", "aggregate:volumetric:session:creation:token_reuse:ip", "aggregate:attribute:username_traversal:creation:high"} {
+		out = append(out, config.WAFManagedNamespacePrefix("acfp")+l)
+	}
+	return out
+}()
 
 // noDefaultOptional は既定を持たないが、書かなくてもチェックが skip しないパラメータ (書くまで、その材料を使わない)。
 var noDefaultOptional = map[string]bool{"user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,

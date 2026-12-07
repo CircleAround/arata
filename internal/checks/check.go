@@ -115,7 +115,7 @@ func NewRegistryFor(c config.Checks) *Registry {
 		LoginBruteforce{Config: c.LoginBruteforce}, ProbePaths{Config: c.ProbePaths}, EndpointAbuse{Config: c.EndpointAbuse},
 		UnusedRegionActivity{Config: c.UnusedRegionActivity}, CostAnomaly{Config: c.CostAnomaly}, WAFBlockTrend{Config: c.WAFBlockTrend}, AIPathUsage{},
 		CredentialHygiene{Config: c.CredentialHygiene}, GuardDutyFindings{}, Posture{Config: c.Posture}, AccessAnalyzer{},
-		WAFReview{Config: c.WAFReview, SignInPaths: c.LoginBruteforce.Paths, ProbePaths: c.ProbePaths.Paths},
+		WAFReview{Config: c.WAFReview, SignInPaths: c.LoginBruteforce.Paths, ProbePaths: c.ProbePaths.Paths, Labels: c.WAFManagedLabels},
 		LogHygiene{Config: c.LogHygiene},
 		UserDenied{userProbeBase{All: c}}, UserIDEnumeration{userProbeBase{All: c}}, UserPathBreadth{userProbeBase{All: c}},
 		RateLimitedIP{Config: c.RateLimitedIP}, SignupBurst{Config: c.SignupBurst, Inactive: c.UserInactiveAccess},

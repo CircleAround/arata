@@ -275,3 +275,30 @@ func TestWAFConfigLabels(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// 決定 (ADR 0106 の 3 節): doctor だけが、マネージドのルールグループの付けうるラベル (AvailableLabels) を読む (ReadLabels)。
+// run の snapshot には書かない (項目が増えて、全部のルールが「変わった」にならないように)。名前は完全な名前にそろえる (名前空間の後ろだけの名前には名前空間を前に付ける)。
+func TestWAFConfigAvailableLabels(t *testing.T) {
+	rules := []waftypes.Rule{{Name: aws.String("atp"), Priority: 1, OverrideAction: &waftypes.OverrideAction{None: &waftypes.NoneAction{}},
+		Statement: &waftypes.Statement{ManagedRuleGroupStatement: &waftypes.ManagedRuleGroupStatement{VendorName: aws.String("AWS"), Name: aws.String("AWSManagedRulesATPRuleSet")}}}}
+	acl := accounttest.WebACL(waftypes.ScopeRegional, "ap-northeast-1", "prod-waf", rules...)
+	for _, read := range []bool{false, true} {
+		w := &accounttest.WAF{WebACLs: map[string][]waftypes.WebACL{"REGIONAL|ap-northeast-1": {acl}},
+			LabelNamespaces: map[string]string{"AWS/AWSManagedRulesATPRuleSet": "awswaf:managed:aws:atp:"},
+			AvailableLabels: map[string][]string{"AWS/AWSManagedRulesATPRuleSet": {"awswaf:managed:aws:atp:signal:missing_credential", "signal:credential_compromised"}}}
+		c := account.NewWAFConfig("waf_config", account.Clients{}, (&accounttest.Fake{WAF: w}).Clients("ap-northeast-1"))
+		c.ReadLabels = read
+		s, err := collectWith(t, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := s.byKey()["rule|REGIONAL|ap-northeast-1|prod-waf|atp"].String("available_labels")
+		want := ""
+		if read {
+			want = "awswaf:managed:aws:atp:signal:credential_compromised,awswaf:managed:aws:atp:signal:missing_credential"
+		}
+		if got != want {
+			t.Fatalf("read=%v: %q", read, got)
+		}
+	}
+}

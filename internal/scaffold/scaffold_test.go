@@ -102,6 +102,7 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	want.UserInactiveAccess.SuspectIPReasons, want.UserInactiveAccess.CloudRanges = []string{"waf_block", "probe", "sign_in_failure"}, true
 	want.UserInactiveAccess.RelayRanges, want.UserMultiSource.RelayRanges = true, true                                // ADR 0104
 	want.UserInactiveAccess.StrongIPReasons, want.UserInactiveAccess.Anonymous = []string{"waf_block", "probe"}, true // ADR 0107
+	want.WAFManagedLabels.Labels = RecommendedWAFLabels                                                               // ADR 0106 の 3 節
 	if !reflect.DeepEqual(normalize(got), normalize(want)) {
 		t.Fatalf("template checks differ from DefaultChecks:\n got %+v\nwant %+v", got, want)
 	}
@@ -502,6 +503,19 @@ func TestDiffNoDefaultParam(t *testing.T) {
 	for _, it := range items {
 		if it.Kind == DiffMissingParam {
 			t.Errorf("unexpected missing_param: %+v", it)
+		}
+	}
+}
+
+// 雛形の推奨のラベルは、設定の形を通り、上限に収まり、ATP と ACFP の missing_credential と ACFP の作成のパスの印を含む (守りの設定のずれの材料)。
+func TestRecommendedWAFLabels(t *testing.T) {
+	w := config.WAFManagedLabels{Labels: RecommendedWAFLabels}
+	if len(RecommendedWAFLabels) > config.MaxWAFManagedLabels || w.MissingLabel("atp") == "" || w.MissingLabel("acfp") == "" || w.Denominator("acfp") == "" {
+		t.Fatalf("%v", RecommendedWAFLabels)
+	}
+	for _, l := range RecommendedWAFLabels {
+		if !config.ValidWAFManagedLabel(l) || strings.Contains(l, "_response") {
+			t.Errorf("%q", l)
 		}
 	}
 }
