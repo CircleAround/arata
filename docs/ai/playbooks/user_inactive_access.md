@@ -17,7 +17,7 @@
   - **R** (再設定の後の利用): パスワードの再設定 (auth の行の `via=reset`) の後 `reset_window` (既定 1h) の中に、その利用者の要求があった。R だけでは報告しない (正規の再設定は毎日ある)
   - **high**: R と**強い印** 1 つ以上、または R と**弱い印** 2 つ以上。**medium**: R と弱い印 1 つ (hourly では鳴らず daily に残る。同じ日に印が増えれば同じ Key で high に上がる)
   - **N+D** (休眠のアカウントが、`return_gap` (既定 1 日) 以上空けて、直前の `reset_window` に auth の成功の行なしに戻った): 強い X と重なれば high、弱い X と重なれば medium
-  - 強い印: **強い X** (下)、**有効でない状態のアカウント** (`inactive_state`。同じ日に `states` の状態の actor の行を持つ)、**リンクを開かない再設定** (`no_link`)・**更新の繰り返し** (`update_repeat`) (この 2 つは `flow` を書いたときだけ)、
+  - 強い印: **強い X** (下)、**有効でない状態のアカウント** (`inactive_state`。同じ日に `states` の状態の actor の行を持つ)、**リンクを開かない再設定** (`no_link`)・**更新の繰り返し** (`update_repeat`。中継・共有のまとまりでは見ない) (この 2 つは `flow` を書いたときだけ)、
     **再設定の後の危ない書き込み** (`sensitive_after`。`after_reset` に書いた入口への、再設定の後 `reset_window` の中の通った要求)
   - 弱い印: **弱い X**、**休眠** (`dormant`。休眠の後に戻る本人は再設定から戻ることが多い)、**別の送り元からの申し込み** (`request_elsewhere`。リンクはあるが同じまとまりからの申し込みが無い。別の端末でメールを開く本人も多い)
   - **X (怪しい送り元)** は、再設定か利用の送り元が、次のどれかに当たるとき。allowlist の `source_ips` の送り元は X にしない
@@ -44,7 +44,7 @@
   `first_ip` (その送り元。読めなければ無い)、`signals` (印の組。`S`・`R`・`N`・`D`・`X` の順)。`unknown_state` は `state`・`date`・`requests`・`unknown_state: true`。
   印の組 (high・medium) は `marks` (印の並び。`[{"name": "x", "strength": "strong" | "weak"}, …]`、名前の順)、
   `r_severity` (R の組の重大度。S と重なって critical になっても読める)、`owner_shape` (本人の形か。`yes`・`no`・`unknown`)、
-  `flow` (`flow` を書いて読めたとき。`window`・`group` (送り元のまとまり)・`request`・`link`・`update` (段ごとの数)・`link_lag_seconds` (最後のリンクから再設定までの秒))、
+  `flow` (`flow` を書いて読めたとき。`window`・`group` (送り元のまとまり)・`shared` (中継・共有のまとまり)・`request`・`link`・`update` (段ごとの数)・`link_lag_seconds` (最後のリンクから再設定までの秒))、
   `after_reset` (書いたとき。`window`・`writes` (通った書き込みの数)・`kinds` (種類ごとの数)・`approx: true`。中身・宛先は出さない。再設定の前の書き込みを含みうる概数)、`reset_at`・`reset_ip` (R の再設定の時刻と送り元)、`use_at`・`use_ip` (利用の最初の時刻と送り元)、`prev_date` (D のとき。前回の活動の日。記録なしは `none`)、
   `x_reasons` (X のとき。送り元 → 理由: `anonymous`・`ip_list`・`cloud`・`reset_many`・`signup_burst`・`multi_source`)、`anonymous` (匿名のネットワークの出口の送り元 → `{provider}`)、
   `relay` (再設定と利用の送り元のうち中継の出口のもの。送り元 → `{provider, region, not_x}`。`not_x` は中継の出口のために X にしなかった理由で、外さなければ無い)。

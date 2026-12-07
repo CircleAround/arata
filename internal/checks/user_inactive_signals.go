@@ -371,12 +371,20 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 					addr, _ := netip.ParseAddr(rip)
 					maxU := c.Config.Flow.MaxUpdateAttempts
 					r := flowIn.evalFlow(addr, time.Unix(int64(rat), 0), c.Config.Flow.WindowDuration(), c.Ranges)
+					if al != nil {
+						if _, ok := al.SharedSource(rip, time.Unix(int64(rat), 0).UTC()); ok {
+							r.shared = true
+						}
+					}
 					for k, st := range flowMarks(r, maxU) {
 						marks[k] = st
 					}
 					owner = ownerShape(r, maxU, marks)
 					if r.known {
 						flowData = map[string]any{"window": c.Config.Flow.Window, "group": r.group, "request": r.request, "link": r.link, "update": r.update}
+						if r.shared {
+							flowData["shared"] = true // 中継・共有のまとまり: update_repeat を見ない
+						}
 						if r.linkLag >= 0 {
 							flowData["link_lag_seconds"] = r.linkLag
 						}

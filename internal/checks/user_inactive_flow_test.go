@@ -160,6 +160,14 @@ func TestResetFlowMarks(t *testing.T) {
 		{"user:7", "192.0.2.224", 7, func() { owner("192.0.2.224", 6) }, High, "no_link=strong", "no"},
 		// 同じ /24 の別の IP の段は数える
 		{"user:8", "192.0.2.225", 8, func() { owner("192.0.2.226", 8) }, "", "", "yes"},
+		// 中継の出口の本人の再設定。同じ事業者の別の出口から、同じ窓に他人の更新が 6 回あっても update_repeat にせず、本人の形 (レビューの指摘)
+		{"user:11", "10.50.0.1", 11, func() { owner("10.50.0.1", 11); putStep(m, "update", "10.60.0.2", at(11, 1), 6) }, "", "", "yes"},
+		// 同じで、出口が sign_in_failure の一覧に載っている (弱い X): 本人の形で X が消え、報告しない
+		{"user:12", "10.9.0.1", 12, func() { owner("10.9.0.1", 12); putStep(m, "update", "10.70.0.3", at(12, 2), 6) }, "", "", "yes"},
+		// shared_sources の送り元 (waf_block の一覧で弱い X): 同じ /24 の他人の更新 6 回でも update_repeat にしない
+		{"user:13", "192.0.2.160", 13, func() { owner("192.0.2.160", 13); putStep(m, "update", "192.0.2.161", at(13, 1), 6) }, "", "", "yes"},
+		// 中継でない送り元なら、同じ数の更新は update_repeat (強い)
+		{"user:14", "192.0.2.228", 14, func() { owner("192.0.2.228", 14); putStep(m, "update", "192.0.2.229", at(14, 1), 6) }, High, "update_repeat=strong", "no"},
 		// 更新の繰り返し
 		{"user:9", "192.0.2.227", 9, func() { owner("192.0.2.227", 9); putStep(m, "update", "192.0.2.227", at(9, 1), 4) }, High, "update_repeat=strong", "no"},
 	}
@@ -201,7 +209,7 @@ func TestResetFlowMarks(t *testing.T) {
 	if o := got["user:10|"+d2]; o.Severity != Medium || marksOf(o) != "x=weak" || o.Data["owner_shape"] != "unknown" {
 		t.Errorf("読んでいない日: %v %s %v", o.Severity, marksOf(o), o.Data["owner_shape"])
 	}
-	if !containsNote(notes, "再設定 (R) の流れの形") || !containsNote(notes, "流れを見ていない 1 人") || !containsNote(notes, "本人の形 3 人") {
+	if !containsNote(notes, "再設定 (R) の流れの形") || !containsNote(notes, "流れを見ていない 1 人") || !containsNote(notes, "本人の形 6 人") {
 		t.Errorf("notes: %v", notes)
 	}
 }

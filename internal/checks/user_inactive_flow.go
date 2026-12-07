@@ -27,6 +27,9 @@ import (
 //     強い X は本人の形で弱い X に下がるので、強い X があっても本人の形になりうる (3 節の「強い X は弱い X として数え」と合わせた)
 //   - 本人の形で下げるのは R の重さの X だけ。N+D の重さは下げない (本人の形は再設定の流れの根拠)
 //   - client_mismatch との重なり (3 節の強い形) は、この段では入れない (追記。A の finding の IP を読む材料が無い)
+//   - まとまりが中継の出口 (事業者で 1 つ) か、再設定の送り元が shared_sources なら、update_repeat を印にせず、本人の形の条件 3 (更新の数) も見ない。
+//     窓の update は出口を共有する他人の更新の和で、本人の再設定でも上限を超えうる (誤報の向き)。他人の要求と取り違える数は、弱い X と同じく中継・共有では使わない (追記)。
+//     no_link が他人のリンクで消えるのは見落とす向きなので、そのまま数える (ADR の「引き受けるコスト」)
 const (
 	markNoLink           = "no_link"
 	markUpdateRepeat     = "update_repeat"
@@ -140,6 +143,7 @@ func flowGroup(ip netip.Addr, ranges *ipranges.Table) string {
 // flowResult は再設定 1 つの流れの形。
 type flowResult struct {
 	known                 bool
+	shared                bool // まとまりが中継の出口か、再設定の送り元が shared_sources (他人の要求と混ざる)
 	group                 string
 	request, link, update float64
 	requestBeforeLink     bool
@@ -151,6 +155,7 @@ func (in *flowInput) evalFlow(ip netip.Addr, at time.Time, window time.Duration,
 	at = at.UTC().Truncate(time.Minute)
 	from := at.Add(-window)
 	r := flowResult{linkLag: -1, group: flowGroup(ip, ranges)}
+	r.shared = strings.HasPrefix(r.group, "relay:")
 	r.known = r.group != "" && in.known[at.Format(record.DateLayout)] && in.known[from.Format(record.DateLayout)]
 	if !r.known {
 		return r
@@ -193,7 +198,7 @@ func flowMarks(r flowResult, maxUpdates int) map[string]string {
 	} else if !r.requestBeforeLink {
 		out[markRequestElsewhere] = strengthWeak
 	}
-	if r.update >= float64(maxUpdates) {
+	if r.update >= float64(maxUpdates) && !r.shared {
 		out[markUpdateRepeat] = strengthStrong
 	}
 	return out
@@ -204,7 +209,7 @@ func ownerShape(r flowResult, maxUpdates int, marks map[string]string) string {
 	if !r.known {
 		return ownerShapeUnknown
 	}
-	if r.link == 0 || !r.requestBeforeLink || r.update >= float64(maxUpdates) {
+	if r.link == 0 || !r.requestBeforeLink || r.update >= float64(maxUpdates) && !r.shared {
 		return ownerShapeNo
 	}
 	for name, st := range marks {
