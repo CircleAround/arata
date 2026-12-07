@@ -147,6 +147,7 @@ case "$url" in
   'https://www.microsoft.com/download/details.aspx?id=56519') cp `+pageFile+` "$out" ;;
   https://download.microsoft.com/download/*/ServiceTags_Public_20261116.json) cp `+td+`/ServiceTags_Public_20261116.json "$out" ;;
   https://mask-api.icloud.com/egress-ip-ranges.csv) cp `+td+`/egress-ip-ranges.csv "$out" ;;
+  https://check.torproject.org/torbulkexitlist) cp `+td+`/torbulkexitlist "$out" ;;
   *) echo "unexpected $url" >&2; exit 99 ;;
 esac
 `)
@@ -187,6 +188,7 @@ func TestIPRangesFetch(t *testing.T) {
 		"azure page fails":     {azurePage, "'https://www.microsoft.com/download/details.aspx?id=56519'", "Azure のダウンロードの頁を取れない"},
 		"azure file fails":     {azurePage, "https://download.microsoft.com/*", "Azure の一覧を取れない"},
 		"relay fails":          {azurePage, "https://mask-api.icloud.com/egress-ip-ranges.csv", "iCloud プライベートリレーの出口の一覧を取れない"},
+		"tor fails":            {azurePage, "https://check.torproject.org/torbulkexitlist", "Tor の出口の一覧を取れない"},
 		"no azure url":         {"<html>moved</html>", "none", "1 つに決められない (0 個"},
 		"two azure urls":       {azurePage + `https://download.microsoft.com/download/1/ServiceTags_Public_20261117.json`, "none", "1 つに決められない (2 個"},
 		"not https azure url":  {`http://download.microsoft.com/download/0/ServiceTags_Public_20261116.json`, "none", "0 個"},
@@ -238,7 +240,8 @@ func TestIPRangesBuildDetectsChanges(t *testing.T) {
 		t.Fatalf("a new file is a change: %v", o)
 	}
 	b, err := os.ReadFile(filepath.Join(repo, "ip-ranges.tsv"))
-	if err != nil || !strings.HasPrefix(string(b), "# arata ip_ranges 1\n") || !strings.Contains(string(b), "#source\ticloud_relay\tfetched=2026-12-01\t") {
+	if err != nil || !strings.HasPrefix(string(b), "# arata ip_ranges 1\n") || !strings.Contains(string(b), "#source\ticloud_relay\tfetched=2026-12-01\t") ||
+		!strings.Contains(string(b), "#source\ttor_exit\tfetched=2026-12-01\t") {
 		t.Fatalf("file: %v\n%s", err, b)
 	}
 	git("add", "ip-ranges.tsv")
