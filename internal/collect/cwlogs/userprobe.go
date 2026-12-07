@@ -90,7 +90,7 @@ func (c *Collector) LongQueries() []string {
 	var out []string
 	qs := c.userQueries()
 	if c.activityCovered() {
-		if q, err := ActivityQuery(c.prof); err == nil {
+		if q, err := c.activityQuery(); err == nil {
 			qs = append(qs, q)
 		}
 	}
