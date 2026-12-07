@@ -2081,7 +2081,7 @@ arata config init --audit-account <12 桁の ID>|none [--by NAME] [--out FILE|-]
                                # 推奨設定の雛形を書き出す (既定 ./arata.yaml。監査する側のアカウントは必須。ID なら既知リストにも書く。ADR 0045) / 雛形との差分 (3 章、ADR 0014)
 arata repo init --owner O --repo R --accounts a,b --audit-account <12 桁の ID>|none --store-bucket B --region REGION
                 --alert-channel <チャンネル ID>|none [--channel a=<ID>,…] [--urgent-channel a=<ID>|same,…] --out DIR
-                [--schedule [--collect-every 1h|2h|3h|4h|6h|8h|12h [--flash]]] [--force] | --diff [--format text|json]
+                [--schedule [--collect-every 15m|1h|2h|3h|4h|6h|8h|12h [--flash]]] [--force] | --diff [--format text|json]
                                # 監査を回すリポジトリの一式を書き出す / 今ある一式とこの版の一式を比べる (9 章、ADR 0059・0060)。違いがあれば終了コード 1。
                                # チャンネル ID は、端末から打って足りないときだけ聞く。端末でなければ CONFIG_INVALID
 arata repo check <repo init と同じ引数> [--github] [--format table|json]
@@ -2218,9 +2218,12 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   high 以上は今の重大度と黙らせたときの重大度の重いほうで決め、並びはその重大度の高い順 → 黙らせた時刻の古い順。各 finding に最後の片付けの操作 (`last_action`: 理由・人・日時・forced)。
   Key・要約・理由・allowlist の対象は findings と同じく個人を特定できる値を伏せる。7 日・30 日は固定値 (設定は足さない)。状態は変えない。
   report.md には「黙らせているもの」の節を出し、理由はコードの中に入れる (Markdown として解釈させない)。`silenced` が無い報告は今までと 1 バイトも変わらない
-- 決定 (ADR 0101 の 3 節): 雛形に `fast` (`window: 1h`・`min_severity: high`・`signup_burst`・`user_inactive_access`・`user_multi_source`・`client_mismatch`) を入れる。
-  15 分の取得で判定するプロファイルで、ソースに `parts: 15m` を書いたときに意味がある。既存の設定には `config init --diff` の `missing_profile` で見える (暗黙には動かない)。
-  CloudTrail の hourly の 4 つを fast に足して 1 回の run にするかは、15 分の取得の実装で時間を測って決める
+- 決定 (ADR 0101 の 3 節): 雛形に `fast` (`window: 1h`・`min_severity: high`、チェックは hourly と同じ) を入れる。
+  15 分の取得 (`--collect-every 15m --flash`) で判定するプロファイルで、アプリのチェックはソースに `parts: 15m` を書いたときに早まる。既存の設定には `config init --diff` の `missing_profile` で見える (暗黙には動かない)。
+  決定 (CloudTrail の 4 つと trap_hit も fast に入れ、15 分の回は fast の 1 回の run だけにする。2026-12-07 の実測): `--collect-every 1h --flash` の一式の 24 回のジョブで、
+  `arata run --profile hourly` は 24〜41 秒 (中央値 29 秒)、取得は 20〜32 秒 (中央値 23 秒)、準備は 5 秒ほどで、ジョブは 1 分弱。
+  15 分の回に hourly と fast の 2 回の run を置くと 85 秒ほどで、分への切り上げで 2 分 (1 アカウント 30 日で 5,760 分)。1 回にまとめれば 1 分前後 (2,880 分)。
+  run の時間の大半はチェックの数でなくストアの取り出しと確定なので、チェックを足しても 1 回の run の時間はほとんど変わらない見込み
 - 決定 (ADR 0082): プロファイルに `min_severity` (`critical | high | medium | low`。雛形では hourly に `high`) を書いたときだけ、下限より下の観測を差分判定に渡す前に捨てる。
   findings に書かず (first_seen も reported_at も付かない)、報告にも出さない。次の下限なしの run (daily) が同じ観測を新規として報告する。ack / snooze の状態も触らない。
   入れられるのは event 型のチェックだけ (state 型は観測を捨てると既存の finding を解消してしまう。`run` は `CONFIG_INVALID`、`config check` と `doctor` は ng)。
@@ -2296,7 +2299,7 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
 - 決定 (ADR 0060 の記述の訂正): ADR 0060 は「`github/` の fmt・validate・偽の API への apply は残す」と書いたが、**`github/` を偽の API に apply するテストは、元から無い**
   (偽の GitHub API は、秘密の箱 `github/secrets/` のためだけのものだった)。秘密の箱をやめたので、Terraform のテストは fmt と validate だけで、plan も apply もしない。
   `github/` の apply は、実際の GitHub で人が plan を読んで確かめる (書き出す README の 3)
-- 決定 (取得だけのワークフロー。ADR 0078): `--collect-every <間隔>` (24 時間を割り切る `1h`〜`12h`。`--schedule` と一緒にだけ) を付けたときだけ、
+- 決定 (取得だけのワークフロー。ADR 0078): `--collect-every <間隔>` (24 時間を割り切る `1h`〜`12h` と `15m`。`--schedule` と一緒にだけ) を付けたときだけ、
   `.github/workflows/arata-collect.yml` (`arata collect --incremental` だけ。判定・報告・通知はしない) を書き出す。既定は書き出さない (ADR 0014)。
   cron の分は 25 に固定 (`25 * * * *` / `25 */N * * *`。毎時ちょうどを避け、CloudTrail の `ingest_delay` の既定より後、daily の 15 分前に 0 時の回が入る)。
   concurrency は監査と同じ group (`arata-audit-<アカウント>`、`cancel-in-progress: false`、`queue: max`) で、同じストアへの書き込みを順番にする (別の group だと STORE_CONFLICT で後の方を失う)。
@@ -2308,6 +2311,8 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   判定が 0・3 のときだけ aratam を呼ぶ (ほかは確定していないので、次の回か daily が報告する。「実行されていない」を毎時に送らない)。
   知らせ (`--alert-channel` があるとき) は、通知が失敗し、report.json の new・changed・recurred が 1 以上の回だけ送る (その指摘は報告済みなので)。
   `repo check --flash` は各アカウントの `arata.yaml` の `profiles.hourly.min_severity` (15 分の取得の一式では `profiles.fast`。ADR 0101 の 3 節) を確かめ、無ければ `REPO_FLASH_PROFILE` の ng にして足す行を出す (項目 `flash`)
+- 決定 (15 分の取得。ADR 0101 の 6 節): `--collect-every 15m` の cron は `10,25,40,55 * * * *` (`1h` の 25 分を含み、毎時ちょうどを避ける)。`--flash` なら判定は `fast` で、
+  step の id・ログの名前・知らせの文 (「15 分ごとの通知」) も fast と 15 分にする (1 時間以上の間隔の出力は変えない)。00:40 の回は daily と重なるが、同じ group (`queue: max`) で順に動き、daily が 1 回分遅れるだけなので、daily の時刻は動かさない
 - 決定 (`arata repo check`。ADR 0060): 引数は `repo init` と同じ。何も書かない。出力は doctor と同じ ok / warn / ng / skip の行で、`--format json` のスキーマは `repo-check`
   (`missing_secrets` に、足りない秘密のコマンド・値の形・取得元)。ng があれば終了コード 2、warn だけなら 0。ng と warn の行は、標準エラーにも code 付きで出す
   - ファイルの検査 (いつも): この版の一式との差 (`--diff` と同じ比べ方。`github/` の下は `terraform` の項目)、ワークフローが参照する秘密 (YAML として読み、式 `${{ }}` の中の
