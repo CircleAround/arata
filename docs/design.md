@@ -894,8 +894,15 @@ ATP・ACFP などのマネージドのルールグループが付けたラベル
 - 決定 (旧い部品): A の時の部品は残るので、凍結の列 (`a_susp_lines`) の無い部品の行は「凍結の行が無い」と読まない (分からないものを数えない)
 - 決定 (長さ): 凍結の行は、取り出した 4 つの値をつないだ組に形を 1 度だけ当てる (値ごとの parse を置かない)。A に約 780 文字を足す。
   actor・auth・signup を全部読む設定に罠と凍結を重ねると、passed_exempt 2・after_reset 2 までが上限に収まる目安。超えれば LongQueries が返し、config check と doctor が止める
-- 次の段 (3 段目の後半): 凍結の対象と操作者を A の軸に足し、時ごとの数 (`suspension_events_hour`)・操作者ごとの数 (`suspension_by_operator`)・解除されていない凍結の表 (`suspension_open`) と、
-  チェック `account_suspension` (急増・API の鍵・残る凍結) を作る
+- 決定 (3 段目の後半。案 C): 凍結の対象と操作者の ID は、A でなく解釈率のクエリの 2 段目の軸 (`susp_id`・`susp_by_id`) に足す。凍結の無い要求ではどれも null で、
+  行が割れるのは凍結の要求だけ。1 段目に要求の最初の時刻 (`rl_susp_ts`)、2 段目にその最も早いものと遅いもの (`rl_susp_t0`・`rl_susp_t1`) を足す (列だけで行は増えない)。
+  A の長さは変えない。行の上限 (1 本 10000 行。hourly のソースは 1 時間ごと) では、`lines_total` の小さい凍結の行から落ちる (解釈率は守られ、凍結の数は下限。truncated に出る)
+- 決定 (日の値。From は `http_user`): `suspension_events_hour` (key = `<action>|<by の種類>|<時 00〜23>`)、`suspension_by_operator` (key = `<by の種類>:<by の ID>`。lock の数。
+  日ごとに 100 の操作者まで、超えた分は `<種類>:other`)、`suspension_by_operator_hour` (key = `<…>|<時>`。API の鍵ごとの平常帯の材料。ADR の 2 節に無いので追記)、`suspension_open_dropped`。
+  時は凍結の行のある要求の最初の時刻 (`rl_susp_t0`)。hourly のソースでは部品が 1 時間なので正確、日の頭から読むソースでは、同じ日に同じ操作者が同じ対象に同じ action を 2 度したときだけ概数
+- 決定 (表の材料): 対象の ID ごとに、その日の最初と最後の lock と最後の release (`rl_susp_t0`・`rl_susp_t1`) を `suspension_open` に当てる (5-2)。知らない action (other) は当てない。
+  段 3 の前半の版の部品の行 (ID の列が無い) は数だけを数え、時の値の外は使わない
+- 次の段: チェック `account_suspension` (急増・API の鍵・残る凍結) と、`trap_hit`・`user_inactive_access` の related
 
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
@@ -1277,6 +1284,7 @@ SQLite ファイルは数十 MB 程度に収まる想定 (集計のみ保存す�
 | `ip_list_days` | date, source, reason, ip, count | 決定 (ADR 0069。schema 9): 怪しい IP の一覧。収集が成功した cloudwatch-logs のソースについて、読んだ日の一覧を日の値 (`waf_block_ip_suspect`・`waf_allow_probe_ip`・`probe_hits`・`sign_in_failures`) から作り直し、(date, source) ごとに丸ごと置き換える (日の値の作り直しで二重に数えない)。IP は `netip` で読み直した正規の形だけ。allowlist の `source_ips` の IP は載せない。first_seen・last_seen・件数は読むときに組み立てる。raw には書かず、rebuild は既存の SQLite から引き継ぐ。決定: 保持の期間 (`retention.ip_list`) より前の日の行は、書くときに全部のソースについて消す (prune がまだ無いので `metric_parts` と同じく書くときに消す)。run の stats の `ip_list` に理由ごとの載った (日, ソース, IP) の数・読めなかった値の数・既知の送信元の数・sign_in_failure の日 / 窓の載り方の数を残す |
 | `user_last_seen` | source, kind, id, first_date, last_date, prev_date | 決定 (ADR 0098 の 4 節。schema 10): 利用者の最後の活動の日 (印 D の材料)。A (2-11) を時ごとに読んだとき、その時のふつうの利用者 (state なし。by の要求は外してある) で進める。持つのは種類・内部の ID・日だけ (時刻・送り元・パスは持たない)。ADR の表に `prev_date` (last_date の前の活動の日) を足した: 同じ日のほかの時を読んでも「その日より前の最後の日」を返すため。読み残した前の日を後で読んだときは last_date を戻さず、分からなければ「?」(休眠と取り違えない)。始まりの日は `meta` の `user_last_seen_since:<source>`。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.user_last_seen` より古い last_date の行は、書くときに消す |
 | `ip_user_days` | date, source, ip, users | 決定 (ADR 0099 の 7 節。schema 11): IP ごとの、通った要求をした異なる利用者の数 (`user_multi_source` の止める案の巻き添えの根拠)。`user_multi_source` のソースで、A (2-11) から日の値を作るとき、その日の行から (date, source) ごとに丸ごと置き換える。数えるのは state の無い利用者の通った要求だけ (state・`by` の付いた要求、登録・auth だけの行は数えない)。持つのは IP と数だけ (利用者と IP の組は持たない)。IP は `netip` の正規の形だけ (ストアでも確かめ直す)。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.ip_user_days` より前の日の行は、書くときに全部のソースについて消す |
+| `suspension_open` | source, id, by_kind, locked_at, last_lock, last_release | 決定 (ADR 0106 の 2 節。schema 14): 凍結の状態。`request.suspension` を書いたソースで、解釈率のクエリの日ごとの結果から、対象の ID ごとの最初と最後の lock と最後の release を当てる (2-16)。開いている (解除されていない) のは `last_lock > last_release` の行。ADR の表に `last_lock`・`last_release` を足した: 行を消さずに最後の時刻の大きい方を残せば、同じ日の作り直しでも前の日を後から当てても結果が変わらない。`locked_at` は閉じていた行が開くときだけ決める。持つのは対象の ID・種類・時刻だけ (操作者の ID は日の値だけ)。始まりの日は `meta` の `suspension_open_since:<source>`。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.suspension_open` より前に最後の動きのある行は書くときに消し、解除されないまま消した数を日の値 `suspension_open_dropped` に残す |
 | `findings` | id, check, key, severity, first_seen, last_seen, last_changed, status (open/resolved/acked/snoozed), reported_at, fingerprint, data, suppressed_severity, evidence, settled_evidence, settled_at | 差分判定の中核。決定: `fingerprint` 列を追加 (4-2)。決定: `suppressed_severity` (ack / snooze したときの重大度。open / resolved では空) を追加 (schema 5、ADR 0022)。移行では既存の acked / snoozed の行に今の severity を入れる。決定 (ADR 0103。schema 12): `evidence` (観測した証拠の和。JSON)、`settled_evidence`・`settled_at` (resolve・snooze の時点の証拠と時刻。open・acked では空)。中身は engine が data から作る |
 | `posture` | check, resource, value, first_seen, last_changed | 姿勢チェックの現在値。決定: 作らず `snapshot_items` にまとめた (ADR 0015) |
 | `snapshot_items` | kind, source, key, data, collected_at | 決定: アカウント単位の状態 (認証情報レポート・GuardDuty・Access Analyzer・姿勢・WAF の WebACL の設定) の最新のスナップショット。収集が成功したときだけ (kind, source) 単位で丸ごと置き換える (ADR 0015)。決定 (ADR 0033): 置き換えたら raw に `snapshot_replaced` の行 (置き換えた収集の時刻と件数) を書く (0 件の置き換えと失敗した収集を rebuild が見分ける) |
@@ -1296,6 +1304,7 @@ retention:
   ip_list:   30d       # 怪しい IP の一覧 (ADR 0069)。書くときに消す。ip_list.active 以上
   user_last_seen: 400d # 利用者の最後の活動の日 (ADR 0098)。書くときに消す。日の単位で、user_inactive_access.dormant_days 以上
   ip_user_days: 15d    # IP ごとの利用者の数 (ADR 0099)。書くときに消す。日の単位で 15d 以上 (止める案の根拠は評価する日の前の 14 日)
+  suspension_open: 400d # 凍結の状態 (ADR 0106)。最後の動きがこれより古い行は書くときに消す。日の単位
 ```
 
 `prune` は `run` の最後に自動で走り、`arata prune --dry-run` で対象を確認できる。
@@ -1311,6 +1320,7 @@ retention:
 | `metrics` | 作れる | ソースごとに日付順・行順に置き換える |
 | `snapshot_items` | 作れる | (kind, source) ごとに、最後の `snapshot_replaced` の収集の項目 |
 | `user_last_seen` | **作れない** | 既存の SQLite から引き継ぐ (時の部品から作る派生の表。過ぎた日の部品は消えているので作り直せない。ADR 0098 の 4 節) |
+| `suspension_open` | **作れない** | 既存の SQLite から引き継ぐ (時の部品から作る派生の表。ADR 0106 の 2 節) |
 | `runs` / `findings` / `finding_events` / `meta` | **作れない** | 既存の SQLite から引き継ぐ (ack / snooze・`suppressed_severity`・reported_at・期間レポートの履歴を含む) |
 | `principals.status` | **作れない** | ARN ごとに既存の SQLite から引き継ぐ。既存に無い主体は unknown (次の run が allowlist と同期する) |
 

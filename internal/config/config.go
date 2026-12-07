@@ -180,19 +180,23 @@ type Retention struct {
 	UserLastSeen time.Duration `yaml:"-"`
 	// IPUserDays は IP ごとの利用者の数 (ip_user_days) の保持の期間 (ADR 0099 の 7 節)。これより前の日の行は書くときに消す。
 	IPUserDays time.Duration `yaml:"-"`
+	// SuspensionOpen は凍結の状態 (suspension_open) の保持の期間 (ADR 0106 の 2 節)。最後の動きがこれより古い行は書くときに消す
+	// (解除されないまま消した凍結の数は日の値 suspension_open_dropped に残す)。
+	SuspensionOpen time.Duration `yaml:"-"`
 
-	RawJSONLRaw     string `yaml:"raw_jsonl"`
-	EventsRaw       string `yaml:"events"`
-	MetricsRaw      string `yaml:"metrics"`
-	FindingsRaw     string `yaml:"findings"`
-	RunsRaw         string `yaml:"runs"`
-	IPListRaw       string `yaml:"ip_list"`
-	UserLastSeenRaw string `yaml:"user_last_seen"`
-	IPUserDaysRaw   string `yaml:"ip_user_days"`
+	RawJSONLRaw       string `yaml:"raw_jsonl"`
+	EventsRaw         string `yaml:"events"`
+	MetricsRaw        string `yaml:"metrics"`
+	FindingsRaw       string `yaml:"findings"`
+	RunsRaw           string `yaml:"runs"`
+	IPListRaw         string `yaml:"ip_list"`
+	UserLastSeenRaw   string `yaml:"user_last_seen"`
+	IPUserDaysRaw     string `yaml:"ip_user_days"`
+	SuspensionOpenRaw string `yaml:"suspension_open"`
 }
 
 // DefaultRetention は保持期間の既定値 (設計書 5-3)。
-var DefaultRetention = Retention{RawJSONLRaw: "365d", EventsRaw: "90d", MetricsRaw: "400d", FindingsRaw: "180d", RunsRaw: "400d", IPListRaw: "30d", UserLastSeenRaw: "400d", IPUserDaysRaw: "15d"}
+var DefaultRetention = Retention{RawJSONLRaw: "365d", EventsRaw: "90d", MetricsRaw: "400d", FindingsRaw: "180d", RunsRaw: "400d", IPListRaw: "30d", UserLastSeenRaw: "400d", IPUserDaysRaw: "15d", SuspensionOpenRaw: "400d"}
 
 // DefaultRegion は aws.region の既定値。
 const DefaultRegion = "ap-northeast-1"
@@ -348,6 +352,7 @@ func (c *Config) applyDefaults() error {
 		{&c.Retention.IPListRaw, &c.Retention.IPList, DefaultRetention.IPListRaw},
 		{&c.Retention.UserLastSeenRaw, &c.Retention.UserLastSeen, DefaultRetention.UserLastSeenRaw},
 		{&c.Retention.IPUserDaysRaw, &c.Retention.IPUserDays, DefaultRetention.IPUserDaysRaw},
+		{&c.Retention.SuspensionOpenRaw, &c.Retention.SuspensionOpen, DefaultRetention.SuspensionOpenRaw},
 	}
 	for _, d := range defaults {
 		if *d.raw == "" {
@@ -505,6 +510,9 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateUserLastSeen(); err != nil {
 		return err
+	}
+	if c.Retention.SuspensionOpen%(24*time.Hour) != 0 {
+		return fmt.Errorf("config: retention.suspension_open must be whole days (got %q)", c.Retention.SuspensionOpenRaw)
 	}
 	if err := c.validateIPUserDays(); err != nil {
 		return err

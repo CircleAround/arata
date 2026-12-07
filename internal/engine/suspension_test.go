@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/report"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // 凍結の行の coverage (ADR 0106 の 2 節)。値はすべて架空。
@@ -93,5 +95,33 @@ func TestDoctorSuspension(t *testing.T) {
 	row = suspensionDoctorRow(t, rows...)
 	if row.Status != DoctorWarn || !strings.Contains(row.Detail, "suspension の行の、形に合わない値を捨てた") {
 		t.Fatalf("形に合わない: %+v", row)
+	}
+}
+
+// run は凍結の行を表 suspension_open に当て、時ごと・操作者ごとの日の値を残す (ADR 0106 の 2 節。案 C)。
+func TestSuspensionOpenFromRun(t *testing.T) {
+	h := newHarnessWith(t, suspensionSource(), "")
+	ctx := context.Background()
+	h.logs.On("as lines_total", userRows(
+		userRow("400", "user_kind", "user", "rl_users", "1", "rl_user_lines", "1", "rl_kind_user", "400"),
+		userRow("1", "susp_action", "lock", "susp_by_kind", "api_key", "susp_id", "42", "susp_by_id", "3", "rl_susps", "1", "rl_susp_lines", "1", "rl_kind_susp", "1",
+			"rl_susp_t0", "2026-10-21 02:00:00.000", "rl_susp_t1", "2026-10-21 02:00:00.000"),
+		userRow("1", "susp_action", "lock", "susp_by_kind", "admin", "susp_id", "43", "susp_by_id", "7", "rl_susps", "1", "rl_susp_lines", "1", "rl_kind_susp", "1",
+			"rl_susp_t0", "2026-10-21 03:00:00.000", "rl_susp_t1", "2026-10-21 03:00:00.000"),
+		userRow("1", "susp_action", "release", "susp_by_kind", "admin", "susp_id", "43", "susp_by_id", "7", "rl_susps", "1", "rl_susp_lines", "1", "rl_kind_susp", "1",
+			"rl_susp_t0", "2026-10-21 04:00:00.000", "rl_susp_t1", "2026-10-21 04:00:00.000"),
+	))
+	e := h.open(t)
+	cr := e.Collect(ctx, collect.Window{From: h.now.Add(-24 * time.Hour), To: h.now}, CollectOptions{})
+	if len(cr.SourcesFailed) != 0 {
+		t.Fatalf("%+v", cr)
+	}
+	rows, since, err := e.st.OpenSuspensions(ctx, "web")
+	if err != nil || len(rows) != 1 || rows[0].ID != "42" || rows[0].ByKind != "api_key" || since != "2026-10-21" {
+		t.Fatalf("open %v (%s, %v)", rows, since, err)
+	}
+	ms, err := e.st.Metrics(ctx, store.MetricFilter{Metric: "suspension_by_operator_hour"})
+	if err != nil || len(ms) != 2 {
+		t.Fatalf("%v %v", ms, err)
 	}
 }

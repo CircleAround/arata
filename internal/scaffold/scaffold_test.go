@@ -107,7 +107,8 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 		t.Fatalf("template checks differ from DefaultChecks:\n got %+v\nwant %+v", got, want)
 	}
 	r := config.DefaultRetention
-	if doc.Retention["raw_jsonl"] != r.RawJSONLRaw || doc.Retention["runs"] != r.RunsRaw || len(doc.Retention) != 8 || doc.Retention["ip_list"] != r.IPListRaw || doc.Retention["ip_user_days"] != r.IPUserDaysRaw {
+	if doc.Retention["raw_jsonl"] != r.RawJSONLRaw || doc.Retention["runs"] != r.RunsRaw || len(doc.Retention) != 9 || doc.Retention["ip_list"] != r.IPListRaw || doc.Retention["ip_user_days"] != r.IPUserDaysRaw ||
+		doc.Retention["suspension_open"] != r.SuspensionOpenRaw {
 		t.Fatalf("retention: %v", doc.Retention)
 	}
 }

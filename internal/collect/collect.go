@@ -214,6 +214,18 @@ type SuspensionStats struct {
 	Invalid int64
 	// LockWithoutSuspension は罠の lock なのに、同じ要求に system の lock の凍結の行が無い数。罠の行も読むソースだけ (ほかは nil)。
 	LockWithoutSuspension *int64
+	// Hours は <action>|<by の種類>|<時 00〜23> ごとの数 (日の値 suspension_events_hour。時は凍結の行のある要求の最初の時刻)。
+	Hours map[string]int64
+	// Operators は <by の種類>:<by の ID> ごとの凍結 (lock) の数、OperatorHours はその <…>|<時> ごと (suspension_by_operator・_hour)。
+	Operators, OperatorHours map[string]int64
+	// Targets は対象の ID ごとの、その日の lock と release の時刻 (表 suspension_open の材料。action と種類が分かるものだけ)。
+	Targets map[string]*SuspensionTarget
+}
+
+// SuspensionTarget は対象 1 つの、ある日の凍結の材料。時刻のゼロは「無い」。ByKind は最初の lock の種類。
+type SuspensionTarget struct {
+	ByKind                           string
+	LockFirst, LockLast, ReleaseLast time.Time
 }
 
 // TrapStats は罠の当たりの行の集計 (ADR 0106 の 1 節)。数はどれも「数えたリクエスト」の単位。

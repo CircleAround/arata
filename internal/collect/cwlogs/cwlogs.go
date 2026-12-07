@@ -84,6 +84,10 @@ type Collector struct {
 	LastSeenRetentionDays int
 	// IPUsers は IP ごとの利用者の数 (ip_user_days。ADR 0099 の 7 節) の置き場所 (engine がストアを渡す)。nil なら書かない。
 	IPUsers IPUserStore
+	// Suspensions は凍結の状態 (suspension_open。ADR 0106 の 2 節) の置き場所 (engine がストアを渡す)。nil なら書かない。
+	Suspensions SuspensionStore
+	// SuspensionRetentionDays は suspension_open を残す日数 (retention.suspension_open。0 なら消さない)。
+	SuspensionRetentionDays int
 	// IPUsersRetentionDays は ip_user_days を残す日数 (retention.ip_user_days。0 なら消さない)。
 	IPUsersRetentionDays int
 	// readFrom は時の単位で読む収集の、読んでいる範囲の始まりの日 (部分の行をその日より前だけ消す)。

@@ -63,6 +63,9 @@ const (
 	rlSusp      = "rl_susp"       // 形に合った最後の組 (`<action> <対象の ID> <by の種類> <by の ID>`)
 	rlSuspRaw   = rlPrefix + "sx" // 行の中で組にした一時フィールド
 	rlKindSusp  = "rl_kind_susp"
+	rlSuspTS    = "rl_susp_ts" // 1 段目: 要求の最初の時刻 (解釈率のクエリだけ)
+	rlSuspT0    = "rl_susp_t0" // 2 段目: その最も早いもの
+	rlSuspT1    = "rl_susp_t1" // 2 段目: その最も遅いもの
 	// 緩い形の数 (ADR 0098 の 1 節の「取り違えの備え」)。解釈率のクエリだけが数える
 	rlUserState = "rl_user_st" // actor の組の 3 つ目 (state。無ければ "-")
 )
@@ -103,6 +106,11 @@ const (
 	MetricSuspensionEvents  = "suspension_events"  // 凍結・解除の数 (key = <action>|<by の種類>。action は lock・release・other、種類は admin・api_key・system・other)
 	MetricSuspensionInvalid = "suspension_invalid" // 凍結の行はあるが、値が形に合わず捨てたリクエストの数 (key なし)
 	MetricSuspensionUnknown = "suspension_unknown" // action か by の種類が形に合うが知らない値で、other に寄せた数 (key なし)
+	// 段 3 の後半 (ADR 0106 の 2 節。案 C: 解釈率のクエリの軸から作る)
+	MetricSuspensionEventsHour  = "suspension_events_hour"      // key = <action>|<by の種類>|<時 00〜23> (時は凍結の行のある要求の最初の時刻)
+	MetricSuspensionByOperator  = "suspension_by_operator"      // key = <by の種類>:<by の ID>。凍結 (lock) の数。操作者は日ごとに maxSuspOperators まで (超えた分は <種類>:other)
+	MetricSuspensionByOperatorH = "suspension_by_operator_hour" // key = <by の種類>:<by の ID>|<時>。同じ数の時ごとの内訳 (API の鍵ごとの平常帯の材料)
+	MetricSuspensionOpenDropped = "suspension_open_dropped"     // key なし。保持の期間を過ぎて表から消した、解除されていない凍結の数 (0 は書かない)
 	// MetricTrapLockNoSuspension は罠の lock なのに、同じ要求に system の lock の凍結の行が無い数 (key なし。罠と凍結の両方の行を読むソースだけ。
 	// アプリの側の凍結の失敗か、行の出し忘れ。doctor が warn にする)
 	MetricTrapLockNoSuspension = "trap_lock_without_suspension"
@@ -497,6 +505,10 @@ func (st *requestStage) userAggs(lines bool) []string {
 	}
 	if len(st.suspFields) > 0 {
 		aggs = append(aggs, "count("+rlSuspFlag+") as "+rlSuspLines, "count("+rlValid+"susp) as "+rlSusps, "latest("+rlValid+"susp) as "+rlSusp)
+		if lines {
+			// 凍結の時刻 (時の値と表 suspension_open の材料)。A は持たない (A の長さ。案 C)
+			aggs = append(aggs, "min(@timestamp) as "+rlSuspTS)
+		}
 	}
 	if lines {
 		for _, l := range st.looseLines() {
@@ -546,8 +558,10 @@ func (st *requestStage) userLines() (aggs, group []string) {
 	if len(st.suspFields) > 0 {
 		// 凍結の数は日の値に数えるだけなので、対象と操作者の ID は軸にしない (行を増やさない。操作者ごとの数は A が数える)。
 		// 罠の軸と同じ行にあるので、罠の lock と凍結の行の有無を突き合わせられる (lock_without_suspension)
-		aggs = append(aggs, "sum("+rlSuspLines+") as "+rlKindSusp)
-		group = append(group, "susp_action", "susp_by_kind", rlSusps, rlSuspLines)
+		aggs = append(aggs, "sum("+rlSuspLines+") as "+rlKindSusp, "min("+rlSuspTS+") as "+rlSuspT0, "max("+rlSuspTS+") as "+rlSuspT1)
+		// 決定 (ADR 0106 の 2 節の追記。案 C): 対象と操作者の ID も軸にする。凍結の無い要求ではどれも null で、行が割れるのは凍結の要求だけ (ほぼ 1 件 1 行)。
+		// 行の上限では lines_total の小さい凍結の行から落ちる (解釈率は守られ、凍結の数は下限になる。truncated に出る)
+		group = append(group, "susp_action", "susp_by_kind", "susp_id", "susp_by_id", rlSusps, rlSuspLines)
 	}
 	for _, l := range st.looseLines() {
 		aggs = append(aggs, "sum("+l.lines+") as "+l.total)
@@ -574,7 +588,8 @@ func (st *requestStage) newStats(expected float64) collect.RequestStats {
 		rs.Traps = &collect.TrapStats{ByResult: map[string]int64{}, Hits: map[string]int64{}, Skips: map[string]int64{}}
 	}
 	if len(st.suspFields) > 0 {
-		rs.Suspensions = &collect.SuspensionStats{Events: map[string]int64{}}
+		rs.Suspensions = &collect.SuspensionStats{Events: map[string]int64{}, Hours: map[string]int64{}, Operators: map[string]int64{}, OperatorHours: map[string]int64{},
+			Targets: map[string]*collect.SuspensionTarget{}}
 		if len(st.trapFields) > 0 {
 			rs.Suspensions.LockWithoutSuspension = new(int64)
 		}
@@ -628,9 +643,21 @@ func readUserRow(r map[string]string, rr *requestRow) {
 	} else if num(r[rlTrapLines]) > 0 {
 		rr.TrapInvalid = true
 	}
-	// 凍結の行 (ADR 0106 の 2 節): 解釈率のクエリは ID を軸にしない (none を置いて同じ規則で読む)
-	if sp, ok := ParseSuspension(strings.Join([]string{r["susp_action"], "none", r["susp_by_kind"], "none"}, " ")); ok && num(r[rlSusps]) > 0 {
+	// 凍結の行 (ADR 0106 の 2 節)。段 3 の前半の版の部品の行は対象と操作者の ID の列を持たない (none を置いて数だけを読む)
+	id, byID := r["susp_id"], r["susp_by_id"]
+	_, hasID := r["susp_id"]
+	if !hasID {
+		id, byID, rr.SuspLegacy = "none", "none", true
+	}
+	if sp, ok := ParseSuspension(strings.Join([]string{r["susp_action"], id, r["susp_by_kind"], byID}, " ")); ok && num(r[rlSusps]) > 0 {
 		rr.Susp = &sp
+		if t, ok := parseTime(r[rlSuspT0]); ok {
+			rr.SuspT0 = t
+			rr.SuspT1 = t
+			if t1, ok := parseTime(r[rlSuspT1]); ok && !t1.Before(t) {
+				rr.SuspT1 = t1
+			}
+		}
 	} else if num(r[rlSuspLines]) > 0 {
 		rr.SuspInvalid = true
 	}
@@ -715,6 +742,53 @@ func addUserRow(st *collect.RequestStats, rr requestRow, hits int64) {
 		}
 		if rr.LockNoSusp && s.LockWithoutSuspension != nil {
 			*s.LockWithoutSuspension += hits
+		}
+		addSuspension(s, rr, hits)
+	}
+}
+
+// maxSuspOperators は日ごとの操作者の key の上限 (超えた操作者は <種類>:other。ログ由来の値で key を増やし続けない)。
+const maxSuspOperators = 100
+
+// addSuspension は凍結の行 1 つ (hits 件) を、時ごと・操作者ごとの数と表の材料に足す (ADR 0106 の 2 節。案 C)。
+// 時刻の読めない行と、ID の列の無い行 (段 3 の前半の版の部品) は数 (Total・Events) だけ。
+func addSuspension(s *collect.SuspensionStats, rr requestRow, hits int64) {
+	sp := rr.Susp
+	if sp == nil || rr.SuspT0.IsZero() {
+		return
+	}
+	hour := rr.SuspT0.UTC().Format("15")
+	s.Hours[sp.Action+"|"+sp.ByKind+"|"+hour] += hits
+	if rr.SuspLegacy {
+		return
+	}
+	if sp.Action == SuspLock {
+		op := sp.ByKind + ":" + sp.ByID
+		if _, seen := s.Operators[op]; !seen && len(s.Operators) >= maxSuspOperators {
+			op = sp.ByKind + ":" + otherKey
+		}
+		s.Operators[op] += hits
+		s.OperatorHours[op+"|"+hour] += hits
+	}
+	if sp.Action == otherKey {
+		return // 知らない action は表の材料にしない
+	}
+	tg := s.Targets[sp.ID]
+	if tg == nil {
+		tg = &collect.SuspensionTarget{}
+		s.Targets[sp.ID] = tg
+	}
+	switch sp.Action {
+	case SuspLock:
+		if tg.LockFirst.IsZero() || rr.SuspT0.Before(tg.LockFirst) {
+			tg.LockFirst, tg.ByKind = rr.SuspT0, sp.ByKind
+		}
+		if rr.SuspT1.After(tg.LockLast) {
+			tg.LockLast = rr.SuspT1
+		}
+	case SuspRelease:
+		if rr.SuspT1.After(tg.ReleaseLast) {
+			tg.ReleaseLast = rr.SuspT1
 		}
 	}
 }
@@ -889,6 +963,14 @@ func (c *Collector) emitUsers(ctx context.Context, day string, st *collect.Reque
 			if err := emit(MetricTrapLockNoSuspension, "", *s.LockWithoutSuspension); err != nil {
 				return err
 			}
+		}
+		for name, m := range map[string]map[string]int64{MetricSuspensionEventsHour: s.Hours, MetricSuspensionByOperator: s.Operators, MetricSuspensionByOperatorH: s.OperatorHours} {
+			if err := keyed(name, m); err != nil {
+				return err
+			}
+		}
+		if err := c.applySuspensions(ctx, day, s, sink); err != nil {
+			return err
 		}
 	}
 	return nil

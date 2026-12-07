@@ -191,6 +191,20 @@ type IPUserRow struct {
 	Users  int
 }
 
+// SuspensionEvent は対象 1 つの、ある日の凍結の材料 (ADR 0106 の 2 節)。時刻のゼロは「無い」。
+type SuspensionEvent struct {
+	ID     string // 対象の利用者の ID
+	ByKind string // その日の最初の lock の種類 (admin・api_key・system・other)
+	// LockFirst・LockLast はその日の最初と最後の lock、ReleaseLast は最後の release。
+	LockFirst, LockLast, ReleaseLast time.Time
+}
+
+// SuspensionOpen は開いている (解除されていない) 凍結の 1 行。LockedAt は今の凍結の始まり (始まりの日からの凍結だけ見える)。
+type SuspensionOpen struct {
+	Source, ID, ByKind string
+	LockedAt           time.Time
+}
+
 // Query は読み取り側。チェックの Evaluate にはこれだけを渡す。
 type Query interface {
 	Events(ctx context.Context, from, to time.Time, f EventFilter) ([]record.TrailEvent, error)
@@ -275,6 +289,11 @@ type Store interface {
 	// ReplaceIPUserDay は (source, date) の IP ごとの利用者の数を丸ごと置き換え、keepFrom より前の日の行を消す (ADR 0099 の 7 節)。
 	// rows の Date・Source は使わない。形に合わない IP・負の数の行は書かない。
 	ReplaceIPUserDay(ctx context.Context, source, date string, rows []IPUserRow, keepFrom string) error
+	// ApplySuspensions は日 date の凍結の材料 (ID ごと) を suspension_open に当て、keepFrom (ゼロでなければ) より前に最後の動きのある行を消す (ADR 0106 の 2 節)。
+	// 返すのは消した行のうち開いていた (解除されていない) 凍結の数。形に合わない ID・知らない種類の材料は書かない。同じ日を何度当てても、前の日を後から当てても結果は同じ。
+	ApplySuspensions(ctx context.Context, source, date string, evs []SuspensionEvent, keepFrom time.Time) (dropped int, err error)
+	// OpenSuspensions はソースの開いている凍結 (ID の順) と、表の始まりの日 (まだ無ければ "") を返す。
+	OpenSuspensions(ctx context.Context, source string) (rows []SuspensionOpen, since string, err error)
 	// AddFindingEvents は状態遷移を追記する。
 	AddFindingEvents(ctx context.Context, evs []FindingEvent) error
 	// Path はストアのファイルがあるローカルのディレクトリ (s3 では一時ディレクトリ)。
