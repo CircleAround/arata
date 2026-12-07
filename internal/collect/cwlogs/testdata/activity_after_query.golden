@@ -1,0 +1,62 @@
+parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| parse @message /(?<rl_ku> -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?<rl_user_kind>[a-z_]{1,32}) id=(?<rl_user_id>[A-Za-z0-9_-]{1,64})(?: state=(?<rl_user_state>[a-z_]{1,32}))?(?: by=(?<rl_by_kind>[a-z_]{1,32}):(?<rl_by_id>[A-Za-z0-9_-]{1,64}))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user_state /^(?<rl_v_user_state>[a-z_]{1,32})$/
+| parse rl_by_kind /^(?<rl_v_by_kind>[a-z_]{1,32})$/
+| parse rl_by_id /^(?<rl_v_by_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, ""), " ", coalesce(rl_v_user_state, rl_user_state, "-")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,32}|-))$/
+| fields concat(coalesce(rl_v_by_kind, ""), " ", coalesce(rl_v_by_id, "")) as rl_bp
+| parse rl_bp /^(?<rl_v_by>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_ka> -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?<rl_auth_result>success|failure|impersonate) kind=(?<rl_auth_kind>[a-z_]{1,32}) id=(?<rl_auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?<rl_auth_via>[a-z_]{1,32}))?(?: by=(?<rl_auth_by_kind>[a-z_]{1,32}):(?<rl_auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?<rl_auth_reason>[a-z_]{1,64}))?)$/
+| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/
+| parse rl_auth_kind /^(?<rl_v_auth_kind>[a-z_]{1,32})$/
+| parse rl_auth_id /^(?<rl_v_auth_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_via /^(?<rl_v_auth_via>[a-z_]{1,32})$/
+| parse rl_auth_by_kind /^(?<rl_v_auth_by_kind>[a-z_]{1,32})$/
+| parse rl_auth_by_id /^(?<rl_v_auth_by_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_reason /^(?<rl_v_auth_reason>[a-z_]{1,64})$/
+| parse @message /(?<rl_ks> -- : \[[A-Za-z0-9_@-]{1,255}\] signup result=(?<rl_signup_result>success) kind=(?<rl_signup_kind>[a-z_]{1,32}) id=(?<rl_signup_id>[A-Za-z0-9_-]{1,64})(?: via=(?<rl_signup_via>[a-z_]{1,32}))?(?: by=(?<rl_signup_by_kind>[a-z_]{1,32}):(?<rl_signup_by_id>[A-Za-z0-9_-]{1,64}))?)$/
+| parse rl_signup_result /^(?<rl_v_signup_result>success)$/
+| parse rl_signup_kind /^(?<rl_v_signup_kind>[a-z_]{1,32})$/
+| parse rl_signup_id /^(?<rl_v_signup_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_signup_via /^(?<rl_v_signup_via>[a-z_]{1,32})$/
+| parse rl_signup_by_kind /^(?<rl_v_signup_by_kind>[a-z_]{1,32})$/
+| parse rl_signup_by_id /^(?<rl_v_signup_by_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_signup_kind, ""), " ", coalesce(rl_v_signup_id, "")) as rl_sp
+| parse rl_sp /^(?<rl_v_signup>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_signup_by_kind, ""), " ", coalesce(rl_v_signup_by_id, "")) as rl_sbp
+| parse rl_sbp /^(?<rl_v_signup_by>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields bin(1h) as rl_bin
+| parse rl_path /^(?<rl_m_ar_outbound_0>\/)messages(?<rl_m_ar_outbound_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ar_outbound_1>\/)api\/v1\/messages(?<rl_m_ar_outbound_1_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ar_email_change_0>\/)account\/email(?<rl_m_ar_email_change_0_g1>[?#].*)?$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ar_outbound_0) as ar_outbound_0, earliest(rl_m_ar_outbound_1) as ar_outbound_1, earliest(rl_m_ar_email_change_0) as ar_email_change_0, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_auth_by_kind) as auth_by_kind, latest(rl_v_auth_by_id) as auth_by_id, latest(rl_v_auth_reason) as auth_reason, count(rl_ks) as rl_signup_lines, count(rl_v_signup) as rl_signups, latest(rl_v_signup_result) as signup_result, latest(rl_v_signup_via) as signup_via, count(rl_v_signup_by) as rl_signup_bys, latest(rl_v_signup) as rl_signup, latest(rl_v_signup_by) as rl_signup_by by rl_request_id
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64}) (?<rl_user_st>[a-z_]{1,32}|-)$/
+| parse rl_user_st /^(?<user_state>[a-z_]{1,5}|[a-z_]{7,32}|[b-z_][a-z_]{5}|a[abd-z_][a-z_]{4}|ac[a-su-z_][a-z_]{3}|act[a-hj-z_][a-z_]{2}|acti[a-uw-z_][a-z_]|activ[a-df-z_])$/
+| parse rl_by /^(?<by_kind>[a-z_]{1,32}) (?<by_id>[A-Za-z0-9_-]{1,64})$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter not ispresent(by_id)
+| filter not ispresent(rl_signup_by)
+| filter not ispresent(auth_by_id)
+| fields concat(coalesce(auth_result, ""), " ", coalesce(auth_via, ""), " ", coalesce(auth_kind, ""), " ", coalesce(auth_id, "")) as a_au
+| parse a_au /^success (?<a_avia>[a-z_]{1,32})? (?<a_akind>[a-z_]{1,32}) (?<a_aid>[A-Za-z0-9_-]{1,64})$/
+| parse rl_signup /^(?<a_skind>[a-z_]{1,32}) (?<a_sid>[A-Za-z0-9_-]{1,64})$/
+| fields coalesce(user_id, a_aid, a_sid) as a_any
+| filter ispresent(a_any)
+| fields coalesce(user_state, a_sid, a_aid) as a_m
+| fields concat(method, " ", status) as a_ms
+| parse a_ms /^(?:(?:GET|HEAD) 3\d\d|\S+ (?<a_pr>3\d\d)|\S+ (?<a_ok>2\d\d))$/
+| parse a_ms /^(?:POST|PUT|PATCH|DELETE) (?<a_w>[23]\d\d)$/
+| fields concat(coalesce(a_ok, a_pr, "-"), " ", coalesce(method, ""), " ", concat(coalesce(ar_outbound_0, "-"), coalesce(ar_outbound_1, "-"))) as a_rs_outbound
+| parse a_rs_outbound /^(?<a_r_outbound>\d\d\d) (?:POST \/.|POST .\/)$/
+| fields concat(coalesce(a_ok, a_pr, "-"), " ", coalesce(method, ""), " ", coalesce(ar_email_change_0, "-")) as a_rs_email_change
+| parse a_rs_email_change /^(?<a_r_email_change>\d\d\d) (?:PATCH \/)$/
+| stats count(*) as a_n, count(a_m) as a_mark, min(rl_first) as a_t, max(rl_first) as a_t2, count(a_ok) as a_n_ok, count(a_pr) as a_n_pr, count(a_w) as a_n_w, count(a_r_outbound) as a_n_outbound, count(a_r_email_change) as a_n_email_change by t, ip, user_kind, user_id, user_state, a_akind, a_aid, a_avia, a_skind, a_sid, signup_via
+| sort a_mark desc
+| limit 10000

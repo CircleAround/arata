@@ -208,3 +208,38 @@ func TestMarkdownStreamOutside(t *testing.T) {
 		t.Fatalf("json:\n%s", j)
 	}
 }
+
+// 片付け済みの証拠に覆われた観測 (settled) は一覧に出さず件数だけ、証拠が増えた still_open は evidence_grown を付け、
+// finding には証拠を伏せた値で載せる (ADR 0103 の 4 節・9 節)。
+func TestBuildEvidence(t *testing.T) {
+	in := sampleInput()
+	ev := `{"sev":"high","sets":{"sources":["198.51.100.0/24"],"users":["someone@example.com"]},"levels":{"through":5}}`
+	grown := store.Finding{ID: "g-1", Check: "user_multi_source", Key: "u|2026-10-20", Severity: "high", Status: "open", FirstSeen: in.Window.From.Add(-48 * time.Hour),
+		LastSeen: in.Now, LastChanged: in.Window.From, ReportedAt: in.Window.From, Evidence: ev}
+	settled := store.Finding{ID: "s-1", Check: "user_multi_source", Key: "v|2026-10-20", Severity: "high", Status: "resolved", Evidence: ev}
+	in.Results = append(in.Results, checks.Result{Class: checks.ClassStillOpen, Finding: grown, Grown: true}, checks.Result{Class: checks.ClassSettled, Finding: settled},
+		checks.Result{Class: checks.ClassSettled, Finding: settled})
+	r := Build(in)
+	if r.Summary.SettledSeen != 2 || r.Summary.StillOpen != 2 {
+		t.Fatalf("summary: %+v", r.Summary)
+	}
+	var g *Finding
+	for i := range r.Findings.StillOpen {
+		if r.Findings.StillOpen[i].ID == "g-1" {
+			g = &r.Findings.StillOpen[i]
+		}
+	}
+	if g == nil || !g.EvidenceGrown || g.Evidence == nil || g.Evidence.Severity != "high" || g.Evidence.Levels["through"] != 5 {
+		t.Fatalf("grown: %+v", g)
+	}
+	if u := g.Evidence.Sets["users"]; len(u) != 1 || strings.Contains(u[0], "@") {
+		t.Fatalf("証拠の値も伏せる: %v", u)
+	}
+	for _, l := range [][]Finding{r.Findings.New, r.Findings.StillOpen, r.Findings.Resolved} {
+		for _, f := range l {
+			if f.ID == "s-1" {
+				t.Fatal("settled は一覧に出さない")
+			}
+		}
+	}
+}

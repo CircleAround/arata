@@ -324,6 +324,7 @@ func (e *Engine) resolveAllowlisted(ctx context.Context, al *allowlist.List, at,
 			data["allowlist_subject"] = subject
 		}
 		f.Data, f.Status, f.LastChanged, f.SnoozeUntil = data, store.FindingResolved, now, time.Time{}
+		f.SettledEvidence, f.SettledAt = f.Evidence, now // 片付け済みの証拠 (ADR 0103 の 2 節)
 		if err := e.st.UpsertFinding(ctx, f); err != nil {
 			return nil, err
 		}
@@ -640,6 +641,8 @@ type StatusChange struct {
 	Before  string
 	Forced  bool
 	DryRun  bool
+	// Unchanged は既に resolved の finding への resolve (何もしない。冪等。ADR 0103 の 3 節)。ストアにも記録にも書かない。
+	Unchanged bool
 }
 
 // statusActions は状態 → 片付けの記録の操作の名前。
@@ -705,7 +708,6 @@ func (e *Engine) ChangeStatuses(ctx context.Context, ids []string, status string
 		return nil, e.configErr(fmt.Errorf("--until must be in the future"))
 	}
 	b := &StatusBatch{Status: status, Until: until, DryRun: o.DryRun}
-	allRefused := true
 	for _, id := range ids {
 		it, err := e.checkStatusChange(ctx, id, status, o)
 		if err != nil {
@@ -713,34 +715,37 @@ func (e *Engine) ChangeStatuses(ctx context.Context, ids []string, status string
 		}
 		if it.Err != nil {
 			b.Stopped++
-			if it.Code != CodeAckRefused {
-				allRefused = false
-			}
 		}
 		b.Items = append(b.Items, it)
 	}
 	if b.Stopped > 0 {
-		code := CodeConfigInvalid
-		if allRefused {
-			code = CodeAckRefused
-		}
+		code := stoppedCode(b.Items)
 		e.log.Info("finding status not changed (some ids were stopped; nothing written)", "stopped", b.Stopped, "ids", len(ids))
 		return b, &ExitError{Code: code, Exit: ExitConfig, Err: fmt.Errorf("%d of %d finding ids were stopped; nothing was written", b.Stopped, len(ids))}
 	}
 	if !o.DryRun {
 		ups := make([]store.StatusUpdate, 0, len(b.Items))
 		for _, it := range b.Items {
+			if it.Change.Unchanged {
+				continue
+			}
 			a := act
 			a.Forced = it.Change.Forced
 			ups = append(ups, store.StatusUpdate{ID: it.ID, Status: status, SnoozeUntil: until, At: now, Action: a})
 		}
-		if err := e.st.SetFindingStatuses(ctx, ups); err != nil {
-			return nil, err
+		if len(ups) > 0 {
+			if err := e.st.SetFindingStatuses(ctx, ups); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for i := range b.Items {
 		c := b.Items[i].Change
 		f := &c.Finding
+		if c.Unchanged {
+			e.log.Info("finding already resolved (nothing to do)", "finding", f.ID, "check", f.Check, "status", f.Status)
+			continue
+		}
 		f.Status, f.LastChanged = status, now
 		if status == store.FindingSnoozed {
 			f.SnoozeUntil = until
@@ -771,11 +776,16 @@ func (e *Engine) checkStatusChange(ctx context.Context, id, status string, o Sta
 		return it, err
 	}
 	if f == nil {
-		return stop(e.configErr(fmt.Errorf("finding %q not found (see `arata review`)", id)))
+		return stop(e.findingNotFound(id))
 	}
 	it.Found = f
 	if f.Status == store.FindingResolved {
-		return stop(e.configErr(fmt.Errorf("finding %s is already resolved", id)))
+		// 決定 (ADR 0103 の 3 節): resolve は何もせずに通す (冪等)。ack・snooze は理由の分かる code で止める
+		if status == store.FindingResolved {
+			it.Change = &StatusChange{Finding: *f, Before: f.Status, DryRun: o.DryRun, Unchanged: true}
+			return it, nil
+		}
+		return stop(e.findingResolved(f))
 	}
 	forced := false
 	if status == store.FindingAcked {
@@ -820,12 +830,46 @@ func (e *Engine) findingForUpdate(ctx context.Context, id string) (*store.Findin
 		return nil, err
 	}
 	if f == nil {
-		return nil, e.configErr(fmt.Errorf("finding %q not found (see `arata review`)", id))
+		return nil, e.findingNotFound(id)
 	}
 	if f.Status == store.FindingResolved {
-		return nil, e.configErr(fmt.Errorf("finding %s is already resolved", id))
+		return nil, e.findingResolved(f)
 	}
 	return f, nil
+}
+
+// findingNotFound は片付けに渡した ID がストアに無いときのエラー (FINDING_NOT_FOUND。ADR 0103 の 3 節)。
+func (e *Engine) findingNotFound(id string) error {
+	err := fmt.Errorf("finding %q not found (see `arata review`)", id)
+	e.log.Error("finding not found", "code", CodeFindingNotFound, "finding", id, "error", err.Error())
+	return &ExitError{Code: CodeFindingNotFound, Exit: ExitConfig, Err: err}
+}
+
+// findingResolved は既に resolved の finding への ack・snooze・approve を止めたときのエラー (FINDING_RESOLVED。ADR 0103 の 3 節)。
+// resolved_at は resolved にした時刻 (last_changed)。
+func (e *Engine) findingResolved(f *store.Finding) error {
+	err := fmt.Errorf("finding %s is already resolved (it does not come back with the same evidence; new evidence reopens it as new)", f.ID)
+	e.log.Error("finding already resolved", "code", CodeFindingResolved, "finding", f.ID, "check", f.Check, "status", f.Status,
+		"resolved_at", f.LastChanged.UTC().Format(time.RFC3339), "error", err.Error())
+	return &ExitError{Code: CodeFindingResolved, Exit: ExitConfig, Err: err}
+}
+
+// stoppedCode は止めた ID の code が全部同じならそれ、混ざれば CONFIG_INVALID (ADR 0080)。
+func stoppedCode(items []StatusItem) string {
+	code := ""
+	for _, it := range items {
+		if it.Err == nil {
+			continue
+		}
+		if code != "" && code != it.Code {
+			return CodeConfigInvalid
+		}
+		code = it.Code
+	}
+	if code == "" {
+		return CodeConfigInvalid
+	}
+	return code
 }
 
 // OSUser は approved_by の既定 (OS のユーザー名)。

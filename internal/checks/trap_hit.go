@@ -25,7 +25,7 @@ import (
 //   - 重大度はその日の当たりの最も重いもの。record の後に lock が来れば同じ Key のまま high に上がる
 //   - 同じ IPv4 の /24・IPv6 の /48 から 2 つ以上の送り元が当たった日は、互いを related で指す (Key は送り元のまま。束を Key にすると、
 //     片付けた後に同じ束の新しい送り元が来ても新規にならない)
-//   - 証拠の集合 (names・kinds・results・ids) を data に置く (0103 の実装で証拠の表に写す)。件数は fingerprint に入れない
+//   - 証拠の集合 (names・kinds・results・ids) を data に置き、checks.evidenceSpecs で証拠に写す (ADR 0103)。件数は fingerprint にも証拠にも入れない
 //   - source_ips (allowlist) の送り元は数えない。shared_sources (ADR 0094) でも数える (罠は人の多い回線でもふつう当たらない)。印だけ付ける
 //   - 複数のソースの値は足す (別のソースは別のアプリのログ)
 //   - lock に凍結の行が無い当たり (lock_without_suspension。ADR 0106 の 2 節) は data と summary に添える。重大度は変えない

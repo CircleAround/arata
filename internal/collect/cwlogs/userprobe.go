@@ -94,12 +94,17 @@ func (c *Collector) LongQueries() []string {
 			qs = append(qs, q)
 		}
 	}
+	if c.resetFlowCovered() {
+		if q, err := ResetFlowQuery(c.prof, c.checks.UserInactiveAccess.Flow); err == nil {
+			qs = append(qs, q)
+		}
+	}
 	if long := c.wafLabelsLong(); long != "" {
 		out = append(out, long)
 	}
 	for _, q := range qs {
 		if n := len(q.Query); n > UserQueryLen {
-			out = append(out, fmt.Sprintf("source %s: the Logs Insights query %s for the user checks is %d characters (at most %d): shorten request.lines / request.user_id regexes or path_ids (fewer templates, lower max_segments)",
+			out = append(out, fmt.Sprintf("source %s: the Logs Insights query %s for the user checks is %d characters (at most %d): shorten request.lines / request.user_id regexes or path_ids (fewer templates, lower max_segments), or write fewer or shorter passed_exempt / after_reset / flow entries",
 				c.src.ID, q.Name, n, UserQueryLen))
 		}
 	}

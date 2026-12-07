@@ -247,7 +247,7 @@ LLM に求める出力:
     決定: 解消・未対応 (still_open)・報告済み・情報だけのチェックは入れない (items に必ず入れるものではなく、助言を求めないため)。期間レポートも期間の new / changed / recurred。
   - 提案の書き起こし (2 回目の呼び出し。3-2 章): `waf_review` の playbook を同じ形で入れる。
   - `provider: none` は LLM を呼ばないので使わない。playbook の無いチェックは黙って飛ばす。
-- 並びと上限: チェックごとの最大の重大度が高い順 (同じなら出現順)。**合計 32 KiB まで** (決定 (ADR 0068): 「片付け」の節を足した分だけ 24 から上げた。LLM が表に無い操作を勧めないよう、片付けも入れる)。超えたら高い順に入れ、入らないものは落とす
+- 並びと上限: チェックごとの最大の重大度が高い順 (同じなら出現順)。**合計 36 KiB まで** (決定 (ADR 0068): 「片付け」の節を足した分だけ 24 から 32 に上げた。LLM が表に無い操作を勧めないよう、片付けも入れる。決定 (ADR 0103 の 8 節): 片付けの節に証拠の文を足した分だけ 36 に上げた)。超えたら高い順に入れ、入らないものは落とす
   (後ろにもっと小さい playbook があれば入れる)。**1 つの playbook を途中で切らない** (途中で切った手順は誤解を招く)。
   落としたチェック名は WARN `PLAYBOOKS_OMITTED` (`omitted` にカンマ区切り)。要約は続ける。区切りや見出しの分は上限に数えない。
 - 位置づけ (system に書く): 対処手順 (arata の汎用の手順) → 利用者の前提 (`context_file`) の順に参考にする。食い違うときは前提を優先して書き添える。
@@ -257,7 +257,7 @@ LLM に求める出力:
 - 決定: report.json の各 finding の `triage` (許す操作。arata が片付けの表から作る) は、LLM の入力から除く (`silenced` と同じ場所。`llmInput`)。
   同じ表は playbook の「片付け」の節として system に入っているので、二重に渡さない。report.json は 1 件あたり 130〜150 バイトほど大きくなるが、
   LLM の入力の大きさは triage を足す前と同じ (入力のファイルの上限 64 MiB・モデルの入力の上限との関係も変わらない)。
-  playbook が 32 KiB に入らず落ちたチェックでは、LLM は表を見ない。そのときも「→」は人への提案で、片付けの操作を決めるのは人 (と arata の片付けの守り)
+  playbook が 36 KiB に入らず落ちたチェックでは、LLM は表を見ない。そのときも「→」は人への提案で、片付けの操作を決めるのは人 (と arata の片付けの守り)
 - 決定 (ADR 0072): ecs_exec の finding の `data.commands` と `commands_more` (ECS Exec で始めたコマンド) は、LLM の入力から除く
   (run の report.json は `llmInput`、期間レポートの `open` は `periodLLMInput`)。規則の分類 `command_kinds` は残す。
   コマンドには作業者が打った秘匿値が入りうり、攻撃者も書ける。Slack の主要キー (`keyFields`) にも commands を入れない (分類と件数だけ)。全文は report.md と CloudTrail で読む
@@ -272,8 +272,8 @@ LLM に求める出力:
   ```
   [メンション・注記・警告]                 (section。緊急用を通常用に送るとき・NAME_MISMATCH・LLM の失敗)
   🚨 arata daily — acme                    (header。絵文字は最大重大度: critical 🚨 / high 🔴 / medium 🟠 / low 🟡 / info ⚪)
-  *期間* 10/20 18:00 〜 10/21 18:00 (JST) | *新規* 🚨 critical 1 ・ 🟠 medium 2 | 変化 1 件 ・ 再発 1 件 | 解消 1 件 ・ 未対応 0 件 | 本日報告済み N 件 | 情報 N 件 (件数のみ)
-                                           (fields。1 つの欄に 1 行で書き、ラベルと値を 2 段に分けない。0 件の変化・再発、報告済み、情報は出さない)
+  *期間* 10/20 18:00 〜 10/21 18:00 (JST) | *新規* 🚨 critical 1 ・ 🟠 medium 2 | 変化 1 件 ・ 再発 1 件 | 解消 1 件 ・ 未対応 0 件 | 本日報告済み N 件 | 報告の後に証拠が増えた N 件 (通知しない) | 片付け済みのまま N 件 (同じ証拠) | 情報 N 件 (件数のみ)
+                                           (fields。1 つの欄に 1 行で書き、ラベルと値を 2 段に分けない。0 件の変化・再発、報告済み、証拠が増えた、片付け済みのまま、情報は出さない)
   要約 1〜2 文                             (LLM。none は規則)
   ⚠️ 取れていないもの                       (取れなかったソース・解釈率の警告・スキップ。期間レポートは取れなかった run)
   ── まず対応                               (new / changed / recurred のうち urgent_severity 以上。1 件ずつ)
@@ -286,6 +286,9 @@ LLM に求める出力:
   全文と対処手順: `arata review` ・ `arata help ai playbook <check>` | WAF の改善提案は別のメッセージ | <dir>/report.md   (context)
   ```
 
+- 決定 (ADR 0103 の 4 節): 報告の後に同じ重大度で証拠が増えた finding (still_open と本日報告済みのうち `evidence_grown`) と、片付け済みのまま黙った観測 (`summary.settled_seen`) は、
+  通知の対象 (new / changed / recurred) に入れず、件数だけを本日報告済みの後に出す (thread の形では最後の返信の context)。どちらも規則で数え、LLM に任せない。
+  LLM の入力からは finding の `evidence` を除く (triage と同じ。同じ値は data にあり、入力の大きさを変えない)
 - 通知用の text (プッシュ通知・検索): `arata daily (acme): 新規 3 件、最大 critical（root_usage 1、login_bruteforce 1、new_principal 1）`。メンションは blocks の先頭の section に書く
   - 決定: 1 行目で何が来たかが分かるように、新規の指摘をチェックごとの件数で括弧に並べる (規則。LLM に任せない)。
     数えるのは「新規 N 件」の内訳として新規だけ (変化・再発・解消・未対応・情報と severity=info は数えない。期間レポートは events の新規)。
@@ -367,7 +370,7 @@ LLM に求める出力:
   🟠 *MFA の無いコンソールユーザー* 5 人
   `alice` `bob` …
   id: `0a1b2c3d4e5f` `1b2c3d4e5f6a` …
-  本日報告済み N 件 ・ 情報 N 件 (件数のみ)  (context。最後の返信)
+  本日報告済み N 件 ・ 報告の後に証拠が増えた N 件 (通知しない) ・ 片付け済みのまま N 件 (同じ証拠) ・ 情報 N 件 (件数のみ)  (context。最後の返信)
   全文と対処手順: `arata review` ・ `arata help ai playbook <check>` | <dir>/report.md   (context。最後の返信)
   ```
 

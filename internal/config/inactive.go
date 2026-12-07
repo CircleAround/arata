@@ -47,6 +47,184 @@ type UserInactiveAccess struct {
 	// PassedExempt は、その状態の利用者がその入口に来て通っても passed に数えない規則 (ADR 0105)。既定は空 (ADR 0014)。収集の条件。
 	// 凍結 (suspended など) の利用者にも、アプリが壊れないよう少数の入口 (サインアウト、版の確認など) を通す作りのため。
 	PassedExempt []PassedExempt `yaml:"passed_exempt"`
+	// Flow は再設定の流れ (申し込み・リンク・更新) の入口 (ADR 0107 の 3 節・7 節)。書かなければ本人の形・no_link・update_repeat を見ない。収集の条件。
+	Flow ResetFlow `yaml:"flow"`
+	// AfterReset は再設定の後に数える書き込みの入口の種類 (ADR 0107 の 4 節・7 節)。書いた種類だけ数える。収集の条件。
+	AfterReset AfterReset `yaml:"after_reset"`
+}
+
+// Endpoint は入口 1 つ (メソッドとパスの glob。passed_exempt と同じ書き方。ADR 0105)。
+type Endpoint struct {
+	Method string `yaml:"method"`
+	Path   string `yaml:"path"`
+}
+
+func (e Endpoint) key() string { return e.Method + " " + e.Path }
+
+// validate は入口の形を確かめる (passed_exempt の method・path と同じ規則)。
+func (e Endpoint) validate() error {
+	if e.Method == "" {
+		return fmt.Errorf("method is required (write one entry per method)")
+	}
+	if !exemptMethod.MatchString(e.Method) {
+		return fmt.Errorf("method %q must be an upper-case HTTP method (e.g. GET)", e.Method)
+	}
+	return validateGlobPath(e.Path)
+}
+
+// MaxResetEndpoints は flow の段ごとの入口の数の上限 (クエリ C の長さと concat の引数の上限のため)。
+const MaxResetEndpoints = 10
+
+// MaxAfterResetEndpoints は after_reset の入口の数の上限 (種類をまたいだ合計。クエリ A は passed_exempt の印も持ち、長さの上限に近いため)。
+const MaxAfterResetEndpoints = 8
+
+// ResetFlow は再設定の流れの入口 (ADR 0107 の 7 節)。
+//
+// 決定 (ADR 0107 の 7 節):
+//   - 3 つの段 (request・link・update) はどれも 1 つ以上 (どれかが無いと本人の形を決められない)。同じ入口を 2 つの段に書けない
+//   - 書かなければ (ゼロ値) 本人の形・no_link・update_repeat は「分からない」で印にしない。暗黙の既定を持たない (ADR 0014)
+//   - API の経路も段に書く (画面と API の両方)。書き方は playbook
+type ResetFlow struct {
+	// Sources は段の数を数える cloudwatch-logs のソース (http_access を出し、送り元・パス・メソッド・ステータスを取り出すもの)。
+	Sources []string `yaml:"sources,omitempty"`
+	// Request は再設定の申し込み、Link はメールのリンクを開く、Update は新しいパスワードの送信の入口。
+	Request []Endpoint `yaml:"request,omitempty"`
+	Link    []Endpoint `yaml:"link,omitempty"`
+	Update  []Endpoint `yaml:"update,omitempty"`
+	// Window は再設定の成功の前に、段を数える窓 (分の単位で 1m〜1h。雛形の案は 15m)。
+	Window string `yaml:"window,omitempty"`
+	// MaxUpdateAttempts は、窓の中の update がこの数以上なら update_repeat (本人の入力の誤りは数回)。
+	MaxUpdateAttempts int `yaml:"max_update_attempts,omitempty"`
+}
+
+// IsZero は flow を書いていないか。
+func (f ResetFlow) IsZero() bool {
+	return len(f.Sources) == 0 && len(f.Request) == 0 && len(f.Link) == 0 && len(f.Update) == 0 && f.Window == "" && f.MaxUpdateAttempts == 0
+}
+
+// Enabled は flow を書いたか (検証済みなら、書いたときは sources がある)。
+func (f ResetFlow) Enabled() bool { return len(f.Sources) > 0 }
+
+// Covers はソース id で段を数えるか。
+func (f ResetFlow) Covers(id string) bool { return containsString(f.Sources, id) }
+
+// WindowDuration は window の期間 (検証済みの前提。解釈できなければ 0)。
+func (f ResetFlow) WindowDuration() time.Duration {
+	d, _ := ParseDuration(f.Window)
+	return d
+}
+
+// MaxFlowWindow は flow.window の上限。
+const MaxFlowWindow = time.Hour
+
+// FlowSteps は段の名前 (クエリの step の値。この順)。
+var FlowSteps = []string{"request", "link", "update"}
+
+// Steps は段の名前と入口 (FlowSteps の順)。
+func (f ResetFlow) Steps() [][]Endpoint { return [][]Endpoint{f.Request, f.Link, f.Update} }
+
+func (f ResetFlow) validate() error {
+	if f.IsZero() {
+		return nil
+	}
+	if len(f.Sources) == 0 {
+		return fmt.Errorf("flow: sources is required (the sources whose requests show the reset steps)")
+	}
+	seen := map[string]string{}
+	for i, eps := range f.Steps() {
+		name := FlowSteps[i]
+		if err := validateEndpoints("flow: "+name, eps, seen, name); err != nil {
+			return err
+		}
+	}
+	if w, err := ParseDuration(f.Window); err != nil || w < time.Minute || w > MaxFlowWindow || w%time.Minute != 0 {
+		return fmt.Errorf("flow: window %q must be whole minutes between 1m and 1h (e.g. 15m)", f.Window)
+	}
+	if f.MaxUpdateAttempts < 1 || f.MaxUpdateAttempts > 100 {
+		return fmt.Errorf("flow: max_update_attempts must be 1 to 100 (got %d)", f.MaxUpdateAttempts)
+	}
+	return nil
+}
+
+// AfterReset は再設定の後に数える書き込みの入口 (ADR 0107 の 4 節・7 節)。書いた種類だけ数える。
+type AfterReset struct {
+	// Outbound は他人に届く書き込み (メッセージの送信など)。
+	Outbound []Endpoint `yaml:"outbound,omitempty"`
+	// EmailChange・PasswordChange はメールアドレス・パスワードの変更、LinkChange は連携の付け外し。
+	EmailChange    []Endpoint `yaml:"email_change,omitempty"`
+	PasswordChange []Endpoint `yaml:"password_change,omitempty"`
+	LinkChange     []Endpoint `yaml:"link_change,omitempty"`
+}
+
+// AfterResetKinds は after_reset の種類の名前 (data の kinds の key。この順)。
+var AfterResetKinds = []string{"outbound", "email_change", "password_change", "link_change"}
+
+func (a AfterReset) all() [][]Endpoint {
+	return [][]Endpoint{a.Outbound, a.EmailChange, a.PasswordChange, a.LinkChange}
+}
+
+// IsZero は after_reset を書いていないか。
+func (a AfterReset) IsZero() bool { return len(a.Kinds()) == 0 }
+
+// Kinds は書いた種類 (AfterResetKinds の順)。
+func (a AfterReset) Kinds() []string {
+	var out []string
+	for i, eps := range a.all() {
+		if len(eps) > 0 {
+			out = append(out, AfterResetKinds[i])
+		}
+	}
+	return out
+}
+
+// Endpoints は種類 kind の入口 (知らない種類は nil)。
+func (a AfterReset) Endpoints(kind string) []Endpoint {
+	for i, k := range AfterResetKinds {
+		if k == kind {
+			return a.all()[i]
+		}
+	}
+	return nil
+}
+
+func (a AfterReset) validate() error {
+	n := 0
+	for _, eps := range a.all() {
+		n += len(eps)
+	}
+	if n > MaxAfterResetEndpoints {
+		return fmt.Errorf("after_reset: at most %d entries in all (got %d; query A must stay within the Logs Insights length)", MaxAfterResetEndpoints, n)
+	}
+	seen := map[string]string{}
+	for i, eps := range a.all() {
+		if err := validateEndpoints("after_reset: "+AfterResetKinds[i], eps, seen, AfterResetKinds[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateEndpoints は入口の並び eps を確かめる。seen は入口 → 書いた段・種類 (同じ入口を 2 つに書けない)。
+func validateEndpoints(name string, eps []Endpoint, seen map[string]string, group string) error {
+	if len(eps) == 0 && strings.HasPrefix(name, "flow: ") {
+		return fmt.Errorf("%s is required (write the method and path of each entry, including the API ones)", name)
+	}
+	if len(eps) > MaxResetEndpoints {
+		return fmt.Errorf("%s: at most %d entries (got %d)", name, MaxResetEndpoints, len(eps))
+	}
+	for i, e := range eps {
+		if err := e.validate(); err != nil {
+			return fmt.Errorf("%s[%d]: %w", name, i, err)
+		}
+		if prev, ok := seen[e.key()]; ok {
+			if prev == group {
+				return fmt.Errorf("%s[%d]: %s is listed twice", name, i, e.key())
+			}
+			return fmt.Errorf("%s[%d]: %s is in both %s and %s", name, i, e.key(), prev, group)
+		}
+		seen[e.key()] = group
+	}
+	return nil
 }
 
 // PassedExempt は passed_exempt の規則 1 つ (ADR 0105)。
@@ -86,15 +264,20 @@ func (e PassedExempt) validate(u UserInactiveAccess) error {
 	if !exemptMethod.MatchString(e.Method) {
 		return fmt.Errorf("method %q must be an upper-case HTTP method (e.g. GET)", e.Method)
 	}
+	return validateGlobPath(e.Path)
+}
+
+// validateGlobPath は入口の path が glob (endpoint_abuse.paths と同じ書き方) かを確かめる。
+func validateGlobPath(p string) error {
 	switch {
-	case strings.HasPrefix(e.Path, "^") || strings.HasSuffix(e.Path, "$"):
-		return fmt.Errorf("path %q must be a glob like endpoint_abuse.paths, not a regular expression (it always matches the whole path; drop ^ and $)", e.Path)
-	case e.Path == "" || e.Path[0] != '/':
-		return fmt.Errorf("path %q must start with /", e.Path)
-	case strings.ContainsAny(e.Path, "?#"):
-		return fmt.Errorf("path %q must not contain a query (?…) or #: they are ignored when matching", e.Path)
-	case !exemptPath.MatchString(e.Path):
-		return fmt.Errorf("path %q must be a glob like endpoint_abuse.paths (* is one segment, ** is zero or more, :id is digits or a UUID), not a regular expression", e.Path)
+	case strings.HasPrefix(p, "^") || strings.HasSuffix(p, "$"):
+		return fmt.Errorf("path %q must be a glob like endpoint_abuse.paths, not a regular expression (it always matches the whole path; drop ^ and $)", p)
+	case p == "" || p[0] != '/':
+		return fmt.Errorf("path %q must start with /", p)
+	case strings.ContainsAny(p, "?#"):
+		return fmt.Errorf("path %q must not contain a query (?…) or #: they are ignored when matching", p)
+	case !exemptPath.MatchString(p):
+		return fmt.Errorf("path %q must be a glob like endpoint_abuse.paths (* is one segment, ** is zero or more, :id is digits or a UUID), not a regular expression", p)
 	}
 	return nil
 }
@@ -193,6 +376,12 @@ func (u UserInactiveAccess) validate() error {
 		}
 		rules[k] = true
 	}
+	if err := u.Flow.validate(); err != nil {
+		return err
+	}
+	if err := u.AfterReset.validate(); err != nil {
+		return err
+	}
 	if len(u.Sources) > 0 && len(u.States) == 0 {
 		return fmt.Errorf("states is required with sources: the states your app writes for users who must not be served (e.g. [withdrawn, suspended, deleted])")
 	}
@@ -285,6 +474,26 @@ func (c *Config) validateInactiveSources() error {
 	})
 	if err != nil {
 		return err
+	}
+	// flow は段の要求の行 (ログインの前の要求も) を送り元・パス・メソッド・ステータスで数える (ADR 0107 の 7 節。signup_burst.path_sources と同じ)
+	seenFlow := map[string]bool{}
+	for _, id := range c.Checks.UserInactiveAccess.Flow.Sources {
+		if seenFlow[id] {
+			return fmt.Errorf("user_inactive_access: flow: sources: %q is listed twice", id)
+		}
+		seenFlow[id] = true
+		s, found := byID[id]
+		if !found {
+			return fmt.Errorf("user_inactive_access: flow: sources: source %q is not defined", id)
+		}
+		if s.Kind != KindCloudWatchLogs || s.Yields != YieldsHTTPAccess {
+			return fmt.Errorf("user_inactive_access: flow: sources: source %q must be a cloudwatch-logs source that yields http_access", id)
+		}
+		for _, f := range signupFields {
+			if !s.providesField(f) {
+				return fmt.Errorf("user_inactive_access: flow: sources: source %q does not extract %s (the reset steps are counted by ip, path, method and status)", id, f)
+			}
+		}
 	}
 	// user_multi_source は A の利用者の行 (state を読む設定でだけ、ふつうの利用者も行になる) と送り元を使う (ADR 0099 の 1 節)
 	err = check("user_multi_source", c.Checks.UserMultiSource.Sources, func(s Source) error {

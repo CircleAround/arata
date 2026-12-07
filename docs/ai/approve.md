@@ -146,5 +146,5 @@ access_denied は allowlist で主体を承認しても止まらない (承認�
 
 - 主体の承認ではない finding (root_usage、probe_paths、endpoint_abuse、waf_block_trend、principal_new_source、secret_access など) は approve できない。login_bruteforce と rate_limited_ip は上の `--shared` だけ (主体の承認はできない)。ecs_exec も approve できない (主体を既知にするのは new_principal の approve。既知でも medium で毎回報告される。片付けは snooze か resolve)。access_denied は上の `--expected-denied` だけ
 - `ack`: 確認したが allowlist に入れたくないもの。再報告しないが未対応一覧に残る。ack したときより重大度が上がったら変化 (changed) として再報告される。使えるのは、playbook の「片付け」の表 (`arata review --format json` の `triage.allowed`) が許す重大度だけ
-- `snooze --until YYYY-MM-DD`: 対処の予定が決まっているもの。期日以降に再び観測されたら新規として再報告される。期日前でも重大度が上がれば再報告される
-- `resolve`: 対処が終わったもの。再び観測されたら新規として報告される。選び方の基準と導入直後に片付ける流れは `arata help ai onboarding`
+- `snooze --until YYYY-MM-DD`: 対処の予定が決まっているもの。期日以降は resolve と同じ (snooze した時点に無かった証拠が来たら新規として再報告される)。期日前でも重大度が上がれば再報告される
+- `resolve`: 対処が終わったもの。片付けた時点に無かった証拠 (新しい送り元・時・日・理由、重い重大度。playbook の「片付け」の証拠の文) が来たら新規として報告される。同じ証拠のまま評価し直されても戻らない。選び方の基準と導入直後に片付ける流れは `arata help ai onboarding`

@@ -115,7 +115,11 @@ func Build(in Input) *Report {
 			}
 		case checks.ClassResolved:
 			r.Findings.Resolved = append(r.Findings.Resolved, f)
+		case checks.ClassSettled:
+			r.Summary.SettledSeen++
+			continue
 		case checks.ClassStillOpen:
+			f.EvidenceGrown = res.Grown
 			if f.Severity == string(checks.Info) {
 				r.Info = append(r.Info, f)
 				continue
@@ -156,7 +160,28 @@ func toFinding(f store.Finding) Finding {
 	return Finding{
 		ID: f.ID, Check: f.Check, Key: record.MaskIdentity(f.Key), Severity: f.Severity, Summary: record.MaskIdentity(f.Summary), Status: f.Status,
 		FirstSeen: ts(f.FirstSeen), LastSeen: ts(f.LastSeen), LastChanged: ts(f.LastChanged), ReportedAt: tsOrEmpty(f.ReportedAt), Data: maskData(d),
+		Evidence: evidenceOut(f.Evidence),
 	}
+}
+
+// evidenceOut はストアの証拠を出力の形にする (値は data と同じく伏せる)。無い・読めないなら nil。
+func evidenceOut(s string) *schema.Evidence {
+	e, ok := checks.ParseEvidence(s)
+	if !ok {
+		return nil
+	}
+	out := &schema.Evidence{Severity: e.Sev, Levels: e.Levels, Truncated: e.Truncated}
+	for name, l := range e.Sets {
+		if out.Sets == nil {
+			out.Sets = map[string][]string{}
+		}
+		vs := make([]string, len(l))
+		for i, v := range l {
+			vs[i] = record.MaskIdentity(v)
+		}
+		out.Sets[name] = vs
+	}
+	return out
 }
 
 // maskData は data の文字列から個人を特定できる値を伏せた複製を返す。

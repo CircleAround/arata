@@ -385,6 +385,8 @@ checks:
     strong_ip_reasons: [waf_block, probe]        # suspect_ip_reasons のうち強い X にする理由 (攻撃の一覧の送り元。中継・共有の送り元なら弱い)。ほかの理由は弱い X。R と強い印 1 つ、または弱い印 2 つで high、弱い印 1 つは medium (ADR 0107)
     anonymous: true                              # 匿名のネットワークの出口 (ip_ranges の tor_exit) を強い X にする。false なら弱い X。一覧が無ければ使わない (coverage に出す)
     passed_exempt: []                            # その状態の利用者にもアプリが通す入口 (サインアウト・版の確認など)。当たって通った要求は passed に数えない (例 [{ states: [suspended], method: GET, path: /api/app/version }])。path は glob (全体一致、問い合わせは見ない)。method は必須。10 まで。空なら除外しない。集計条件 (ADR 0105)
+    flow: {}                                     # 再設定の流れの入口 (sources と、request・link・update の段ごとの [{ method, path }]、window、max_update_attempts)。書けば本人の形 (同じ送り元のまとまりから申し込み → リンク → 更新が窓の中に順に) で弱い X を 1 段下げ、no_link・update_repeat を強い印にする。画面と API の両方の経路を書く。書かなければ見ない。集計条件 (ADR 0107)
+    after_reset: {}                              # 再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change ごとの [{ method, path }])。通った要求は強い印 sensitive_after。件数と種類だけを data に出す。書いた種類だけ数える。集計条件 (ADR 0107)
   user_multi_source:
     sources: []                                  # 同じ利用者の送り元を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件
     high_wide: 5                                 # 1 時間の広い送り元 (/16・/32) がこれ以上で high (1 つのアプリの実データで、正規の利用者は 4 日で計 2 人。ほかのアプリでは日の値 multi_source_dist で見直す)

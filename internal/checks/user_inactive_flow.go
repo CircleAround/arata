@@ -1,0 +1,283 @@
+package checks
+
+import (
+	"context"
+	"math"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/ipranges"
+	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
+)
+
+// 再設定の流れの形 (ADR 0107 の 3 節) と、再設定の後の書き込み (4 節)。
+//
+// 決定 (ADR 0107 の 3 節・追記):
+//   - 段の数は C の日の値 (reset_flow_steps。分, 送り元, 段) から、再設定の成功ごとに、その前の flow.window の中の、再設定の送り元と同じまとまり
+//     (IPv4 は /24、IPv6 は /64、中継の出口は同じ事業者) からの要求を数える。窓は [再設定の分 − window, 再設定の分] (両端を含む。分の単位)
+//   - 再設定の送り元は A の材料 (reset の送り元のうち早いもの)。段の要求は actor の行が無いので、利用者でなく送り元と時刻で結ぶ
+//   - 窓の日 (始まりと終わりの日) のどちらかで C を読んでいなければ「分からない」(owner_shape は unknown)。印にせず、X も下げない
+//   - 本人の形の条件 4 (強い形に当たらない) は、X を除く強い印 (no_link・update_repeat・inactive_state・sensitive_after) で見る。
+//     強い X は本人の形で弱い X に下がるので、強い X があっても本人の形になりうる (3 節の「強い X は弱い X として数え」と合わせた)
+//   - 本人の形で下げるのは R の重さの X だけ。N+D の重さは下げない (本人の形は再設定の流れの根拠)
+//   - client_mismatch との重なり (3 節の強い形) は、この段では入れない (追記。A の finding の IP を読む材料が無い)
+//   - まとまりが中継の出口 (事業者で 1 つ) か、再設定の送り元が shared_sources なら、update_repeat を印にせず、本人の形の条件 3 (更新の数) も見ない。
+//     窓の update は出口を共有する他人の更新の和で、本人の再設定でも上限を超えうる (誤報の向き)。他人の要求と取り違える数は、弱い X と同じく中継・共有では使わない (追記)。
+//     no_link が他人のリンクで消えるのは見落とす向きなので、そのまま数える (ADR の「引き受けるコスト」)
+const (
+	markNoLink           = "no_link"
+	markUpdateRepeat     = "update_repeat"
+	markRequestElsewhere = "request_elsewhere"
+	markSensitiveAfter   = "sensitive_after"
+
+	ownerShapeYes     = "yes"
+	ownerShapeNo      = "no"
+	ownerShapeUnknown = "unknown"
+)
+
+// flowHit は C の日の値の 1 つ (分, 送り元, 段, 数)。
+type flowHit struct {
+	t    time.Time
+	ip   netip.Addr
+	step string
+	n    float64
+}
+
+// flowInput は評価の窓の C の材料。
+type flowInput struct {
+	hits  []flowHit
+	known map[string]bool // C を読んだ日 (reset_flow_hours のある日)
+}
+
+// flowDates は窓の日と、その前の日 (窓が日をまたぐ再設定のため)。
+func flowDates(dates []string) (from, to string) {
+	from, to = dates[0], dates[len(dates)-1]
+	if d, err := time.Parse(record.DateLayout, from); err == nil {
+		from = d.AddDate(0, 0, -1).Format(record.DateLayout)
+	}
+	return from, to
+}
+
+// flowSteps は flow.sources の C の日の値を読む。flow を書いていなければ nil。
+// 日の値はストアの値でもログ由来なので、形の合わない key は読まない (段は FlowSteps のどれか、送り元は netip、時刻は分)。
+func (c UserInactiveAccess) flowSteps(ctx context.Context, q store.Query, dates []string) (*flowInput, error) {
+	if !c.Config.Flow.Enabled() {
+		return nil, nil
+	}
+	in := &flowInput{known: map[string]bool{}}
+	from, to := flowDates(dates)
+	for _, name := range []string{cwlogs.MetricResetFlowHours, cwlogs.MetricResetFlowSteps} {
+		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: from, To: to})
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range ms {
+			if !c.Config.Flow.Covers(m.Source) {
+				continue
+			}
+			if name == cwlogs.MetricResetFlowHours {
+				if m.Value > 0 {
+					in.known[m.Date] = true
+				}
+				continue
+			}
+			if h, ok := parseFlowKey(m.Key, m.Value); ok {
+				in.hits = append(in.hits, h)
+			}
+		}
+	}
+	return in, nil
+}
+
+// parseFlowKey は reset_flow_steps の key (<段>|<送り元>|<分の UNIX 秒>) と値を読む。
+func parseFlowKey(key string, v float64) (flowHit, bool) {
+	ks := strings.Split(key, "|")
+	if len(ks) != 3 || !validFlowStep(ks[0]) || !(v >= 1) || math.IsInf(v, 0) {
+		return flowHit{}, false
+	}
+	ip, err := netip.ParseAddr(ks[1])
+	if err != nil || ip.Zone() != "" {
+		return flowHit{}, false
+	}
+	sec, err := strconv.ParseInt(ks[2], 10, 64)
+	if err != nil || sec <= 0 || sec%60 != 0 {
+		return flowHit{}, false
+	}
+	return flowHit{t: time.Unix(sec, 0).UTC(), ip: ip.Unmap(), step: ks[0], n: v}, true
+}
+
+func validFlowStep(s string) bool {
+	for _, x := range config.FlowSteps {
+		if s == x {
+			return true
+		}
+	}
+	return false
+}
+
+// flowGroup は送り元のまとまり (中継の出口は事業者、IPv4 は /24、IPv6 は /64)。読めない送り元は空。
+func flowGroup(ip netip.Addr, ranges *ipranges.Table) string {
+	if !ip.IsValid() {
+		return ""
+	}
+	if e, ok := ranges.LookupRelay(ip); ok {
+		return "relay:" + e.Provider
+	}
+	bits := 64
+	if ip.Is4() {
+		bits = 24
+	}
+	p, err := ip.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return p.String()
+}
+
+// flowResult は再設定 1 つの流れの形。
+type flowResult struct {
+	known                 bool
+	shared                bool // まとまりが中継の出口か、再設定の送り元が shared_sources (他人の要求と混ざる)
+	group                 string
+	request, link, update float64
+	requestBeforeLink     bool
+	linkLag               float64 // 最後の link の分から再設定の分までの秒 (link が無ければ -1)
+}
+
+// evalFlow は再設定 (分 at、送り元 ip) の前の window の中の、同じまとまりからの段の数を数える。
+func (in *flowInput) evalFlow(ip netip.Addr, at time.Time, window time.Duration, ranges *ipranges.Table) flowResult {
+	at = at.UTC().Truncate(time.Minute)
+	from := at.Add(-window)
+	r := flowResult{linkLag: -1, group: flowGroup(ip, ranges)}
+	r.shared = strings.HasPrefix(r.group, "relay:")
+	r.known = r.group != "" && in.known[at.Format(record.DateLayout)] && in.known[from.Format(record.DateLayout)]
+	if !r.known {
+		return r
+	}
+	var lastLink, firstReq time.Time
+	for _, h := range in.hits {
+		if h.t.Before(from) || h.t.After(at) || flowGroup(h.ip, ranges) != r.group {
+			continue
+		}
+		switch h.step {
+		case "request":
+			r.request += h.n
+			if firstReq.IsZero() || h.t.Before(firstReq) {
+				firstReq = h.t
+			}
+		case "link":
+			r.link += h.n
+			if h.t.After(lastLink) {
+				lastLink = h.t
+			}
+		case "update":
+			r.update += h.n
+		}
+	}
+	if !lastLink.IsZero() {
+		r.linkLag = at.Sub(lastLink).Seconds()
+		r.requestBeforeLink = !firstReq.IsZero() && !firstReq.After(lastLink)
+	}
+	return r
+}
+
+// flowMarks は流れの形の印 (no_link・update_repeat は強い、request_elsewhere は弱い)。分からなければ印にしない。
+func flowMarks(r flowResult, maxUpdates int) map[string]string {
+	out := map[string]string{}
+	if !r.known {
+		return out
+	}
+	if r.link == 0 {
+		out[markNoLink] = strengthStrong
+	} else if !r.requestBeforeLink {
+		out[markRequestElsewhere] = strengthWeak
+	}
+	if r.update >= float64(maxUpdates) && !r.shared {
+		out[markUpdateRepeat] = strengthStrong
+	}
+	return out
+}
+
+// ownerShape は本人の形か (ADR 0107 の 3 節)。marks は X を除く印 (流れの印・inactive_state・sensitive_after・D を含む)。
+func ownerShape(r flowResult, maxUpdates int, marks map[string]string) string {
+	if !r.known {
+		return ownerShapeUnknown
+	}
+	if r.link == 0 || !r.requestBeforeLink || r.update >= float64(maxUpdates) && !r.shared {
+		return ownerShapeNo
+	}
+	for name, st := range marks {
+		if name != markX && st == strengthStrong {
+			return ownerShapeNo
+		}
+	}
+	return ownerShapeYes
+}
+
+// discountX は本人の形で X を 1 段下げる (強い → 弱い、弱い → 無し)。
+func discountX(marks map[string]string) {
+	switch marks[markX] {
+	case strengthStrong:
+		marks[markX] = strengthWeak
+	case strengthWeak:
+		delete(marks, markX)
+	}
+}
+
+// afterResets は再設定の後の書き込みの日の値 (inactive_signal_after) を、日 → 利用者 → writes か種類 → 数で返す (ソースをまたいで足す)。
+func (c UserInactiveAccess) afterResets(ctx context.Context, q store.Query, dates []string) (map[string]map[string]map[string]float64, error) {
+	out := map[string]map[string]map[string]float64{}
+	if c.Config.AfterReset.IsZero() {
+		return out, nil
+	}
+	ms, err := q.Metrics(ctx, store.MetricFilter{Metric: cwlogs.MetricSignalAfter, From: dates[0], To: dates[len(dates)-1]})
+	if err != nil {
+		return nil, err
+	}
+	kinds := append([]string{"writes"}, c.Config.AfterReset.Kinds()...)
+	for _, m := range ms {
+		ks := strings.Split(m.Key, "|")
+		if !c.Config.Covers(m.Source) || len(ks) != 2 || !slices.Contains(kinds, ks[1]) || !(m.Value >= 0) || math.IsInf(m.Value, 0) {
+			continue
+		}
+		if out[m.Date] == nil {
+			out[m.Date] = map[string]map[string]float64{}
+		}
+		if out[m.Date][ks[0]] == nil {
+			out[m.Date][ks[0]] = map[string]float64{}
+		}
+		out[m.Date][ks[0]][ks[1]] += math.Floor(m.Value)
+	}
+	return out, nil
+}
+
+// afterResetData は data の after_reset (件数と種類だけ。値は出さない) と、通知の 1 行と、sensitive_after か。
+func (c UserInactiveAccess) afterResetData(v map[string]float64) (map[string]any, string, bool) {
+	kinds := map[string]float64{}
+	var parts []string
+	sensitive := false
+	for _, k := range c.Config.AfterReset.Kinds() {
+		kinds[k] = v[k]
+		if v[k] > 0 {
+			sensitive = true
+			parts = append(parts, afterKindLabels[k]+" "+strconv.FormatFloat(v[k], 'f', 0, 64))
+		}
+	}
+	line := "再設定の後の書き込み " + strconv.FormatFloat(v["writes"], 'f', 0, 64) + " 件"
+	if sensitive {
+		line += " (" + strings.Join(parts, "、") + ")"
+	} else {
+		line += " (他人に届く書き込み・アカウントの変更は 0)"
+	}
+	data := map[string]any{"window": c.Config.ResetWindow, "writes": v["writes"], "kinds": kinds, "approx": true}
+	return data, line, sensitive
+}
+
+// afterKindLabels は after_reset の種類の、通知の言葉。
+var afterKindLabels = map[string]string{"outbound": "他人に届く書き込み", "email_change": "メールの変更", "password_change": "パスワードの変更", "link_change": "連携の付け外し"} // #nosec G101 -- 入口の種類の名前と表示の言葉で、秘密の値ではない

@@ -132,3 +132,24 @@ func FuzzNotifyTextByCheck(f *testing.F) {
 		}
 	})
 }
+
+// 報告の後に同じ重大度で証拠が増えた still_open (evidence_grown) と、片付け済みのまま黙った観測 (settled_seen) は、
+// 通知の数に入れず、件数の 1 行だけを出す (ADR 0103 の 4 節)。
+func TestMinorCountsEvidence(t *testing.T) {
+	in := runInput("high", nf("a", "root_usage", "critical"))
+	r := in.Run
+	g := nf("g", "user_multi_source", "high")
+	g.EvidenceGrown = true
+	r.Findings.StillOpen = []schema.Finding{g, nf("s", "user_multi_source", "high")}
+	ar := nf("r", "ecs_exec", "high")
+	ar.EvidenceGrown = true
+	r.AlreadyReported = []schema.Finding{ar}
+	r.Summary.SettledSeen = 3
+	got := strings.Join(minorCounts(in), " | ")
+	if got != "本日報告済み 1 件 | 報告の後に証拠が増えた 2 件 (通知しない) | 片付け済みのまま 3 件 (同じ証拠)" {
+		t.Fatalf("minorCounts: %s", got)
+	}
+	if strings.Join(minorCounts(runInput("high")), "|") != "" {
+		t.Fatal("0 件なら出さない")
+	}
+}

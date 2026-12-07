@@ -28,6 +28,8 @@ import (
 type signalSpan struct {
 	from, to time.Time
 	ip       netip.Addr
+	writes   float64            // 通った書き込みの数 (利用の行だけ。ADR 0107)
+	after    map[string]float64 // after_reset の種類 → 通った要求の数
 }
 
 // maxSignalSpans は利用者ごとに残す行の数 (A の行は時の順。同じ利用者の行が多くても、先の時を残す)。
@@ -54,7 +56,7 @@ func appendSpan(m map[string][]signalSpan, k string, s signalSpan) {
 
 func (in *signalInput) addAuth(r activityRow) {
 	if r.auth != "" {
-		appendSpan(in.auths, r.auth, signalSpan{r.t, r.tLast, r.ip})
+		appendSpan(in.auths, r.auth, signalSpan{from: r.t, to: r.tLast, ip: r.ip})
 	}
 }
 
@@ -70,7 +72,7 @@ func (in *signalInput) addCreated(r activityRow) {
 
 func (in *signalInput) add(r activityRow) {
 	in.addAuth(r)
-	sp := signalSpan{r.t, r.tLast, r.ip}
+	sp := signalSpan{from: r.t, to: r.tLast, ip: r.ip}
 	if r.auth != "" && r.authVia == "reset" {
 		appendSpan(in.resets, r.auth, sp)
 	}
@@ -79,6 +81,7 @@ func (in *signalInput) add(r activityRow) {
 		return
 	}
 	if r.user != "" && r.authVia != "reset" {
+		sp.writes, sp.after = r.writes, r.after
 		appendSpan(in.uses, r.user, sp)
 	}
 }
@@ -106,6 +109,23 @@ func (in *signalInput) useAfter(user string, at, end time.Time) (time.Time, neti
 		}
 	}
 	return best, ip, !best.IsZero()
+}
+
+// afterReset は user の、再設定 (分 at) の後 w の中の書き込みの数と、入口の種類ごとの数 (ADR 0107 の 4 節)。
+// 利用の行 (時, 送り元, 利用者) の最初と最後の分が [at, at + w] と重なれば、その行の数を全部足す (行の中の時刻は分からない。見落とさない向き)。
+func (in *signalInput) afterReset(user string, at time.Time, w time.Duration) (float64, map[string]float64) {
+	var writes float64
+	kinds := map[string]float64{}
+	for _, s := range in.uses[user] {
+		if s.to.Before(at) || s.from.After(at.Add(w)) {
+			continue
+		}
+		writes += s.writes
+		for k, v := range s.after {
+			kinds[k] += v
+		}
+	}
+	return writes, kinds
 }
 
 // signalR は R (再設定の後 w の中の利用)。その日 [day, day+1) に利用の始まったもののうち、いちばん早い利用。
@@ -344,9 +364,22 @@ func (c *Collector) emitSignals(day string, a *activityDay, in *signalInput, emi
 		}
 		cands = cands[:inactiveStoreTop]
 	}
+	after := c.checks.UserInactiveAccess.AfterReset
 	for _, cd := range cands {
 		if err := emit(day, MetricSignalUsers, cd.user+"|"+cd.combo, float64(cd.at.Unix())); err != nil {
 			return err
+		}
+		// 再設定の後の書き込み (R のときだけ。after_reset を書いた種類と、書き込みの数。0 も出す。ADR 0107 の 4 節)
+		if cd.has("R") && !after.IsZero() {
+			writes, kinds := in.afterReset(cd.user, cd.at, w)
+			if err := emit(day, MetricSignalAfter, cd.user+"|writes", writes); err != nil {
+				return err
+			}
+			for _, k := range after.Kinds() {
+				if err := emit(day, MetricSignalAfter, cd.user+"|"+k, kinds[k]); err != nil {
+					return err
+				}
+			}
 		}
 		seen := map[string]bool{}
 		for _, s := range cd.ips {
