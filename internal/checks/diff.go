@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/CircleAround/arata/internal/collect"
+	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
 )
 
@@ -19,14 +21,19 @@ const (
 	ClassChanged    Class = "changed"
 	ClassResolved   Class = "resolved"
 	ClassStillOpen  Class = "still_open"
-	ClassRecurred   Class = "recurred"   // ModeEvent: 窓外に沈んでいた事象が再び観測された
+	ClassRecurred   Class = "recurred"   // ModeEvent: 前の日に観測の無い日に、再び観測された
 	ClassSuppressed Class = "suppressed" // acked / snoozed 中。レポートには出さない
+	// ClassSettled は resolved (と期日後の snoozed) の finding に、片付け済みの証拠に覆われた観測が来た (ADR 0103 の 2 節)。
+	// finding は変えず、レポートには件数 (summary.settled_seen) だけを出す。
+	ClassSettled Class = "settled"
 )
 
 // Result は finding 1 件の判定結果。
 type Result struct {
 	Class   Class
 	Finding store.Finding
+	// Grown は still_open のうち、同じ重大度のまま証拠が増えたもの (ADR 0103 の 4 節。通知しない)。
+	Grown bool
 }
 
 // DiffParams は Diff の入力。
@@ -34,27 +41,36 @@ type DiffParams struct {
 	Check  string
 	Mode   Mode
 	Window collect.Window
-	Now    time.Time
-	NewID  func() string // finding ID の生成 (テストで固定できる)
+	// EvalWindow はチェックを評価した窓 (証拠の dates に使う)。ゼロなら Window。
+	// 試しの実行 (ADR 0049) は Window の始まりを前にずらすので、評価した窓を別に渡す。
+	EvalWindow collect.Window
+	Now        time.Time
+	NewID      func() string // finding ID の生成 (テストで固定できる)
 }
 
-// Diff は 1 チェック分の観測を findings テーブルと突合し、更新して結果を返す (設計書 4-2)。
+// Diff は 1 チェック分の観測を findings テーブルと突合し、更新して結果を返す (設計書 4-2、ADR 0103)。
+//
+// 観測ごとに証拠 (EvidenceOf) を作り、finding には観測した証拠の和 (Evidence) を持つ。
 //
 // 共通:
-//   - 無ければ new (status open)。resolved だったものが再び観測されても new。
-//   - open で Fingerprint (空なら Data) か Severity が変わっていれば changed、同じなら still_open。
-//   - acked、および期日前の snoozed は suppressed (再報告しない)。期日を過ぎた snoozed は new として再報告。
-//   - ただし acked / 期日前の snoozed でも、観測の重大度が ack / snooze したときの重大度 (SuppressedSeverity。空なら今の Severity) より
-//     重ければ changed として再報告し、open に戻す。Data に escalated_from_suppressed / suppressed_status / suppressed_severity を、
-//     Summary の先頭に印を付ける。ModeEvent の recurred の条件と重なっても changed (上昇を優先)。
-//     決定 (ADR 0022): 新しい class にせず changed にする。report.json のスキーマと aratam の振り分け (max_severity) を変えずに済むため。
-//     Fingerprint の変化 (IP が増えた等) では解かない。ack した事象の揺れで毎回再報告されると ack の意味が無くなるため。
+//   - 無ければ new (status open)。
+//   - 一度も報告していない open は new のまま (ADR 0038。run が途中で止まった)。ID と初出は保つ
+//   - acked、および期日前の snoozed は suppressed (再報告しない)。ただし観測の重大度が ack / snooze したときの重大度
+//     (SuppressedSeverity。空なら今の Severity) より重ければ changed として再報告し、open に戻す。Data に escalated_from_suppressed /
+//     suppressed_status / suppressed_severity を、Summary の先頭に印を付ける (ADR 0022)。
 //
-// ModeState: 観測されなかった open / acked / snoozed は resolved。
-// ModeEvent: 観測されなくても resolved にしない (open のまま、結果にも出さない)。
-// 前回の窓より前が last_seen の open finding が再観測されたら recurred (Data を更新)。
-// 決定 (ADR 0013): 境界は再走査を含まない本来の From (p.Window.From)。ScanFrom ではない。チェックが評価する重なり区間のイベントは
-// 今回初めて届いたものだけなので、last_seen (前回観測した run の時刻 ≥ From) の事象が再走査で recurred になることは無い。
+// ModeEvent (ADR 0103):
+//   - resolved・期日を過ぎた snoozed: 片付け済みの証拠 (SettledEvidence) に覆われていれば settled (finding を変えない)。
+//     覆われていなければ new として開き直し (ID は引き継ぐ)、Data に reopened と new_evidence (片付け済みの証拠に無かった部分) を足す。
+//     片付け済みの証拠が無い (schema 12 より前・古い版の resolve) なら、今までどおり new
+//   - open: 重大度が上がれば changed。証拠が覆われていなければ、記録の日が前の証拠の日 (とその前の日) に無いとき recurred、
+//     それ以外は still_open (Grown)。覆われていれば still_open。同じ重大度の証拠の増加 (Fingerprint の変化) では changed にしない
+//   - 観測されなくても resolved にしない (open のまま、結果にも出さない)
+//   - 決定: recurred を「前回の窓より前が last_seen」で決めると、窓の短い hourly だけが同じ日に再発を出す。記録の日で決め、
+//     間隔に依らせない。前の証拠に日が無い (移行の前の行) ときだけ、今までどおり last_seen と窓の始まりで決める (ADR 0013 の境界)
+//
+// ModeState (今までどおり): resolved・期日を過ぎた snoozed の再観測は new。open で Fingerprint (空なら Data) か Severity が変われば changed。
+// 観測されなかった open / acked / snoozed は resolved (その時点の証拠を片付け済みの証拠に残す)。
 //
 // 決定: 時刻は now (実行時刻) を使う。
 func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) ([]Result, error) {
@@ -66,6 +82,12 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 	for _, f := range existing {
 		byKey[f.Key] = f
 	}
+	ew := p.EvalWindow
+	if ew.To.IsZero() {
+		ew = p.Window
+	}
+	dates := windowDates(ew)
+	event := p.Mode == ModeEvent
 	var out []Result
 	seen := map[string]bool{}
 	for _, o := range obs {
@@ -73,30 +95,53 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 			continue
 		}
 		seen[o.Key] = true
+		ev := EvidenceOf(o, dates)
 		f, ok := byKey[o.Key]
+		prior := findingEvidence(f)
 		var class Class
 		var escalated *store.Finding
+		grown := false
+		reopened := map[string]any(nil)
 		switch {
 		case !ok, f.Status == store.FindingResolved,
 			f.Status == store.FindingSnoozed && !f.SnoozeUntil.IsZero() && !p.Now.Before(f.SnoozeUntil):
+			settled := settledEvidence(f)
+			if ok && event && ev.CoveredBy(settled) {
+				out = append(out, Result{Class: ClassSettled, Finding: f})
+				continue
+			}
+			if ok && event {
+				reopened = ev.NewAgainst(settled)
+			}
 			id := f.ID
 			if id == "" {
 				id = p.NewID()
 			}
-			f = store.Finding{ID: id, Check: p.Check, Key: o.Key, FirstSeen: p.Now, Status: store.FindingOpen}
+			nf := store.Finding{ID: id, Check: p.Check, Key: o.Key, FirstSeen: p.Now, Status: store.FindingOpen}
+			if settled != nil {
+				nf.Evidence = settled.String()
+			}
+			f, prior = nf, settled
 			class = ClassNew
 		case f.Status == store.FindingOpen && f.ReportedAt.IsZero():
-			// 決定 (ADR 0038): 一度も報告していない open は new のまま (run が途中で止まった)。ID と初出は保つ
 			class = ClassNew
 		case (f.Status == store.FindingAcked || f.Status == store.FindingSnoozed) && escalates(o.Severity, f):
 			prev := f
 			escalated = &prev
-			f.Status, f.SnoozeUntil, f.SuppressedSeverity = store.FindingOpen, time.Time{}, ""
+			f.Status, f.SnoozeUntil, f.SuppressedSeverity, f.SettledEvidence, f.SettledAt = store.FindingOpen, time.Time{}, "", "", time.Time{}
 			class = ClassChanged
 		case f.Status == store.FindingAcked, f.Status == store.FindingSnoozed:
 			class = ClassSuppressed
-		case p.Mode == ModeEvent && f.LastSeen.Before(p.Window.From):
-			class = ClassRecurred
+		case event:
+			covered := ev.CoveredBy(prior)
+			switch {
+			case o.Severity.Rank() > Severity(f.Severity).Rank():
+				class = ClassChanged
+			case !covered && recurs(ev, prior, f, p):
+				class = ClassRecurred
+			default:
+				class, grown = ClassStillOpen, !covered
+			}
 		case string(o.Severity) != f.Severity || !sameObservation(o, f):
 			class = ClassChanged
 		default:
@@ -106,8 +151,28 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 		if class == ClassNew || class == ClassChanged || class == ClassRecurred {
 			f.LastChanged = p.Now
 		}
-		if class != ClassStillOpen {
-			f.Severity, f.Summary, f.Fingerprint, f.Data = string(o.Severity), o.Summary, o.Fingerprint, o.Data
+		// 決定: 証拠が増えた still_open は、Fingerprint が変わったとき (今までの changed) だけ data を書き直す。重大度は重い側を保つ。
+		// still_open の data を書き直さない今までの振る舞い (同じ Fingerprint の観測) は変えない
+		if class != ClassStillOpen || grown && !sameObservation(o, f) {
+			sev := o.Severity
+			if grown && Severity(f.Severity).Rank() > sev.Rank() {
+				sev = Severity(f.Severity)
+			}
+			f.Severity, f.Summary, f.Fingerprint, f.Data = string(sev), o.Summary, o.Fingerprint, o.Data
+		}
+		if prior != nil {
+			f.Evidence = prior.Union(ev).String()
+		} else {
+			f.Evidence = ev.String()
+		}
+		if reopened != nil {
+			data := make(map[string]any, len(f.Data)+2)
+			for k, v := range f.Data {
+				data[k] = v
+			}
+			data["reopened"] = true
+			data["new_evidence"] = reopened
+			f.Data = data
 		}
 		if escalated != nil {
 			from := suppressedSeverity(*escalated)
@@ -128,7 +193,7 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 		if err := st.UpsertFinding(ctx, f); err != nil {
 			return nil, err
 		}
-		out = append(out, Result{Class: class, Finding: f})
+		out = append(out, Result{Class: class, Finding: f, Grown: grown})
 	}
 	if p.Mode == ModeState {
 		for _, f := range existing {
@@ -137,6 +202,7 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 			}
 			f.Status = store.FindingResolved
 			f.LastChanged = p.Now
+			f.SettledEvidence, f.SettledAt = f.Evidence, p.Now
 			if err := st.UpsertFinding(ctx, f); err != nil {
 				return nil, err
 			}
@@ -145,6 +211,46 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Finding.Key < out[j].Finding.Key })
 	return out, nil
+}
+
+// findingEvidence は finding の証拠の和。ストアに無い (schema 12 より前の行) なら、残っている重大度・Fingerprint・data から作る
+// (日は data の date だけ)。finding が無ければ nil。
+func findingEvidence(f store.Finding) *Evidence {
+	if f.ID == "" {
+		return nil
+	}
+	if e, ok := ParseEvidence(f.Evidence); ok {
+		return &e
+	}
+	e := EvidenceOf(Observation{Check: f.Check, Key: f.Key, Severity: Severity(f.Severity), Fingerprint: f.Fingerprint, Data: f.Data}, nil)
+	return &e
+}
+
+// settledEvidence は片付け済みの証拠 (無ければ nil。何も覆わない)。
+func settledEvidence(f store.Finding) *Evidence {
+	if e, ok := ParseEvidence(f.SettledEvidence); ok {
+		return &e
+	}
+	return nil
+}
+
+// recurs は、覆われていない観測が再発か。前の証拠に日があれば、観測の日のどれかが前の日にもその前の日にも無いとき。
+// 無ければ (移行の前の行) 今までどおり、last_seen が今回の窓の始まりより前のとき (ADR 0013 の境界。ScanFrom ではない)。
+func recurs(ev Evidence, prior *Evidence, f store.Finding, p DiffParams) bool {
+	if prior == nil || len(prior.Sets["dates"]) == 0 || len(ev.Sets["dates"]) == 0 {
+		return f.LastSeen.Before(p.Window.From)
+	}
+	for _, d := range ev.Sets["dates"] {
+		t, err := time.Parse(record.DateLayout, d)
+		if err != nil {
+			continue
+		}
+		prev := t.AddDate(0, 0, -1).Format(record.DateLayout)
+		if !slices.Contains(prior.Sets["dates"], d) && !slices.Contains(prior.Sets["dates"], prev) {
+			return true
+		}
+	}
+	return false
 }
 
 // suppressedSeverity は ack / snooze したときの重大度。記録が無ければ (移行し損ねた行) 今の重大度。

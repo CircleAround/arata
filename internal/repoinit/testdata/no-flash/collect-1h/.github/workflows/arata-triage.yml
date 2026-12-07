@@ -236,7 +236,7 @@ jobs:
 
       # 片付けの表 (playbook の「片付け」) が許さない ack は arata が止める (ACK_REFUSED。high・critical と、重大度の上がる余地の無いもの。ADR 0068)。止める規則はここに書かない (arata の 1 か所)。
       # 止められたら、ログと Summary に案内を出す (refused の出力を Summary の step が読む)。
-      # 失敗の見分け: ACK_REFUSED = 表が許さない ack / CONFIG_INVALID = ID が無い・既に resolved・期日が過去・理由に使えない文字 / STORE_CONFLICT = 同時に書かれた (もう一度実行する)。
+      # 失敗の見分け: ACK_REFUSED = 表が許さない ack / FINDING_NOT_FOUND = ID が無い / FINDING_RESOLVED = 既に resolved への ack・snooze (resolve は何もせずに通る) / CONFIG_INVALID = 期日が過去・理由に使えない文字 / STORE_CONFLICT = 同時に書かれた (もう一度実行する)。
       # 複数の ID は 1 回の arata に渡す。arata が書く前に全部を確かめ、1 件でも通らなければ何も書かない。ストアへの書き込みは 1 回 (ADR 0080)。
       # ID ごとの結果 (--format json。arata schema triage-result) は実行環境の一時ファイルに置き、Summary の step が読む (ログには出さない)。
       - id: triage

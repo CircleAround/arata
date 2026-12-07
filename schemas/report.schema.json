@@ -232,6 +232,35 @@
         "formats"
       ]
     },
+    "Evidence": {
+      "type": "object",
+      "properties": {
+        "severity": {
+          "type": "string"
+        },
+        "sets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "levels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "severity"
+      ]
+    },
     "Finding": {
       "type": "object",
       "properties": {
@@ -277,6 +306,12 @@
         },
         "triage": {
           "$ref": "#/$defs/TriageInfo"
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence"
+        },
+        "evidence_grown": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -821,6 +856,9 @@
           }
         },
         "deferred": {
+          "type": "integer"
+        },
+        "settled_seen": {
           "type": "integer"
         }
       },

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:arata:schema:triage-result:1",
   "title": "triage-result",
-  "description": "arata ack / snooze / resolve --format json の出力。渡した finding ID ごとの結果 (書いた・試しで通った・止めた・書いていない)。止めた ID の理由は code (ADR 0080)",
+  "description": "arata ack / snooze / resolve --format json の出力。渡した finding ID ごとの結果 (書いた・試しで通った・止めた・書いていない・既に resolved への resolve で何もしていない)。止めた ID の理由は code (ADR 0080・0103)",
   "type": "object",
   "properties": {
     "schema": {
@@ -58,7 +58,8 @@
             "changed",
             "would_change",
             "refused",
-            "not_written"
+            "not_written",
+            "unchanged"
           ]
         },
         "check": {

@@ -50,6 +50,23 @@
           "escalates": false,
           "doc": "arata help ai playbook root_usage",
           "section": "片付け"
+        },
+        "evidence": {
+          "severity": "critical",
+          "sets": {
+            "dates": [
+              "2026-10-22"
+            ],
+            "fp1": [
+              "198.51.100.8"
+            ],
+            "fp2": [
+              "\u003cnil\u003e"
+            ]
+          },
+          "levels": {
+            "through": 1792656000
+          }
         }
       },
       {
@@ -90,6 +107,23 @@
           "escalates": false,
           "doc": "arata help ai playbook unknown_assume_role",
           "section": "片付け"
+        },
+        "evidence": {
+          "severity": "high",
+          "sets": {
+            "dates": [
+              "2026-10-22"
+            ],
+            "fp1": [
+              "198.51.100.7"
+            ],
+            "fp2": [
+              "unknown"
+            ]
+          },
+          "levels": {
+            "through": 1792652400
+          }
         }
       },
       {
@@ -121,6 +155,24 @@
           "escalates": false,
           "doc": "arata help ai playbook new_principal",
           "section": "片付け"
+        },
+        "evidence": {
+          "severity": "medium",
+          "sets": {
+            "dates": [
+              "2026-10-21",
+              "2026-10-22"
+            ],
+            "fp1": [
+              "198.51.100.7"
+            ],
+            "fp2": [
+              "user"
+            ],
+            "fp3": [
+              "unknown"
+            ]
+          }
         }
       }
     ],

@@ -51,10 +51,10 @@ type RebuildResult struct {
 // raw に無いので既存の SQLite から引き継ぐテーブル (列を明示する。移行で足した列の位置に依らない)。
 var carriedTables = []struct{ name, cols string }{
 	{"runs", `id, profile, window_from, window_to, started_at, finished_at, status, stats`},
-	{"findings", `id, "check", key, severity, summary, first_seen, last_seen, last_changed, status, reported_at, snooze_until, fingerprint, data, suppressed_severity`},
+	{"findings", `id, "check", key, severity, summary, first_seen, last_seen, last_changed, status, reported_at, snooze_until, fingerprint, data, suppressed_severity, evidence, settled_evidence, settled_at`},
 	{"finding_events", `seq, finding_id, "check", key, class, severity, summary, at, run_id, profile, data`},
 	// 人の片付けの記録 (ADR 0068)
-	{"finding_actions", `seq, finding_id, "check", key, action, "by", reason, forced, severity, status_before, snooze_until, at`},
+	{"finding_actions", `seq, finding_id, "check", key, action, "by", reason, forced, severity, status_before, snooze_until, at, evidence`},
 	{"meta", `key, value`},
 	// 部分の行は raw に書かない作業用の行 (ADR 0065)
 	{"metric_parts", `source, query, hour, date, rows`},

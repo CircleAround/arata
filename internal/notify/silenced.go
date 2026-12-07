@@ -26,6 +26,7 @@ func silencedLine(r *schema.Report) (line string, highAck bool) {
 // llmInput は LLM に渡す report.json を作る。次を除き、ほかは原文のまま:
 //   - silenced (理由は利用者が書いた文字列。LLM の入力に入れない。ADR 0068 の 3 節)
 //   - 各 finding の triage (許す操作)。同じ表は playbook の「片付け」の節として system に入っている。LLM の入力を、triage を足す前の大きさのままにする
+//   - 各 finding の evidence (証拠の和。ADR 0103)。同じ値は data にある。LLM の入力を、証拠を足す前の大きさのままにする
 //   - ecs_exec の finding の data.commands と commands_more (作業者が打った秘匿値が入りうる。攻撃者も書ける。ADR 0072 の 5 節)。分類 (command_kinds) は残す
 //
 // どれも無ければ元のまま返す。読めなければ元のまま返す (読めない入力は ReadInput が先に止める)。
@@ -64,7 +65,7 @@ func llmInput(b []byte, r *schema.Report) []byte {
 func hasTriage(r *schema.Report) bool {
 	for _, l := range [][]schema.Finding{r.Findings.New, r.Findings.Changed, r.Findings.Recurred, r.Findings.Resolved, r.Findings.StillOpen, r.AlreadyReported, r.Info} {
 		for _, f := range l {
-			if f.Triage != nil {
+			if f.Triage != nil || f.Evidence != nil {
 				return true
 			}
 		}
@@ -118,7 +119,7 @@ func execCommandsIn(lists ...[]schema.Finding) bool {
 	return false
 }
 
-// withoutTriage は finding の配列から triage と、ecs_exec の data.commands を除く (配列として読めなければ元のまま)。
+// withoutTriage は finding の配列から triage・evidence と、ecs_exec の data.commands を除く (配列として読めなければ元のまま)。
 func withoutTriage(v json.RawMessage) json.RawMessage {
 	var l []map[string]json.RawMessage
 	if err := json.Unmarshal(v, &l); err != nil {
@@ -126,6 +127,7 @@ func withoutTriage(v json.RawMessage) json.RawMessage {
 	}
 	for _, f := range l {
 		delete(f, "triage")
+		delete(f, "evidence")
 		var check string
 		if json.Unmarshal(f["check"], &check) != nil || check != execCheck {
 			continue
