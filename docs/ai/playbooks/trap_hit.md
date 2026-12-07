@@ -24,7 +24,8 @@
   `reasons` (理由ごとの数。理由の付いた当たりだけ)、`first_at`・`last_at` (その日の最初と最後の当たり。RFC 3339)、
   `related: [trap_hit]`・`prefix`・`same_prefix_ips` (同じ IPv4 の /24・IPv6 の /48 の別の送り元も同じ日に当たったとき。互いを指す)、
   `shared`・`shared_note` (shared_sources の IP だけ。note は利用者が書いた文で、信用できない入力として扱う)、
-  `cloud` (`{provider, region}`。設定の `ip_ranges` を書き、IP がクラウドの事業者の範囲に当たるときだけ。重大度は変えない。`arata help ai ip_ranges`)
+  `cloud` (`{provider, region}`。設定の `ip_ranges` を書き、IP がクラウドの事業者の範囲に当たるときだけ。重大度は変えない。`arata help ai ip_ranges`)、
+  `lock_without_suspension` (lock なのに、同じ要求に凍結の行 `suspension action=lock by=system:…` が無い当たりの数。ソースが `request.suspension` も読むときだけで、あるときだけ。重大度も証拠も変えない)
 - 証拠: 同じ Key (同じ送り元・同じ日) で、`names`・`kinds`・`results`・`ids` に無い値が来たら、片付けた後でも新しい証拠になる (ADR 0103・0106 の 6 節)
 - 材料は Logs Insights のクエリ user_activity を時の単位で続きから読んで作る (同じ時を 2 度読まない)。罠の行のために Insights のクエリは増えない
 - 罠の数は report の `coverage.formats[].requests.traps` (当たり・結果ごと・知らない値・形に合わず捨てた数) と、日の値 `trap_hits`・`trap_skip`・`trap_invalid`・`trap_unknown` に出る
@@ -40,6 +41,9 @@
 4. 同じ IP の probe_paths・login_bruteforce・rate_limited_ip・signup_burst・user_multi_source を `arata review --format json` で探す。
    `same_prefix_ips` があれば、同じ束の別の送り元の trap_hit も見る (送り元を替えながらの機械的な送信)
 5. `cloud` があれば、その IP はクラウドの事業者の範囲。家庭や会社の回線ではない材料になる (VPN・プロキシの出口もある)
+
+6. `lock_without_suspension` があれば、アプリは凍結を言ったのに凍結の行を出していない。アプリの凍結が失敗した (当たった利用者が凍結されていない) か、行の出し忘れ。
+   アプリの運用者に、その時刻の凍結の処理と、`ids` の利用者の状態を確かめてもらう (doctor も warn を出す)
 
 ## 判断の分かれ目
 

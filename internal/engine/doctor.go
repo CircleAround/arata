@@ -711,6 +711,9 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 	if rc.Traps != nil {
 		detail += "。" + rc.Traps.Summary()
 	}
+	if rc.Suspensions != nil {
+		detail += "。" + rc.Suspensions.Summary()
+	}
 	var warns []string
 	if u := rc.Users; u != nil {
 		// 決定 (ADR 0051 の 4 節): debug_sql は取れていても warn を出し続ける (誤設定に頼る取り方で、直されれば予告なく 0 件になる)
@@ -723,8 +726,9 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 				"request.user_id の正規表現と、アプリがその行を出しているかを確認)")
 		}
 	}
-	if (rc.Users != nil && rc.Users.Invalid > 0) || (rc.Auth != nil && rc.Auth.Invalid > 0) || (st.Signups != nil && st.Signups.Invalid > 0) || (st.Traps != nil && st.Traps.Invalid > 0) {
-		warns = append(warns, "ユーザー ID・auth・signup・trap の行の、形に合わない値を捨てた (種類・state・手段は小文字と _、ID は英数字・_・- の 64 文字まで。メールアドレスなどは ID にしない)")
+	if (rc.Users != nil && rc.Users.Invalid > 0) || (rc.Auth != nil && rc.Auth.Invalid > 0) || (st.Signups != nil && st.Signups.Invalid > 0) || (st.Traps != nil && st.Traps.Invalid > 0) ||
+		(st.Suspensions != nil && st.Suspensions.Invalid > 0) {
+		warns = append(warns, "ユーザー ID・auth・signup・trap・suspension の行の、形に合わない値を捨てた (種類・state・手段は小文字と _、ID は英数字・_・- の 64 文字まで。メールアドレスなどは ID にしない)")
 	}
 	if len(drift) > 0 {
 		warns = append(warns, "設定の正規表現に当たらないアプリの行がある: "+strings.Join(drift, ", ")+
@@ -735,6 +739,14 @@ func (d *doctor) requests(ctx context.Context, src config.Source, c *cwlogs.Coll
 	}
 	if t := st.Traps; t != nil && t.Unknown > 0 {
 		warns = append(warns, fmt.Sprintf("罠の行の知らない結果・種類 (other に寄せた) が %d 件 (アプリが新しい値を出している。arata の数える結果は lock・record・skip、種類は form・path・api・id。other の結果は record と同じ medium で報告する)", t.Unknown))
+	}
+	if s := st.Suspensions; s != nil && s.Unknown > 0 {
+		warns = append(warns, fmt.Sprintf("凍結の行の知らない action・操作者の種類 (other に寄せた) が %d 件 (アプリが新しい値を出している。arata の数える action は lock・release、種類は admin・api_key・system)", s.Unknown))
+	}
+	// 決定 (ADR 0106 の 1 節・2 節): 罠が凍結を言ったのに凍結の行が無いのは、アプリの側の凍結の失敗か、行の出し忘れ
+	if s := st.Suspensions; s != nil && s.LockWithoutSuspension != nil && *s.LockWithoutSuspension > 0 {
+		warns = append(warns, fmt.Sprintf("罠の lock なのに、同じ要求に凍結の行 (suspension action=lock by=system:…) が無い要求が %d 件 (アプリの凍結の失敗か、凍結の行の出し忘れ。"+
+			"アプリの運用者に、その時刻の罠の当たりと凍結の処理を確かめてもらう)", *s.LockWithoutSuspension))
 	}
 	if len(missing) > 0 {
 		warns = append(warns, "当たらない行の種類: "+strings.Join(missing, ", "))

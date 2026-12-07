@@ -21,7 +21,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 12
+const schemaVersion = 13
 
 // Dir は dir:// バックエンド。<dir>/audit.sqlite と <dir>/raw/ を持つ。
 type Dir struct {
@@ -155,6 +155,10 @@ func (s *Dir) migrate() error {
 			if err := s.addColumn(c.table, c.col, c.def); err != nil {
 				return fmt.Errorf("store: migrate: %w", err)
 			}
+		}
+		// schema 13: 部品の長さ (ADR 0101 の 1 節)。今ある部品は 1 時間
+		if err := s.addColumn("metric_parts", "minutes", `INTEGER NOT NULL DEFAULT 60`); err != nil {
+			return fmt.Errorf("store: migrate: %w", err)
 		}
 		_, err = s.db.Exec(`UPDATE schema_version SET version=?`, schemaVersion)
 	}
@@ -539,9 +543,59 @@ func upsertMetric(ctx context.Context, db execer, m record.Metric) error {
 	return wrap(err)
 }
 
-// PutParts は (source, query, hour) の部分の行を丸ごと置き換える (ADR 0065)。rows が空でも書く (その時に行が無かったことを残す)。
+// PutParts は (source, query, hour) の 1 時間の部分の行を丸ごと置き換える (ADR 0065)。rows が空でも書く (その時に行が無かったことを残す)。
 // 書いた時の日から retentionDays 日より前の、そのソースの部分の行は消す (0 なら消さない)。
 func (s *Dir) PutParts(ctx context.Context, source, query string, hour time.Time, rows []map[string]string, retentionDays int) error {
+	return s.PutPart(ctx, source, query, hour.UTC().Truncate(time.Hour), time.Hour, rows, retentionDays)
+}
+
+// 部品の長さ (ADR 0101 の 1 節)。
+const (
+	PartHour    = time.Hour
+	PartQuarter = 15 * time.Minute
+)
+
+// ErrPartOverlap は、同じ (source, query) の同じ時間の範囲に、別の長さの部品が既にあること。
+// 1 時間の部品と 15 分の部品が重なると、日の値を作るときに二重に数える。
+var ErrPartOverlap = errors.New("store: metric_parts: overlaps a part of another length")
+
+// PartSpan は部分の行の 1 つの部品。
+type PartSpan struct {
+	Start  time.Time
+	Length time.Duration
+	Rows   []map[string]string
+}
+
+// partKey は metric_parts の hour の列の値。1 時間の部品は今までどおり「2006-01-02T15」、15 分の部品は「2006-01-02T15:04」。
+// 文字列の大小が始まりの順になる (「T10」<「T10:00」<「T10:15」<「T11」)。
+func partKey(start time.Time, length time.Duration) string {
+	if length == PartHour {
+		return start.UTC().Format(record.HourLayout)
+	}
+	return start.UTC().Format(quarterLayout)
+}
+
+const quarterLayout = "2006-01-02T15:04"
+
+// partBound は範囲の端の値。正時なら 1 時間の部品の書式にし、その時の 1 時間の部品も 15 分の部品も含める。
+func partBound(t time.Time) string {
+	t = t.UTC()
+	if t.Truncate(time.Hour).Equal(t) {
+		return t.Format(record.HourLayout)
+	}
+	return t.Format(quarterLayout)
+}
+
+// PutPart は (source, query, start) の部品を丸ごと置き換える。長さは PartHour か PartQuarter で、start は長さの切れ目 (UTC) だけ。
+// 同じ時間の範囲に別の長さの部品があれば ErrPartOverlap。retentionDays は PutParts と同じ。
+func (s *Dir) PutPart(ctx context.Context, source, query string, start time.Time, length time.Duration, rows []map[string]string, retentionDays int) error {
+	start = start.UTC()
+	if length != PartHour && length != PartQuarter {
+		return fmt.Errorf("store: metric_parts: part length %s (must be 15m or 1h)", length)
+	}
+	if !start.Truncate(length).Equal(start) {
+		return fmt.Errorf("store: metric_parts: part start %s is not on a %s boundary", start.Format(time.RFC3339), length)
+	}
 	if rows == nil {
 		rows = []map[string]string{}
 	}
@@ -549,38 +603,87 @@ func (s *Dir) PutParts(ctx context.Context, source, query string, hour time.Time
 	if err != nil {
 		return err
 	}
-	h := hour.UTC().Truncate(time.Hour)
-	_, err = s.db.ExecContext(ctx, `INSERT INTO metric_parts(source, query, hour, date, rows) VALUES (?,?,?,?,?)
-		ON CONFLICT(source, query, hour) DO UPDATE SET rows=excluded.rows`,
-		source, query, h.Format(record.HourLayout), h.Format(record.DateLayout), string(b))
+	hour := start.Truncate(time.Hour)
+	var n int
+	if length == PartHour {
+		// その時の 15 分の部品
+		err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM metric_parts WHERE source = ? AND query = ? AND minutes <> 60 AND hour >= ? AND hour < ?`,
+			source, query, partBound(hour), partBound(hour.Add(time.Hour))).Scan(&n)
+	} else {
+		// その時の 1 時間の部品
+		err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM metric_parts WHERE source = ? AND query = ? AND hour = ?`,
+			source, query, partKey(hour, PartHour)).Scan(&n)
+	}
+	if err != nil {
+		return wrap(err)
+	}
+	if n > 0 {
+		return fmt.Errorf("%w (%s %s %s)", ErrPartOverlap, source, query, start.Format(time.RFC3339))
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO metric_parts(source, query, hour, date, rows, minutes) VALUES (?,?,?,?,?,?)
+		ON CONFLICT(source, query, hour) DO UPDATE SET rows=excluded.rows, minutes=excluded.minutes`,
+		source, query, partKey(start, length), start.Format(record.DateLayout), string(b), int(length/time.Minute))
 	if err != nil || retentionDays <= 0 {
 		return wrap(err)
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM metric_parts WHERE source = ? AND date < ?`, source, h.AddDate(0, 0, -retentionDays).Format(record.DateLayout))
+	_, err = s.db.ExecContext(ctx, `DELETE FROM metric_parts WHERE source = ? AND date < ?`, source, start.AddDate(0, 0, -retentionDays).Format(record.DateLayout))
 	return wrap(err)
 }
 
-// Parts は (source, query) の、時が [from, to) の部分の行を時の順につないで返す。hours は書いてあった時の数 (行の無い時も数える)。
-func (s *Dir) Parts(ctx context.Context, source, query string, from, to time.Time) (rows []map[string]string, hours int, err error) {
-	res, err := s.db.QueryContext(ctx, `SELECT rows FROM metric_parts WHERE source = ? AND query = ? AND hour >= ? AND hour < ? ORDER BY hour`,
-		source, query, from.UTC().Format(record.HourLayout), to.UTC().Format(record.HourLayout))
+// PartSpans は (source, query) の、始まりが [from, to) の部品を始まりの順に返す (行の無い部品も返す)。
+func (s *Dir) PartSpans(ctx context.Context, source, query string, from, to time.Time) ([]PartSpan, error) {
+	res, err := s.db.QueryContext(ctx, `SELECT hour, minutes, rows FROM metric_parts WHERE source = ? AND query = ? AND hour >= ? AND hour < ? ORDER BY hour`,
+		source, query, partBound(from), partBound(to))
 	if err != nil {
-		return nil, 0, wrap(err)
+		return nil, wrap(err)
 	}
 	defer res.Close()
+	var out []PartSpan
 	for res.Next() {
-		var b string
-		if err := res.Scan(&b); err != nil {
-			return nil, 0, wrap(err)
+		var key, b string
+		var minutes int
+		if err := res.Scan(&key, &minutes, &b); err != nil {
+			return nil, wrap(err)
 		}
-		var part []map[string]string
-		if err := json.Unmarshal([]byte(b), &part); err != nil {
-			return nil, 0, fmt.Errorf("store: metric_parts: %w", err)
+		length := time.Duration(minutes) * time.Minute
+		layout := quarterLayout
+		if length == PartHour {
+			layout = record.HourLayout
 		}
-		rows = append(rows, part...)
-		hours++
+		start, err := time.Parse(layout, key)
+		if err != nil {
+			return nil, fmt.Errorf("store: metric_parts: %w", err)
+		}
+		var rows []map[string]string
+		if err := json.Unmarshal([]byte(b), &rows); err != nil {
+			return nil, fmt.Errorf("store: metric_parts: %w", err)
+		}
+		// 範囲の端を部品の始まりで比べ直す (正時の端の書式は、その時の部品をまとめて含めるため)
+		if start.Before(from) || !start.Before(to) {
+			continue
+		}
+		out = append(out, PartSpan{Start: start, Length: length, Rows: rows})
 	}
-	return rows, hours, wrap(res.Err())
+	return out, wrap(res.Err())
+}
+
+// Parts は (source, query) の、始まりが [from を時に切り捨てた時刻, to) の部品の行を始まりの順につないで返す
+// (1 時間の部品だけなら今までの読み方と同じ。to が 15 分の切れ目なら、その前の 15 分の部品までを読む)。
+// hours は部品の書いてあった時の数 (行の無い部品も数える。15 分の部品が 1 つでもある時は 1 と数える。日の値の「読んだ時の数」0〜24 のまま)。
+func (s *Dir) Parts(ctx context.Context, source, query string, from, to time.Time) (rows []map[string]string, hours int, err error) {
+	spans, err := s.PartSpans(ctx, source, query, from.UTC().Truncate(time.Hour), to.UTC())
+	if err != nil {
+		return nil, 0, err
+	}
+	seen := map[time.Time]bool{}
+	for _, p := range spans {
+		rows = append(rows, p.Rows...)
+		if h := p.Start.Truncate(time.Hour); !seen[h] {
+			seen[h] = true
+			hours++
+		}
+	}
+	return rows, hours, nil
 }
 
 // Metrics は日の行を返す。時ごとの集計 (metrics_hourly) は日ごとに足して日の行にし、時ごとの行がある (日, source, metric) では

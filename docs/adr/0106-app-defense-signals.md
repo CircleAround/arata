@@ -478,3 +478,20 @@ retention:
   (全部のルールの項目が増えて「変わった」にならないように)。名前空間の後ろだけの名前が返っても比べられるよう、完全な名前にそろえる
 - **observation (`label_config_drift`) は waf_review (weekly) が出す**: proposals は waf_review の置き場所なので、週の窓のうち「ほぼ全部」の日を WebACL と名前空間ごとに 1 つにまとめる
 - **長さ**: 60 個の長い名前では `waf_lines` が上限 (9000 文字) を超えうる。超えれば `config check`・doctor が ng、run はそのソースを誤りにする。雛形の推奨 (21 個) は収まる
+
+### 段 3 の前半 (凍結の行の読み取り) の実装で決めたこと (2026-12-07)
+
+- **段 3 を 2 つの PR に分ける**: 前半は凍結の行の読み取り・日の値・coverage・doctor・`lock_without_suspension`。後半は凍結の対象と操作者を A の軸に足し、
+  時ごと・操作者ごとの日の値、表 `suspension_open`、チェック `account_suspension` の 3 つの判定、`trap_hit`・`user_inactive_access` の `related`
+- **日の値の数は解釈率のクエリで数える**: 2 節は「クエリは A に混ぜる」と書くが、`suspension_events`・`suspension_invalid`・`suspension_unknown` は罠の `trap_hits` と同じく
+  解釈率のクエリの 2 段目の軸 (`susp_action`・`susp_by_kind`。ID は軸にしない) で数える。A は時の単位で続きから読むので、日の合計を作り直せる場所が解釈率のクエリにある。
+  時ごと・操作者ごとの数 (後半) は A の軸から作る
+- **`lock_without_suspension` の日の値の名前は `trap_lock_without_suspension`**: 罠の日の値 (`trap_*`) と並べる。送り元ごとは `trap_ip_lock_without_suspension` (A)
+- **凍結の行が形に合わない lock は数えない**: 凍結の行はあったので、「行が無い」ではない (`suspension_invalid` に数える)
+- **A の旧い部品は数えない**: A の時の部品は残る。凍結の行の数の列 (`a_susp_lines`) の無い部品の行は、凍結の行を読んでいないので「無い」と読まない
+- **重大度も証拠も変えない**: `lock_without_suspension` は trap_hit の data と summary に添えるだけ。罠が凍結を言ったのに行が無いのはアプリの側の問題で、送り元の怪しさは変わらない (doctor の warn で知らせる)。
+  数なので、0103 の証拠 (集合) にも入れない
+- **A の長さ**: 凍結の行は値ごとの突き合わせを置かず、つないだ組に形を 1 度だけ当てる (4 つとも必須で、どの値も空白を含まないので同じものを受ける)。それでも A に約 780 文字を足す
+  (罠は約 1230 文字)。actor (state・by)・auth・signup を全部読む設定では、罠と凍結に passed_exempt 2・after_reset 2 までなら上限 (9000 文字) に収まり、after_reset を 3 つにすると超える。
+  超える組み合わせは、ほかの行と同じく LongQueries が返し、config check と doctor が止める (`TestActivityQueryLengthCombinations`)。段 3 の後半は凍結の対象と操作者を A の軸に足すので、さらに長くなる。
+  A の長さの余白の作り方 (上限の見直し、罠と凍結の A を分けるかどうか) は後半の前に決める

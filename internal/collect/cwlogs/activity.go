@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -205,6 +206,12 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 		group = append(group, "trap_result", "trap_name", "trap_kind", "trap_id", "trap_reason")
 		present, marks = append(present, "trap_name"), append(marks, "trap_name")
 	}
+	// 罠の lock と凍結の行の突き合わせ (ADR 0106 の 2 節の lock_without_suspension)。凍結の行は罠の当たった要求では 1 つなので、行はほぼ割れない。
+	// 凍結の行の数の列は、この版の部品の印にもなる (列の無い旧い部品では数えない)
+	trapSusp := trap && len(r.suspFields) > 0
+	if trapSusp {
+		group = append(group, "susp_action", "susp_by_kind")
+	}
 	if auth {
 		marks = append(marks, "a_aid") // 成功の auth の行も、ふつうの利用者の行より先に残す (R・N の材料)
 	}
@@ -221,6 +228,9 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 	aggs := []string{"count(*) as " + activityHits, "count(" + mark + ") as a_mark", "min(" + rlFirst + ") as a_t"}
 	if auth || trap {
 		aggs = append(aggs, "max("+rlFirst+") as a_t2")
+	}
+	if trapSusp {
+		aggs = append(aggs, "sum("+rlSuspLines+") as "+activitySuspLines)
 	}
 	if state {
 		b.WriteString("\n| fields concat(method, \" \", status) as a_ms\n| parse a_ms /" + passedPattern + "/")
@@ -242,6 +252,9 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 	b.WriteString("\n| sort a_mark desc\n| limit " + fmt.Sprint(MaxRows))
 	return MergedQuery{Name: ActivityPartsQuery, Query: b.String(), Metrics: []string{MetricInactiveRequests, MetricSignupWindowMax}, Bin: p.binName("t")}, nil
 }
+
+// activitySuspLines は A の、凍結の行の数の列 (罠と凍結の両方の行を読むソースだけ。ADR 0106 の 2 節)。
+const activitySuspLines = "a_susp_lines"
 
 // activityExempt は A の、除外の入口 (passed_exempt) に当たって通った要求の数の列 (ADR 0105)。
 const activityExempt = "a_n_ex"
@@ -387,6 +400,9 @@ type activityRow struct {
 	trap      *Trap              // 罠の当たり (形に合ったときだけ。ADR 0106 の 1 節)
 	writes    float64            // 通った書き込みの数 (after_reset を書いたときだけ。ADR 0107)
 	after     map[string]float64 // after_reset の種類 → 通った要求の数 (1 以上のものだけ)
+	// lockNoSusp は罠の lock なのに、同じ要求に system の lock の凍結の行が無い (ADR 0106 の 2 節)。
+	// 凍結の行の数の列のある行 (凍結の行を読んだ版の部品) だけで決め、凍結の行が形に合わないときは数えない
+	lockNoSusp bool
 }
 
 // readActivityRow は A の結果の 1 行を読む。時刻・数の読めない行は ok = false。形に合わない値は空にする。
@@ -457,6 +473,9 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 	}
 	if tr, ok := ParseTrap(strings.Join([]string{r["trap_result"], r["trap_name"], r["trap_kind"], r["trap_id"], r["trap_reason"]}, " ")); ok {
 		out.trap = &tr
+		if tr.Result == TrapLock {
+			out.lockNoSusp = lockWithoutSuspension(r)
+		}
 	}
 	if k, id := r["a_skind"], r["a_sid"]; ValidUserKind(k) && ValidUserID(id) {
 		out.signup = k + ":" + id
@@ -465,6 +484,22 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 		}
 	}
 	return out, true
+}
+
+// lockWithoutSuspension は、罠の lock の行 r に system の lock の凍結の行が無いか。凍結の行の数の列が読めなければ false (分からない)。
+func lockWithoutSuspension(r map[string]string) bool {
+	v, err := strconv.ParseFloat(strings.TrimSpace(r[activitySuspLines]), 64)
+	if err != nil || !(v >= 0) {
+		return false
+	}
+	sp, ok := ParseSuspension(strings.Join([]string{r["susp_action"], "none", r["susp_by_kind"], "none"}, " "))
+	switch {
+	case ok && sp.systemLock():
+		return false
+	case v < 1:
+		return true // 凍結の行が無い
+	}
+	return ok // 形に合わない凍結の行は数えない (捨てた行として数える)
 }
 
 // annotatedDate は書き添えた日を読む。日付の形でなければ、prev なら "?" (分からない)、since なら "" (無い)。

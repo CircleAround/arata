@@ -28,6 +28,8 @@ const (
 	MetricTrapIPReasons = "trap_ip_reasons" // key = <送り元>|<reason>。理由の付いた当たり (record など) の数
 	MetricTrapIPDropped = "trap_ip_dropped" // key なし。inactiveStoreTop を超えて残さなかった送り元の数
 	MetricTrapIPHours   = "trap_ip_hours"   // key なし。その日のうち、A を読み終えた時の数 (0〜24)
+	// MetricTrapIPNoSuspension は key = 送り元。lock なのに system の lock の凍結の行が無い当たりの数 (罠と凍結の両方の行を読むソースだけ。ADR 0106 の 2 節)。0 は書かない
+	MetricTrapIPNoSuspension = "trap_ip_lock_without_suspension"
 )
 
 // trapIP は送り元 1 つの、ある日の罠の当たり。
@@ -37,6 +39,7 @@ type trapIP struct {
 	reasons     map[string]float64
 	first, last time.Time
 	lock, total float64
+	noSusp      float64 // lock なのに凍結の行が無い数
 }
 
 // addTrapIP は A の行 r (罠の当たりのある行) を、日 day の送り元ごとの値に足す。
@@ -59,6 +62,9 @@ func addTrapIP(m map[string]map[string]*trapIP, day string, r activityRow) {
 	v.total = math.Min(v.total+r.n, maxRequestCount)
 	if tr.Result == TrapLock {
 		v.lock = math.Min(v.lock+r.n, maxRequestCount)
+	}
+	if r.lockNoSusp {
+		v.noSusp = math.Min(v.noSusp+r.n, maxRequestCount)
 	}
 	if tr.Reason != "" {
 		addFloatKey(v.reasons, tr.Reason, r.n)
@@ -148,6 +154,11 @@ func emitTrapIP(day, ip string, v *trapIP, names map[string]bool, emit func(day,
 	}
 	for _, r := range sortedKeys(v.reasons) {
 		if err := emit(day, MetricTrapIPReasons, ip+"|"+r, v.reasons[r]); err != nil {
+			return err
+		}
+	}
+	if v.noSusp > 0 {
+		if err := emit(day, MetricTrapIPNoSuspension, ip, v.noSusp); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,50 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+// 凍結の行 (request.suspension。ADR 0106 の 2 節) の設定。値はすべて架空。
+
+const suspensionRegex = ` -- : \[[A-Za-z0-9_@-]{1,255}\] suspension action=(?P<susp_action>[a-z_]{1,32}) id=(?P<susp_id>[A-Za-z0-9_-]{1,64}) by=(?P<susp_by_kind>[a-z_]{1,32}):(?P<susp_by_id>[A-Za-z0-9_-]{1,64})$`
+
+func suspensionBlock(regex string) string {
+	return "      suspension:\n        regex: '" + regex + "'\n"
+}
+
+func TestRequestSuspension(t *testing.T) {
+	cfg, err := Load(write(t, logsSource(railsRequest+actorStateBlock+suspensionBlock(suspensionRegex))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Sources[len(cfg.Sources)-1]
+	g, err := s.Request.SuspensionGroups()
+	if err != nil || strings.Join(g, ",") != "susp_action,susp_id,susp_by_kind,susp_by_id" {
+		t.Fatalf("suspension groups: %v %v", g, err)
+	}
+	// 書かなければ読まない
+	if g, err := (&Request{}).SuspensionGroups(); g != nil || err != nil {
+		t.Fatalf("書いていない suspension: %v %v", g, err)
+	}
+}
+
+func TestRequestSuspensionInvalid(t *testing.T) {
+	user := actorStateBlock
+	for _, c := range []struct{ name, body, want string }{
+		{"susp_action が無い", user + suspensionBlock(`suspension id=(?P<susp_id>\w+) by=(?P<susp_by_kind>\w+):(?P<susp_by_id>\w+)$`), "(?P<susp_action>"},
+		{"susp_id が無い", user + suspensionBlock(`suspension action=(?P<susp_action>\w+) by=(?P<susp_by_kind>\w+):(?P<susp_by_id>\w+)$`), "(?P<susp_id>"},
+		{"susp_by_kind が無い", user + suspensionBlock(`suspension action=(?P<susp_action>\w+) id=(?P<susp_id>\w+) by=\w+:(?P<susp_by_id>\w+)$`), "(?P<susp_by_kind>"},
+		{"susp_by_id が無い", user + suspensionBlock(`suspension action=(?P<susp_action>\w+) id=(?P<susp_id>\w+) by=(?P<susp_by_kind>\w+):\w+$`), "(?P<susp_by_id>"},
+		{"知らない名前", user + suspensionBlock(`suspension action=(?P<susp_action>\w+) id=(?P<susp_id>\w+) by=(?P<susp_by_kind>\w+):(?P<susp_by_id>\w+) ip=(?P<ip>\S+)$`), `unknown capture "ip"`},
+		{"行末まで固定していない", user + suspensionBlock(`suspension action=(?P<susp_action>\w+) id=(?P<susp_id>\w+) by=(?P<susp_by_kind>\w+):(?P<susp_by_id>\w+)`), "must end with $"},
+		{"regex が無い", user + "      suspension: {}\n", "regex is required"},
+		// 凍結の数は http_user の日の値なので、ユーザー ID の取り方が要る
+		{"user_id が無い", suspensionBlock(suspensionRegex), "request.suspension needs request.user_id"},
+	} {
+		_, err := Load(write(t, logsSource(railsRequest+c.body)))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
