@@ -31,7 +31,7 @@
 | token のラベル | `awswaf:managed:token:{accepted,rejected,absent}` (rejected には `:not_solved` などの下位)、`awswaf:managed:token:id:<識別子>`・`awswaf:managed:token:fingerprint:<識別子>`。CAPTCHA は `awswaf:managed:captcha:` | [1] [2] |
 | アプリ (モバイル) | `SignalClientHumanInteractivityAbsentLow` はアプリの統合の SDK が入っているときだけ評価する。モバイルの SDK (iOS 13 以降・Android 6 以降) は token を扱えるが、使うには AWS への問い合わせが要る。Challenge と CAPTCHA は HTTPS のブラウザの安全な文脈でだけ動く | [4] [5] [6] |
 | Count とラベル | Count は止めず、規則のラベルを付けて後ろのルールに渡せる (ADR 0070 で確かめたとおり) | [6] |
-| ログの `labels` | 「要求に付いたラベル。評価に使ったルールが付けたもの。最初の 100 個を記録する」。例は `"labels": [ { "name": "value" } ]` の形。**Count のルールが付けたラベルがこの項目に載ると明言した文と例は見つからなかった** (未確認の点) | [7] [8] |
+| ログの `labels` | 「要求に付いたラベル。評価に使ったルールが付けたもの。最初の 100 個を記録する」。例は `"labels": [ { "name": "value" } ]` の形。**Count のルールが付けたラベルがこの項目に載ると明言した文と例は見つからなかった** (実運用のログで確かめた。下の表) | [7] [8] |
 | JA4 | `ja4Fingerprint` は CloudFront・ALB・Envoy の ELB だけ (ADR 0100 のとおり) | [7] |
 | 版 | 文書は最新の静的な版を書く。版ごとの違いは変更履歴と `DescribeManagedRuleGroup` | [2] |
 
@@ -43,6 +43,17 @@
 [6] https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-action.html
 [7] https://docs.aws.amazon.com/waf/latest/developerguide/logging-fields.html
 [8] https://docs.aws.amazon.com/waf/latest/developerguide/logging-examples.html
+
+### 実運用のログで確かめたこと (2026-12-07)
+
+ATP と ACFP を Count で入れて動いている環境の WAF のログで、載っているかの有無と名前の形だけを確かめた (件数は書かない)。
+
+- **Count のルールグループが付けたラベルは、ログの `labels` に載る**。終わりの action は `ALLOW` のままで、ラベルだけが付く
+- 見えた名前 (どれも `awswaf:managed:aws:` の後ろ):
+  - 登録: `acfp:signal:registration_page`・`acfp:signal:creation_page`・`acfp:signal:missing_credential`・`acfp:risk_score:high`・`acfp:risk_score:contributor:ip_reputation:low`・`…:medium`・`acfp:signal:client:human_interactivity:insufficient_data`・`acfp:aggregate:volumetric:session:creation:low`
+  - ログイン: `atp:signal:missing_credential`・`atp:signal:credential_compromised`・`atp:aggregate:volumetric:session:creation:low`
+- `acfp:signal:registration_page` と `acfp:signal:creation_page` は、上の公式文書の一覧に無かったが付いている。登録のページ (GET) と作成のパス (POST) の要求を見分ける印に使える (3 節)
+- `signal:missing_credential` は、ルールグループの設定にある利用者名・パスワードの項目の名前が実際のフォームと合っていないときに付く。多ければ、資格の検査 (`signal:credential_compromised` など) が効いていない合図 (3 節の「守りの設定のずれ」)
 
 ### 今の仕組みの事実 (コードで確かめた)
 
@@ -201,15 +212,24 @@ checks:
   ラベルは設定に書いた完全な名前なので、行の文字列に名前の項目があるかで足りる。ほかの項目 (要求の本文・ヘッダー) にたまたま同じ文字列があれば数え過ぎる向き (2 段目の急増を見るだけなので許す。ルールのラベルは `awswaf:` で始まり、利用者の入力に出にくい)
 - doctor: 設定のラベルが、そのソースの WebACL のマネージドのグループの `AvailableLabels` (`DescribeManagedRuleGroup`。ADR 0070 で既に読む。権限は増えない) に無ければ warn (版で名前が変わった、綴りの誤り)。
   応答の検査のラベル (`successful_login_response`・`failed_login_response`・`successful_creation_response`・`failed_creation_response`) を、CloudFront でない WebACL のソースに書いたら warn (付かない)
-- coverage: `waf_labels.days_with_any` (どれかのラベルが付いた日の数)。全部 0 の日が続けば doctor が warn (グループが外れた、Count のラベルがログに載らない)
-- 雛形の推奨 (ATP): `signal:credential_compromised`・`signal:missing_credential`・`aggregate:attribute:compromised_credentials`・`aggregate:attribute:username_traversal`・`aggregate:attribute:password_traversal`・`aggregate:volumetric:ip:high`・`aggregate:volumetric:session`・`aggregate:volumetric:session:token_reuse:ip`
-  (ACFP): `risk_score:high`・`risk_score:medium`・`signal:automated_browser`・`signal:browser_inconsistency`・`signal:credential_compromised`・`aggregate:volumetric:ip:creation:high`・`aggregate:volumetric:session:creation:high`・`aggregate:volumetric:session:creation:token_reuse:ip`・`aggregate:attribute:username_traversal:creation:high`。
+- coverage: `waf_labels.days_with_any` (どれかのラベルが付いた日の数)。全部 0 の日が続けば doctor が warn (グループが外れた、ログの形が変わった)
+- **守りの設定のずれ** (段 2 に入れる): `signal:missing_credential` は、ルールグループの設定の利用者名・パスワードの項目の名前が実際のフォームと合わないときに付く (上の「実運用のログで確かめたこと」)。
+  多いと、ACFP・ATP の資格の検査 (`signal:credential_compromised` など) が効いていない。
+  - 名前空間 (`atp`・`acfp`) ごとに、分母として「その名前空間のどれかのラベルが付いた要求」を数える (`strcontains(@message, '"name":"awswaf:managed:aws:<atp|acfp>:')`。列が 2 本増えるだけ。設定にその名前空間のラベルがあるときだけ)。
+    ACFP は作成のパスの要求 (`signal:creation_page`) を設定に書いていれば、それを分母にする (登録のページの GET を混ぜない)
+  - 日の値 `waf_label_ns` (key = `<WebACL>|<名前空間>`) を足し、coverage に `waf_labels.missing_credential_share` (WebACL と名前空間ごとの、`signal:missing_credential` の割合) を出す
+  - 割合が `missing_credential_share` (雛形 0.5) を超え、分母が `missing_credential_min` (雛形 20) 以上の日は、doctor の warn と、report の `proposals` の observation (`about: label_config_drift`、`reason: informational`。ADR 0023・0070 と同じ置き場所) にする。
+    本文は「<WebACL> の <ATP|ACFP>: 要求の N% に missing_credential が付いた。ルールグループの設定の利用者名・パスワードの項目の名前が、フォームと合っていない疑い (資格の検査が効いていない)」。finding にはしない (守りの設定の点検の材料で、攻撃の合図ではない)
+  - 決定 (info に留める): 正しい設定でも、項目を送らない要求 (機械の探り、壊れたクライアント) には付く。割合で見て、片付けは設定を直すことで済む (片付けの操作が要らない置き場所にする)
+- 雛形の推奨 (ATP): `signal:credential_compromised`・`signal:missing_credential`・`aggregate:volumetric:session:creation:low`・`aggregate:attribute:compromised_credentials`・`aggregate:attribute:username_traversal`・`aggregate:attribute:password_traversal`・`aggregate:volumetric:ip:high`・`aggregate:volumetric:session`・`aggregate:volumetric:session:token_reuse:ip`
+  (ACFP): `signal:registration_page`・`signal:creation_page`・`signal:missing_credential`・`risk_score:high`・`risk_score:medium`・`signal:automated_browser`・`signal:browser_inconsistency`・`signal:credential_compromised`・`aggregate:volumetric:ip:creation:high`・`aggregate:volumetric:session:creation:high`・`aggregate:volumetric:session:creation:token_reuse:ip`・`aggregate:attribute:username_traversal:creation:high`。
   CloudFront のときだけ応答の検査のラベルを足す。どれも `awswaf:managed:aws:<atp|acfp>:` を前に付けた完全な名前で書く
 
 #### ACFP の 2 つのパスと、見えないもの
 
-- ACFP は登録のページの GET と作成の POST の**両方**の要求を検査し、ラベルはどちらにも付きうる (`AllRequests` の Challenge はラベルを付けない)。1 段目の数は GET と POST を分けない (1 本目のクエリにメソッドの軸が無い)。
-  急増は自分の平常と比べるので混ざっても読めるが、「登録の数」とは読まない。登録そのものとの突き合わせは 3 段目 (作成のパスの POST だけ)
+- ACFP は登録のページの GET と作成の POST の**両方**の要求を検査し、ラベルはどちらにも付きうる (`AllRequests` の Challenge はラベルを付けない)。1 本目のクエリにメソッドの軸は無いが、
+  実運用のログでは登録のページの要求に `signal:registration_page`、作成のパスの要求に `signal:creation_page` が付いていた。この 2 つを数えれば、どちらのパスの要求かの数が分かる。
+  ほかのラベルの数は GET と POST を分けないので、急増は自分の平常と比べて読み、「登録の数」とは読まない。登録そのものとの突き合わせは 3 段目 (作成のパスの POST だけ)
 - **Web だけが見える**。モバイルのアプリの登録は、モバイルの SDK を入れない限り token が無く、作成のパスに入れると `AllRequests` の Challenge で通らない。ふつうはアプリの登録の API を ACFP の範囲 (パスか scope-down) の外に置くので、
   アプリの登録には ACFP のラベルが付かない。アプリの登録は 4 節の登録の方法 (`signup` の行の `via=app`) で見る。playbook に書く
 - ATP も同じで、ログインのパス (と CloudFront なら応答) だけを見る
@@ -296,13 +316,13 @@ checks:
 | 段 | 中身 | 日数 |
 |---|---|---|
 | 1 | **b `trap_hit`**: `trap` の行 (設定・`config check`・値の規則・ファズ)、A の軸と印、日の値・coverage・doctor、チェック、playbook・threats、`help ai` の行の見本 | 3 |
-| 2 | **a の 1 段目**: `waf_managed_labels` の設定と雛形、1 本目のクエリの列、`waf_label`・`waf_label_hour`、doctor (`AvailableLabels`・応答の検査のラベル・全部 0 の日)、coverage | 1.5 |
+| 2 | **a の 1 段目**: `waf_managed_labels` の設定と雛形、1 本目のクエリの列、`waf_label`・`waf_label_hour`、doctor (`AvailableLabels`・応答の検査のラベル・全部 0 の日)、coverage、守りの設定のずれ (`missing_credential` の割合。coverage・doctor・`label_config_drift` の observation) | 2 |
 | 2b | **`arata backfill`** (1 本目のクエリだけ。再開・費用の見込み・同じ値の確かめ) | 1.5 |
 | 3 | **c `account_suspension`**: `suspension` の行、A の軸、`suspension_open` の表 (schema の版・保持・rebuild の引き継ぎ)、3 つの判定、`user_inactive_access` と `trap_hit` の `related`、`lock_without_suspension`、playbook | 3 |
 | 4 | **d の送り元の束と登録の方法**: `signup_prefix_*`・`signup_via_hour`、`signup_burst` の理由 2 つ、雛形、playbook の追記 | 1.5 |
 | 5 | **a の 2 段目 `waf_label_spike`**: 時間帯ごとの平常帯 (名前空間の始まりの日)、playbook | 1.5 |
 | 6 | **WAF との突き合わせ**: `signup_waf` のクエリ (時の部品)、d の JA4、a の 3 段目 `signup_waf_risk` (後の動き)、`trap_hit` の JA4 の `related`、doctor の費用、playbook | 4 |
-|  | 合計 | 約 16 日 |
+|  | 合計 | 約 16.5 日 |
 
 - 段 4 の束の high への上げ (4 節) は、そのとき既にある重なり (罠の当たり・方法の偏り) で始め、JA4 の重なりは段 6 で足す
 - 段 5 は、段 2 の後に平常 (雛形 7 日。段 2b があれば埋めた日数) がたまる時間があるので、段 3・4 の後に置く
@@ -337,6 +357,8 @@ checks:
   waf_managed_labels:
     sources: []
     labels: []
+    missing_credential_share: 0.5  # 守りの設定のずれ (割合の上限)
+    missing_credential_min: 20     # 割合を見る分母の下限
   waf_label_spike:
     labels: []                     # 急増を見るラベル (waf_managed_labels.labels の部分集合)
     baseline_days: 14
@@ -394,9 +416,12 @@ retention:
 - 引き受けるコスト: ACFP と JA4 で見えるのは Web の登録だけ。アプリの登録は `via` の偏りでしか見えない
 - 引き受けるコスト: 新しいチェック 4 つの playbook と、`backfill` という新しいコマンド
 
+## 確かめた点
+
+- Count のルールグループが付けたラベルが、WAF のログの `labels` に載るか: **載る** (確かめた。2026-12-07、実運用のログ。背景の「実運用のログで確かめたこと」)
+
 ## 未確認の点 (実装の前に sandbox で)
 
-- **Count のルールグループが付けたラベルが、WAF のログの `labels` に載るか** (公式文書に明言と例が無い)。段 2 の前に、Count で入れて動いている環境のログで、載っているかの有無だけを確かめる (足りなければ sandbox で)。載らなければ段 2・5・6 の a は成り立たず、この ADR を置き換える
 - `strcontains(@message, …)` を `sum` する列を 60 本足したときの、1 本目のクエリの時間と、`"name":"<ラベル>"` の形が実際のログの書き方 (空白の有無) と合うか
 - A の 2 段目に null になりうる軸 (罠・凍結の 9 つ) を足しても、ふつうの要求の行が落ちず増えないこと
 - ACFP を登録のページと作成のパスに入れたとき、GET と POST のそれぞれに付くラベルの内訳 (1 段目の数の読み方)
