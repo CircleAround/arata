@@ -153,3 +153,46 @@ func TestUserInactiveAccessNotes(t *testing.T) {
 		t.Fatalf("notes:\n%s", got)
 	}
 }
+
+// passed_exempt (ADR 0105): 除外の入口に当たって通った要求は passed に数えない。除外の分しか通っていない組は、すべて拒まれたのと同じ medium。
+func TestUserInactiveAccessPassedExempt(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	at := time.Date(2026, 10, 21, 2, 0, 0, 0, time.UTC)
+	exempt := func(date, source, user, state string, v float64) {
+		m.put(date, source, cwlogs.MetricInactivePassedExempt, user+"|"+state, v)
+	}
+	putInactive(m, "2026-10-21", "app", "user:70", "locked", "198.51.100.7", 5, 3, at) // 除外の外で 1 件通った: critical
+	exempt("2026-10-21", "app", "user:70", "locked", 2)
+	putInactive(m, "2026-10-21", "app", "user:72", "locked", "198.51.100.7", 4, 2, at) // 除外の入口だけが通った: medium
+	exempt("2026-10-21", "app", "user:72", "locked", 2)
+	putInactive(m, "2026-10-21", "app", "user:74", "locked", "198.51.100.7", 2, 2, at) // 2 つのソースで、除外の分を足すと通った数と同じ: medium
+	exempt("2026-10-21", "app", "user:74", "locked", 2)
+	putInactive(m, "2026-10-21", "app2", "user:74", "locked", "198.51.100.7", 1, 1, at)
+	exempt("2026-10-21", "app2", "user:74", "locked", 1)
+	putInactive(m, "2026-10-21", "app", "user:75", "locked", "198.51.100.7", 1, 1, at) // 壊れた値 (除外が通った数を超える) は通った数で止める
+	exempt("2026-10-21", "app", "user:75", "locked", 9)
+	putInactive(m, "2026-10-21", "app", "user:76", "withdrawn", "198.51.100.7", 1, 1, at) // states から外した状態の除外の値は読まない
+	exempt("2026-10-21", "app", "user:76", "paused", 1)
+
+	obs := evaluate(t, UserInactiveAccess{Config: inactiveConfig("app", "app2")}, st, appAllowlist(t))
+	o := obs["user:70|2026-10-21"]
+	if o.Severity != Critical || o.Data["passed"] != 1.0 || o.Data["passed_exempt"] != 2.0 || o.Data["rejected"] != 2.0 || o.Data["requests"] != 5.0 ||
+		!strings.Contains(o.Summary, "通った要求 1") || !strings.Contains(o.Summary, "除外の入口 2") {
+		t.Fatalf("%+v", o)
+	}
+	for _, u := range []string{"user:72", "user:74", "user:75"} {
+		o := obs[u+"|2026-10-21"]
+		if o.Severity != Medium || o.Data["passed"] != 0.0 || o.Data["passed_exempt"] != o.Data["requests"].(float64)-o.Data["rejected"].(float64) ||
+			!strings.Contains(o.Summary, "除外の入口") {
+			t.Fatalf("%s: %+v", u, o)
+		}
+		// fingerprint は、すべて拒まれた medium と同じ (除外の数は入れない)
+		if o.Fingerprint != fingerprint(Medium, nil, "locked") {
+			t.Fatalf("%s: fingerprint %q", u, o.Fingerprint)
+		}
+	}
+	if o := obs["user:76|2026-10-21"]; o.Severity != Critical || o.Data["passed_exempt"] != nil {
+		t.Fatalf("%+v", o)
+	}
+}

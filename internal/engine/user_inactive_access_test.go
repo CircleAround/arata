@@ -9,6 +9,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/checks"
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
+	"github.com/CircleAround/arata/internal/report"
 )
 
 // user_inactive_access の S と、signup の行で数える signup_burst (ADR 0098 の 2 節・3 節・5 節)。値はすべて架空。実 AWS には接続しない。
@@ -198,5 +199,66 @@ func TestUserInactiveAccessResetSignals(t *testing.T) {
 		if f.Key == "user:70|2026-10-21" && (f.Severity != "high" || fmt.Sprint(f.Data["signals"]) != "[R X]" || fmt.Sprint(f.Data["x_reasons"]) != "map[192.0.2.220:[reset_many]]") {
 			t.Fatalf("%+v", f)
 		}
+	}
+}
+
+// passed_exempt (ADR 0105): daily と hourly のどちらで評価しても、除外の入口だけが通った組は critical にならない (同じ日の値を読む)。
+func TestUserInactiveAccessPassedExemptAcrossProfiles(t *testing.T) {
+	profiles := activityProfiles + "    passed_exempt:\n      - { states: [locked], method: GET, path: /api/app/version }\n"
+	h := newHarnessWith(t, activitySource, profiles)
+	ctx := context.Background()
+	h.logs.On("as lines_total", userRows(userRow("1000")))
+	// 02:00 の 70 は除外の入口だけが通った。08:00 の 71 も除外だけ、72 は除外の外でも 1 件通った
+	h.logs.On("as a_n,", cwlogstest.Response{Rows: []map[string]string{
+		cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "ip", "198.51.100.7", "a_n", "2", "a_n_ok", "2", "a_n_ex", "2", "user_kind", "user", "user_id", "70", "user_state", "locked"),
+		cwlogstest.Rows("t", "2026-10-21 08:00:00.000", "ip", "198.51.100.7", "a_n", "3", "a_n_ok", "3", "a_n_ex", "3", "user_kind", "user", "user_id", "71", "user_state", "locked"),
+		cwlogstest.Rows("t", "2026-10-21 08:00:00.000", "ip", "198.51.100.8", "a_n", "2", "a_n_ok", "2", "a_n_ex", "1", "user_kind", "user", "user_id", "72", "user_state", "locked"),
+	}})
+	e := h.open(t)
+	sev := func(r *RunResult) map[string]string {
+		out := map[string]string{}
+		for _, f := range r.Report.Findings.New {
+			if f.Check == "user_inactive_access" {
+				out[f.Key] = f.Severity
+			}
+		}
+		return out
+	}
+	r, err := e.Run(ctx, "sdaily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range h.logs.Queries() {
+		if strings.Contains(q, "as a_n,") && !strings.Contains(q, "count(a_ex) as a_n_ex") {
+			t.Fatalf("A に除外の数が無い:\n%s", q)
+		}
+	}
+	if got := sev(r); got["user:70|2026-10-21"] != "medium" || got["user:71|2026-10-21"] != "" {
+		t.Fatalf("daily: %v", got)
+	}
+	h.now = h.now.Add(90 * time.Minute)
+	r, err = e.Run(ctx, "hourly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// hourly は high 以上だけを記録する。除外だけの 71 は medium なので出ず、72 は critical
+	if got := sev(r); got["user:72|2026-10-21"] != "critical" || got["user:71|2026-10-21"] != "" || got["user:70|2026-10-21"] != "" {
+		t.Fatalf("hourly: %v", got)
+	}
+	// 続けて回す daily も同じ日の値から、71 を medium、72 を critical にする (hourly と同じ判定)
+	r, err = e.Run(ctx, "sdaily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]string{}
+	for _, fs := range [][]report.Finding{r.Report.Findings.New, r.Report.Findings.Changed, r.Report.Findings.Recurred, r.Report.Findings.StillOpen, r.Report.AlreadyReported} {
+		for _, f := range fs {
+			if f.Check == "user_inactive_access" {
+				all[f.Key] = f.Severity
+			}
+		}
+	}
+	if all["user:71|2026-10-21"] != "medium" || all["user:72|2026-10-21"] != "critical" || all["user:70|2026-10-21"] != "medium" {
+		t.Fatalf("next daily: %v", all)
 	}
 }

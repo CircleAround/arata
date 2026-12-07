@@ -35,6 +35,8 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	"path_sources": true,
 	// user_inactive_access の状態の分け方も日の値の形を決める (states の利用者だけを key に残す。ADR 0098 の 2 節。sources は上にある)
 	"states": true, "ignore_states": true,
+	// passed_exempt もクエリ A の形 (入口の印と、除外に当たって通った数) を決める (ADR 0105)
+	"passed_exempt": true,
 	// 休眠の日数も日の値 (inactive_signals) の形を決める (ADR 0098 の 2 節の D)
 	"dormant_days": true,
 	// 再設定の窓と復帰の間も、収集の側で決める印 (R・N) の形を決める (ADR 0098 の 2 節。X の材料は判定だけ)
