@@ -138,6 +138,10 @@ func (c *Collector) collectResetFlow(ctx context.Context, w collect.Window, sink
 	emit := func(day, name, key string, v float64) error {
 		return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindHTTPUserActivity, Metric: name, Key: key, Value: v})
 	}
+	st := &collect.ResetFlowStats{Steps: map[string]int64{}}
+	for _, s := range config.FlowSteps {
+		st.Steps[s] = 0
+	}
 	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
 		_, hours, err := c.Parts.Parts(ctx, c.src.ID, ResetFlowPartsQuery, d, d.AddDate(0, 0, 1))
 		if err != nil {
@@ -151,7 +155,12 @@ func (c *Collector) collectResetFlow(ctx context.Context, w collect.Window, sink
 			return err
 		}
 		hits := byDay[day]
+		st.Days, st.Hours = st.Days+1, st.Hours+hours
+		for _, h := range hits {
+			st.Steps[h.step] += int64(h.n)
+		}
 		if len(hits) > resetFlowStoreTop {
+			st.Dropped += int64(len(hits) - resetFlowStoreTop)
 			if err := emit(day, MetricResetFlowDropped, "", float64(len(hits)-resetFlowStoreTop)); err != nil {
 				return err
 			}
@@ -162,6 +171,10 @@ func (c *Collector) collectResetFlow(ctx context.Context, w collect.Window, sink
 				return err
 			}
 		}
+	}
+	// coverage (数だけ。解釈率を測ったソースだけ。測っていない run では coverage の行そのものが無い)
+	if c.stats != nil && st.Days > 0 {
+		c.stats.ResetFlow = st
 	}
 	return nil
 }

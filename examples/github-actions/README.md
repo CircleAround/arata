@@ -885,12 +885,16 @@ GITHUB_TOKEN="$(gh auth token)" arata repo check … --out . --github
 
 ## 利用者のログの集計を確かめる (数だけ)
 
-監査のワークフローは、毎回の実行のログの「利用者のログの集計 (数だけ)」に、report.json の `coverage.formats[].requests` の `users` と `auth` の数を 1 行の JSON で出します。
+監査のワークフローは、毎回の実行のログの「利用者のログの集計 (数だけ)」に、report.json の coverage の数を 1 行の JSON で出します。
+`coverage.formats[].requests` の `users`・`auth`・`signups` (登録)・`traps` (罠の当たり)・`suspensions` (凍結) と、
+`coverage.formats[]` の `reset_flow` (再設定の流れの段 request・link・update の要求の数)・`after_reset` (再設定の後の書き込みの数と、`after_reset` に書いた種類ごとの数) です。
 利用者ごとのチェック (arata の ADR 0071) の前に、集計 (`with_user` など) が貯まっているかを、ストアを読まずに確かめるためです。
 
-- 出るのは、ソースの id・利用者の種類・ログインの経路と理由の名前と、数だけです。利用者の ID・IP・パスは出しません。形に合わない名前の項目は出さず、数でない値は `null` にします
+- 出るのは、ソースの id・利用者の種類・ログインの経路と理由・罠の結果・凍結の操作と種類 (`lock|api_key` の形)・再設定の段と種類の名前と、数だけです。
+  利用者の ID・IP・パス・自由な文は出しません。形に合わない名前の項目は出さず、数でない値は `null` にします
+- `reset_flow`・`after_reset` は、その実行で解釈率を測ったソースにだけ出ます (1 時間ごとの実行で、そのソースの形式のチェックが入っていなければ出ません。daily では出ます)
 - `via`・`reasons` の空の名前 (`""`) は、経路・理由の無いものの数です
-- その実行のプロファイルに利用者の行 (`request_lines` の `request.user_id`・`request.auth`) を読むソースが無ければ、`[]` だけが出ます
+- その実行のプロファイルに利用者の行 (`request_lines` の `request.user_id`・`request.auth` など) や再設定の流れを読むソースが無ければ、`[]` だけが出ます
 
 ## 定時の前に試す (手動実行の `dry_run`)
 
