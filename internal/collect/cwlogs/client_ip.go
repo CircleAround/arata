@@ -21,6 +21,7 @@ import (
 //
 //	<wafHead> | filter action = "ALLOW" and ja4Fingerprint in ["<JA4>", …] [and <trusted_cidrs の外>]
 //	| parse @message /…User-Agent…/ | parse ua /^(?<cm_<系統>>(?:<claim>))/ | filter ispresent(cm_<系統>)
+//	[| parse @message /…labels…/ | parse @message /…terminatingRuleId…/ | filter not ispresent(x_waf_label) | filter not ispresent(x_waf_rule)]   (kind: browser で外す物があるとき)
 //	| stats count(*) as n by ip | sort n desc | limit 20
 //
 // 決定 (ADR 0100 の 5 節の実装):
@@ -29,6 +30,7 @@ import (
 //   - 判定の下限 (min_count) と allowlist の client_fingerprints は収集の側でも見る (届かない組・外す JA4 には費用をかけない)。
 //     min_count は全体の checks: の値で見る (overrides で上げたプロファイルの分も引くことがある)
 //   - 結果は部分の行 (client_ip) に、引いた時に置く。次の run は引いた組を引き直さない (日の値は部分の行から作り直す)
+//   - kind: browser の束は、client_mix と同じく exclude_waf_labels・exclude_waf_rules に当たる要求を除く (検証済みのボットの IP を止める案に入れない。ADR 0100 の追記)
 //   - JA4 はストアの部分の行から読んだ値を、形 (ja4.Valid) を確かめ直してから文に入れる。IP は netip の正規の形だけを残す
 const (
 	ClientIPPartsQuery = "client_ip"
@@ -61,6 +63,14 @@ func ClientIPQuery(p Profile, c config.Checks, f config.ClientFamily, fps []stri
 	fmt.Fprintf(&b, "\n| parse @message /\"name\":\"[Uu][Ss][Ee][Rr]-[Aa][Gg][Ee][Nn][Tt]\",\"value\":\"(?<ua>[^\"]{0,%d})/", clientUAMax)
 	b.WriteString("\n" + clientParse("cm_"+f.Name, f.Claim, false))
 	b.WriteString("\n| filter ispresent(cm_" + f.Name + ")")
+	if f.Kind == config.FamilyBrowser {
+		for _, x := range clientExcludeParses(c.ClientMismatch) {
+			b.WriteString("\n" + x.parse)
+		}
+		for _, x := range clientExcludeParses(c.ClientMismatch) {
+			b.WriteString("\n| filter not ispresent(" + x.field + ")")
+		}
+	}
 	b.WriteString("\n| stats count(*) as n by ip\n| sort n desc\n| limit " + strconv.Itoa(clientIPTop))
 	q := b.String()
 	if len(q) > ListedQueryLen {
@@ -107,7 +117,7 @@ func (c *Collector) clientCandidates(rows []map[string]string, d time.Time) []*c
 	at := d.Add(24*time.Hour - time.Second)
 	for _, raw := range rows {
 		r, ok := readClientRow(raw, cm.Families)
-		if !ok || r.invalid || r.family == "" {
+		if !ok || r.invalid || r.family == "" || r.excluded {
 			continue
 		}
 		f, _ := cm.Family(r.family)
