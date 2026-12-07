@@ -28,10 +28,11 @@ import (
 // CodePlaybooksOmitted は上限に入らず system に入れなかった playbook があるときのログの code。
 const CodePlaybooksOmitted = codes.PlaybooksOmitted
 
-// MaxPlaybookBytes は system に入れる playbook の本文の合計の上限 (32 KiB)。
+// MaxPlaybookBytes は system に入れる playbook の本文の合計の上限 (36 KiB)。
 // 決定 (ADR 0068): 「片付け」の節 (許す操作の表) を足した分だけ上げた (24 → 32 KiB)。LLM が「→」で表に無い操作 (上がる余地の無い ack など) を
 // 勧めないよう、片付けの節も入れる。よく出る 4 つ (root_usage・unknown_assume_role・login_bruteforce・new_principal) が入る大きさ
-var MaxPlaybookBytes = 32 * 1024
+// 決定 (ADR 0103 の 8 節): 片付けの節に証拠の文 (何が来たら出直すか) を足した分だけ上げた (32 → 36 KiB)。よく出る 4 つは main でも 32 KiB に 600 バイトほどの余りしか無かった
+var MaxPlaybookBytes = 36 * 1024
 
 // orderedChecks は system に入れる playbook のチェック名 (重大度の高い順。playbook があるものだけ)。
 func orderedChecks(in *Input) []string {

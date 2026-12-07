@@ -54,6 +54,8 @@ type Request struct {
 	Auth *RequestAuth `yaml:"auth"`
 	// Signup は登録の行 (signup) の読み方 (ADR 0098 の 1 節)。書かなければ読まない。
 	Signup *RequestSignup `yaml:"signup"`
+	// Trap は罠の当たりの行 (trap) の読み方 (ADR 0106 の 1 節)。書かなければ読まない。
+	Trap *RequestTrap `yaml:"trap"`
 }
 
 // request.user_id.from の値。
@@ -158,9 +160,16 @@ func (s *Source) validateRequest() error {
 	if _, err := s.Request.SignupGroups(); err != nil {
 		return err
 	}
+	if _, err := s.Request.TrapGroups(); err != nil {
+		return err
+	}
 	// 決定 (ADR 0098 の 1 節): 登録の数は http_user の日の値なので、ユーザー ID の取り方が要る (無ければ数えても出さないソースになる)
 	if s.Request.Signup != nil && s.UserIDFrom() == UserIDFromNone {
 		return fmt.Errorf("request.signup needs request.user_id (from: app_line or debug_sql); the signup counts are http_user records")
+	}
+	// 決定 (ADR 0106 の 1 節): 罠の数は http_user の日の値で、罠の当たりは A (ユーザー ID の取り方の上に組む) に混ぜる
+	if s.Request.Trap != nil && s.UserIDFrom() == UserIDFromNone {
+		return fmt.Errorf("request.trap needs request.user_id (from: app_line or debug_sql); the trap counts are http_user records and the hits are read by query A")
 	}
 	// 決定 (ADR 0075): http_user だけを出すソースは、ユーザー ID の取り方が要る (無ければ何も出さないソースになる)。
 	// auth の集計は http_user の metric なので、auth だけでも足りない
@@ -229,7 +238,7 @@ func anchoredGroups(at, expr string, known, required []string, pairA, pairB stri
 			return nil, fmt.Errorf("%s: named capture (?P<%s>...) is required", at, g)
 		}
 	}
-	if contains(groups, pairA) != contains(groups, pairB) {
+	if pairA != "" && contains(groups, pairA) != contains(groups, pairB) {
 		return nil, fmt.Errorf("%s: %s and %s must be captured together (or neither)", at, pairA, pairB)
 	}
 	if !endsAtLineEnd(expr) {

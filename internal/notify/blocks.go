@@ -513,12 +513,27 @@ func countFields(in *Input, minor bool) []string {
 	return fs
 }
 
-// minorCounts は本日報告済みと情報の件数 (0 件なら出さない)。
+// minorCounts は本日報告済み・証拠が増えた・片付け済みのまま・情報の件数 (0 件なら出さない)。
 func minorCounts(in *Input) []string {
 	var out []string
 	if r := in.Run; r != nil {
 		if n := len(r.AlreadyReported); n > 0 {
 			out = append(out, fmt.Sprintf("本日報告済み %d 件", n))
+		}
+		// 決定 (ADR 0103 の 4 節): 報告の後に同じ重大度で証拠が増えたものと、片付け済みのまま黙った観測は、件数の 1 行だけ (通知の数に入れない)
+		grown := 0
+		for _, l := range [][]schema.Finding{r.Findings.StillOpen, r.AlreadyReported} {
+			for _, f := range l {
+				if f.EvidenceGrown {
+					grown++
+				}
+			}
+		}
+		if grown > 0 {
+			out = append(out, fmt.Sprintf("報告の後に証拠が増えた %d 件 (通知しない)", grown))
+		}
+		if n := r.Summary.SettledSeen; n > 0 {
+			out = append(out, fmt.Sprintf("片付け済みのまま %d 件 (同じ証拠)", n))
 		}
 		if n := len(r.Info); n > 0 {
 			out = append(out, fmt.Sprintf("情報 %d 件 (件数のみ)", n))

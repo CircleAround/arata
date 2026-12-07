@@ -68,6 +68,11 @@ CREATE TABLE IF NOT EXISTS findings (
   data         TEXT NOT NULL DEFAULT '{}',
   -- ack / snooze したときの重大度。観測がこれより重くなったら再報告する (ADR 0022)。open / resolved では空
   suppressed_severity TEXT NOT NULL DEFAULT '',
+  -- 観測した証拠の和 (schema 12。ADR 0103)。checks.Evidence の JSON。空は「まだ作っていない」
+  evidence     TEXT NOT NULL DEFAULT '',
+  -- resolve / snooze の時点の証拠 (片付け済みの証拠) と、それを書いた時刻。open・acked では空
+  settled_evidence TEXT NOT NULL DEFAULT '',
+  settled_at   TEXT,
   UNIQUE ("check", key)
 );
 CREATE INDEX IF NOT EXISTS findings_status ON findings(status);
@@ -154,7 +159,9 @@ CREATE TABLE IF NOT EXISTS finding_actions (
   severity      TEXT NOT NULL,
   status_before TEXT NOT NULL,
   snooze_until  TEXT,
-  at            TEXT NOT NULL
+  at            TEXT NOT NULL,
+  -- 操作したときの証拠の和 (schema 12。ADR 0103 の 9 節)
+  evidence      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS finding_actions_finding ON finding_actions(finding_id, seq);
 

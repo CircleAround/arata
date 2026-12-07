@@ -57,6 +57,10 @@ const (
 	CodeStoreConflict = codes.StoreConflict
 	// CodeAckRefused は high 以上の finding の ack を止めたとき (ADR 0068)。
 	CodeAckRefused = codes.AckRefused
+	// CodeFindingResolved は既に resolved の finding への ack・snooze を止めたとき (ADR 0103 の 3 節)。
+	CodeFindingResolved = codes.FindingResolved
+	// CodeFindingNotFound は片付けに渡した finding の ID がストアに無いとき (ADR 0103 の 3 節)。
+	CodeFindingNotFound = codes.FindingNotFound
 	// CodeStoreUnavailable は s3:// のストアに問い合わせられない (権限・通信)。破損ではないので rebuild はしない。
 	CodeStoreUnavailable = codes.StoreUnavailable
 	// CodeInterrupted は SIGINT / SIGTERM で止まった (設定の誤りではない。もう一度実行する)。
@@ -976,6 +980,10 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		return EvalResult{}, err
 	}
 	res := EvalResult{ChecksRun: []string{}, ChecksSkipped: []report.SkippedCheck{}}
+	// 証拠の列を整える (schema 12 への移行と、古い版で片付けた行。ADR 0103 の 9 節)
+	if err := e.reconcileEvidence(ctx); err != nil {
+		return EvalResult{}, err
+	}
 	// 人が allowlist.yaml を直接編集して承認した主体の finding を解消する (approve を経由しない経路)
 	resolved, err := e.resolveAllowlisted(ctx, e.al, w.To, e.deps.Now(), "")
 	if err != nil {
@@ -1762,7 +1770,7 @@ func contains(l []string, s string) bool {
 // partKindsOf は、ソースが時の部品 (B・A。ADR 0098 の 5 節) で続きから読んで出す種類。
 //   - signup_burst のパスで数えるソース (http_access): http_signup (B)
 //   - signup_burst の signup の行で数えるソース: http_signup (A)
-//   - user_inactive_access・user_multi_source のソース: http_user_activity (A)
+//   - user_inactive_access・user_multi_source・trap_hit のソース: http_user_activity (A)
 //   - client_mismatch の wafv2 のソース: waf_client (client_mix。ADR 0100)
 func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Kind != config.KindCloudWatchLogs {
@@ -1773,7 +1781,7 @@ func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Yields == config.YieldsHTTPAccess && sb.CountsPaths(src.ID) || sb.CountsLines(src.ID) {
 		out = append(out, record.KindHTTPSignup)
 	}
-	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) {
+	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) || cfg.Checks.TrapHit.Covers(src.ID) {
 		out = append(out, record.KindHTTPUserActivity)
 	}
 	if src.Format == config.FormatWAFv2 && cfg.Checks.ClientMismatch.Covers(src.ID) && len(cfg.Checks.ClientMismatch.Families) > 0 {

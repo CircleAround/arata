@@ -212,6 +212,8 @@ const (
 	TriageRefused = "refused"
 	// TriageNotWritten は検査を通ったが、ほかの ID を止めたか、ストアの確定に失敗したので書いていない。
 	TriageNotWritten = "not_written"
+	// TriageUnchanged は既に resolved の finding への resolve で、何もしていない (冪等。ADR 0103 の 3 節)。
+	TriageUnchanged = "unchanged"
 )
 
 // TriageResult は ack / snooze / resolve の --format json の出力。ID ごとの結果 (渡した順)。
@@ -232,7 +234,7 @@ type TriageResult struct {
 // TriageResultItem は 1 つの ID の結果。
 type TriageResultItem struct {
 	ID     string `json:"id"`
-	Result string `json:"result" jsonschema:"enum=changed|would_change|refused|not_written"`
+	Result string `json:"result" jsonschema:"enum=changed|would_change|refused|not_written|unchanged"`
 	// Check と Severity は finding のもの (見つからない ID では省く)。
 	Check    string `json:"check,omitempty"`
 	Severity string `json:"severity,omitempty"`
@@ -241,7 +243,7 @@ type TriageResultItem struct {
 	After  string `json:"after,omitempty"`
 	// Forced は片付けの表が許さない ack を --force で通す (通した) か。
 	Forced bool `json:"forced"`
-	// Code は止めた理由 (ACK_REFUSED・CONFIG_INVALID)。機械はこれを読む。
+	// Code は止めた理由 (ACK_REFUSED・FINDING_RESOLVED・FINDING_NOT_FOUND・CONFIG_INVALID)。機械はこれを読む。
 	Code string `json:"code,omitempty"`
 	// Error は止めた理由の文 (人向け。機械で読まない)。
 	Error string `json:"error,omitempty"`
@@ -265,6 +267,8 @@ func (b *StatusBatch) Result(action string, written bool) TriageResult {
 			c := it.Change
 			ri.Check, ri.Severity, ri.Before, ri.After, ri.Forced = c.Finding.Check, c.Finding.Severity, c.Before, b.Status, c.Forced
 			switch {
+			case c.Unchanged:
+				ri.Result = TriageUnchanged
 			case b.DryRun:
 				ri.Result = TriageWouldChange
 			case r.Written:

@@ -104,6 +104,9 @@ type Summary struct {
 	// Deferred は下限 (min_severity) より下で、この run では記録せずに次へ回した観測の数 (ADR 0082)。下限を書いたプロファイルの報告にだけ付く。
 	// 中身 (主体・Key) は出さない。
 	Deferred int `json:"deferred,omitempty"`
+	// SettledSeen は、片付け済み (resolve・期日後の snooze) の finding に、片付けた時点の証拠に覆われた観測が来た数 (ADR 0103 の 2 節)。
+	// 新規にも再通知にもせず、一覧に出さない。黙っていることが見えるように数だけ出す。
+	SettledSeen int `json:"settled_seen,omitempty"`
 }
 
 // CollectError は収集失敗 1 件。covered_from / covered_until は失敗するまでに取得できた期間 (取れていなければ空)。
@@ -160,6 +163,18 @@ type Finding struct {
 	// Triage は許す操作と根拠の文書 (`arata review --format json` の triage と同じ。ADR 0068 の 4 節)。run の report.json だけに載せる
 	// (以前の版の report.json と、期間の報告の open には無い)。片付けの案は、ここに無い操作を提案しない。aratam は LLM に渡さない。
 	Triage *TriageInfo `json:"triage,omitempty"`
+	// Evidence は finding の証拠の和 (ADR 0103 の 1 節)。何が増えたら出直すかの材料。値は data と同じく伏せる。schema 12 より前のストアの行には無い。
+	Evidence *Evidence `json:"evidence,omitempty"`
+	// EvidenceGrown は still_open のうち、報告の後 (この run) に同じ重大度のまま証拠が増えたもの (ADR 0103 の 4 節)。通知はしない (aratam は件数の 1 行だけ)。
+	EvidenceGrown bool `json:"evidence_grown,omitempty"`
+}
+
+// Evidence は finding の証拠 (ADR 0103)。重大度・名前付きの値の集合・名前付きの段。truncated なら集合を上限で切った (何にも覆われない)。
+type Evidence struct {
+	Severity  string              `json:"severity"`
+	Sets      map[string][]string `json:"sets,omitempty"`
+	Levels    map[string]int64    `json:"levels,omitempty"`
+	Truncated bool                `json:"truncated,omitempty"`
 }
 
 // TriageInfo は finding の片付けで許す操作と、根拠の文書 (ADR 0068 の 4 節)。
@@ -228,6 +243,47 @@ type FormatCoverage struct {
 	// OutsideCode は、外の行が下限 (日ごとに 10 行以上、かつ中の形式に合う行の 1% 以上) を超えた日があれば STREAM_PREFIX_OUTSIDE (警告)。
 	// code (解釈率) とは別に出す (行が外に移ると、解釈率の FORMAT_MISMATCH と同時に起きる)。
 	OutsideCode string `json:"outside_code,omitempty"`
+	// WAFLabels は wafv2 のソースの、マネージドのルールグループのラベルの件数の集計 (checks.waf_managed_labels を書いたソースだけ。ADR 0106 の 3 節)。
+	WAFLabels *WAFLabelCoverage `json:"waf_labels,omitempty"`
+}
+
+// WAFLabelCoverage は、設定のラベル (checks.waf_managed_labels.labels) の付いた要求を数えた結果 (この run が読んだ範囲)。
+// days_with_any が 0 の日が続けば、ルールグループが外れたかログの形が変わった。missing_credential_share は守りの設定のずれの材料
+// (割合がほぼ 1 なら、ルールグループの設定の利用者名・パスワードの項目の名前がフォームと合っていない疑い。doctor と waf_review が知らせる)。
+type WAFLabelCoverage struct {
+	// Days は読んだ日の数、DaysWithAny はどれかのラベルが付いた日の数。
+	Days        int `json:"days"`
+	DaysWithAny int `json:"days_with_any"`
+	// MissingCredentialShare は WebACL と名前空間 (atp・acfp) ごとの signal:missing_credential の割合
+	// (その名前空間の missing_credential を labels に書いたときだけ)。
+	MissingCredentialShare []WAFLabelShare `json:"missing_credential_share,omitempty"`
+}
+
+// WAFLabelShare は WebACL と名前空間の、signal:missing_credential の数 (missing) と分母 (total。その名前空間のどれかのラベルが付いた要求か、
+// ACFP は作成のパスの印 signal:creation_page の要求)。Share は missing / total (分母が 0 なら null)。
+type WAFLabelShare struct {
+	WebACL    string   `json:"web_acl"`
+	Namespace string   `json:"namespace"`
+	Missing   int64    `json:"missing"`
+	Total     int64    `json:"total"`
+	Share     *float64 `json:"share"`
+}
+
+// Summary は報告と doctor の 1 行。
+func (w *WAFLabelCoverage) Summary() string {
+	s := fmt.Sprintf("WAF のラベル: どれかが付いた日 %d/%d", w.DaysWithAny, w.Days)
+	var parts []string
+	for _, x := range w.MissingCredentialShare {
+		v := "-"
+		if x.Share != nil {
+			v = fmt.Sprintf("%.2f", *x.Share)
+		}
+		parts = append(parts, fmt.Sprintf("%s の %s %s (%d/%d)", x.WebACL, x.Namespace, v, x.Missing, x.Total))
+	}
+	if len(parts) > 0 {
+		s += "、missing_credential の割合: " + strings.Join(parts, "、")
+	}
+	return s
 }
 
 // RequestCoverage は request_lines 形式のソースが行を request_id でまとめた結果。
@@ -253,6 +309,24 @@ type RequestCoverage struct {
 	Auth *AuthCoverage `json:"auth,omitempty"`
 	// Signups は登録の行 (signup) の集計 (request.signup を書いたソースだけ。ADR 0098 の 1 節)。アプリが行を出し始めたかを report で確かめる。
 	Signups *SignupCoverage `json:"signups,omitempty"`
+	// Traps は罠の当たりの行 (trap) の集計 (request.trap を書いたソースだけ。ADR 0106 の 1 節)。アプリが行を出しているかを report で確かめる。
+	Traps *TrapCoverage `json:"traps,omitempty"`
+}
+
+// TrapCoverage は、罠の当たりの行 (trap) の集計。数は「数えたリクエスト」の単位。
+type TrapCoverage struct {
+	// Hits は形に合った罠の当たりの数。ByResult は結果ごと (lock・record・skip・other)。
+	Hits     int64            `json:"hits"`
+	ByResult map[string]int64 `json:"by_result,omitempty"`
+	// Unknown は結果か種類が形に合うが知らない値で、other に寄せた数 (アプリが新しい値を出した日)。
+	Unknown int64 `json:"unknown"`
+	// Invalid は行はあるが、値が形に合わず捨てたリクエストの数。
+	Invalid int64 `json:"invalid"`
+}
+
+// Summary は人が読む 1 行 (report.md と doctor)。
+func (t *TrapCoverage) Summary() string {
+	return fmt.Sprintf("罠 (trap): 当たり %d (%s)、知らない値 %d、形に合わず捨てた %d", t.Hits, countsText(t.ByResult), t.Unknown, t.Invalid)
 }
 
 // UserCoverage は、ユーザー ID の付いたリクエストの集計。数は「数えたリクエスト」(RequestCoverage.Starts) の単位。

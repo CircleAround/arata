@@ -44,8 +44,12 @@ type Checks struct {
 	UserInactiveAccess UserInactiveAccess `yaml:"user_inactive_access"`
 	// UserMultiSource は同じ利用者が 1 時間に多数の広い送り元から使われたことを見る hourly のチェック (ADR 0099。multisource.go)。
 	UserMultiSource UserMultiSource `yaml:"user_multi_source"`
+	// TrapHit はアプリの罠に当たった送り元を見る hourly のチェック (ADR 0106 の 1 節。trap.go)。
+	TrapHit TrapHit `yaml:"trap_hit"`
 	// ClientMismatch は TLS の指紋 (JA4) と User-Agent の名乗りの食い違いを見る hourly のチェック (ADR 0100。clientmismatch.go)。
 	ClientMismatch ClientMismatch `yaml:"client_mismatch"`
+	// WAFManagedLabels は WAF のマネージドのルールグループのラベルの件数を記録する条件 (ADR 0106 の 3 節。waflabels.go)。チェックではない。
+	WAFManagedLabels WAFManagedLabels `yaml:"waf_managed_labels"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene"`
 	Posture           Posture           `yaml:"posture"`
@@ -529,6 +533,7 @@ func (b Baseline) validate() error {
 }
 
 func (c *Checks) applyDefaults() {
+	c.WAFManagedLabels.applyDefaults()
 	lb := &c.LoginBruteforce
 	if len(lb.Paths) == 0 {
 		lb.Paths = DefaultSignInPaths
@@ -735,6 +740,12 @@ func (c *Checks) validate() error {
 	}
 	if err := c.UserMultiSource.validate(); err != nil {
 		return fmt.Errorf("user_multi_source: %w", err)
+	}
+	if err := c.TrapHit.validate(); err != nil {
+		return fmt.Errorf("trap_hit: %w", err)
+	}
+	if err := c.WAFManagedLabels.validate(); err != nil {
+		return fmt.Errorf("waf_managed_labels: %w", err)
 	}
 	if err := c.ClientMismatch.validate(); err != nil {
 		return fmt.Errorf("client_mismatch: %w", err)

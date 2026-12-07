@@ -93,6 +93,8 @@ type Collector struct {
 	limited   bool
 	// signupTruncated は B (signup_burst のパスで数える形。signup.go) が行数の上限に当たった時があったか。
 	signupTruncated bool
+	// resetFlowTruncated は C (再設定の流れの段。resetflow.go) が行数の上限に当たった時があったか。
+	resetFlowTruncated bool
 	// activityTruncated は A (user_activity。activity.go) が行数の上限に当たった時があったか。
 	activityTruncated bool
 	// clientTruncated は client_mix (client.go) が行数の上限に当たった時があったか。
@@ -158,7 +160,7 @@ func (c *Collector) Yields() []record.Kind {
 	}
 	// A (ADR 0098 の 2 節・3 節) から出す種類
 	inactive, signup := c.activityKinds()
-	if inactive {
+	if inactive || c.activityTrap() || c.resetFlowSelected() {
 		out = append(out, record.KindHTTPUserActivity)
 	}
 	if signup {
@@ -211,6 +213,11 @@ func (c *Collector) Queries() map[string]string {
 			out[q.Name] = q.Query
 		}
 	}
+	if c.resetFlowCovered() {
+		if q, err := ResetFlowQuery(c.prof, c.checks.UserInactiveAccess.Flow); err == nil {
+			out[q.Name] = q.Query
+		}
+	}
 	if c.clientCovered() {
 		if q, err := ClientMixQuery(c.prof, c.checks); err == nil {
 			out[q.Name] = q.Query
@@ -259,7 +266,11 @@ func (c *Collector) formatQueries() []MergedQuery {
 func (c *Collector) formatQueriesOf(p Profile) []MergedQuery {
 	switch p.Yields {
 	case record.KindWAFAction:
-		return WAFQueries(p, c.checks)
+		qs := WAFQueries(p, c.checks)
+		if w, ok := c.wafLabels(); ok {
+			qs[0].Query = withWAFLabels(qs[0].Query, w)
+		}
+		return qs
 	case record.KindHTTPUser:
 		// 決定 (ADR 0075): http_user だけを出すソースは、解釈率のクエリ (ユーザー ID と auth の割合を 2 段目の軸で数える) の 1 本だけ。
 		// http_access の集計は入口のアクセスログの側が出すので、探索パスの印も付けない (checks を渡さない)
@@ -352,6 +363,9 @@ func (c *Collector) QueryCount() int {
 	if c.activityCovered() {
 		n++ // A (同じく時の単位で続きから読む)
 	}
+	if c.resetFlowCovered() {
+		n++ // C (再設定の流れの段。同じく時の単位で続きから読む。ADR 0107 の追記)
+	}
 	if c.clientCovered() {
 		n++ // client_mix (同じく時の単位で続きから読む。ADR 0100 の 7 節)
 	}
@@ -395,6 +409,12 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 			return err
 		}
 	}
+	// C (ADR 0107) も時の単位で続きから読む (resetflow.go)
+	if c.resetFlowSelected() {
+		if err := c.collectResetFlow(ctx, w, sink); err != nil {
+			return err
+		}
+	}
 	// client_mix (ADR 0100) も時の単位で続きから読む (client.go)
 	if c.clientSelected() {
 		if err := c.collectClient(ctx, w, sink); err != nil {
@@ -418,6 +438,9 @@ func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink co
 	from, to := DayStart(w.Start()), w.To
 	c.coveredTo, c.limited = time.Time{}, false
 	qs := c.queries()
+	if long := c.wafLabelsLong(); long != "" {
+		return errors.New(long)
+	}
 	if c.hourly() {
 		var ok bool
 		var err error

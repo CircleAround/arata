@@ -133,6 +133,37 @@ func TestUserInactiveAccessSignals(t *testing.T) {
 	}
 }
 
+// X の強さの設定 (ADR 0107 の 2 節)。strong_ip_reasons は suspect_ip_reasons の部分集合、anonymous は匿名のネットワークの出口を強い X にするか。どちらも判定だけ。
+func TestUserInactiveAccessXStrength(t *testing.T) {
+	c := DefaultChecks().UserInactiveAccess
+	if len(c.StrongIPReasons) != 0 || c.Anonymous {
+		t.Fatalf("既定 (ADR 0014): %+v", c)
+	}
+	list := "ip_list:\n  reasons:\n    waf_block: {}\n    probe: {}\n    sign_in_failure: {}\n"
+	cfg, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"checks:\n"+inactiveChecks+
+		"    suspect_ip_reasons: [waf_block, probe, sign_in_failure]\n    strong_ip_reasons: [waf_block, probe]\n    anonymous: true\n"+list))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := cfg.Checks.UserInactiveAccess; !u.Anonymous || strings.Join(u.StrongIPReasons, ",") != "waf_block,probe" || !u.StrongIPReason("probe") || u.StrongIPReason("sign_in_failure") {
+		t.Fatalf("%+v", u)
+	}
+	for _, k := range []string{"strong_ip_reasons", "anonymous"} {
+		if CollectionParams[k] {
+			t.Errorf("%s は判定だけ", k)
+		}
+	}
+	for _, c := range []struct{ name, body, want string }{
+		{"suspect_ip_reasons に無い理由", "    suspect_ip_reasons: [sign_in_failure]\n    strong_ip_reasons: [waf_block]\n" + list, "strong_ip_reasons"},
+		{"suspect_ip_reasons が空", "    strong_ip_reasons: [probe]\n" + list, "strong_ip_reasons"},
+	} {
+		_, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"checks:\n"+inactiveChecks+c.body))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
 // passed_exempt (ADR 0105): 凍結などの状態でもアプリが通す入口を、passed に数えない。
 func TestUserInactiveAccessPassedExempt(t *testing.T) {
 	if len(DefaultChecks().UserInactiveAccess.PassedExempt) != 0 {
@@ -177,5 +208,73 @@ func TestUserInactiveAccessPassedExempt(t *testing.T) {
 	// 収集の条件なので overrides では変えられない
 	if !CollectionParams["passed_exempt"] {
 		t.Fatal("passed_exempt は収集の条件")
+	}
+}
+
+// 再設定の流れ (flow) と再設定の後の書き込み (after_reset) の設定 (ADR 0107 の 7 節)。パスは架空。
+func TestUserInactiveAccessFlow(t *testing.T) {
+	if d := DefaultChecks().UserInactiveAccess; d.Flow.Enabled() || !d.Flow.IsZero() || !d.AfterReset.IsZero() {
+		t.Fatalf("既定は書かない (ADR 0014): %+v %+v", d.Flow, d.AfterReset)
+	}
+	src := railsRequest + actorStateBlock
+	flow := "    flow:\n      sources: [web]\n" +
+		"      request: [{ method: POST, path: /password/reset }]\n" +
+		"      link: [{ method: GET, path: /password/reset/edit }]\n" +
+		"      update: [{ method: PUT, path: /password/reset }, { method: PATCH, path: /password/reset }]\n" +
+		"      window: 15m\n      max_update_attempts: 5\n"
+	after := "    after_reset:\n      outbound: [{ method: POST, path: /messages }]\n      email_change: [{ method: PATCH, path: /account/email }]\n" +
+		"      link_change: [{ method: DELETE, path: '/account/connections/:id' }]\n"
+	cfg, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+flow+after))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := cfg.Checks.UserInactiveAccess
+	if !u.Flow.Enabled() || !u.Flow.Covers("web") || u.Flow.Covers("trail") || u.Flow.WindowDuration() != 15*time.Minute || u.Flow.MaxUpdateAttempts != 5 || len(u.Flow.Update) != 2 {
+		t.Fatalf("flow: %+v", u.Flow)
+	}
+	if k := u.AfterReset.Kinds(); strings.Join(k, ",") != "outbound,email_change,link_change" {
+		t.Fatalf("after_reset の種類 (書いたものだけ、決まった順): %v", k)
+	}
+	for _, k := range []string{"flow", "after_reset"} {
+		if !CollectionParams[k] {
+			t.Errorf("%s はクエリの形を決める (集計条件)", k)
+		}
+	}
+	step := func(s string) string {
+		return strings.Replace(flow, "      link: [{ method: GET, path: /password/reset/edit }]\n", s, 1)
+	}
+	for _, c := range []struct{ name, checks, want string }{
+		{"sources が空", strings.Replace(flow, "[web]", "[]", 1), "flow: sources is required"},
+		{"知らないソース", strings.Replace(flow, "[web]", "[nope]", 1), `source "nope" is not defined`},
+		{"段が無い", step(""), "flow: link is required"},
+		{"window の範囲", strings.Replace(flow, "15m", "2h", 1), "window"},
+		{"window が分でない", strings.Replace(flow, "15m", "90s", 1), "window"},
+		{"max_update_attempts", strings.Replace(flow, "attempts: 5", "attempts: 0", 1), "max_update_attempts"},
+		{"method の形", step("      link: [{ method: get, path: /e }]\n"), `method "get"`},
+		{"method が空", step("      link: [{ path: /e }]\n"), "method is required"},
+		{"path が / で始まらない", step("      link: [{ method: GET, path: e }]\n"), "must start with /"},
+		{"path に問い合わせ", step("      link: [{ method: GET, path: '/e?t=1' }]\n"), "query"},
+		{"path に正規表現", step("      link: [{ method: GET, path: '^/e$' }]\n"), "glob"},
+		{"同じ入口を 2 つの段に", step("      link: [{ method: POST, path: /password/reset }]\n"), "both request and link"},
+		{"after_reset の method", "    after_reset:\n      outbound: [{ method: post, path: /m }]\n", `after_reset: outbound[0]: method "post"`},
+		{"after_reset の同じ入口", "    after_reset:\n      outbound: [{ method: POST, path: /m }]\n      email_change: [{ method: POST, path: /m }]\n", "both outbound and email_change"},
+		{"after_reset の知らない種類", "    after_reset:\n      deletes: [{ method: POST, path: /m }]\n", "deletes"},
+	} {
+		_, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+c.checks))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+	many := "    after_reset:\n      outbound: ["
+	for i := 0; i <= MaxAfterResetEndpoints; i++ {
+		many += "{ method: POST, path: /m" + strings.Repeat("x", i) + " }, "
+	}
+	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+many+"]\n")); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("入口の数の上限: %v", err)
+	}
+	split := "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }, { method: POST, path: /e }, { method: POST, path: /f }]\n" +
+		"      link_change: [{ method: DELETE, path: /a }, { method: DELETE, path: /b }, { method: DELETE, path: /c }, { method: DELETE, path: /d }, { method: DELETE, path: /e }]\n"
+	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+split)); err == nil || !strings.Contains(err.Error(), "in all") {
+		t.Errorf("種類をまたいだ合計の上限: %v", err)
 	}
 }

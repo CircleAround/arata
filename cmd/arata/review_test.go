@@ -171,8 +171,9 @@ func TestAckSnoozeResolve(t *testing.T) {
 	if code := c.run("resolve", ext.ID, "--config", c.cfg); code != 0 {
 		t.Fatalf("resolve exit %d: %s", code, c.stderr)
 	}
-	if code := c.run("resolve", ext.ID, "--config", c.cfg); code != 2 {
-		t.Fatalf("resolve twice exit %d", code)
+	// 2 回目の resolve は何もせずに通す (冪等。ADR 0103 の 3 節)
+	if code := c.run("resolve", ext.ID, "--config", c.cfg); code != 0 || !strings.Contains(c.stdout.String(), "何も変えていません") {
+		t.Fatalf("resolve twice exit %d: %s", code, c.stdout)
 	}
 	got := review(t, c)
 	if got["root_usage|arn:aws:iam::"+acct+":root|198.51.100.8"].Status != "acked" {
@@ -318,8 +319,8 @@ func TestTriageWorkflowArguments(t *testing.T) {
 	if code := c.run("resolve", "-c", c.cfg, ext.ID); code != 0 || !strings.Contains(c.stdout.String(), "resolved") {
 		t.Fatalf("resolve exit %d: %s%s", code, c.stdout, c.stderr)
 	}
-	// 無い ID は CONFIG_INVALID (見本の README の「失敗の見分け」)
-	if code := c.run("ack", "-c", c.cfg, "0123456789ab"); code != 2 || strings.Join(c.codes(), ",") != "CONFIG_INVALID" {
+	// 無い ID は FINDING_NOT_FOUND (見本のワークフローの「失敗の見分け」。ADR 0103 の 3 節)
+	if code := c.run("ack", "-c", c.cfg, "0123456789ab"); code != 2 || strings.Join(c.codes(), ",") != "FINDING_NOT_FOUND" {
 		t.Fatalf("unknown id: exit %d %v", code, c.codes())
 	}
 }
@@ -637,7 +638,7 @@ func TestTriageManyIDs(t *testing.T) {
 	unchanged("a bad list")
 
 	// 1 件が見つからない・1 件が既に resolved → 何も書かない。止めた ID を全部出す
-	if code := c.run("snooze", "-c", c.cfg, "--until", "2026-11-01", np.ID, missing, root.ID); code != 2 || strings.Join(c.codes(), ",") != "CONFIG_INVALID" {
+	if code := c.run("snooze", "-c", c.cfg, "--until", "2026-11-01", np.ID, missing, root.ID); code != 2 || strings.Join(c.codes(), ",") != "FINDING_NOT_FOUND" {
 		t.Fatalf("snooze with a missing id: exit %d %v\n%s", code, c.codes(), c.stdout)
 	}
 	for _, w := range []string{missing, "見つかりません", "何も変えていません", "1 件"} {
@@ -651,7 +652,7 @@ func TestTriageManyIDs(t *testing.T) {
 	if code := c.run("ack", "-c", c.cfg, "--reason", "known", np.ID, uar.ID, root.ID, missing); code != 2 {
 		t.Fatalf("ack of guarded findings: exit %d", code)
 	}
-	if got := strings.Join(c.codes(), ","); got != "ACK_REFUSED,ACK_REFUSED,ACK_REFUSED,CONFIG_INVALID" {
+	if got := strings.Join(c.codes(), ","); got != "ACK_REFUSED,ACK_REFUSED,ACK_REFUSED,FINDING_NOT_FOUND" {
 		t.Fatalf("one code per stopped id: %s", got)
 	}
 	for _, w := range []string{np.ID, uar.ID, root.ID, missing, "4 件", "snooze", "resolve", "approve", "arata help ai playbook <check>", "--force"} {
@@ -685,6 +686,23 @@ func TestTriageManyIDs(t *testing.T) {
 	got := statuses()
 	if got[np.ID] != "acked" || got[root.ID] != "acked" || got[uar.ID] != "resolved" || got[ext.ID] != "resolved" {
 		t.Fatalf("statuses: %v", got)
+	}
+	// 既に resolved への resolve は何もせずに通す。ack・snooze は FINDING_RESOLVED で止め、理由を出す (ADR 0103 の 3 節)
+	if code := c.run("resolve", "-c", c.cfg, "--reason", "again", uar.ID, ext.ID); code != 0 || !strings.Contains(c.stdout.String(), "既に resolved です。何も変えていません") {
+		t.Fatalf("resolve of resolved: exit %d\n%s%s", code, c.stdout, c.stderr)
+	}
+	if code := c.run("resolve", "-c", c.cfg, "--format", "json", "--reason", "again", uar.ID); code != 0 || !strings.Contains(c.stdout.String(), `"result": "unchanged"`) {
+		t.Fatalf("resolve of resolved (json): exit %d\n%s", code, c.stdout)
+	}
+	for _, cmd := range [][]string{{"snooze", "--until", "2026-11-01"}, {"ack", "--reason", "x"}} {
+		args := append(append([]string{cmd[0], "-c", c.cfg}, cmd[1:]...), uar.ID)
+		if code := c.run(args...); code != 2 || strings.Join(c.codes(), ",") != "FINDING_RESOLVED" ||
+			!strings.Contains(c.stderr.String(), "finding already resolved") || !strings.Contains(c.stdout.String(), "新しい証拠が来たら新規として報告されます") {
+			t.Fatalf("%s of resolved: exit %d %v\n%s%s", cmd[0], code, c.codes(), c.stdout, c.stderr)
+		}
+	}
+	if code := c.run("review", "-c", c.cfg, "--format", "json", "--status", "resolved"); code != 0 || strings.Count(c.stdout.String(), `"action": "resolve"`) != 2 {
+		t.Fatalf("an unchanged resolve must not add a record:\n%s", c.stdout)
 	}
 	if code := c.run("review", "-c", c.cfg, "--format", "json", "--status", "acked"); code != 0 {
 		t.Fatal(c.stderr.String())
@@ -734,7 +752,7 @@ func TestTriageManyIDsJSON(t *testing.T) {
 	if r.Action != "ack" || r.Written || r.DryRun || len(r.Items) != 3 {
 		t.Fatalf("refused: %+v", r)
 	}
-	want := map[string]row{np.ID: {"refused", "open", "", "ACK_REFUSED"}, root.ID: {"refused", "open", "", "ACK_REFUSED"}, missing: {"refused", "", "", "CONFIG_INVALID"}}
+	want := map[string]row{np.ID: {"refused", "open", "", "ACK_REFUSED"}, root.ID: {"refused", "open", "", "ACK_REFUSED"}, missing: {"refused", "", "", "FINDING_NOT_FOUND"}}
 	if got := rows(r); !reflect.DeepEqual(got, want) {
 		t.Fatalf("items: %+v", got)
 	}

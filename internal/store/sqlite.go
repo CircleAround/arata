@@ -147,6 +147,15 @@ func (s *Dir) migrate() error {
 		if _, err := s.db.Exec(`UPDATE findings SET suppressed_severity=severity WHERE status IN (?, ?) AND suppressed_severity=''`, FindingAcked, FindingSnoozed); err != nil {
 			return fmt.Errorf("store: migrate: %w", err)
 		}
+		// schema 12: 証拠の列 (ADR 0103)。中身は engine が data から作る (checks に依る)
+		for _, c := range []struct{ table, col, def string }{
+			{"findings", "evidence", `TEXT NOT NULL DEFAULT ''`}, {"findings", "settled_evidence", `TEXT NOT NULL DEFAULT ''`},
+			{"findings", "settled_at", `TEXT`}, {"finding_actions", "evidence", `TEXT NOT NULL DEFAULT ''`},
+		} {
+			if err := s.addColumn(c.table, c.col, c.def); err != nil {
+				return fmt.Errorf("store: migrate: %w", err)
+			}
+		}
 		// schema 13: 部品の長さ (ADR 0101 の 1 節)。今ある部品は 1 時間
 		if err := s.addColumn("metric_parts", "minutes", `INTEGER NOT NULL DEFAULT 60`); err != nil {
 			return fmt.Errorf("store: migrate: %w", err)
@@ -732,12 +741,13 @@ func (s *Dir) Metrics(ctx context.Context, f MetricFilter) ([]record.Metric, err
 // --- findings ---
 
 func (s *Dir) UpsertFinding(ctx context.Context, f Finding) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO findings(id, "check", key, severity, summary, first_seen, last_seen, last_changed, status, reported_at, snooze_until, fingerprint, data, suppressed_severity)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO findings(id, "check", key, severity, summary, first_seen, last_seen, last_changed, status, reported_at, snooze_until, fingerprint, data, suppressed_severity, evidence, settled_evidence, settled_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT("check", key) DO UPDATE SET severity=excluded.severity, summary=excluded.summary, first_seen=excluded.first_seen, last_seen=excluded.last_seen,
 		  last_changed=excluded.last_changed, status=excluded.status, reported_at=excluded.reported_at, snooze_until=excluded.snooze_until, fingerprint=excluded.fingerprint, data=excluded.data,
-		  suppressed_severity=excluded.suppressed_severity`,
-		f.ID, f.Check, f.Key, f.Severity, f.Summary, fmtTime(f.FirstSeen), fmtTime(f.LastSeen), fmtTime(f.LastChanged), f.Status, nullableTime(f.ReportedAt), nullableTime(f.SnoozeUntil), f.Fingerprint, toJSON(f.Data), f.SuppressedSeverity)
+		  suppressed_severity=excluded.suppressed_severity, evidence=excluded.evidence, settled_evidence=excluded.settled_evidence, settled_at=excluded.settled_at`,
+		f.ID, f.Check, f.Key, f.Severity, f.Summary, fmtTime(f.FirstSeen), fmtTime(f.LastSeen), fmtTime(f.LastChanged), f.Status, nullableTime(f.ReportedAt), nullableTime(f.SnoozeUntil), f.Fingerprint, toJSON(f.Data), f.SuppressedSeverity,
+		f.Evidence, f.SettledEvidence, nullableTime(f.SettledAt))
 	return wrap(err)
 }
 
@@ -763,6 +773,24 @@ func (s *Dir) Finding(ctx context.Context, id string) (*Finding, error) {
 
 func (s *Dir) SetFindingStatus(ctx context.Context, id, status string, snoozeUntil, at time.Time, act Action) error {
 	return s.SetFindingStatuses(ctx, []StatusUpdate{{ID: id, Status: status, SnoozeUntil: snoozeUntil, At: at, Action: act}})
+}
+
+// SetFindingEvidence は証拠と片付け済みの証拠を 1 つのトランザクションで書き直す (ADR 0103 の 9 節)。
+func (s *Dir) SetFindingEvidence(ctx context.Context, ups []EvidenceUpdate) error {
+	if len(ups) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap(err)
+	}
+	defer tx.Rollback()
+	for _, u := range ups {
+		if _, err := tx.ExecContext(ctx, `UPDATE findings SET evidence=?, settled_evidence=?, settled_at=? WHERE id=?`, u.Evidence, u.SettledEvidence, nullableTime(u.SettledAt), u.ID); err != nil {
+			return wrap(err)
+		}
+	}
+	return wrap(tx.Commit())
 }
 
 // SetFindingStatuses は複数の finding の状態を 1 つのトランザクションで変える。1 件でも失敗したら何も変えない。
@@ -806,7 +834,13 @@ func setFindingStatus(ctx context.Context, tx *sql.Tx, f Finding, u StatusUpdate
 	if status == FindingAcked || status == FindingSnoozed {
 		suppressed = f.Severity
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE findings SET status=?, snooze_until=?, last_changed=?, suppressed_severity=? WHERE id=?`, status, nullableTime(snoozeUntil), fmtTime(at), suppressed, id); err != nil {
+	// 決定 (ADR 0103 の 2・3 節): resolve / snooze はその時点の証拠の和を片付け済みの証拠として覚える。ほかは空にする
+	settled, settledAt := "", time.Time{}
+	if status == FindingResolved || status == FindingSnoozed {
+		settled, settledAt = f.Evidence, at
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE findings SET status=?, snooze_until=?, last_changed=?, suppressed_severity=?, settled_evidence=?, settled_at=? WHERE id=?`,
+		status, nullableTime(snoozeUntil), fmtTime(at), suppressed, settled, nullableTime(settledAt), id); err != nil {
 		return wrap(err)
 	}
 	if status == FindingResolved && f.Status != FindingResolved {
@@ -819,15 +853,15 @@ func setFindingStatus(ctx context.Context, tx *sql.Tx, f Finding, u StatusUpdate
 		if act.Forced {
 			forced = 1
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO finding_actions(finding_id, "check", key, action, "by", reason, forced, severity, status_before, snooze_until, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-			f.ID, f.Check, f.Key, act.Name, act.By, act.Reason, forced, f.Severity, f.Status, nullableTime(snoozeUntil), fmtTime(at)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO finding_actions(finding_id, "check", key, action, "by", reason, forced, severity, status_before, snooze_until, at, evidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+			f.ID, f.Check, f.Key, act.Name, act.By, act.Reason, forced, f.Severity, f.Status, nullableTime(snoozeUntil), fmtTime(at), f.Evidence); err != nil {
 			return wrap(err)
 		}
 	}
 	return nil
 }
 
-const findingActionCols = `seq, finding_id, "check", key, action, "by", reason, forced, severity, status_before, snooze_until, at`
+const findingActionCols = `seq, finding_id, "check", key, action, "by", reason, forced, severity, status_before, snooze_until, at, evidence`
 
 // FindingActions は 1 つの finding の操作の記録を古い順に返す。
 func (s *Dir) FindingActions(ctx context.Context, findingID string) ([]FindingAction, error) {
@@ -859,7 +893,7 @@ func (s *Dir) queryFindingActions(ctx context.Context, q string, args ...any) ([
 		var forced int
 		var until sql.NullString
 		var at string
-		if err := rows.Scan(&a.Seq, &a.FindingID, &a.Check, &a.Key, &a.Action, &a.By, &a.Reason, &forced, &a.Severity, &a.StatusBefore, &until, &at); err != nil {
+		if err := rows.Scan(&a.Seq, &a.FindingID, &a.Check, &a.Key, &a.Action, &a.By, &a.Reason, &forced, &a.Severity, &a.StatusBefore, &until, &at, &a.Evidence); err != nil {
 			return nil, wrap(err)
 		}
 		a.Forced, a.At = forced != 0, parseTime(at)
@@ -1012,7 +1046,7 @@ func (s *Dir) Findings(ctx context.Context, check string, statuses []string) ([]
 }
 
 func (s *Dir) queryFindings(ctx context.Context, where string, args []any) ([]Finding, error) {
-	q := `SELECT id, "check", key, severity, summary, first_seen, last_seen, last_changed, status, COALESCE(reported_at,''), COALESCE(snooze_until,''), fingerprint, data, suppressed_severity FROM findings WHERE 1=1` + where + ` ORDER BY "check", key` // #nosec G202 -- where は内部で組み立てた定数と ? だけ。値はすべて束縛する
+	q := `SELECT id, "check", key, severity, summary, first_seen, last_seen, last_changed, status, COALESCE(reported_at,''), COALESCE(snooze_until,''), fingerprint, data, suppressed_severity, evidence, settled_evidence, COALESCE(settled_at,'') FROM findings WHERE 1=1` + where + ` ORDER BY "check", key` // #nosec G202 -- where は内部で組み立てた定数と ? だけ。値はすべて束縛する
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, wrap(err)
@@ -1021,10 +1055,12 @@ func (s *Dir) queryFindings(ctx context.Context, where string, args []any) ([]Fi
 	var out []Finding
 	for rows.Next() {
 		var f Finding
-		var first, last, changed, reported, snooze, data string
-		if err := rows.Scan(&f.ID, &f.Check, &f.Key, &f.Severity, &f.Summary, &first, &last, &changed, &f.Status, &reported, &snooze, &f.Fingerprint, &data, &f.SuppressedSeverity); err != nil {
+		var first, last, changed, reported, snooze, data, settledAt string
+		if err := rows.Scan(&f.ID, &f.Check, &f.Key, &f.Severity, &f.Summary, &first, &last, &changed, &f.Status, &reported, &snooze, &f.Fingerprint, &data, &f.SuppressedSeverity,
+			&f.Evidence, &f.SettledEvidence, &settledAt); err != nil {
 			return nil, wrap(err)
 		}
+		f.SettledAt = parseTime(settledAt)
 		f.FirstSeen, f.LastSeen, f.LastChanged, f.ReportedAt, f.SnoozeUntil = parseTime(first), parseTime(last), parseTime(changed), parseTime(reported), parseTime(snooze)
 		f.Data = fromJSON(data)
 		out = append(out, f)

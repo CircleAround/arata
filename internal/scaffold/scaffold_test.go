@@ -99,8 +99,10 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	want := config.DefaultChecks()
 	want.SigninSession.SessionLookback = "3d" // 既定を持たない値は、雛形に案の値を書く (noDefaultParams)
 	want.UserInactiveAccess.States = []string{"withdrawn", "suspended", "deleted"}
-	want.UserInactiveAccess.SuspectIPReasons, want.UserInactiveAccess.CloudRanges = []string{"sign_in_failure"}, true
-	want.UserInactiveAccess.RelayRanges, want.UserMultiSource.RelayRanges = true, true // ADR 0104
+	want.UserInactiveAccess.SuspectIPReasons, want.UserInactiveAccess.CloudRanges = []string{"waf_block", "probe", "sign_in_failure"}, true
+	want.UserInactiveAccess.RelayRanges, want.UserMultiSource.RelayRanges = true, true                                // ADR 0104
+	want.UserInactiveAccess.StrongIPReasons, want.UserInactiveAccess.Anonymous = []string{"waf_block", "probe"}, true // ADR 0107
+	want.WAFManagedLabels.Labels = RecommendedWAFLabels                                                               // ADR 0106 の 3 節
 	if !reflect.DeepEqual(normalize(got), normalize(want)) {
 		t.Fatalf("template checks differ from DefaultChecks:\n got %+v\nwant %+v", got, want)
 	}
@@ -185,7 +187,8 @@ checks:
 		"unused_check user_inactive_access |hourly, daily",
 		"unused_check user_multi_source |hourly, daily",
 		"unused_check client_mismatch |hourly, daily",
-		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch",
+		"unused_check trap_hit |hourly, daily",
+		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit",
 		"missing_profile profiles.weekly |credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene",
 		"param_changed checks.login_bruteforce.min_count 30|20",
 		// 節のあるチェックで、書いていないパラメータ (missing_param)。節の無いチェック (secret_access など) は出さない
@@ -500,6 +503,19 @@ func TestDiffNoDefaultParam(t *testing.T) {
 	for _, it := range items {
 		if it.Kind == DiffMissingParam {
 			t.Errorf("unexpected missing_param: %+v", it)
+		}
+	}
+}
+
+// 雛形の推奨のラベルは、設定の形を通り、上限に収まり、ATP と ACFP の missing_credential と ACFP の作成のパスの印を含む (守りの設定のずれの材料)。
+func TestRecommendedWAFLabels(t *testing.T) {
+	w := config.WAFManagedLabels{Labels: RecommendedWAFLabels}
+	if len(RecommendedWAFLabels) > config.MaxWAFManagedLabels || w.MissingLabel("atp") == "" || w.MissingLabel("acfp") == "" || w.Denominator("acfp") == "" {
+		t.Fatalf("%v", RecommendedWAFLabels)
+	}
+	for _, l := range RecommendedWAFLabels {
+		if !config.ValidWAFManagedLabel(l) || strings.Contains(l, "_response") {
+			t.Errorf("%q", l)
 		}
 	}
 }

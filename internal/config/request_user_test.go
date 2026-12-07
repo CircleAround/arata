@@ -107,6 +107,7 @@ func FuzzRequestUserValidate(f *testing.F) {
 	f.Add(`actor kind=(?P<user_kind>\w+) id=(?P<user_id>\d+)\z`, `(auth result=(?P<auth_result>\w+)$)`, "auth result=success\n")
 	f.Add(`\Qactor kind=(?P<user_kind>x) id=(?P<user_id>y)$`, `[$]`, "")
 	f.Add(actorStateRegex, signupRegex, `I, [2026-11-01T01:02:03.000000 #1]  INFO -- : [5b0c-e1] signup result=success kind=user id=43 via=form`)
+	f.Add(actorStateRegex, trapRegex, `I, [2026-12-07T01:02:03.000000 #1]  INFO -- : [5b0c-e1] trap result=record name=hidden_field kind=form id=none reason=mode`)
 	f.Fuzz(func(t *testing.T, user, auth, input string) {
 		r := &Request{UserID: &RequestUserID{From: UserIDFromAppLine, Regex: user}, Auth: &RequestAuth{Regex: auth}}
 		check := func(what, expr string, groups []string, err error, known, required []string) {
@@ -152,6 +153,9 @@ func FuzzRequestUserValidate(f *testing.F) {
 		if err == nil && contains(sg, "signup_by_kind") != contains(sg, "signup_by_id") {
 			t.Fatalf("signup の by が片方だけの設定を受け付けた: %v", sg)
 		}
+		// 罠の行 (ADR 0106 の 1 節) も同じ規則
+		tg, err := (&Request{Trap: &RequestTrap{Regex: auth}}).TrapGroups()
+		check("trap", auth, tg, err, RequestTrapFields, []string{"trap_result", "trap_name", "trap_kind", "trap_id"})
 	})
 }
 

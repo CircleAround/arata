@@ -17,22 +17,23 @@ import (
 func newIPRangesCmd(d *Deps) *subcmd.Command {
 	cmd := &subcmd.Command{
 		Use:   "ipranges",
-		Short: "クラウドの事業者の IP の範囲と中継の出口の一覧 (ip_ranges) を、手元に取った公開の一覧からまとめる (ipranges build)",
+		Short: "クラウドの事業者の IP の範囲と中継・匿名のネットワークの出口の一覧 (ip_ranges) を、手元に取った公開の一覧からまとめる (ipranges build)",
 	}
 	cmd.AddCommand(newIPRangesBuildCmd(d))
 	return cmd
 }
 
 func newIPRangesBuildCmd(d *Deps) *subcmd.Command {
-	var awsPath, gcpPath, azurePath, ociPath, relayPath, relayFetched, out string
+	var awsPath, gcpPath, azurePath, ociPath, relayPath, relayFetched, torPath, torFetched, out string
 	cmd := &subcmd.Command{
 		Use:   "build",
-		Short: "手元に取った事業者の一覧 (AWS・Google Cloud・Azure・OCI・iCloud プライベートリレー。どれも省略可) を読み、設定の ip_ranges が読む 1 つのファイルにまとめる",
+		Short: "手元に取った事業者の一覧 (AWS・Google Cloud・Azure・OCI・iCloud プライベートリレー・Tor の出口。どれも省略可) を読み、設定の ip_ranges が読む 1 つのファイルにまとめる",
 		Long: `利用者が手元に取った公開の一覧を読み、事業者ごとに取り出す範囲を (事業者, リージョン) ごとにまとめて --out に書く (ADR 0095)。
 arata は一覧を取りに行かない (取り方は arata help ai ip_ranges)。
   AWS: ip-ranges.json の service AMAZON / Google Cloud: cloud.json の全部 / Azure: ServiceTags_Public_YYYYMMDD.json の AzureCloud
   (ファイルの名前は配布のまま。版の日付を名前から取る) / OCI: public_ip_ranges.json のタグ OCI
   iCloud プライベートリレー: egress-ip-ranges.csv (中継の出口。ADR 0104)。一覧に版も日付も無いので、取った日を --icloud-relay-fetched に渡す
+  Tor の出口: torbulkexitlist (匿名のネットワークの出口。ADR 0107。1 行に 1 つの IP)。一覧に版も日付も無いので、取った日を --tor-exit-fetched に渡す
 ファイルの頭に、事業者ごとの元の版・版の日・ファイルの名前・SHA-256 を書く。build の時刻は書かない (同じ一覧からは同じファイル)。
 読めない一覧が 1 つでもあれば、何も書かずに止める (--out の前のファイルはそのまま)。`,
 		Run: func(_ context.Context, _ []string) error {
@@ -42,9 +43,12 @@ arata は一覧を取りに行かない (取り方は arata help ai ip_ranges)�
 			if (relayPath == "") != (relayFetched == "") {
 				return configErr(d, errors.New("--icloud-relay and --icloud-relay-fetched go together (the list has no version, so give the date it was fetched, YYYY-MM-DD)"))
 			}
+			if (torPath == "") != (torFetched == "") {
+				return configErr(d, errors.New("--tor-exit and --tor-exit-fetched go together (the list has no version, so give the date it was fetched, YYYY-MM-DD)"))
+			}
 			var inputs []ipranges.Input
 			for _, x := range []struct{ provider, path, fetched string }{{ipranges.AWS, awsPath, ""}, {ipranges.GCP, gcpPath, ""}, {ipranges.Azure, azurePath, ""}, {ipranges.OCI, ociPath, ""},
-				{ipranges.ICloudRelay, relayPath, relayFetched}} {
+				{ipranges.ICloudRelay, relayPath, relayFetched}, {ipranges.TorExit, torPath, torFetched}} {
 				if x.path == "" {
 					continue
 				}
@@ -82,6 +86,8 @@ arata は一覧を取りに行かない (取り方は arata help ai ip_ranges)�
 	cmd.StringVar(&ociPath, "oci", "", "OCI の public_ip_ranges.json")
 	cmd.StringVar(&relayPath, "icloud-relay", "", "iCloud プライベートリレーの egress-ip-ranges.csv (中継の出口。ADR 0104)")
 	cmd.StringVar(&relayFetched, "icloud-relay-fetched", "", "--icloud-relay の一覧を取った日 (YYYY-MM-DD。一覧に版が無いので、これを版にする)")
+	cmd.StringVar(&torPath, "tor-exit", "", "Tor の出口の一覧 torbulkexitlist (匿名のネットワークの出口。ADR 0107)")
+	cmd.StringVar(&torFetched, "tor-exit-fetched", "", "--tor-exit の一覧を取った日 (YYYY-MM-DD。一覧に版が無いので、これを版にする)")
 	cmd.StringVar(&out, "out", "", "書き出すファイル (必須。設定の ip_ranges が指すもの)")
 	return cmd
 }

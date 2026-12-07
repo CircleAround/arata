@@ -1,6 +1,6 @@
-// Package ipranges はクラウドの事業者の IP の範囲 (ADR 0095) と中継の出口 (ADR 0104) を扱う。
+// Package ipranges はクラウドの事業者の IP の範囲 (ADR 0095) と中継の出口 (ADR 0104) と匿名のネットワークの出口 (ADR 0107) を扱う。
 // 利用者が手元に取った事業者の一覧 (AWS・Google Cloud・Azure・OCI、iCloud プライベートリレー) を 1 つのファイルにまとめ (Build・Write)、
-// そのファイルを読み (Parse)、IP を最も狭く当たる範囲で引く (クラウドは Lookup、中継は LookupRelay)。arata はどの一覧も同梱せず、取りにも行かない。
+// そのファイルを読み (Parse)、IP を最も狭く当たる範囲で引く (クラウドは Lookup、中継は LookupRelay、匿名は LookupAnonymous)。arata はどの一覧も同梱せず、取りにも行かない。
 //
 // まとめたファイルの形 (UTF-8、行は LF):
 //
@@ -12,9 +12,10 @@
 //   - 範囲は (事業者, リージョン) ごとにまとめる (含まれる範囲を落とし、隣り合う範囲を 1 つにする)。リージョンが違えばまとめない
 //   - 行は事業者・リージョン・範囲の順に並べる。build の時刻は書かない (同じ一覧からは同じバイト列になり、取り直しで差分が無ければ PR が要らない)
 //   - 読むファイルは利用者のリポジトリの物 (信用できない入力)。CIDR は正規の形 (netip の String と同じ、ホスト部が 0) だけを受け、
-//     事業者は Providers か RelayProviders のどれか、リージョンは英数字と . _ - だけ。形が違えば読まない (config check の error)
+//     事業者は Providers・RelayProviders・AnonymousProviders のどれか、リージョンは英数字と . _ - だけ。形が違えば読まない (config check の error)
 //   - 中継の出口 (ADR 0104) は同じファイルに、同じ行の形で入れる (事業者の名前で種類が分かる)。引くときはクラウドと中継を分ける:
 //     クラウドの範囲を引く所 (rate_limited_ip の cloud など) に中継の出口が混ざらず、中継の出口を引く所にクラウドが混ざらない
+//   - 匿名のネットワークの出口 (ADR 0107。Tor の出口) も同じファイルに同じ行の形で入れ、種類ごとの索引で別に引く (クラウド・中継とも混ざらない)
 package ipranges
 
 import (
@@ -41,17 +42,29 @@ const (
 // ICloudRelay は iCloud プライベートリレーの出口 (ADR 0104。data の relay.provider)。
 const ICloudRelay = "icloud_relay"
 
+// TorExit は Tor の出口 (ADR 0107。data の anonymous.provider)。
+const TorExit = "tor_exit"
+
 // Providers は受け付けるクラウドの事業者 (名前の順)。
 var Providers = []string{AWS, Azure, GCP, OCI}
 
 // RelayProviders は受け付ける中継の事業者 (名前の順。ADR 0104)。
 var RelayProviders = []string{ICloudRelay}
 
+// AnonymousProviders は受け付ける匿名のネットワークの事業者 (名前の順。ADR 0107)。
+var AnonymousProviders = []string{TorExit}
+
 // IsRelay は p が中継の事業者か。
 func IsRelay(p string) bool { return slices.Contains(RelayProviders, p) }
 
+// IsAnonymous は p が匿名のネットワークの事業者か。
+func IsAnonymous(p string) bool { return slices.Contains(AnonymousProviders, p) }
+
+// isCloud は p がクラウドの事業者か。
+func isCloud(p string) bool { return slices.Contains(Providers, p) }
+
 func allProviders() string {
-	return strings.Join(append(slices.Clone(Providers), RelayProviders...), ", ")
+	return strings.Join(append(append(slices.Clone(Providers), RelayProviders...), AnonymousProviders...), ", ")
 }
 
 // Header はまとめたファイルの 1 行目 (形の版)。
@@ -92,8 +105,8 @@ type Source struct {
 type Table struct {
 	sources []Source
 	ranges  []Range
-	// cloud はクラウドの事業者の範囲の索引、relay は中継の出口の索引 (ADR 0104)
-	cloud, relay *index
+	// cloud はクラウドの事業者の範囲の索引、relay は中継の出口の索引 (ADR 0104)、anon は匿名のネットワークの出口の索引 (ADR 0107)
+	cloud, relay, anon *index
 }
 
 // index は引くための索引。byBits は範囲の長さごとの、ホスト部を 0 にした範囲 → その範囲の行 (事業者の名前の順)。lens は長さの降順 (IPv4 と IPv6 で別)
@@ -118,7 +131,7 @@ func (t *Table) Ranges() []Range {
 	return slices.Clone(t.ranges)
 }
 
-func validProvider(p string) bool { return slices.Contains(Providers, p) || IsRelay(p) }
+func validProvider(p string) bool { return isCloud(p) || IsRelay(p) || IsAnonymous(p) }
 
 // ValidRegion はリージョンの形 (空か、英数字で始まり英数字と . _ - の 64 文字まで)。
 func ValidRegion(r string) bool { return r == "" || regionRe.MatchString(r) }
@@ -145,15 +158,18 @@ func newTable(sources []Source, ranges []Range) *Table {
 	slices.SortFunc(sources, func(a, b Source) int { return cmp.Compare(a.Provider, b.Provider) })
 	slices.SortFunc(ranges, compareRange)
 	ranges = slices.CompactFunc(ranges, func(a, b Range) bool { return compareRange(a, b) == 0 })
-	var cloud, relay []Range
+	var cloud, relay, anon []Range
 	for _, r := range ranges {
-		if IsRelay(r.Provider) {
+		switch {
+		case IsRelay(r.Provider):
 			relay = append(relay, r)
-		} else {
+		case IsAnonymous(r.Provider):
+			anon = append(anon, r)
+		default:
 			cloud = append(cloud, r)
 		}
 	}
-	return &Table{sources: sources, ranges: ranges, cloud: newIndex(cloud), relay: newIndex(relay)}
+	return &Table{sources: sources, ranges: ranges, cloud: newIndex(cloud), relay: newIndex(relay), anon: newIndex(anon)}
 }
 
 func newIndex(ranges []Range) *index {
@@ -212,6 +228,36 @@ func (t *Table) LookupRelayString(ip string) (Range, bool) {
 	return t.LookupRelay(a)
 }
 
+// LookupAnonymous は ip を含む匿名のネットワークの出口の範囲 (ADR 0107) のうち最も狭いものを返す (クラウド・中継の範囲は見ない)。規則は Lookup と同じ。
+func (t *Table) LookupAnonymous(ip netip.Addr) (Range, bool) {
+	if t == nil {
+		return Range{}, false
+	}
+	return t.anon.lookup(ip)
+}
+
+// LookupAnonymousString は LookupAnonymous の文字列版 (読めない IP は当たらない)。
+func (t *Table) LookupAnonymousString(ip string) (Range, bool) {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return Range{}, false
+	}
+	return t.LookupAnonymous(a)
+}
+
+// HasAnonymous は匿名のネットワークの出口の一覧を持つか (持たないなら、X の anonymous は使えない。coverage.notes に出す)。
+func (t *Table) HasAnonymous() bool {
+	if t == nil {
+		return false
+	}
+	for _, s := range t.sources {
+		if IsAnonymous(s.Provider) {
+			return true
+		}
+	}
+	return false
+}
+
 // HasRelay は中継の出口の一覧を持つか (持たないなら、中継をまとめる設定は何もしない。coverage.notes に出す)。
 func (t *Table) HasRelay() bool {
 	if t == nil {
@@ -247,7 +293,7 @@ func (x *index) lookup(ip netip.Addr) (Range, bool) {
 }
 
 // Overlapping は p と重なるクラウドの事業者の範囲 (p を含むものと p に含まれるもの) を、事業者・リージョン・範囲の順で返す。
-// 中継の出口は返さない (shared_sources に中継の出口を書くのは、人の多い送信元として筋が通る。ADR 0104)。
+// 中継の出口は返さない (shared_sources に中継の出口を書くのは、人の多い送信元として筋が通る。ADR 0104)。匿名のネットワークの出口も返さない (ADR 0107)。
 func (t *Table) Overlapping(p netip.Prefix) []Range {
 	if t == nil || !p.IsValid() {
 		return nil
@@ -258,7 +304,7 @@ func (t *Table) Overlapping(p netip.Prefix) []Range {
 	}
 	var out []Range
 	for _, r := range t.ranges {
-		if !IsRelay(r.Provider) && r.Prefix.Overlaps(p) {
+		if isCloud(r.Provider) && r.Prefix.Overlaps(p) {
 			out = append(out, r)
 		}
 	}

@@ -76,6 +76,9 @@ const (
 	MetricSignalPrev    = "inactive_signal_prev"    // key = <kind>:<id>。D の候補の前回の活動の日 (UNIX 秒。記録なしは 0)
 	MetricSignalDropped = "inactive_signal_dropped" // key なし。inactiveStoreTop を超えて残さなかった候補の数
 	MetricResetIPs      = "inactive_reset_ips"      // key = 送り元。reset_window の中で 2 つ以上の id を再設定した送り元と、その最大の id の数 (X の材料)
+	// MetricSignalAfter は key = <kind>:<id>|<writes か after_reset の種類>。R の候補の、再設定の後 reset_window の中の通った書き込みの数と、入口の種類ごとの数 (ADR 0107 の 4 節)。
+	// after_reset を書いたときだけ、書いた種類と writes を (0 も) 出す。行の最初と最後の分で窓と重ねた概数
+	MetricSignalAfter = "inactive_signal_after"
 )
 
 // 時を読んだときに部分の行に書き添える列 (ADR 0098 の 4 節)。
@@ -107,13 +110,23 @@ const passedPattern = `^(?:(?:GET|HEAD) 3\d\d|\S+ (?<a_pr>3\d\d)|\S+ (?<a_ok>2\d
 //     1 つの要求は、いくつの規則に当たっても 1 回だけ数える (count(a_ex) as a_n_ex)。通っていない要求は除外に数えない
 //   - パスを集計の軸に足すと、ふつうの利用者の行までパスの数だけ増え、行の上限に当たる。除外の数だけを列にする
 func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error) {
+	return ActivityQueryWith(p, exempt, config.AfterReset{})
+}
+
+// ActivityQueryWith は after_reset (ADR 0107 の 4 節・7 節。state を読む設定でだけ使う) の列も足した A。after が空なら ActivityQuery と同じ。
+//
+// 決定 (ADR 0107 の 7 節):
+//   - 書き込み (a_n_w) は、通った (2xx、GET・HEAD 以外の 3xx) POST・PUT・PATCH・DELETE の要求の数。メソッドを並べて書く (Insights の parse が否定の先読みを受けるかを確かめていない)
+//   - 入口の種類ごとの数 (a_n_<種類>) は、passed_exempt と同じ「1 段目でパスの印、2 段目で通った数字・メソッド・印の並びの 1 つの parse」で数える。通った要求だけ
+//   - 最後の時刻は列にしない。行 (時, 送り元, 利用者) の最初と最後の分 (a_t・a_t2) で窓と重ねる (見落とさない向き。approx)
+func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.AfterReset) (MergedQuery, error) {
 	r := p.req
 	if r == nil || r.userPrelude == "" {
 		return MergedQuery{}, errors.New("user_activity: the source does not read request.user_id")
 	}
-	state, signup := r.hasUserField("user_state"), len(r.signupFields) > 0
-	if !state && !signup {
-		return MergedQuery{}, errors.New("user_activity: the source reads neither user_state nor request.signup")
+	state, signup, trap := r.hasUserField("user_state"), len(r.signupFields) > 0, len(r.trapFields) > 0
+	if !state && !signup && !trap {
+		return MergedQuery{}, errors.New("user_activity: the source reads none of user_state, request.signup and request.trap")
 	}
 	need := []string{"ip"}
 	if state {
@@ -133,12 +146,18 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 		}
 	}
 	if !state {
-		exempt = nil
+		exempt, after = nil, config.AfterReset{}
 	}
 	var marks0 []mark
 	for i, e := range exempt {
 		glob := e.Path
 		marks0 = append(marks0, mark{exemptMark(i), func(name string) string { return flagRegex(name, p.StripPrefix, glob) }})
+	}
+	for _, kind := range after.Kinds() {
+		for i, e := range after.Endpoints(kind) {
+			glob := e.Path
+			marks0 = append(marks0, mark{afterMark(kind, i), func(name string) string { return flagRegex(name, p.StripPrefix, glob) }})
+		}
 	}
 	var b strings.Builder
 	b.WriteString(p.head("1h", "t", "", marks0, false, true, true, noPaths, extra...))
@@ -181,6 +200,11 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 			group = append(group, "signup_via")
 		}
 	}
+	if trap {
+		// 罠の当たり (ADR 0106 の 1 節)。当たった要求だけ行が割れる (ふつうの要求ではどれも null)。印に数え、行の上限で落ちない側に置く
+		group = append(group, "trap_result", "trap_name", "trap_kind", "trap_id", "trap_reason")
+		present, marks = append(present, "trap_name"), append(marks, "trap_name")
+	}
 	if auth {
 		marks = append(marks, "a_aid") // 成功の auth の行も、ふつうの利用者の行より先に残す (R・N の材料)
 	}
@@ -195,7 +219,7 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 		mark = "a_m"
 	}
 	aggs := []string{"count(*) as " + activityHits, "count(" + mark + ") as a_mark", "min(" + rlFirst + ") as a_t"}
-	if auth {
+	if auth || trap {
 		aggs = append(aggs, "max("+rlFirst+") as a_t2")
 	}
 	if state {
@@ -205,6 +229,14 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 			b.WriteString(exemptLines(exempt))
 			aggs = append(aggs, "count(a_ex) as "+activityExempt)
 		}
+		if !after.IsZero() {
+			b.WriteString("\n| parse a_ms /^(?:POST|PUT|PATCH|DELETE) (?<a_w>[23]\\d\\d)$/")
+			aggs = append(aggs, "count(a_w) as "+activityWrites)
+			for _, kind := range after.Kinds() {
+				b.WriteString(afterLines(kind, after.Endpoints(kind)))
+				aggs = append(aggs, "count("+afterCapture(kind)+") as "+AfterCol(kind))
+			}
+		}
 	}
 	b.WriteString("\n| stats " + strings.Join(aggs, ", ") + " by " + strings.Join(group, ", "))
 	b.WriteString("\n| sort a_mark desc\n| limit " + fmt.Sprint(MaxRows))
@@ -213,6 +245,34 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 
 // activityExempt は A の、除外の入口 (passed_exempt) に当たって通った要求の数の列 (ADR 0105)。
 const activityExempt = "a_n_ex"
+
+// activityWrites は A の、通った書き込みの要求の数の列 (ADR 0107 の 4 節)。
+const activityWrites = "a_n_w"
+
+// AfterCol は A の、after_reset の種類 kind の入口への通った要求の数の列。
+func AfterCol(kind string) string { return "a_n_" + kind }
+
+// afterCapture は種類 kind の 2 段目の印。
+func afterCapture(kind string) string { return "a_r_" + kind }
+
+// afterMark は種類 kind の i 番目の入口のパスの印。
+func afterMark(kind string, i int) string { return "ar_" + kind + "_" + fmt.Sprint(i) }
+
+// afterLines は、2 段目で種類 kind の入口に当たって通った要求に印を付ける行 (exemptLines と同じ形。state は見ない)。
+// 入口は config.MaxResetEndpoints (10) までなので、内側の concat の引数は上限に収まる。
+func afterLines(kind string, eps []config.Endpoint) string {
+	var flags, alts []string
+	for i, e := range eps {
+		flags = append(flags, `coalesce(`+afterMark(kind, i)+`, "-")`)
+		alts = append(alts, e.Method+" "+strings.Repeat(".", i)+`\/`+strings.Repeat(".", len(eps)-1-i))
+	}
+	flag := flags[0]
+	if len(flags) > 1 {
+		flag = "concat(" + strings.Join(flags, ", ") + ")"
+	}
+	return "\n| fields concat(coalesce(a_ok, a_pr, \"-\"), \" \", coalesce(method, \"\"), \" \", " + flag + ") as a_rs_" + kind +
+		"\n| parse a_rs_" + kind + " /^(?<" + afterCapture(kind) + ">\\d\\d\\d) (?:" + strings.Join(alts, "|") + ")$/"
+}
 
 // exemptMark は passed_exempt の i 番目の規則のパスの印。
 func exemptMark(i int) string { return "ix" + fmt.Sprint(i) }
@@ -245,7 +305,11 @@ func (c *Collector) activityQuery() (MergedQuery, error) {
 	if c.inactiveCovered() {
 		exempt = c.checks.UserInactiveAccess.PassedExempt
 	}
-	return ActivityQuery(c.prof, exempt)
+	var after config.AfterReset
+	if c.inactiveCovered() {
+		after = c.checks.UserInactiveAccess.AfterReset
+	}
+	return ActivityQueryWith(c.prof, exempt, after)
 }
 
 // inactiveCovered はこのソースで、有効でない利用者の要求 (S) を数えるか。
@@ -258,6 +322,16 @@ func (c *Collector) signupLinesCovered() bool {
 	return c.prof.req != nil && len(c.prof.req.signupFields) > 0 && c.checks.SignupBurst.CountsLines(c.src.ID)
 }
 
+// trapCovered はこのソースで、罠の当たりを A で数えるか (ADR 0106 の 1 節)。
+func (c *Collector) trapCovered() bool {
+	return c.prof.req != nil && len(c.prof.req.trapFields) > 0 && c.checks.TrapHit.Covers(c.src.ID)
+}
+
+// activityTrap は、この収集で罠の当たりの日の値を出すか。
+func (c *Collector) activityTrap() bool {
+	return c.selected[record.KindHTTPUserActivity] && c.trapCovered()
+}
+
 // activityKinds は A から出す種類のうち、この収集で選ばれたもの (collect・init は選ばないので流さない)。
 func (c *Collector) activityKinds() (inactive, signup bool) {
 	return c.selected[record.KindHTTPUserActivity] && c.inactiveCovered(), c.selected[record.KindHTTPSignup] && c.signupLinesCovered()
@@ -265,12 +339,12 @@ func (c *Collector) activityKinds() (inactive, signup bool) {
 
 // activityCovered はこのソースで A を流す設定か (doctor・config check の構文と長さの検査、クエリの本数)。
 func (c *Collector) activityCovered() bool {
-	return c.inactiveCovered() || c.signupLinesCovered() || c.multiCovered()
+	return c.inactiveCovered() || c.signupLinesCovered() || c.multiCovered() || c.trapCovered()
 }
 
 func (c *Collector) activitySelected() bool {
 	inactive, signup := c.activityKinds()
-	return inactive || signup || c.activityMulti()
+	return inactive || signup || c.activityMulti() || c.activityTrap()
 }
 
 // collectActivity は A の読んでいない時を 1 時間ずつ読んで部分の行に残し、読んだ日 (とその前の日) の日の値を作り直す。
@@ -309,7 +383,10 @@ type activityRow struct {
 	auth      string    // 成功の auth の相手 <kind>:<id> (形に合い、none でないときだけ)
 	authVia   string    // その手段 (形に合ったときだけ)
 	n, passed float64
-	exempt    float64 // passed のうち、除外の入口 (passed_exempt) に当たった数 (state の付いた行だけ。ADR 0105)
+	exempt    float64            // passed のうち、除外の入口 (passed_exempt) に当たった数 (state の付いた行だけ。ADR 0105)
+	trap      *Trap              // 罠の当たり (形に合ったときだけ。ADR 0106 の 1 節)
+	writes    float64            // 通った書き込みの数 (after_reset を書いたときだけ。ADR 0107)
+	after     map[string]float64 // after_reset の種類 → 通った要求の数 (1 以上のものだけ)
 }
 
 // readActivityRow は A の結果の 1 行を読む。時刻・数の読めない行は ok = false。形に合わない値は空にする。
@@ -365,6 +442,21 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 		if e := math.Floor(num(r[activityExempt])); out.state != "" && e >= 1 {
 			out.exempt = math.Min(e, out.passed)
 		}
+		// 書き込みと入口の種類ごとの数も、通った数を超えない (ADR 0107)
+		if w := math.Floor(num(r[activityWrites])); w >= 1 {
+			out.writes = math.Min(w, out.passed)
+		}
+		for _, k := range config.AfterResetKinds {
+			if v := math.Floor(num(r[AfterCol(k)])); v >= 1 && out.passed >= 1 {
+				if out.after == nil {
+					out.after = map[string]float64{}
+				}
+				out.after[k] = math.Min(v, out.passed)
+			}
+		}
+	}
+	if tr, ok := ParseTrap(strings.Join([]string{r["trap_result"], r["trap_name"], r["trap_kind"], r["trap_id"], r["trap_reason"]}, " ")); ok {
+		out.trap = &tr
 	}
 	if k, id := r["a_skind"], r["a_sid"]; ValidUserKind(k) && ValidUserID(id) {
 		out.signup = k + ":" + id
@@ -498,6 +590,8 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	states := map[string]map[string]float64{}     // 日 → state → 数
 	signups := map[string]map[string]signupSeen{} // 日 → 作った <kind>:<id> → 最初の登録
 	act := map[string]*activityDay{}              // 日 → ふつうの活動
+	traps := map[string]map[string]*trapIP{}      // 日 → 送り元 → 罠の当たり
+	trap := c.activityTrap()
 	ms := newMultiInput()
 	if multi {
 		in.multi = ms
@@ -519,6 +613,9 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 		}
 		in.add(r)
 		day := r.t.Format(record.DateLayout)
+		if trap && r.trap != nil {
+			addTrapIP(traps, day, r)
+		}
 		if r.seen || r.trunc {
 			a := act[day]
 			if a == nil {
@@ -566,6 +663,11 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	}
 	if inactive {
 		if err := c.emitInactive(ctx, from, to, users, states, act, in, sink); err != nil {
+			return err
+		}
+	}
+	if trap {
+		if err := c.emitTraps(ctx, from, to, traps, sink); err != nil {
 			return err
 		}
 	}
