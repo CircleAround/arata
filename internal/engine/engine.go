@@ -1777,6 +1777,7 @@ func contains(l []string, s string) bool {
 //   - signup_burst の signup の行で数えるソース: http_signup (A)
 //   - user_inactive_access・user_multi_source・trap_hit のソース: http_user_activity (A)
 //   - client_mismatch の wafv2 のソース: waf_client (client_mix。ADR 0100)
+//   - signup_waf の wafv2 のソース: waf_signup (signup_waf。ADR 0106 の 3 節)
 func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Kind != config.KindCloudWatchLogs {
 		return nil
@@ -1791,6 +1792,9 @@ func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	}
 	if src.Format == config.FormatWAFv2 && cfg.Checks.ClientMismatch.Covers(src.ID) && len(cfg.Checks.ClientMismatch.Families) > 0 {
 		out = append(out, record.KindWAFClient)
+	}
+	if src.Format == config.FormatWAFv2 && cfg.Checks.SignupWAF.Enabled(src.ID) {
+		out = append(out, record.KindWAFSignup)
 	}
 	return out
 }

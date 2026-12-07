@@ -503,6 +503,10 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	if prof.Yields == record.KindWAFAction && d.cfg.Checks.ClientMismatch.Covers(src.ID) && len(d.cfg.Checks.ClientMismatch.Families) > 0 {
 		d.partCost(src, "client_cost", "client_mix (client_mismatch)", record.KindWAFClient)
 	}
+	// signup_waf (ADR 0106 の 3 節): wafv2 のソースに足す 1 本。時の単位で続きから読む (1 日に 1 日分)
+	if prof.Yields == record.KindWAFAction && d.cfg.Checks.SignupWAF.Enabled(src.ID) {
+		d.partCost(src, "signup_waf_cost", "signup_waf (signup_burst の JA4・signup_waf_risk・trap_hit の入口)", record.KindWAFSignup)
+	}
 }
 
 // signupCost は signup_burst の B (ADR 0098 の 5 節) の読み取りの費用を出す。

@@ -44,6 +44,15 @@ type SignupBurst struct {
 	ViaMinBaselineDays int     `yaml:"via_min_baseline_days"`
 	ViaFactor          float64 `yaml:"via_factor"`
 	ViaMinCount        float64 `yaml:"via_min_count"`
+	// JA4MinCount・JA4MinIPs・JA4CommonShare・JA4BaselineDays・JA4MinBaselineDays は同じ JA4 の作成の POST の束ね (ADR 0106 の 4 節):
+	// signup_waf の作成の POST を JA4 ごとに window で数え、最大が ja4_min_count 以上、その窓の異なる送り元が ja4_min_ips 以上で、
+	// その JA4 が直近 ja4_baseline_days のうち読んだ日の作成の POST に占める割合が ja4_common_share 未満なら medium。
+	// 読んだ日が ja4_min_baseline_days に満たない間は判定しない。signup_waf.sources のソースだけ。
+	JA4MinCount        float64 `yaml:"ja4_min_count"`
+	JA4MinIPs          float64 `yaml:"ja4_min_ips"`
+	JA4CommonShare     float64 `yaml:"ja4_common_share"`
+	JA4BaselineDays    int     `yaml:"ja4_baseline_days"`
+	JA4MinBaselineDays int     `yaml:"ja4_min_baseline_days"`
 }
 
 // CountsPaths はソース id で、パスとステータスで登録の成功を数えるか。
@@ -76,6 +85,15 @@ func (s *SignupBurst) applyDefaults() {
 	}
 	setFloat(&s.ViaFactor, 3)
 	setFloat(&s.ViaMinCount, 10)
+	setFloat(&s.JA4MinCount, 5)
+	setFloat(&s.JA4MinIPs, 3)
+	setFloat(&s.JA4CommonShare, 0.05)
+	if s.JA4BaselineDays == 0 {
+		s.JA4BaselineDays = 14
+	}
+	if s.JA4MinBaselineDays == 0 {
+		s.JA4MinBaselineDays = 7
+	}
 }
 
 func (s SignupBurst) validate() error {
@@ -100,6 +118,18 @@ func (s SignupBurst) validate() error {
 	}
 	if s.ViaMinCount < 0 {
 		return fmt.Errorf("via_min_count >= 0")
+	}
+	if s.JA4MinCount < 2 {
+		return fmt.Errorf("ja4_min_count >= 2")
+	}
+	if s.JA4MinIPs < 2 {
+		return fmt.Errorf("ja4_min_ips >= 2")
+	}
+	if !(s.JA4CommonShare > 0 && s.JA4CommonShare <= 1) {
+		return fmt.Errorf("ja4_common_share must be in (0, 1]")
+	}
+	if s.JA4BaselineDays < 1 || s.JA4MinBaselineDays < 0 || s.JA4MinBaselineDays > s.JA4BaselineDays {
+		return fmt.Errorf("ja4_baseline_days >= 1, 0 <= ja4_min_baseline_days <= ja4_baseline_days")
 	}
 	for _, p := range s.Paths {
 		if len(p) == 0 || p[0] != '/' {

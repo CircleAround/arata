@@ -433,12 +433,7 @@ type signupPrefixDay struct {
 // 決定: その日に 1 つの送り元からしか登録の無い束は入れない (送り元の判定が受け持ち、同じ集中を 2 度報告しない)。
 // 最大が同じ窓は、送り元の多い方、それも同じなら早い方。
 func signupPrefixWindows(rows []map[string]string, window time.Duration) map[string]map[string]signupPrefixDay {
-	type hit struct {
-		t  time.Time
-		ip string
-		n  float64
-	}
-	byPrefix := map[string][]hit{}
+	byPrefix := map[string][]windowHit{}
 	days := map[string]map[string]*signupPrefixDay{}
 	for _, r := range rows {
 		day, ip, n, ok := readSignupRow(r)
@@ -447,7 +442,7 @@ func signupPrefixWindows(rows []map[string]string, window time.Duration) map[str
 		}
 		t, _ := parseTime(r["t"])
 		p := signupPrefix(ip).String()
-		byPrefix[p] = append(byPrefix[p], hit{t.Truncate(time.Minute), ip.String(), n})
+		byPrefix[p] = append(byPrefix[p], windowHit{t.Truncate(time.Minute), ip.String(), n})
 		if days[day] == nil {
 			days[day] = map[string]*signupPrefixDay{}
 		}
@@ -463,25 +458,9 @@ func signupPrefixWindows(rows []map[string]string, window time.Duration) map[str
 		}
 	}
 	for p, hits := range byPrefix {
-		sort.Slice(hits, func(i, j int) bool {
-			if !hits[i].t.Equal(hits[j].t) {
-				return hits[i].t.Before(hits[j].t)
-			}
-			return hits[i].ip < hits[j].ip
-		})
-		for i, h := range hits {
-			if i > 0 && hits[i-1].t.Equal(h.t) {
-				continue // 同じ分から始まる窓は 1 度だけ
-			}
-			var sum float64
-			ips := map[string]bool{}
-			for j := i; j < len(hits) && hits[j].t.Before(h.t.Add(window)); j++ {
-				sum = math.Min(sum+hits[j].n, maxRequestCount)
-				ips[hits[j].ip] = true
-			}
-			v := days[h.t.Format(record.DateLayout)][p]
-			if sum > v.max || sum == v.max && len(ips) > v.ips {
-				v.max, v.at, v.ips = sum, h.t, len(ips)
+		for day, w := range maxWindows(hits, window) {
+			if v := days[day][p]; v != nil {
+				v.max, v.at, v.ips = w.max, w.at, w.ips
 			}
 		}
 	}

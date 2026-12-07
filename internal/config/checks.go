@@ -55,6 +55,10 @@ type Checks struct {
 	WAFManagedLabels WAFManagedLabels `yaml:"waf_managed_labels"`
 	// WAFLabelSpike は WAF のラベルの時の数の急増を見る hourly のチェック (ADR 0106 の 3 節の 2 段目。waflabels.go)。
 	WAFLabelSpike WAFLabelSpike `yaml:"waf_label_spike"`
+	// SignupWAF は WAF のログとの突き合わせのクエリ signup_waf を流す条件 (ADR 0106 の 3 節の 3 段目。signupwaf.go)。チェックではない。
+	SignupWAF SignupWAF `yaml:"signup_waf"`
+	// SignupWAFRisk は危険のラベルの付いた登録の要求と登録の成功を結ぶ (ADR 0106 の 3 節の 3 段目。signupwaf.go)。
+	SignupWAFRisk SignupWAFRisk `yaml:"signup_waf_risk"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene"`
 	Posture           Posture           `yaml:"posture"`
