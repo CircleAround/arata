@@ -9,6 +9,7 @@ import (
 	"github.com/CircleAround/arata/internal/allowlist"
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
 )
@@ -120,6 +121,23 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			}
 			// すべて拒まれていた利用者に、同じ日に通った要求が来た
 			return "user:50|2026-10-21", obs(0), obs(1)
+		},
+	},
+	"signup_burst": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			obs := func(trap bool) Observation {
+				st := newStore(t)
+				m := metricSeed{st, t}
+				putPrefix(m, "2026-10-21", "nginx", "198.51.100.0/24", 6, 2, time.Date(2026, 10, 21, 2, 0, 0, 0, time.UTC),
+					map[string]float64{"198.51.100.1": 3, "198.51.100.2": 3}, nil)
+				if trap {
+					m.put("2026-10-21", "app", cwlogs.MetricTrapIPHits, "198.51.100.1|record|fake_admin|path", 1)
+				}
+				c := SignupBurst{Config: signupConfig("nginx"), Trap: config.TrapHit{Sources: []string{"app"}}}
+				return evaluate(t, c, st, appAllowlist(t))["prefix|198.51.100.0/24|2026-10-21"]
+			}
+			// 束だけの集中に、同じ日に束の送り元の罠の当たりが重なった
+			return "prefix|198.51.100.0/24|2026-10-21", obs(false), obs(true)
 		},
 	},
 	"user_id_enumeration": {

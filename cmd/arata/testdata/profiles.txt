@@ -1,34 +1,36 @@
 profile daily (window 24h, max_catchup 7d)
-  CHECK                   CADENCE  MODE   VIA
-  access_denied           daily    event  default-daily
-  ai_path_usage           daily    event  default-daily
-  client_mismatch         hourly   event  explicit
-  cost_anomaly            daily    event  default-daily
-  defense_evasion         daily    event  default-daily
-  ecs_exec                hourly   event  explicit
-  endpoint_abuse          daily    event  default-daily
-  iam_changes             daily    event  default-daily
-  login_bruteforce        daily    event  default-daily
-  new_principal           daily    state  default-daily
-  oidc_assume_role        hourly   event  explicit
-  principal_new_source    daily    event  default-daily
-  probe_paths             daily    event  default-daily
-  public_exposure         daily    event  default-daily
-  rate_limited_ip         daily    event  default-daily
-  root_usage              hourly   event  explicit
-  secret_access           daily    event  default-daily
-  signin_session          daily    event  default-daily
-  signup_burst            hourly   event  explicit
-  source_volume_drop      daily    state  default-daily
-  trap_hit                hourly   event  explicit
-  unknown_assume_role     hourly   event  explicit
-  unused_region_activity  daily    event  default-daily
-  user_denied             daily    event  default-daily
-  user_id_enumeration     daily    event  default-daily
-  user_inactive_access    hourly   event  explicit
-  user_multi_source       hourly   event  explicit
-  user_path_breadth       daily    event  default-daily
-  waf_block_trend         daily    event  default-daily
+  CHECK                    CADENCE  MODE   VIA
+  access_denied            daily    event  default-daily
+  account_suspension       hourly   event  explicit
+  account_suspension_open  daily    state  default-daily
+  ai_path_usage            daily    event  default-daily
+  client_mismatch          hourly   event  explicit
+  cost_anomaly             daily    event  default-daily
+  defense_evasion          daily    event  default-daily
+  ecs_exec                 hourly   event  explicit
+  endpoint_abuse           daily    event  default-daily
+  iam_changes              daily    event  default-daily
+  login_bruteforce         daily    event  default-daily
+  new_principal            daily    state  default-daily
+  oidc_assume_role         hourly   event  explicit
+  principal_new_source     daily    event  default-daily
+  probe_paths              daily    event  default-daily
+  public_exposure          daily    event  default-daily
+  rate_limited_ip          daily    event  default-daily
+  root_usage               hourly   event  explicit
+  secret_access            daily    event  default-daily
+  signin_session           daily    event  default-daily
+  signup_burst             hourly   event  explicit
+  source_volume_drop       daily    state  default-daily
+  trap_hit                 hourly   event  explicit
+  unknown_assume_role      hourly   event  explicit
+  unused_region_activity   daily    event  default-daily
+  user_denied              daily    event  default-daily
+  user_id_enumeration      daily    event  default-daily
+  user_inactive_access     hourly   event  explicit
+  user_multi_source        hourly   event  explicit
+  user_path_breadth        daily    event  default-daily
+  waf_block_trend          daily    event  default-daily
   PARAM                                        ORIGIN     VALUE
   login_bruteforce.paths                       既定値     [/users/sign_in, /login, /signin]
   login_bruteforce.methods                     既定値     [POST]
@@ -147,6 +149,11 @@ profile daily (window 24h, max_catchup 7d)
   signup_burst.window                          既定値     10m
   signup_burst.min_count                       既定値     3
   signup_burst.shared_min_count                既定値     15
+  signup_burst.prefix_min_count                既定値     6
+  signup_burst.via_baseline_days               既定値     14
+  signup_burst.via_min_baseline_days           既定値     7
+  signup_burst.via_factor                      既定値     3
+  signup_burst.via_min_count                   既定値     10
   user_inactive_access.sources                 既定値     []
   user_inactive_access.states                  既定値     []
   user_inactive_access.ignore_states           既定値     []
@@ -168,6 +175,14 @@ profile daily (window 24h, max_catchup 7d)
   user_multi_source.relay_ranges               既定値     false
   trap_hit.sources                             既定値     []
   trap_hit.names                               既定値     []
+  account_suspension.sources                   既定値     []
+  account_suspension.baseline_days             既定値     14
+  account_suspension.factor                    既定値     3
+  account_suspension.min_count                 既定値     5
+  account_suspension.min_baseline_days         既定値     7
+  account_suspension.api_key_min_count         既定値     20
+  account_suspension.open_days                 既定値     30
+  account_suspension.max_open                  既定値     {admin: 50, api_key: 50, other: 50, system: 200}
   client_mismatch.sources                      既定値     []
   client_mismatch.families                     既定値     []
   client_mismatch.min_count                    既定値     20

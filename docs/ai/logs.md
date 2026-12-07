@@ -25,7 +25,7 @@ arata のチェックは、設定の `sources` に書いた記録からしか動
 | access-analyzer | access_analyzer | access_analyzer (weekly) |
 | waf-config + cloudwatch-logs (wafv2) | waf_config, waf_action | waf_review (weekly) |
 | cloudwatch-logs (text) | log_hygiene | log_hygiene (weekly) |
-| cloudwatch-logs (request_lines) | http_user, http_user_activity | user_denied (daily), user_id_enumeration (daily), user_path_breadth (daily), user_inactive_access (hourly), user_multi_source (hourly), trap_hit (hourly) |
+| cloudwatch-logs (request_lines) | http_user, http_user_activity | user_denied (daily), user_id_enumeration (daily), user_path_breadth (daily), user_inactive_access (hourly), user_multi_source (hourly), trap_hit (hourly), account_suspension (hourly), account_suspension_open (daily) |
 | cloudwatch-logs (alb_access / nginx_access / request_lines) | http_signup | signup_burst (hourly) |
 | cloudwatch-logs (どの形式も。ほかのチェックが読んだソース) | (日の値 lines_total・lines_hours を読むだけ) | source_volume_drop (daily) |
 

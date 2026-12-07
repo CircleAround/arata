@@ -959,6 +959,9 @@ arata repo init <README.md のコマンドの引数> --schedule --collect-every 
 ```
 
 - `--collect-every` と一緒にだけ使えます。判定は取得と同じ間隔で回ります (勧めるのは `1h`)
+- `--collect-every 15m --flash` (arata の ADR 0101) では、15 分ごと (10・25・40・55 分) に `fast` のプロファイルを判定します。`profiles.fast` に `min_severity: high` が要ります。
+  `fast` は `hourly` と同じチェックで、アプリのチェック (signup_burst など) は、ソースに `parts: 15m` を書いたときに早まります。GitHub Actions の分は、1 アカウントで 30 日に 2,880 分ほど
+  (1 回が 1 分に収まるとき。`1h` の 4 倍) かかります
 - 各アカウントの `aws/<アカウント>/arata.yaml` の `profiles.hourly` に `min_severity: high` を書きます (今の `config init` の雛形には入っています。古い設定は `arata config init --diff` で 1 行が見えます)。
   無いままだと、PR の検査 (`arata repo check --flash`) が `REPO_FLASH_PROFILE` で止め、足す行を出します
 

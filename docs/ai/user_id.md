@@ -30,7 +30,7 @@ I, [2026-11-01T01:02:03.010000 #1]  INFO -- : [5b0c1d2e-7a3f-4c1b-9e2d-0a1b2c3d4
   - `id`: 失敗では、送られた識別子から利用者を引けたときだけその ID、ほかは `none`
   - `via` (成功だけ): `password`・`remember`・`otp`・`oauth`・`app`・`reset`・`signup` (登録の直後)・`confirm` (メールの確認)・`other` の 9 つ。**token を出す全部の経路** (再設定を含む) で出す。arata は形 (小文字と `_`) で受け、9 つに無い値は `other` に寄せて `auth_via_unknown` に数える (doctor が warn)
   - `reason`: 認証ライブラリが失敗に付ける記号 (Devise なら failure の message の記号。小文字と `_`。合わない値はアプリの側で `other`)
-- **signup**: 登録の作成が確定した後に 1 行。`result=success`・`kind`・`id` (作った ID) は必須、`via` (経路。`form`・`oauth`・`invite`・`staff` など) と `by` (担当が作ったとき) は任意。罠に当たった要求の 1 行 (**trap**。任意) の形・設定・読み方は `arata help ai playbook trap_hit` (ADR 0106)。凍結・解除に成功したときの 1 行 (**suspension**。任意) は `suspension action=<lock|release> id=<対象の ID> by=<admin|api_key|system>:<操作者の ID>` (罠による凍結は `by=system:<罠の名前>` で、trap の行と同じ request_id。設定は `request.suspension`。ADR 0106 の 2 節)
+- **signup**: 登録の作成が確定した後に 1 行。`result=success`・`kind`・`id` (作った ID) は必須、`via` (経路。`form`・`oauth`・`app`・`invite`・`staff` など。方法ごとの偏りを signup_burst が見る) と `by` (担当が作ったとき) は任意。罠に当たった要求の 1 行 (**trap**。任意) の形・設定・読み方は `arata help ai playbook trap_hit` (ADR 0106)。凍結・解除に成功したときの 1 行 (**suspension**。任意) は `suspension action=<lock|release> id=<対象の ID> by=<admin|api_key|system>:<操作者の ID>` (罠による凍結は `by=system:<罠の名前>` で、trap の行と同じ request_id。設定は `request.suspension`。ADR 0106 の 2 節)
 - **出さないもの**: メールアドレス・氏名・ログイン名・送られた識別子・セッションの ID。メールアドレスを ID に使うアプリは、別の内部の ID を出す
 - ID の無いリクエスト (ログイン前・webhook・ヘルスチェック) は必ず残る。ログインの成否は、今までどおりパスとステータスでも数える (`login_bruteforce`)
 

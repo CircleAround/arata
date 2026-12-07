@@ -8,7 +8,8 @@ web     cloudwatch-logs    match_rate  ok      -             0.97 (97/100 行、
 rails   cloudwatch-logs    log_group   ok      -             /app/rails (ap-northeast-1)
 rails   cloudwatch-logs    queries     ok      -             5 本のクエリを Insights が受理 (doctor, http_hits, http_lines, lines, sample)
 rails   cloudwatch-logs    match_rate  ok      -             0.97 (97/100 行、閾値 0.60、形式 json)
--       -                  check       warn    CHECK_UNUSED  どのプロファイルにも入っていない (実行されない): root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit
+-       -                  check       warn    CHECK_UNUSED  どのプロファイルにも入っていない (実行されない): root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension
+-       -                  check       warn    -             account_suspension_open は skip される: checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`) (profile daily)
 -       -                  check       warn    -             cost_anomaly は skip される: no cost_anomaly source (profile daily)
 -       -                  check       warn    -             signin_session は skip される: checks.signin_session.session_lookback is not set (no default; set it to the longest sign-in session duration, e.g. 3d. See `arata help ai playbook signin_session`) (profile daily)
 -       -                  check       warn    -             source_volume_drop は skip される: checks.source_volume_drop.sources is empty (nothing to read; see `arata help ai playbook source_volume_drop`) (profile daily)
@@ -20,4 +21,4 @@ rails   cloudwatch-logs    match_rate  ok      -             0.97 (97/100 行、
   記録の集め方: arata help ai logs (「チェックと記録の対応」)
 
 必要な IAM action: cloudtrail:LookupEvents, logs:DescribeLogGroups, logs:GetQueryResults, logs:StartQuery, logs:StopQuery
-結果: ng 0 / warn 9
+結果: ng 0 / warn 10

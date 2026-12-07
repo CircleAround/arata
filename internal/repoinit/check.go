@@ -291,7 +291,7 @@ func checkAccounts(o *CheckOutput, dir string, p Params) error {
 
 // FlashProfile は、--flash の一式が取得の回に判定するプロファイル。15 分の取得は fast (ADR 0101 の 3 節)、ほかは hourly (ADR 0082)。
 func FlashProfile(every string) string {
-	if every == "15m" {
+	if every == CollectQuarter {
 		return "fast"
 	}
 	return "hourly"

@@ -94,7 +94,9 @@ var triageTable = map[string][]TriageRow{
 	// 429 の集まった IP (ADR 0094): low だけ。理由が変われば changed で出直す (重大度は上がらない)。approve は --shared だけ
 	"rate_limited_ip": {row(false, apNoAck, Low)},
 	// 登録の集中 (ADR 0098): high だけ (上がる余地が無い)。ack は止める (ADR 0068)
-	"signup_burst": {row(false, noAck, High)},
+	// 送り元の束 (ADR 0106 の 4 節): 束だけの medium は、同じ日に方法の偏り・罠の当たりが重なれば同じ Key のまま high に上がるので ack できる。
+	// 方法の偏り (via=) の medium は上がらない
+	"signup_burst": {row(false, noAck, High), keyRow(signupViaKeyPrefix, noAck, Medium), row(true, withAck, Medium)},
 	// user_inactive_access (ADR 0098 の 2 節): critical は ack できない。medium (すべて拒まれた) は同じ日に通った要求が来れば critical に上がる。
 	// unknown_state (state の値ごと) は上がる余地が無いので ack できない (片付けは states か ignore_states に書いて resolve)。
 	// 印の組 (ADR 0107) の high も ack できない (high 以上の ack は止める。ADR 0068)。弱い印 1 つの medium は、同じ日に印が増えれば high に上がるので ack できる
@@ -106,6 +108,10 @@ var triageTable = map[string][]TriageRow{
 	"client_mismatch": {row(false, noAck, High, Medium, Low)},
 	// trap_hit (ADR 0106 の 1 節): high (lock) は ack を止める (ADR 0068)。medium (record) は同じ Key のまま lock で high に上がるので ack できる
 	"trap_hit": {row(false, noAck, High), row(true, withAck, Medium)},
+	// account_suspension (ADR 0106 の 2 節): 急増は medium、API の鍵は high。どちらも同じ Key で重大度が上がらない (Key に日と種類が入る) ので ack は止める
+	"account_suspension": {row(false, noAck, High, Medium)},
+	// account_suspension_open (state 型): 種類で重大度が決まり、上がらない。片付けは解除か max_open・open_days の見直し (数が戻れば resolved)
+	"account_suspension_open": {row(false, noAck, Medium, Low)},
 }
 
 // TriageChecks は表のあるチェック (名前順)。

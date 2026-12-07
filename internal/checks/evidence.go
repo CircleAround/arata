@@ -221,9 +221,19 @@ var evidenceSpecs = map[string]evidenceSpec{
 			addSet(e, k, evStrings(d[k])...)
 		}
 	}},
+	// 凍結の急増は平常帯を超えた時、API の鍵は凍結のあった時と、日の数がしきい値の何段目か (ADR 0106 の 6 節)。数は入れない
+	"account_suspension": {names: []string{"hours", "count"}, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "hours", evStrings(d["hours"])...) // 急増は超えた時、API の鍵は凍結のあった時
+		if n, ok := evNum(d["count_steps"]); ok {
+			setLevel(e, "count", n)
+		}
+	}},
 	// 印の付いた作られた ID と、窓の中の最多の段 (min_count の何倍か。ADR 0098)
-	"signup_burst": {names: []string{"ids_marked", "window_steps"}, extra: func(d map[string]any, e *Evidence) {
+	// 束は重なった印 (with)、方法の偏りは平常帯を超えた時 (hours。ADR 0106 の 6 節)
+	"signup_burst": {names: []string{"ids_marked", "window_steps", "with", "hours"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "ids_marked", evStrings(d["related_users"])...)
+		addSet(e, "with", evStrings(d["with"])...)
+		addSet(e, "hours", evStrings(d["hours"])...)
 		if mx, ok := evNum(d["max_count"]); ok {
 			if mn, ok := evNum(d["min_count"]); ok && mn > 0 {
 				setLevel(e, "window_steps", mx/mn)

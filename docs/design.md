@@ -703,7 +703,10 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - doctor: 構文の検査 (queries の行) と `QueryCount` に B が入る。`signup_cost` の行に、読むプロファイルと「1 日に読むのは 1 日分」を出す。
   `max_scan_gb` は 1 回の収集の全部のクエリ (形式と B) の合計に効く
 - 未確認 (実データで確かめる): 登録の成功のステータスとパスの実際の値、B の 1 時間の読み取り量、既定の下限 (`min_count` 3・`shared_min_count` 15。仮の値)
-
+- 決定 (送り元の束と登録の方法。ADR 0106 の 4 節・追記): 同じ行 (B と A の登録) から、IPv4 の /24・IPv6 の /48 の束ごとの窓の値と、方法ごとの時の数を作る。クエリは変えない。
+  日の値 (From は `http_signup`): `signup_prefix_window_max`・`…_at`・`…_window_ips` (最大の窓の異なる送り元の数)・`signup_prefix_count`・`signup_prefix_ips` (key = `<束>|<送り元>`。上位 20)・
+  `signup_prefix_via` (key = `<束>|<方法>`)。その日に 2 つ以上の送り元から登録のあった束だけを、窓の最大の多い順に 200 まで残す。
+  `signup_via_hour` (key = `<方法>|<時>`。signup の行で数える形だけ。方法の無い登録は数えない。担当が作った登録は A で既に外してある)
 ### 2-11. 有効でない利用者の要求と、signup の行で数える登録 (`http_user_activity`。A。ADR 0098 の 2 節・3 節・4 節・5 節。実装の 2 段目と 3 段目)
 
 `user_inactive_access` (S と D) と、signup の行で数える `signup_burst` の材料。どちらも request_lines の行 (2-5 の `state`・`signup`) を読むクエリ **A** (`user_activity`) 1 本から作る。例の値は架空。
@@ -912,7 +915,10 @@ ATP・ACFP などのマネージドのルールグループが付けたラベル
   時は凍結の行のある要求の最初の時刻 (`rl_susp_t0`)。hourly のソースでは部品が 1 時間なので正確、日の頭から読むソースでは、同じ日に同じ操作者が同じ対象に同じ action を 2 度したときだけ概数
 - 決定 (表の材料): 対象の ID ごとに、その日の最初と最後の lock と最後の release (`rl_susp_t0`・`rl_susp_t1`) を `suspension_open` に当てる (5-2)。知らない action (other) は当てない。
   段 3 の前半の版の部品の行 (ID の列が無い) は数だけを数え、時の値の外は使わない
-- 次の段: チェック `account_suspension` (急増・API の鍵・残る凍結) と、`trap_hit`・`user_inactive_access` の related
+- 決定 (判定。ADR 0106 の追記): `account_suspension` (急増・API の鍵。event 型) と `account_suspension_open` (残る凍結。state 型) の 2 つのチェック。設定は `checks.account_suspension` の 1 つ。
+  「凍結の行を読んだ日」は、ソースの `lines_total` のある日のうち `suspension_open_since` 以後 (時ごとの値を書き始めた日。ADR 0090)
+- 決定 (related): `system` の急増は、同じ日に罠の lock の当たりがあれば `related: [trap_hit]`。`user_inactive_access` の S は、その利用者の ID に `system` の開いている凍結があれば
+  `suspended_by: system`・`suspended_at` と `related` に `trap_hit` を添える (重大度は変えない。利用者の ID の `<種類>:` の後と凍結の対象の ID が同じものを同じ利用者とする)
 
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
@@ -1251,7 +1257,7 @@ type Observation struct {
   「覆われている」は、重大度が重くなく、どの集合も部分集合で、どの段も前の値以下。量そのもの (件数・IP の数) は入れない。
   既定は Fingerprint の重大度より後の部分を位置ごとの集合 (`fp1`・`fp2`…。`,` で分ける) にし、data の `last_time` を段 `through` (最後の記録の時刻)、
   記録の日を集合 `dates` (data の `date` か `day`、無ければ `first_time` から `last_time` までの日) にする。どれも無い観測 (principal_new_source・cost_anomaly) は日を持たない (評価した窓の日は間隔で変わるので使わない。覆いは重大度と日以外の集合で、recurred は下の last_seen の境界で決める)。
-  チェックごとの足し方は `evidenceSpecs` (user_multi_source・user_inactive_access・signup_burst・ecs_exec・trap_hit) と playbook の「片付け」の証拠の文 (テストで突き合わせる)。
+  チェックごとの足し方は `evidenceSpecs` (user_multi_source・user_inactive_access・signup_burst・ecs_exec・trap_hit・account_suspension) と playbook の「片付け」の証拠の文 (テストで突き合わせる)。
   集合は 256 個・値は 200 バイトで切り、切った証拠は何にも覆われない
   - event 型の resolved・期日を過ぎた snoozed: 片付け済みの証拠 (`settled_evidence`。resolve・snooze・approve・allowlist による解消の時点の証拠の和) に覆われれば
     **settled** (finding を変えず、報告には `summary.settled_seen` の数だけ)。覆われなければ new で開き直し、data に `reopened`・`new_evidence` (片付け済みの証拠に無かった部分) を足す。
@@ -1696,10 +1702,12 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | user_id_enumeration | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が ID を含む型で開いた異なる ID の数が、本人とアプリの平常帯を超え (または窓で超え)。拒否に混ざる成功は high。決定: ADR 0071・0087 | high / medium |
 | user_path_breadth | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が触った型の異なりの数が、本人とアプリの平常帯を超え。決定: ADR 0071 | low |
 | rate_limited_ip | daily | http_access (+ `user_sources` を書けば http_user) | アプリの回数の制限 (既定 429) が 1 日に `min_count` (既定 20) 以上返った IP。同じ IP からログインできた利用者の数 (`ip_users`) を添える。平常帯は持たない。決定: ADR 0094 の 2 節 | low |
-| signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0098 の 3 節 | high |
+| signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。同じ /24・/48 の束の集中 (`prefix_min_count`。2 つ以上の送り元) は medium、同じ日に方法の偏り・罠の当たりが重なれば high。方法 (`via`) ごとの時の数の平常帯超えは medium。hourly と daily の両方に入る。決定: ADR 0098 の 3 節・0106 の 4 節 | high |
 | user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105 | critical |
 | user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。hourly と daily の両方に入る。決定: ADR 0099 | critical |
 | trap_hit | hourly | http_user_activity (`sources` のソース) | アプリの罠に当たった送り元。`lock` があれば high、`record` か知らない結果があれば medium。`skip` は報告しない。`names` で数える罠を絞れる。hourly と daily の両方に入る。決定: ADR 0106 の 1 節 | high |
+| account_suspension | hourly | http_user (`sources` の request_lines のソースで、`request.suspension` を書いたもの) | 凍結の急増 (by の種類ごとの時の数が、同じ時の平常帯 (凍結の行を読んだ日の中央値 × `factor`、下限 `min_count`) を超えた) は medium。API の鍵の凍結 (鍵ごとの日・時の平常帯を超えた、平常の無い鍵は `api_key_min_count` 以上) は high。hourly と daily の両方に入る。決定: ADR 0106 の 2 節・追記 | high |
+| account_suspension_open | daily | http_user (表 `suspension_open`) | `open_days` を過ぎて解除されていない凍結が、種類ごとの `max_open` を超えた (state 型)。low、`system` は medium。設定は `checks.account_suspension` を読む。決定: ADR 0106 の 2 節・追記 | medium |
 | client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B) で、前の `baseline_days` 日に無かった束 (新顔) は medium、あった束 (常連) と前の日の記録が `min_baseline_days` に満たない間は low。A・B とも (系統, a 部と b 部) で束ね、束の 1 時間の件数が `min_count` (仮 20) 未満なら判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
@@ -1747,10 +1755,12 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | チェック | Mode | Key | Fingerprint | 判定 |
 |---|---|---|---|---|
 | user_denied / user_id_enumeration / user_path_breadth | event | `<kind>:<id>` | 重大度 + 理由 (user_id_enumeration は型ごとの理由) | 材料は 2-7 の日の値。1 日の値が下限以上で、本人の平常帯 (`baseline_days` 日の中央値 × `factor`) とアプリの平常帯 (記録のある日の、その日いちばん多かった利用者の値の中央値 × `app_factor`) を超える。user_denied と user_id_enumeration は窓 (`window` 日の和) でも判定する |
-| signup_burst | event | `<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
+| signup_burst | event | `<ip>\|<日>`、`prefix\|<束>\|<日>`、`via=<方法>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
 | user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
 | user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば同じ Key のまま critical に上がる |
 | trap_hit | event | `ip\|<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-14 の日の値。複数のソースは足す。`source_ips` は対象外、`shared_sources` は数えて印を付ける。同じ /24・/48 の別の送り元の当たりを `related`・`same_prefix_ips` で指す。record の後に lock が来れば同じ Key のまま high に上がる。証拠の集合 (`names`・`kinds`・`results`・`ids`) を data に置く (ADR 0106 の 6 節) |
+| account_suspension | event | `spike\|<種類>\|<日>`、`api_key\|<鍵の ID>\|<日>` | 重大度だけ (数は入れない) | 材料は 2-16 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める)。証拠は時 (`hours`) と、API の鍵の日の数の段 (`count`) |
+| account_suspension_open | state | `open\|<種類>` | 重大度だけ (数・ID の出入りで changed にしない) | 材料は表 `suspension_open` (5-2)。複数のソースは足す。数が `max_open` 以下に戻れば resolved |
 | client_mismatch | event | `<系統>\|<JA4 の a 部と b 部>\|<日>` | 重大度 + A の理由 (B は ALPN) | 材料は 2-13 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める) |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 
@@ -2086,7 +2096,7 @@ arata config init --audit-account <12 桁の ID>|none [--by NAME] [--out FILE|-]
                                # 推奨設定の雛形を書き出す (既定 ./arata.yaml。監査する側のアカウントは必須。ID なら既知リストにも書く。ADR 0045) / 雛形との差分 (3 章、ADR 0014)
 arata repo init --owner O --repo R --accounts a,b --audit-account <12 桁の ID>|none --store-bucket B --region REGION
                 --alert-channel <チャンネル ID>|none [--channel a=<ID>,…] [--urgent-channel a=<ID>|same,…] --out DIR
-                [--schedule [--collect-every 1h|2h|3h|4h|6h|8h|12h [--flash]]] [--force] | --diff [--format text|json]
+                [--schedule [--collect-every 15m|1h|2h|3h|4h|6h|8h|12h [--flash]]] [--force] | --diff [--format text|json]
                                # 監査を回すリポジトリの一式を書き出す / 今ある一式とこの版の一式を比べる (9 章、ADR 0059・0060)。違いがあれば終了コード 1。
                                # チャンネル ID は、端末から打って足りないときだけ聞く。端末でなければ CONFIG_INVALID
 arata repo check <repo init と同じ引数> [--github] [--format table|json]
@@ -2223,9 +2233,12 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   high 以上は今の重大度と黙らせたときの重大度の重いほうで決め、並びはその重大度の高い順 → 黙らせた時刻の古い順。各 finding に最後の片付けの操作 (`last_action`: 理由・人・日時・forced)。
   Key・要約・理由・allowlist の対象は findings と同じく個人を特定できる値を伏せる。7 日・30 日は固定値 (設定は足さない)。状態は変えない。
   report.md には「黙らせているもの」の節を出し、理由はコードの中に入れる (Markdown として解釈させない)。`silenced` が無い報告は今までと 1 バイトも変わらない
-- 決定 (ADR 0101 の 3 節): 雛形に `fast` (`window: 1h`・`min_severity: high`・`signup_burst`・`user_inactive_access`・`user_multi_source`・`client_mismatch`) を入れる。
-  15 分の取得で判定するプロファイルで、ソースに `parts: 15m` を書いたときに意味がある。既存の設定には `config init --diff` の `missing_profile` で見える (暗黙には動かない)。
-  CloudTrail の hourly の 4 つを fast に足して 1 回の run にするかは、15 分の取得の実装で時間を測って決める
+- 決定 (ADR 0101 の 3 節): 雛形に `fast` (`window: 1h`・`min_severity: high`、チェックは hourly と同じ。ADR 0106 の 6 節の候補の `trap_hit`・`account_suspension` も入る。ADR 0106 の追記) を入れる。
+  15 分の取得 (`--collect-every 15m --flash`) で判定するプロファイルで、アプリのチェックはソースに `parts: 15m` を書いたときに早まる。既存の設定には `config init --diff` の `missing_profile` で見える (暗黙には動かない)。
+  決定 (CloudTrail の 4 つと trap_hit・account_suspension も fast に入れ、15 分の回は fast の 1 回の run だけにする。2026-12-07 の実測): `--collect-every 1h --flash` の一式の 24 回のジョブで、
+  `arata run --profile hourly` は 24〜41 秒 (中央値 29 秒)、取得は 20〜32 秒 (中央値 23 秒)、準備は 5 秒ほどで、ジョブは 1 分弱。
+  15 分の回に hourly と fast の 2 回の run を置くと 85 秒ほどで、分への切り上げで 2 分 (1 アカウント 30 日で 5,760 分)。1 回にまとめれば 1 分前後 (2,880 分)。
+  run の時間の大半はチェックの数でなくストアの取り出しと確定なので、チェックを足しても 1 回の run の時間はほとんど変わらない見込み
 - 決定 (ADR 0082): プロファイルに `min_severity` (`critical | high | medium | low`。雛形では hourly に `high`) を書いたときだけ、下限より下の観測を差分判定に渡す前に捨てる。
   findings に書かず (first_seen も reported_at も付かない)、報告にも出さない。次の下限なしの run (daily) が同じ観測を新規として報告する。ack / snooze の状態も触らない。
   入れられるのは event 型のチェックだけ (state 型は観測を捨てると既存の finding を解消してしまう。`run` は `CONFIG_INVALID`、`config check` と `doctor` は ng)。
@@ -2301,7 +2314,7 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
 - 決定 (ADR 0060 の記述の訂正): ADR 0060 は「`github/` の fmt・validate・偽の API への apply は残す」と書いたが、**`github/` を偽の API に apply するテストは、元から無い**
   (偽の GitHub API は、秘密の箱 `github/secrets/` のためだけのものだった)。秘密の箱をやめたので、Terraform のテストは fmt と validate だけで、plan も apply もしない。
   `github/` の apply は、実際の GitHub で人が plan を読んで確かめる (書き出す README の 3)
-- 決定 (取得だけのワークフロー。ADR 0078): `--collect-every <間隔>` (24 時間を割り切る `1h`〜`12h`。`--schedule` と一緒にだけ) を付けたときだけ、
+- 決定 (取得だけのワークフロー。ADR 0078): `--collect-every <間隔>` (24 時間を割り切る `1h`〜`12h` と `15m`。`--schedule` と一緒にだけ) を付けたときだけ、
   `.github/workflows/arata-collect.yml` (`arata collect --incremental` だけ。判定・報告・通知はしない) を書き出す。既定は書き出さない (ADR 0014)。
   cron の分は 25 に固定 (`25 * * * *` / `25 */N * * *`。毎時ちょうどを避け、CloudTrail の `ingest_delay` の既定より後、daily の 15 分前に 0 時の回が入る)。
   concurrency は監査と同じ group (`arata-audit-<アカウント>`、`cancel-in-progress: false`、`queue: max`) で、同じストアへの書き込みを順番にする (別の group だと STORE_CONFLICT で後の方を失う)。
@@ -2313,6 +2326,8 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   判定が 0・3 のときだけ aratam を呼ぶ (ほかは確定していないので、次の回か daily が報告する。「実行されていない」を毎時に送らない)。
   知らせ (`--alert-channel` があるとき) は、通知が失敗し、report.json の new・changed・recurred が 1 以上の回だけ送る (その指摘は報告済みなので)。
   `repo check --flash` は各アカウントの `arata.yaml` の `profiles.hourly.min_severity` (15 分の取得の一式では `profiles.fast`。ADR 0101 の 3 節) を確かめ、無ければ `REPO_FLASH_PROFILE` の ng にして足す行を出す (項目 `flash`)
+- 決定 (15 分の取得。ADR 0101 の 6 節): `--collect-every 15m` の cron は `10,25,40,55 * * * *` (`1h` の 25 分を含み、毎時ちょうどを避ける)。`--flash` なら判定は `fast` で、
+  step の id・ログの名前・知らせの文 (「15 分ごとの通知」) も fast と 15 分にする (1 時間以上の間隔の出力は変えない)。00:40 の回は daily と重なるが、同じ group (`queue: max`) で順に動き、daily が 1 回分遅れるだけなので、daily の時刻は動かさない
 - 決定 (`arata repo check`。ADR 0060): 引数は `repo init` と同じ。何も書かない。出力は doctor と同じ ok / warn / ng / skip の行で、`--format json` のスキーマは `repo-check`
   (`missing_secrets` に、足りない秘密のコマンド・値の形・取得元)。ng があれば終了コード 2、warn だけなら 0。ng と warn の行は、標準エラーにも code 付きで出す
   - ファイルの検査 (いつも): この版の一式との差 (`--diff` と同じ比べ方。`github/` の下は `terraform` の項目)、ワークフローが参照する秘密 (YAML として読み、式 `${{ }}` の中の

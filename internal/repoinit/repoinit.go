@@ -106,8 +106,13 @@ var yamlWords = map[string]bool{"true": true, "false": true, "null": true, "yes"
 
 // CollectIntervals は --collect-every が受け付ける間隔 (24 時間を割り切る時間) と、その時間の数 (ADR 0078)。
 // 割り切らない間隔は、cron の */N が 0 時で切り直されるので、日の終わりで間隔がずれ、00:25 の取得を保証できない。
-// 1 時間より短い間隔は、collect: hourly が終わった時しか読まないので効果が無い。
-var CollectIntervals = map[string]int{"1h": 1, "2h": 2, "3h": 3, "4h": 4, "6h": 6, "8h": 8, "12h": 12}
+// 1 時間より短い間隔は 15 分だけ (CollectQuarter。ADR 0101 の 6 節)。15 分の部品 (parts: 15m) のソースの続きを読み、--flash なら fast を判定する。
+// 1 時間の部品のソースや CloudTrail は、15 分ごとに読んでも新しい部品が無い回は静かに終わる。
+var CollectIntervals = map[string]int{CollectQuarter: 0, "1h": 1, "2h": 2, "3h": 3, "4h": 4, "6h": 6, "8h": 8, "12h": 12}
+
+// CollectQuarter は 15 分の取得 (ADR 0101 の 6 節)。cron の分は collectMinute (25) を含む 10・25・40・55 (毎時ちょうどを避ける)。
+// 00:40 は daily と重なるが、同じ concurrency の group (queue: max) で順に動く (daily が 1 回分遅れるだけ)。
+const CollectQuarter = "15m"
 
 // collectMinute は取得の cron の分 (ADR 0078 の 2 節)。毎時ちょうどを避け、CloudTrail の ingest_delay の既定 (15 分) より後にする。
 // */N は 0 時を含むので、どの間隔でも daily (00:40) の 15 分前に 1 回入る。
@@ -119,6 +124,8 @@ func CollectCron(every string) string {
 	switch {
 	case !ok:
 		return ""
+	case every == CollectQuarter:
+		return fmt.Sprintf("%d,%d,%d,%d * * * *", collectMinute-15, collectMinute, collectMinute+15, collectMinute+30)
 	case n == 1:
 		return fmt.Sprintf("%d * * * *", collectMinute)
 	default:
@@ -198,7 +205,7 @@ func (p Params) ValidateBase() error {
 	}
 	if p.CollectEvery != "" {
 		if _, ok := CollectIntervals[p.CollectEvery]; !ok {
-			return fmt.Errorf("--collect-every %q: must be one of 1h, 2h, 3h, 4h, 6h, 8h, 12h (hours that divide a day)", printableArg(p.CollectEvery))
+			return fmt.Errorf("--collect-every %q: must be one of 15m, 1h, 2h, 3h, 4h, 6h, 8h, 12h (15m, or hours that divide a day)", printableArg(p.CollectEvery))
 		}
 		if !p.Schedule {
 			return errors.New("--collect-every can be used only with --schedule (the collection is scheduled; enable it after the onboarding, with the schedule)")
@@ -359,20 +366,31 @@ func Files(p Params, reg *checks.Registry, today time.Time) ([]File, error) {
 	slackNote := "取得は Slack に送らないので、Slack のトークンは渡さない。"
 	flashSteps, collectIf, collectTimeout, flashAlert, flashReadme := "", "", "50", "", ""
 	if p.Flash {
-		collectReadme += "。取得の前に `hourly` のプロファイルを判定し、重大度の下限 (`min_severity`) 以上だけを知らせます (`--flash`)"
-		collectTitle = "# 取得 (arata collect --incremental) を短い間隔で回し、その前に hourly のプロファイルを判定して、high 以上だけを知らせる (アカウントごとに 1 つのジョブ。matrix。ADR 0078・0082)。"
-		collectSlack = "# Slack に送るのは、hourly の判定で重大度の下限 (min_severity) 以上の指摘があったときと、それが届かなかったときだけ。判定・取得の失敗では送らない (説明書「取得の回に high 以上を知らせる」)。"
+		// 判定するプロファイルは取得の間隔で決める (15 分は fast。ADR 0101 の 3 節。ほかは hourly。ADR 0082)
+		prof := FlashProfile(p.CollectEvery)
+		every, each := "1 時間", "毎時"
+		if prof == "fast" {
+			every, each = "15 分", "15 分ごと"
+		}
+		flashFill := strings.NewReplacer("@@FLASH_PROFILE@@", prof, "@@FLASH_EVERY@@", every, "@@FLASH_EACH@@", each)
+		collectReadme += "。取得の前に `" + prof + "` のプロファイルを判定し、重大度の下限 (`min_severity`) 以上だけを知らせます (`--flash`)"
+		collectTitle = "# 取得 (arata collect --incremental) を短い間隔で回し、その前に " + prof + " のプロファイルを判定して、high 以上だけを知らせる (アカウントごとに 1 つのジョブ。matrix。ADR 0078・0082)。"
+		collectSlack = "# Slack に送るのは、" + prof + " の判定で重大度の下限 (min_severity) 以上の指摘があったときと、それが届かなかったときだけ。判定・取得の失敗では送らない (説明書「取得の回に high 以上を知らせる」)。"
 		slackNote = "Slack のトークンは、通知と知らせの step にだけ渡す。未登録なら aratam が CONFIG_INVALID で止まる。"
 		b, err := templates.ReadFile("templates/workflows/flash-steps.txt")
 		if err != nil {
 			return nil, err
 		}
-		flashSteps = string(b)
+		flashSteps = flashFill.Replace(string(b))
 		collectIf = "        # 判定・通知が失敗しても、取得は止めない (それぞれ自分の分を確定する。ADR 0082 の 6 節)\n        if: always() && steps.aws-config.outcome == 'success'\n"
 		collectTimeout = "35"
-		flashReadme = "- `--flash` も足すと、取得の前に `hourly` のプロファイルを判定し、`aws/<アカウント>/arata.yaml` の `profiles.hourly` の `min_severity` (雛形では `high`) 以上だけを、\n  次の朝を待たずに通知します (ルートの利用・知らない主体の ECS Exec・allowlist に無い呼び出し元の AssumeRole など)。下限より下 (既知の主体の ECS Exec、\n  知らない主体の失敗した ECS Exec など) は、その回では記録せず、これまでどおり daily が新規として知らせます。新規が無い回は何も送りません。\n  `min_severity` が無い `arata.yaml` は、PR の検査 (`arata repo check --flash`) が止めて、足す行を出します\n"
+		flashReadme = "- `--flash` も足すと、取得の前に `" + prof + "` のプロファイルを判定し、`aws/<アカウント>/arata.yaml` の `profiles." + prof + "` の `min_severity` (雛形では `high`) 以上だけを、\n  次の朝を待たずに通知します (ルートの利用・知らない主体の ECS Exec・allowlist に無い呼び出し元の AssumeRole など)。下限より下 (既知の主体の ECS Exec、\n  知らない主体の失敗した ECS Exec など) は、その回では記録せず、これまでどおり daily が新規として知らせます。新規が無い回は何も送りません。\n  `min_severity` が無い `arata.yaml` は、PR の検査 (`arata repo check --flash`) が止めて、足す行を出します\n"
 		if flashAlert, err = fragment("flash-alert-on.txt"); err != nil {
 			return nil, err
+		}
+		flashAlert = flashFill.Replace(flashAlert)
+		if prof == "fast" {
+			flashReadme += "- 15 分の取得 (`--collect-every 15m`。ADR 0101) では、判定するのは `fast` のプロファイルです。15 分ごとに新しくなるのは、ソースに `parts: 15m` を書いた\n  cloudwatch-logs のソースのアプリのチェックと、CloudTrail の続きです。00:40 の回は daily と重なり、同じ group で順に動きます\n"
 		}
 	}
 	quoted := make([]string, len(p.Accounts))
