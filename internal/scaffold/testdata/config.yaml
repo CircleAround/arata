@@ -119,7 +119,7 @@ sources:
 # チェック一覧 (周期 / 型 / 必要なレコード)。event 型は窓内の出来事、state 型は今の状態を報告する。
 #   root_usage              hourly  event  trail_event     ルートユーザーの利用 (critical)
 #   ecs_exec                hourly  event  trail_event     本番のコンテナでシェルを開く操作 (ECS Exec の ExecuteCommand) を、誰が・どこに・何を、で毎回報告する。知らない主体 (high)、既知の主体 (medium)、失敗した試行は 1 段下げる (low / medium)
-#   unknown_assume_role     hourly  event  trail_event     allowlist に無い呼び出し元の AssumeRole (high)
+#   unknown_assume_role     hourly  event  trail_event     allowlist に無い呼び出し元の AssumeRole (high。全部が断られた試行は medium)
 #   oidc_assume_role        hourly  event  trail_event     OIDC でのロールの引き受け (GitHub Actions など) を allowlist の oidc_subjects と比べる。既知のロールに知らない入り口から (high)、知らないロール (medium)、既知の入り口の回数が平常帯超え (low / medium)
 #   new_principal           daily   state  principal_seen  allowlist にもベースラインにも無い主体 (medium)
 #   iam_changes             daily   event  trail_event     IAM の変更。deploy タグの主体なら info。アクセスキーの作成と、外の主体を信頼する信頼ポリシーは deploy タグでも下げない。誰でも (*) を信頼する形は high (medium / high)
@@ -160,7 +160,7 @@ profiles:
     checks:
       - root_usage              # ルートユーザーの利用 (critical)
       - ecs_exec                # 本番のコンテナでシェルを開く操作 (ECS Exec の ExecuteCommand) を、誰が・どこに・何を、で毎回報告する。知らない主体 (high)、既知の主体 (medium)、失敗した試行は 1 段下げる (low / medium)
-      - unknown_assume_role     # allowlist に無い呼び出し元の AssumeRole (high)
+      - unknown_assume_role     # allowlist に無い呼び出し元の AssumeRole (high。全部が断られた試行は medium)
       - oidc_assume_role        # OIDC でのロールの引き受け (GitHub Actions など) を allowlist の oidc_subjects と比べる。既知のロールに知らない入り口から (high)、知らないロール (medium)、既知の入り口の回数が平常帯超え (low / medium)
       - signup_burst            # 同じ送り元から短い時間 (window) に集まった登録の成功。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む (high)
       - user_inactive_access    # 有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)
@@ -173,7 +173,7 @@ profiles:
     checks:
       - root_usage              # ルートユーザーの利用 (critical)
       - ecs_exec                # 本番のコンテナでシェルを開く操作 (ECS Exec の ExecuteCommand) を、誰が・どこに・何を、で毎回報告する。知らない主体 (high)、既知の主体 (medium)、失敗した試行は 1 段下げる (low / medium)
-      - unknown_assume_role     # allowlist に無い呼び出し元の AssumeRole (high)
+      - unknown_assume_role     # allowlist に無い呼び出し元の AssumeRole (high。全部が断られた試行は medium)
       - oidc_assume_role        # OIDC でのロールの引き受け (GitHub Actions など) を allowlist の oidc_subjects と比べる。既知のロールに知らない入り口から (high)、知らないロール (medium)、既知の入り口の回数が平常帯超え (low / medium)
       - signup_burst            # 同じ送り元から短い時間 (window) に集まった登録の成功。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む (high)
       - user_inactive_access    # 有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)

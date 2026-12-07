@@ -56,6 +56,12 @@ func TestUnknownAssumeRoleDeniedWithoutTarget(t *testing.T) {
 	if want := "既知リストに無い自アカウントの role/AdminRole が外部アカウント 111122223333 のロール none を 1 回引き受け (外向き、MFA なし、断られた引き受け。引き受け先はエラーの文から)"; o.Summary != want {
 		t.Fatalf("summary\n got: %s\nwant: %s", o.Summary, want)
 	}
+	// 決定 (Issue #161): 全部が断られた引き受けは、成功した引き受けより 1 段下げて medium (oidc_assume_role・ecs_exec の失敗の試行と同じ)
+	for _, o := range obs {
+		if o.Severity != Medium {
+			t.Fatalf("%s: 全部が断られた引き受けは medium: %s", o.Key, o.Severity)
+		}
+	}
 	for k, want := range map[string]any{"role_arn": deniedRole, "role_identity": "error_message", "direction": "outbound", "role_account": otherAcct, "caller_account": ownAcct, "has_errors": true} {
 		if o.Data[k] != want {
 			t.Fatalf("data.%s = %v, want %v", k, o.Data[k], want)
@@ -84,9 +90,52 @@ func TestUnknownAssumeRoleDeniedWithoutTarget(t *testing.T) {
 		if strings.Contains(o.Summary, "<!here>") || strings.Contains(o.Summary, "  ") {
 			t.Fatalf("見出しの形: %q", o.Summary)
 		}
-		// Fingerprint は変えない (重大度 + IP 集合 + allowlist 状態)
-		if o.Fingerprint != "high|203.0.113.2|unknown" {
+		// Fingerprint の形は変えない (重大度 + IP 集合 + allowlist 状態)。重大度は下の medium
+		if o.Fingerprint != "medium|203.0.113.2|unknown" {
 			t.Fatalf("fingerprint: %q", o.Fingerprint)
 		}
 	}
+}
+
+// 断られた引き受けと成功した引き受けが同じ Key に混ざれば、今までどおり high (成功が 1 件でもあれば下げない)。
+func TestUnknownAssumeRoleDeniedMixedStaysHigh(t *testing.T) {
+	obs := assumeDeniedObs(t, "AccessDenied", "")
+	o, ok := obs[assumeDeniedKey]
+	if !ok || o.Severity != High || o.Data["has_errors"] != true {
+		t.Fatalf("混ざれば high: %+v", obs)
+	}
+}
+
+const assumeDeniedKey = "arn:aws:iam::123456789012:role/AdminRole->arn:aws:iam::111122223333:role/none"
+
+// assumeDeniedObs は AdminRole から外のロールへの AssumeRole を、codes の数だけ置いて評価する (code が空なら成功、引き受け先は roleArn。
+// 空でなければ断られた記録で、引き受け先はエラーの文から)。
+func assumeDeniedObs(t *testing.T, codes ...string) map[string]Observation {
+	t.Helper()
+	st := newStore(t)
+	ctx := context.Background()
+	const adminRole = "arn:aws:iam::123456789012:role/AdminRole"
+	const role = "arn:aws:iam::111122223333:role/none"
+	for i, code := range codes {
+		data := map[string]any{"recipient_account": ownAcct, "session_mfa": "false", "account_id": ownAcct}
+		if code == "" {
+			data["role_arn"] = role
+		} else {
+			data["denied_role_arn"] = role
+		}
+		e := record.TrailEvent{EventID: "e" + string(rune('a'+i)), Time: now.Add(-time.Hour), Source: "trail", Name: "AssumeRole", EventSource: "sts.amazonaws.com",
+			PrincipalARN: adminRole, PrincipalKind: record.PrincipalAssumedRole, IP: "203.0.113.2", ErrorCode: code, Data: data, ReadOnly: true}
+		if err := st.InsertEvent(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	obs, err := UnknownAssumeRole{}.Evaluate(ctx, st, collect.Window{From: now.Add(-24 * time.Hour), To: now}, &allowlist.List{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]Observation{}
+	for _, o := range obs {
+		by[o.Key] = o
+	}
+	return by
 }
