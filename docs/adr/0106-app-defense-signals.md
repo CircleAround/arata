@@ -596,3 +596,11 @@ retention:
   finding はストアに記録したもの (前の run まで) を見るので、1 回遅れて上がることがある。上げるために、評価する日の `follow_days` − 1 日前の登録から見直す
 - **後の段に回すもの** (開発リードの了承): `client_mismatch` の high (利用者でなく JA4 の系統の単位で、利用者に結ぶ材料が無い) と、`first_use` (今は束の送り元の ID にしか無い)
 - **片付け**: medium は同じ Key のまま high に上がるので ack できる。high は ack を止める
+
+### 段 6 の 3 つ目の PR (trap_hit の JA4 の related) の実装で決めたこと (2026-12-08)
+
+- **材料**: signup_waf の部分の行の罠の入口の印 (tp) から、(送り元, 分, JA4) ごとの数を日の値 `signup_waf_trap_ja4` に残す。メソッドは問わない。1 日 500 組まで。クエリは変えない (6a で決め切った形)
+- **引き当て**: WAF のログに request_id は無いので、アプリの当たりの最初と最後の時刻 (`trap_ip_first`・`trap_ip_last`) の前後 1 分の、同じ送り元の JA4 を引き当てる
+- **related だけ**: 同じ日に同じ JA4 の別の送り元の finding があれば、互いを `related: [trap_hit]` と `same_ja4_ips` で指す。JA4 は Key にも重大度にも使わない (1 節のとおり)。
+  ふつうのブラウザの JA4 で偶然重なることがあるので、playbook に書く。平常の割合で珍しい JA4 に絞る (signup_burst の `ja4_common_share`) のは、実データで重なりが多ければ後で足す
+- trap_hit は `OptionalNeeds` で waf_signup を引かせる (`trap_hit.waf_paths` と `signup_waf.sources` を書いたときだけ。取れなくても skip しない)

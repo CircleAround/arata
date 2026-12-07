@@ -306,6 +306,7 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 	}
 	all := signupWAFDays(rows, window)
 	risk := signupWAFRiskMinutes(rows, riskLabelColumns(c.checks.SignupWAFRisk.Labels))
+	trap := signupWAFTrapJA4(rows)
 	emit := func(day, name, key string, v float64) error {
 		return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindWAFSignup, Metric: name, Key: key, Value: v})
 	}
@@ -341,6 +342,9 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 			}
 		}
 		if err := c.emitSignupWAFRisk(ctx, day, risk[day], sink); err != nil {
+			return err
+		}
+		if err := c.emitSignupWAFTrap(ctx, day, trap[day], sink); err != nil {
 			return err
 		}
 		maxes := map[string]float64{}

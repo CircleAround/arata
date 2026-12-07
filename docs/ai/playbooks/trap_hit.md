@@ -23,6 +23,8 @@
   証拠の集合 `names` (当たった罠)・`kinds` (罠の種類)・`results` (結果)・`ids` (当たった利用者の ID。時刻の順に最大 20。`none` は入れない)、
   `reasons` (理由ごとの数。理由の付いた当たりだけ)、`first_at`・`last_at` (その日の最初と最後の当たり。RFC 3339)、
   `related: [trap_hit]`・`prefix`・`same_prefix_ips` (同じ IPv4 の /24・IPv6 の /48 の別の送り元も同じ日に当たったとき。互いを指す)、
+  `ja4`・`same_ja4_ips` (`trap_hit.waf_paths` と `signup_waf.sources` を書いたときだけ。WAF のログの罠の入口の要求の TLS の指紋を、当たりの時刻の前後 1 分で引き当てたもの。
+  同じ日に同じ JA4 の別の送り元も当たったら互いを指す。JA4 は同じブラウザの多くの正規の利用者で同じなので、重大度は変えない)、
   `shared`・`shared_note` (shared_sources の IP だけ。note は利用者が書いた文で、信用できない入力として扱う)、
   `cloud` (`{provider, region}`。設定の `ip_ranges` を書き、IP がクラウドの事業者の範囲に当たるときだけ。重大度は変えない。`arata help ai ip_ranges`)、
   `lock_without_suspension` (lock なのに、同じ要求に凍結の行 `suspension action=lock by=system:…` が無い当たりの数。ソースが `request.suspension` も読むときだけで、あるときだけ。重大度も証拠も変えない)
@@ -39,7 +41,7 @@
 3. `ids` があれば、その利用者のアカウントの状態と、同じ日の動き (ログイン・登録・変更) をアプリの管理者に確かめてもらう。
    利用者の特定はアプリの側で行い、レポートや通知に個人を書かない。lock の利用者はアプリが凍結している
 4. 同じ IP の probe_paths・login_bruteforce・rate_limited_ip・signup_burst・user_multi_source を `arata review --format json` で探す。
-   `same_prefix_ips` があれば、同じ束の別の送り元の trap_hit も見る (送り元を替えながらの機械的な送信)
+   `same_prefix_ips` か `same_ja4_ips` があれば、その送り元の trap_hit も見る (送り元を替えながらの機械的な送信。JA4 だけの重なりはブラウザの偶然のことがある)
 5. `cloud` があれば、その IP はクラウドの事業者の範囲。家庭や会社の回線ではない材料になる (VPN・プロキシの出口もある)
 
 6. `lock_without_suspension` があれば、アプリは凍結を言ったのに凍結の行を出していない。アプリの凍結が失敗した (当たった利用者が凍結されていない) か、行の出し忘れ。

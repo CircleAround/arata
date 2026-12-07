@@ -952,6 +952,8 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
   危険のラベルの付いた (送り元, 分) だけを、1 日 500 組まで (危険な数の多い順)
 - 日の値 (登録の成功のすべて。From は `http_signup`): `signup_ids` (key = `<kind>:<id>|<送り元>`。値は最初の登録の時刻)・`signup_ids_dropped`。`signup_waf_risk.labels` を書いたときだけ、
   signup の行で数えるソースが出す。1 日 5000 件まで (早い順)。利用者の ID と送り元を持つ日の値で、保持はほかの日の値と同じ
+- 日の値 (罠の入口の要求の JA4。From は `waf_signup`。trap_hit の related の材料): `signup_waf_trap_ja4` (key = `<送り元>|<分の頭の UNIX 秒>|<JA4>`。メソッドを問わない)・`signup_waf_trap_dropped`。
+  1 日 500 組まで (数の多い順)。trap_hit は、アプリの当たりの最初と最後の時刻の前後 1 分で送り元に引き当て、同じ日に同じ JA4 の別の送り元の finding を related で指す (`same_ja4_ips`。重大度は変えない)
 - 決定 (突き合わせはチェックの側): WAF と登録は別のソースで、続きから読む位置が別々に進む。収集の時にソースをまたいで結ぶと、片方だけ読み進んだ日を作り直せないので、両方を日の値にしてチェックで結ぶ
 
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
