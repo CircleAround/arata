@@ -70,6 +70,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzWAFPath` | 作成のパス・罠の入口のパス (`checks.signup_waf.creation_paths`・`trap_hit.waf_paths`。ADR 0106 の 4 節) | 通ったパスは `/` で始まり 201 文字までで、英数字と `/_.~%:@*-` だけ (クエリの `/…/` と `'…'` から抜け出せない) |
 | | `FuzzWAFLabelColumn` | 同じ名前を入れた waf_lines の列 (Sim で流す) | 文を Sim が読め、名前の項目 `"name":"<名前>"` のある要求だけを数え、要求の側の値 (JSON の中で `\"` になった同じ文字列) は数えない。件数は行の数を超えない |
 | | `FuzzSignupWAFPathRegex` | 作成のパス (`checks.signup_waf.creation_paths`。ADR 0106 の追記) | クエリの正規表現は Go でも読める。`*` と `:id` の無いパスはそれ自身と問い合わせ付きに当たり、`**` の無いパスは後ろに区間を足したもの (`<パス>/zz`) に当たらない (前方一致にしない) |
+| | `FuzzMatchGlob` | 設定の glob とログの要求のパス (endpoint_abuse・signup_burst・signup_waf・trap_hit・passed_exempt など。ADR 0112 の追記 2 節) | Go の照合 (`MatchGlob`) と、クエリに入れる 3 つの正規表現 (`EndpointPathRegex`・印の `flagRegex`・signup_waf の選択) が同じ答え。末尾の `**` を除いた最後の区間が空になれない glob では、`/` で始まるパスとその末尾に `/` を 1 つ足したものは同じ答えで、`/` を 2 つ足したものには当たらない |
 | | `FuzzSignupWAFDays` | signup_waf の行 (時刻・送り元・JA4・メソッド・印・数。ADR 0106 の 4 節) | JA4 の key は JA4 の形だけで、束ねる JA4 の送り元はどれも IP の形で 2 つ以上。窓の最大は 1 以上でその日の数以下、窓の始まりはその日。合計は JA4 ごとの数の和以上 |
 | | `FuzzSignupWAFRiskMinutes` | signup_waf の行の危険のラベルの列 (ADR 0106 の 3 節の 3 段目) | key の送り元は IP の正規の形、分は分の頭でその日の中。危険な数は 1 以上でその分の作成の POST の数以下。ラベルは設定した名前だけで、どれも危険な数以下。JA4 は JA4 の形だけ |
 | | `FuzzSignupWAFTrapJA4` | signup_waf の行の罠の入口の印 (ADR 0106 の 1 節) | key は `<IP の正規の形>\|<分の頭でその日の中>\|<JA4 の形>`、値は 1 以上 |

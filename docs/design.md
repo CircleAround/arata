@@ -1829,6 +1829,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 - 決定: 連鎖は同じソースの中で突き合わせる (from と to の画面を別々のソースで数えると連鎖は数えない。IP を保存しないため)
 - 決定: 報告は run ごとに画面 1 件と連鎖 1 件。Summary は最も異なり IP の多い幅、超えた幅は Data の `bins` (最大 10、`bins_total`)
 - 決定: パスはクエリを落とし、数字・UUID の区間を `:id` とみなして照合する (waf_review の正規化と同じ意味)。glob の `*` は 1 区間、`**` は 0 区間以上、`:id` (と数字だけの区間) は数字か UUID。Insights に正規表現の置換が無いので、glob を同じ意味の正規表現にして Insights の filter で絞る。`exclude_paths` も glob
+- 決定 (末尾の `/`。ADR 0112 の追記 2 節): glob の全体一致は、パスの末尾の `/` を 1 つだけ無視する (`/signup` は `/signup/` にも当たり、`/signup//` には当たらない)。`/` で終わる glob (根の `/` を含む) は書いた `/` をそのまま要る。glob を使う所 (endpoint_abuse・signup_burst の paths・signup_waf・trap_hit の waf_paths・passed_exempt・再設定の流れ) すべてで同じ。Go の照合は `cwlogs.MatchGlob` (正規表現と同じ意味。`FuzzMatchGlob`)
 - 決定: ログインのパスは login_bruteforce と重なってよい (login_bruteforce は IP ごとの失敗、こちらは画面全体への分散した集中を見る)
 
 決定 (access_denied。ADR 0021):

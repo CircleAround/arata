@@ -20,11 +20,11 @@ filter @logStream like /^web\//
 # web endpoint_abuse
 filter @logStream like /^web\//
 | parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
-| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
-| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+\/?(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages\/?(?<ep1_2_g2>[?#].*)?$/
 | stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, ua, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -71,11 +71,11 @@ filter @logStream like /^web\//
 # alb endpoint_abuse
 filter @logStream like /^web\//
 | parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
-| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
-| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+\/?(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages\/?(?<ep1_2_g2>[?#].*)?$/
 | stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, ua, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -122,11 +122,11 @@ filter @logStream like /^web\//
 # json endpoint_abuse
 filter @logStream like /^web\//
 | fields remote_ip as ip, method, path, status
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
-| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
-| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+\/?(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages\/?(?<ep1_2_g2>[?#].*)?$/
 | stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -173,11 +173,11 @@ filter @logStream like /^web\//
 # regex endpoint_abuse
 filter @logStream like /^web\//
 | parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
-| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
-| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+\/?(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages\/?(?<ep1_2_g2>[?#].*)?$/
 | stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -375,14 +375,14 @@ filter @logStream like /^web\//
 | parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
 | parse @message /(?<rl_k2>ActionController::RoutingError)/
 | fields bin(10m) as rl_bin
-| parse rl_path /^(?<rl_m_ep0_0>\/)signup(?<rl_m_ep0_0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_0>\/)messages(?<rl_m_ep1_0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+(?<rl_m_ep1_1_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages(?<rl_m_ep1_2_g2>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep0_0>\/)signup\/?(?<rl_m_ep0_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_0>\/)messages\/?(?<rl_m_ep1_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+\/?(?<rl_m_ep1_1_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages\/?(?<rl_m_ep1_2_g2>[?#].*)?$/
 | filter ispresent(rl_request_id)
 | stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ep0_0) as ep0_0, earliest(rl_m_ep1_0) as ep1_0, earliest(rl_m_ep1_1) as ep1_1, earliest(rl_m_ep1_2) as ep1_2 by rl_request_id
 | fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
 | stats sum(rl_starts) as endpoint_hits, min(rl_first) as first_seen, max(rl_first) as last_seen by t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -455,14 +455,14 @@ filter @logStream like /^web\//
 | parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
 | parse @message /(?<rl_k2>ActionController::RoutingError)/
 | fields bin(10m) as rl_bin
-| parse rl_path /^(?<rl_m_ep0_0>\/)signup(?<rl_m_ep0_0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_0>\/)messages(?<rl_m_ep1_0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+(?<rl_m_ep1_1_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages(?<rl_m_ep1_2_g2>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep0_0>\/)signup\/?(?<rl_m_ep0_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_0>\/)messages\/?(?<rl_m_ep1_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+\/?(?<rl_m_ep1_1_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages\/?(?<rl_m_ep1_2_g2>[?#].*)?$/
 | filter ispresent(rl_request_id)
 | stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ep0_0) as ep0_0, earliest(rl_m_ep1_0) as ep1_0, earliest(rl_m_ep1_1) as ep1_1, earliest(rl_m_ep1_2) as ep1_2 by rl_request_id
 | fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
 | stats sum(rl_starts) as endpoint_hits, min(rl_first) as first_seen, max(rl_first) as last_seen by t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -605,11 +605,11 @@ filter @logStream like /^web\//
 # web-hourly endpoint_abuse
 filter @logStream like /^web\//
 | parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
-| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
-| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+\/?(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages\/?(?<ep1_2_g2>[?#].*)?$/
 | stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, ua, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -656,11 +656,11 @@ filter @logStream like /^web\//
 # alb-hourly endpoint_abuse
 filter @logStream like /^web\//
 | parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
-| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
-| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+\/?(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages\/?(?<ep1_2_g2>[?#].*)?$/
 | stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, ua, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -707,11 +707,11 @@ filter @logStream like /^web\//
 # json-hourly endpoint_abuse
 filter @logStream like /^web\//
 | fields remote_ip as ip, method, path, status
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
-| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
-| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+\/?(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages\/?(?<ep1_2_g2>[?#].*)?$/
 | stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -758,11 +758,11 @@ filter @logStream like /^web\//
 # regex-hourly endpoint_abuse
 filter @logStream like /^web\//
 | parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
-| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_0>\/)messages(?<ep1_0_g1>[?#].*)?$/
-| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/
-| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+\/?(?<ep1_1_g1>[?#].*)?$/
+| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages\/?(?<ep1_2_g2>[?#].*)?$/
 | stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -960,14 +960,14 @@ filter @logStream like /^web\//
 | parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
 | parse @message /(?<rl_k2>ActionController::RoutingError)/
 | fields bin(10m) as rl_bin
-| parse rl_path /^(?<rl_m_ep0_0>\/)signup(?<rl_m_ep0_0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_0>\/)messages(?<rl_m_ep1_0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+(?<rl_m_ep1_1_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages(?<rl_m_ep1_2_g2>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep0_0>\/)signup\/?(?<rl_m_ep0_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_0>\/)messages\/?(?<rl_m_ep1_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+\/?(?<rl_m_ep1_1_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages\/?(?<rl_m_ep1_2_g2>[?#].*)?$/
 | filter ispresent(rl_request_id)
 | stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ep0_0) as ep0_0, earliest(rl_m_ep1_0) as ep1_0, earliest(rl_m_ep1_1) as ep1_1, earliest(rl_m_ep1_2) as ep1_2 by rl_request_id
 | fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
 | stats sum(rl_starts) as endpoint_hits, min(rl_first) as first_seen, max(rl_first) as last_seen by t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000
@@ -1040,14 +1040,14 @@ filter @logStream like /^web\//
 | parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
 | parse @message /(?<rl_k2>ActionController::RoutingError)/
 | fields bin(10m) as rl_bin
-| parse rl_path /^(?<rl_m_ep0_0>\/)signup(?<rl_m_ep0_0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_0>\/)messages(?<rl_m_ep1_0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+(?<rl_m_ep1_1_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages(?<rl_m_ep1_2_g2>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep0_0>\/)signup\/?(?<rl_m_ep0_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_0>\/)messages\/?(?<rl_m_ep1_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_1>\/)messages\/[^\/?#]+\/?(?<rl_m_ep1_1_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ep1_2>\/)(?<rl_m_ep1_2_g1>[^\/?#]+\/)*messages\/?(?<rl_m_ep1_2_g2>[?#].*)?$/
 | filter ispresent(rl_request_id)
 | stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ep0_0) as ep0_0, earliest(rl_m_ep1_0) as ep1_0, earliest(rl_m_ep1_1) as ep1_1, earliest(rl_m_ep1_2) as ep1_2 by rl_request_id
 | fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
-| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
 | stats sum(rl_starts) as endpoint_hits, min(rl_first) as first_seen, max(rl_first) as last_seen by t, ip, method, status, ep0_0, ep1_0, ep1_1, ep1_2
 | sort endpoint_hits desc
 | limit 10000

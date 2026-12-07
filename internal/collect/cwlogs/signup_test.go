@@ -69,7 +69,7 @@ func TestSignupPathsQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`path like /^\/users([?#].*)?$/`, `method in ["POST"]`, `status in [201]`,
+		`path like /^\/users\/?([?#].*)?$/`, `method in ["POST"]`, `status in [201]`,
 		"| stats count(*) as " + signupHits + " by bin(1m) as t, ip", "| sort " + signupHits + " desc", "| limit 10000",
 	} {
 		if !strings.Contains(q.Query, want) {

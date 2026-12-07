@@ -49,11 +49,112 @@ const idSegment = `([0-9]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA
 // EndpointPathRegex は glob を、Insights の /.../ にそのまま入れられ Go の regexp でも同じ意味になる正規表現にする。
 // prefix (strip_path_prefix) はパターンの前に必須で付く。
 func EndpointPathRegex(prefix, glob string) string {
-	return "^" + regexLiteral(prefix) + strings.Join(globParts(glob), "") + endpointSuffix
+	return "^" + regexLiteral(prefix) + strings.Join(globParts(glob), "") + globTrailing(glob) + endpointSuffix
 }
 
 // endpointSuffix はクエリ文字列とフラグメントを無視する末尾。
 const endpointSuffix = `([?#].*)?$`
+
+// globTrailing はパスの末尾の "/" を 1 つだけ無視する正規表現 (ADR 0112 の追記 2 節)。
+// 決定: Rails などは末尾の "/" を同じ経路として受けるので、同じ経路への要求として数える。glob で全体一致を取る所 (endpoint_abuse・
+// signup_burst の paths・signup_waf・trap_hit の waf_paths・passed_exempt など、globParts を使う所すべて) でそろえる。
+// "/" で終わる glob (根の "/" を含む) は、書いた "/" をそのまま要り、さらに足さない。2 つ以上の "/" は無視しない (普通でない要求)。
+func globTrailing(glob string) string {
+	if strings.HasSuffix(glob, "/") {
+		return ""
+	}
+	return `\/?`
+}
+
+// MatchGlob は glob の全体一致の Go の照合。EndpointPathRegex(prefix, glob) と同じ意味 (FuzzMatchGlob で固定する)。
+// Insights の外で同じ規則を使う所 (束の振り分けなど。ADR 0112) が使う。正規表現を組み立てずに区間ごとに比べる。
+func MatchGlob(prefix, glob, path string) bool {
+	// 問い合わせとフラグメント ([?#] から後ろ) は見ない。正規表現の末尾 ([?#].*)?$ と同じく、どの [?#] で切ってもよい。
+	// ただし "." は改行に当たらないので、切った後ろに改行があれば当たらない (正規表現と同じ意味にする)
+	for i := 0; i <= len(path); i++ {
+		if i < len(path) && (path[i] != '?' && path[i] != '#' || strings.ContainsRune(path[i:], '\n')) {
+			continue
+		}
+		s := path[:i]
+		if !strings.HasPrefix(s, prefix) {
+			continue
+		}
+		r := s[len(prefix):]
+		segs := strings.Split(glob, "/")[1:]
+		if matchGlobSegs(segs, r) || (globTrailing(glob) != "" && strings.HasSuffix(r, "/") && matchGlobSegs(segs, r[:len(r)-1])) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchGlobSegs は glob の区間の並びが、残りのパス r ("/" で始まる区間の連なり) の全体に当たるか (globParts と同じ意味)。
+func matchGlobSegs(g []string, r string) bool {
+	if len(g) == 0 {
+		return r == ""
+	}
+	if g[0] == "**" {
+		// 0 個以上の "/<空でない区間>"
+		if matchGlobSegs(g[1:], r) {
+			return true
+		}
+		seg, rest, ok := nextSegment(r)
+		return ok && seg != "" && plainSegment(seg) && matchGlobSegs(g, rest)
+	}
+	seg, rest, ok := nextSegment(r)
+	if !ok {
+		return false
+	}
+	switch s := g[0]; {
+	case s == "*":
+		if seg == "" || !plainSegment(seg) {
+			return false
+		}
+	case s == ":id" || numRe.MatchString(s) || uuidRe.MatchString(s):
+		if !numRe.MatchString(seg) && !uuidRe.MatchString(seg) {
+			return false
+		}
+	default:
+		if !matchWild(strings.Split(s, "*"), seg) {
+			return false
+		}
+	}
+	return matchGlobSegs(g[1:], rest)
+}
+
+// nextSegment は "/" で始まる r の最初の区間と残り。r が "/" で始まらなければ ok = false。
+func nextSegment(r string) (seg, rest string, ok bool) {
+	if !strings.HasPrefix(r, "/") {
+		return "", "", false
+	}
+	if j := strings.IndexByte(r[1:], '/'); j >= 0 {
+		return r[1 : j+1], r[j+1:], true
+	}
+	return r[1:], "", true
+}
+
+// plainSegment は区間がワイルドカード ([^\/?#]) だけで書けるか。
+func plainSegment(seg string) bool { return !strings.ContainsAny(seg, "?#") }
+
+// matchWild は "*" で分けた文字どおりの部品の並びが区間の全体に当たるか ("*" は [^\/?#]*)。
+func matchWild(pieces []string, seg string) bool {
+	if !strings.HasPrefix(seg, pieces[0]) {
+		return false
+	}
+	seg = seg[len(pieces[0]):]
+	if len(pieces) == 1 {
+		return seg == ""
+	}
+	for i := 0; i <= len(seg); i++ {
+		if i > 0 && !plainSegment(seg[i-1:i]) {
+			return false
+		}
+		if matchWild(pieces[1:], seg[i:]) {
+			return true
+		}
+	}
+	return false
+}
 
 // globParts は glob の区間ごとの正規表現。`**` 以外は必ず `\/` で始まる。
 func globParts(glob string) []string {
@@ -123,16 +224,17 @@ func flagRegex(flag, prefix, glob string) string {
 	var body string
 	switch {
 	case prefix != "":
-		body = strings.TrimPrefix(regexLiteral(prefix), `\/`) + strings.Join(parts, "")
+		body = strings.TrimPrefix(regexLiteral(prefix), `\/`) + strings.Join(parts, "") + globTrailing(glob)
 	default:
 		k := 0
 		for k < len(parts) && strings.HasPrefix(parts[k], "(") {
 			k++
 		}
 		if k == len(parts) {
-			body = `[^\/?#]+(\/[^\/?#]+)*`
+			// `**` だけの glob: 先頭の "/" の後ろに、0 個以上の区間と末尾の "/" 1 つ ("/" だけにも当たり、"//" には当たらない)
+			body = `([^\/?#]+(\/[^\/?#]+)*\/?)?`
 		} else {
-			body = strings.Repeat(`([^\/?#]+\/)*`, k) + strings.TrimPrefix(parts[k], `\/`) + strings.Join(parts[k+1:], "")
+			body = strings.Repeat(`([^\/?#]+\/)*`, k) + strings.TrimPrefix(parts[k], `\/`) + strings.Join(parts[k+1:], "") + globTrailing(glob)
 		}
 	}
 	body += endpointSuffix

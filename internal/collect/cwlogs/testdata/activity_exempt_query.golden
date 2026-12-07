@@ -24,8 +24,8 @@ parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
 | fields concat(coalesce(rl_v_signup_by_kind, ""), " ", coalesce(rl_v_signup_by_id, "")) as rl_sbp
 | parse rl_sbp /^(?<rl_v_signup_by>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
 | fields bin(1h) as rl_bin
-| parse rl_path /^(?<rl_m_ix0>\/)api\/app\/version(?<rl_m_ix0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ix1>\/)api\/sessions\/(?<rl_m_ix1_g1>[0-9]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?<rl_m_ix1_g2>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ix0>\/)api\/app\/version\/?(?<rl_m_ix0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ix1>\/)api\/sessions\/(?<rl_m_ix1_g1>[0-9]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/?(?<rl_m_ix1_g2>[?#].*)?$/
 | filter ispresent(rl_request_id)
 | stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ix0) as ix0, earliest(rl_m_ix1) as ix1, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ks) as rl_signup_lines, count(rl_v_signup) as rl_signups, latest(rl_v_signup_result) as signup_result, latest(rl_v_signup_via) as signup_via, count(rl_v_signup_by) as rl_signup_bys, latest(rl_v_signup) as rl_signup, latest(rl_v_signup_by) as rl_signup_by by rl_request_id
 | parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64}) (?<rl_user_st>[a-z_]{1,32}|-)$/
