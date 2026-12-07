@@ -751,6 +751,10 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `reset_many`・同じ日の signup_burst の送り元・`multi_source` のどれかに当たるとき (allowlist の `source_ips` は X にしない)。強さは、匿名なら `anonymous` で強い、
   そうでなく送り元が中継の出口か `shared_sources` なら弱い、そうでなければ `strong_ip_reasons` の理由・`reset_many`・`signup_burst`・`multi_source` が強い、ほかは弱い。弱い X は 1 つ。
   同じ利用者・同じ日の S にはまとめる。X を足した組の数と、報告した組の印ごとの数は coverage.notes に出す。
+- 決定 (再設定の流れと書き込み。ADR 0107 の 3 節・4 節・追記): `flow` を書いたソースでは、クエリ **C** (`reset_flow`。(1 分, 送り元) ごとの段 request・link・update の数) を A・B と同じく時の単位で続きから読み、
+  日の値 `reset_flow_steps` (key = `<段>|<送り元>|<分>`)・`reset_flow_hours` を作る。チェックが R の再設定の送り元と同じまとまり (/24・/64・中継の事業者) の、再設定の前の `flow.window` の段を数え、
+  `no_link`・`update_repeat` (強い)・`request_elsewhere` (弱い)・本人の形 (X を 1 段下げる) を決める。`after_reset` を書くと A に通った書き込みと入口の種類ごとの数の列が増え、
+  R の候補の再設定の後 `reset_window` の数を日の値 `inactive_signal_after` に出す (種類ごとの数が 1 以上なら強い印 `sensitive_after`)。`client_mismatch` との重なりは次の段
   `suspect_ip_reasons` と `cloud_ranges` は既定を持たない (雛形が `[sign_in_failure]`・`true` を書く。書かなくてもチェックは動き、その材料を使わない)。ADR 0098 の 7 節の案の `suspect_ip_list.reasons` は、パラメータの表が葉の項目を扱うので 1 段の `suspect_ip_reasons` にした
 - 決定 (related): `signup_burst` の作られた ID が同じ日に S か R を持てば、`signup_burst` に `related: [user_inactive_access]`・`related_users` を、
   `user_inactive_access` の finding に `related: [signup_burst]`・`signup_ip` を書く。`signup_burst` の `first_use` に、ID ごとの最初の利用の送り元・時刻・`same_ip` を書く
