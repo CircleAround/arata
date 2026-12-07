@@ -51,6 +51,13 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return p, light[p], heavy[p]
 		},
 	},
+	"unknown_assume_role": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			light := assumeDeniedObs(t, "AccessDenied")     // 全部が断られた引き受け
+			heavy := assumeDeniedObs(t, "AccessDenied", "") // 同じ組の成功が加わる
+			return assumeDeniedKey, light[assumeDeniedKey], heavy[assumeDeniedKey]
+		},
+	},
 	"unused_region_activity": {
 		Medium: func(t *testing.T) (string, Observation, Observation) {
 			key := "eu-west-1|" + secUser

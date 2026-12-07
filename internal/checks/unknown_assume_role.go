@@ -385,13 +385,19 @@ func (c UnknownAssumeRole) Evaluate(ctx context.Context, q store.Query, w collec
 		if a.identity == roleNotRecorded {
 			summary = noTargetSummary(caller, a.count, a.denied, mfa)
 		}
+		// 決定 (Issue #161): 全部が断られた引き受けは 1 段下げて medium (oidc_assume_role・ecs_exec・unused_region_activity の失敗の試行と同じ)。
+		// 1 件でも成功していれば high のまま。同じ組の成功が後で加われば high に上がる (片付けの表の「上がる余地あり」)
+		sev := High
+		if a.denied == a.count {
+			sev = Medium
+		}
 		obs[k] = Observation{
 			Check:    c.Name(),
 			Key:      k,
-			Severity: High,
+			Severity: sev,
 			Summary:  summary,
-			// 決定: Fingerprint は変えない (向きは Key から決まる。MFA を足すと既存の finding が一斉に changed になる)
-			Fingerprint: fingerprint(High, a.ips, a.extra["allowlist_status"]),
+			// 決定: Fingerprint の形は変えない (向きは Key から決まる。MFA を足すと既存の finding が一斉に changed になる)
+			Fingerprint: fingerprint(sev, a.ips, a.extra["allowlist_status"]),
 			Data:        a.data(),
 		}
 	}
