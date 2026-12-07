@@ -153,10 +153,12 @@ profile daily (window 24h, max_catchup 7d)
   user_inactive_access.return_gap              既定値     24h
   user_inactive_access.suspect_ip_reasons      既定値     []
   user_inactive_access.cloud_ranges            既定値     false
+  user_inactive_access.relay_ranges            既定値     false
   user_multi_source.sources                    既定値     []
   user_multi_source.high_wide                  既定値     5
   user_multi_source.critical_wide              既定値     4
   user_multi_source.new_within                 既定値     24h
+  user_multi_source.relay_ranges               既定値     false
   client_mismatch.sources                      既定値     []
   client_mismatch.families                     既定値     []
   client_mismatch.min_count                    既定値     20

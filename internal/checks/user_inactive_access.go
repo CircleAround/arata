@@ -31,7 +31,7 @@ type UserInactiveAccess struct {
 	Config config.UserInactiveAccess
 	// Signup は signup_burst の設定 (印 X の「同じ日の signup_burst の送り元」と related)。
 	Signup config.SignupBurst
-	// IPList は怪しい IP の一覧の設定 (ADR 0069)、Ranges はクラウドの事業者の範囲 (ADR 0095)。どちらも nil なら X に使わない。
+	// IPList は怪しい IP の一覧の設定 (ADR 0069)、Ranges はクラウドの事業者の範囲 (ADR 0095) と中継の出口 (ADR 0104)。どちらも nil なら X に使わない。
 	IPList *config.IPList
 	Ranges *ipranges.Table
 	// Multi は user_multi_source の設定 (印 X の multi_source。ADR 0099 の 6 節)。同じソースを読むときだけ、critical_wide を使う。
@@ -95,6 +95,9 @@ func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query
 	}
 	if c.Config.CloudRanges && c.Ranges == nil {
 		notes = append(notes, "user_inactive_access: cloud_ranges を書いたが ip_ranges が無いので、X にクラウドの事業者の範囲を使っていない (arata help ai ip_ranges)")
+	}
+	if c.Config.RelayRanges && !c.Ranges.HasRelay() {
+		notes = append(notes, "user_inactive_access: relay_ranges を書いたが ip_ranges に中継の出口の一覧 (icloud_relay) が無いので、X から中継の出口を外していない (arata help ai ip_ranges)")
 	}
 	if len(c.Config.SuspectIPReasons) > 0 && c.IPList == nil {
 		notes = append(notes, "user_inactive_access: suspect_ip_reasons を書いたが ip_list が無いので、X に怪しい IP の一覧を使っていない")

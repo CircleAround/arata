@@ -159,6 +159,8 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"user_inactive_access.return_gap":             "印 N の「間を空けて」(日の単位。1d〜dormant_days)。前の活動の日がその日 − 1 日 − この日数より前で、戻った最初の要求の前の reset_window に auth の成功が無い。集計条件",
 	"user_inactive_access.suspect_ip_reasons":     "怪しい送り元 (印 X) に使う、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない",
 	"user_inactive_access.cloud_ranges":           "怪しい送り元 (印 X) にクラウドの事業者の範囲 (ip_ranges) を使う。ip_ranges が無ければ使わない (coverage に出す)",
+	"user_inactive_access.relay_ranges":           "中継の出口 (ip_ranges の icloud_relay) を、怪しい送り元 (印 X) の ip_list・cloud の理由にしない (共有の出口。外した理由は data の relay に残す)。中継の一覧が無ければ何もしない",
+	"user_multi_source.relay_ranges":              "同じ中継の事業者の出口 (ip_ranges の icloud_relay) を、まとめて 1 つの広い送り元として数える (data の relay_sources)。中継の一覧が無ければ何もしない (coverage に出す)",
 	"user_multi_source.sources":                   "同じ利用者の送り元を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件",
 	"user_multi_source.high_wide":                 "1 時間の広い送り元 (/16・/32) がこれ以上で high (1 つのアプリの実データで、正規の利用者は 4 日で計 2 人。ほかのアプリでは日の値 multi_source_dist で見直す)",
 	"user_multi_source.critical_wide":             "これ以上で、id に印 (state・作ってから new_within 以内・user_inactive_access の R・N・D) があれば critical (3〜high_wide)",
@@ -221,11 +223,14 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 // 決定 (ADR 0092 の 5 節): signin_session.session_lookback は利用者がサインインの長さの上限に合わせて決める。雛形には案の値を書く。
 // 決定 (ADR 0098 の 2 節): user_inactive_access.states も既定を持たない (アプリの状態の値はアプリが決める)。雛形には勧める値を書く。
 // suspect_ip_reasons と cloud_ranges も既定を持たない (X に何を使うかは、ip_list・ip_ranges を書いたかで変わる)。雛形には勧める値を書く。
+// 決定 (ADR 0104 の 3 節・4 節): 中継の出口の扱い (relay_ranges) も既定を持たない。雛形には true を書く。
 var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "user_inactive_access.states": []string{"withdrawn", "suspended", "deleted"},
-	"user_inactive_access.suspect_ip_reasons": []string{"sign_in_failure"}, "user_inactive_access.cloud_ranges": true}
+	"user_inactive_access.suspect_ip_reasons": []string{"sign_in_failure"}, "user_inactive_access.cloud_ranges": true,
+	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true}
 
 // noDefaultOptional は既定を持たないが、書かなくてもチェックが skip しないパラメータ (書くまで、その材料を使わない)。
-var noDefaultOptional = map[string]bool{"user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true}
+var noDefaultOptional = map[string]bool{"user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,
+	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true}
 
 // templateParams は雛形に書くパラメータ (この版の既定値。既定を持たないものは noDefaultParams の値)。
 func templateParams() []config.Param {

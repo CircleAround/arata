@@ -668,6 +668,12 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   決定: 書いていないときは、rate_limited_ip か login_bruteforce が動く設定でだけ、その旨と手順の頁を ok の行で示す (任意の項目なので `config init --diff` には出さない。状態の語彙は閉じているので info を足さない。開発リードの判断)
 - config check: `ip_ranges` の形と版 (ok / ng)。`shared_sources` の範囲がクラウドの範囲と重なれば warn (6-1)
 - 監査のリポジトリ: `arata repo init` の一式の `arata-ipranges.yml` が月に 1 度取り直し、差分があれば枝に push して Issue で知らせる (9 章)
+- 中継の出口 (ADR 0104): 事業者 `icloud_relay` (iCloud プライベートリレーの `egress-ip-ranges.csv`) を同じファイルに入れる (`--icloud-relay F --icloud-relay-fetched YYYY-MM-DD`)。
+  - 決定: リージョンは国 (CSV の 2 つ目の欄)。一覧に版も日付も無いので、版と版の日は取った日 (`fetched=YYYY-MM-DD`)。`--icloud-relay-fetched` はほかの一覧には渡せない
+  - 決定: 引くときはクラウドと中継を分ける (`Lookup` はクラウドだけ、`LookupRelay` は中継だけ。`Overlapping` (shared_sources の warn) はクラウドだけ)。ファイルの形の版は上げない
+  - `user_multi_source.relay_ranges`: 同じ中継の事業者の出口を 1 つの広い送り元として数える (チェックの側で数え直す。収集は変えない)。data に `relay_sources`・`wide_sources_raw`。送り元ごとの `relay` は設定に依らず添える
+  - `user_inactive_access.relay_ranges`: 中継の出口は X の `ip_list`・`cloud` の理由にしない。data の `relay` に `{provider, region, not_x}` を残す
+  - どちらも既定を持たない (書かなければ false。雛形は true)。中継の一覧が無いのに書けば coverage.notes
 
 ### 2-10. 登録の成功の集中 (`http_signup`。ADR 0098 の 3 節・5 節。実装の 1 段目)
 

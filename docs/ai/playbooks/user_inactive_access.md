@@ -16,7 +16,9 @@
   - 印: **R** 再設定の後の利用、**N** 認証の行なしの復帰、**D** 休眠、**X** 怪しい送り元。X は、再設定か利用の送り元が、怪しい IP の一覧 (`suspect_ip_reasons` の理由。`ip_list`)・
     クラウドの事業者の範囲 (`cloud_ranges`。`ip_ranges`)・その日に `reset_window` の中で 2 つ以上の id を再設定した送り元 (`reset_many`)・その日の `signup_burst` の送り元、
     その送り元の時にその利用者が `user_multi_source.critical_wide` 以上の広い送り元から使われた (`multi_source`。user_multi_source も同じソースを読むときだけ)、のどれかに当たるとき。
-    allowlist の `source_ips` の送り元は X にしない
+    allowlist の `source_ips` の送り元は X にしない。
+    `relay_ranges: true` (雛形の値。ADR 0104) なら、中継の出口 (iCloud プライベートリレー。`ip_ranges` の `icloud_relay`) は、`ip_list` に当たっても `cloud` に当たっても X にしない
+    (共有の出口で、一覧に載るのは出口を共有する誰かの振る舞い)。`reset_many`・`signup_burst`・`multi_source` は中継の出口でも X にする
   - R だけ・N だけ・D だけ・N+D などは報告しない。数が report の coverage.notes に「報告しない印の組」(R・N・D の組) と「X を足した組」として出る
   - 同じ利用者・同じ日に S (有効でない状態の要求) があれば 1 つの finding にまとめる (重大度は重い方。`signals` に `S` も並ぶ)
   - R・N は、auth の相手 (`auth_kind`・`auth_id`) を読むソースでだけ決まる。auth の行を出さない経路 (再設定の API など) の再設定は見えない (`arata help ai user_id`)
@@ -28,7 +30,8 @@
 - data: `user` (`<kind>:<id>`)、`date` (UTC の日)、`states`、`requests`・`passed`・`rejected` (要求の数)、`first_at` (その日の最初の要求の時刻。RFC 3339)、
   `first_ip` (その送り元。読めなければ無い)、`signals` (印の組。`S`・`R`・`N`・`D`・`X` の順)。`unknown_state` は `state`・`date`・`requests`・`unknown_state: true`。
   印の組 (high) は `reset_at`・`reset_ip` (R の再設定の時刻と送り元)、`use_at`・`use_ip` (利用の最初の時刻と送り元)、`prev_date` (D のとき。前回の活動の日。記録なしは `none`)、
-  `x_reasons` (X のとき。送り元 → 理由の一覧: `ip_list`・`cloud`・`reset_many`・`signup_burst`・`multi_source`)。
+  `x_reasons` (X のとき。送り元 → 理由の一覧: `ip_list`・`cloud`・`reset_many`・`signup_burst`・`multi_source`)、
+  `relay` (再設定と利用の送り元のうち中継の出口のもの。送り元 → `{provider, region, not_x}`。`not_x` は中継の出口のために X にしなかった理由で、外さなければ無い)。
   作られた ID が同じ日の `signup_burst` の送り元のものなら `related: [signup_burst]` と `signup_ip`
 - **D (休眠)** は、前回の活動の日が `dormant_days` (既定 90) より前か、記録の無い利用者。arata は利用者ごとの最後の活動の日 (種類・ID・日だけ) をストアに持つ。
   D だけでは報告しない。数は report の coverage.notes に「報告しない印の組」として出る。始まりの日から `dormant_days` が過ぎるまでは「分からない」で、残りの日数が notes に出る
@@ -46,6 +49,7 @@
 6. 印の組 (high) なら、`reset_at` の前後のその利用者の要求を引く。再設定の依頼のメールがどこに送られたか (メールアドレスの変更が先にあったか) をアプリの管理者に確かめてもらう。
    `x_reasons` に `reset_many` があれば、同じ送り元が再設定したほかの id も同じ日の finding か coverage.notes で探す。
    `multi_source` があれば、同じ利用者・同じ日の user_multi_source の finding の `sources` と `block_hint` を見る。
+   `relay` があれば、その送り元は中継の出口 (多数の利用者が共有する)。止める案にその IP を入れると、同じ出口のほかの正規の利用者も止まる。`not_x` の理由は弱い材料として見る。
    N があれば、その利用者に token を出した経路で auth の行の無いもの (再設定の API、メールの確認のリンク、モバイルの token の出し直しなど) を探す (`arata help ai user_id`)
 
 ## 判断の分かれ目

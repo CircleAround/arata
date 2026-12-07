@@ -85,3 +85,20 @@ func TestIPUserDaysRetention(t *testing.T) {
 		}
 	}
 }
+
+// relay_ranges (中継の出口をまとめて数える。ADR 0104): 既定を持たない (false。雛形が true を書く)。判定だけ。
+func TestUserMultiSourceRelayRanges(t *testing.T) {
+	if DefaultChecks().UserMultiSource.RelayRanges || DefaultChecks().UserInactiveAccess.RelayRanges {
+		t.Fatal("relay_ranges has no default")
+	}
+	cfg, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"checks:\n"+multiChecks+"    relay_ranges: true\n"+inactiveChecks+"    relay_ranges: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Checks.UserMultiSource.RelayRanges || !cfg.Checks.UserInactiveAccess.RelayRanges {
+		t.Fatalf("%+v %+v", cfg.Checks.UserMultiSource, cfg.Checks.UserInactiveAccess)
+	}
+	if CollectionParams["relay_ranges"] {
+		t.Error("relay_ranges は判定だけ")
+	}
+}
