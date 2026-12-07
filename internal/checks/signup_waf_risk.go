@@ -37,12 +37,12 @@ type SignupWAFRisk struct {
 	WAF    config.SignupWAF
 }
 
-const signupWAFRiskName = "signup_waf_risk"
+const wafSignupRiskName = "signup_waf_risk"
 
 // 後の動きの印 (チェックの名前)。
 var signupWAFRiskLater = []string{"trap_hit", "user_inactive_access", "user_multi_source"}
 
-func (SignupWAFRisk) Name() string     { return signupWAFRiskName }
+func (SignupWAFRisk) Name() string     { return wafSignupRiskName }
 func (SignupWAFRisk) Cadence() Cadence { return Hourly }
 func (SignupWAFRisk) Mode() Mode       { return ModeEvent }
 func (SignupWAFRisk) Needs() []record.Kind {
@@ -52,7 +52,7 @@ func (SignupWAFRisk) Needs() []record.Kind {
 // Disabled は、危険のラベルか WAF のソースが空なら理由を返す。
 func (c SignupWAFRisk) Disabled() string {
 	if !c.Config.Enabled() || len(c.WAF.Sources) == 0 {
-		return "checks." + signupWAFRiskName + ".labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook " + signupWAFRiskName + "`)"
+		return "checks." + wafSignupRiskName + ".labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook " + wafSignupRiskName + "`)"
 	}
 	return ""
 }
@@ -165,7 +165,7 @@ func (c SignupWAFRisk) observe(s signupSeenID, gap int64, labels, fps []string, 
 	if ambiguous {
 		summary += " (同じ送り元・同じ分に作成の要求が複数。推定)"
 	}
-	return Observation{Check: signupWAFRiskName, Key: s.id + "|" + s.date, Severity: sev, Summary: summary,
+	return Observation{Check: wafSignupRiskName, Key: s.id + "|" + s.date, Severity: sev, Summary: summary,
 		Fingerprint: fingerprint(sev, nil, strings.Join(labels, ","), strings.Join(later, ",")), Data: data}
 }
 
