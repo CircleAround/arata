@@ -111,9 +111,9 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 	if r == nil || r.userPrelude == "" {
 		return MergedQuery{}, errors.New("user_activity: the source does not read request.user_id")
 	}
-	state, signup := r.hasUserField("user_state"), len(r.signupFields) > 0
-	if !state && !signup {
-		return MergedQuery{}, errors.New("user_activity: the source reads neither user_state nor request.signup")
+	state, signup, trap := r.hasUserField("user_state"), len(r.signupFields) > 0, len(r.trapFields) > 0
+	if !state && !signup && !trap {
+		return MergedQuery{}, errors.New("user_activity: the source reads none of user_state, request.signup and request.trap")
 	}
 	need := []string{"ip"}
 	if state {
@@ -181,6 +181,11 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 			group = append(group, "signup_via")
 		}
 	}
+	if trap {
+		// 罠の当たり (ADR 0106 の 1 節)。当たった要求だけ行が割れる (ふつうの要求ではどれも null)。印に数え、行の上限で落ちない側に置く
+		group = append(group, "trap_result", "trap_name", "trap_kind", "trap_id", "trap_reason")
+		present, marks = append(present, "trap_name"), append(marks, "trap_name")
+	}
 	if auth {
 		marks = append(marks, "a_aid") // 成功の auth の行も、ふつうの利用者の行より先に残す (R・N の材料)
 	}
@@ -195,7 +200,7 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 		mark = "a_m"
 	}
 	aggs := []string{"count(*) as " + activityHits, "count(" + mark + ") as a_mark", "min(" + rlFirst + ") as a_t"}
-	if auth {
+	if auth || trap {
 		aggs = append(aggs, "max("+rlFirst+") as a_t2")
 	}
 	if state {
@@ -258,6 +263,16 @@ func (c *Collector) signupLinesCovered() bool {
 	return c.prof.req != nil && len(c.prof.req.signupFields) > 0 && c.checks.SignupBurst.CountsLines(c.src.ID)
 }
 
+// trapCovered はこのソースで、罠の当たりを A で数えるか (ADR 0106 の 1 節)。
+func (c *Collector) trapCovered() bool {
+	return c.prof.req != nil && len(c.prof.req.trapFields) > 0 && c.checks.TrapHit.Covers(c.src.ID)
+}
+
+// activityTrap は、この収集で罠の当たりの日の値を出すか。
+func (c *Collector) activityTrap() bool {
+	return c.selected[record.KindHTTPUserActivity] && c.trapCovered()
+}
+
 // activityKinds は A から出す種類のうち、この収集で選ばれたもの (collect・init は選ばないので流さない)。
 func (c *Collector) activityKinds() (inactive, signup bool) {
 	return c.selected[record.KindHTTPUserActivity] && c.inactiveCovered(), c.selected[record.KindHTTPSignup] && c.signupLinesCovered()
@@ -265,12 +280,12 @@ func (c *Collector) activityKinds() (inactive, signup bool) {
 
 // activityCovered はこのソースで A を流す設定か (doctor・config check の構文と長さの検査、クエリの本数)。
 func (c *Collector) activityCovered() bool {
-	return c.inactiveCovered() || c.signupLinesCovered() || c.multiCovered()
+	return c.inactiveCovered() || c.signupLinesCovered() || c.multiCovered() || c.trapCovered()
 }
 
 func (c *Collector) activitySelected() bool {
 	inactive, signup := c.activityKinds()
-	return inactive || signup || c.activityMulti()
+	return inactive || signup || c.activityMulti() || c.activityTrap()
 }
 
 // collectActivity は A の読んでいない時を 1 時間ずつ読んで部分の行に残し、読んだ日 (とその前の日) の日の値を作り直す。
@@ -310,6 +325,7 @@ type activityRow struct {
 	authVia   string    // その手段 (形に合ったときだけ)
 	n, passed float64
 	exempt    float64 // passed のうち、除外の入口 (passed_exempt) に当たった数 (state の付いた行だけ。ADR 0105)
+	trap      *Trap   // 罠の当たり (形に合ったときだけ。ADR 0106 の 1 節)
 }
 
 // readActivityRow は A の結果の 1 行を読む。時刻・数の読めない行は ok = false。形に合わない値は空にする。
@@ -365,6 +381,9 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 		if e := math.Floor(num(r[activityExempt])); out.state != "" && e >= 1 {
 			out.exempt = math.Min(e, out.passed)
 		}
+	}
+	if tr, ok := ParseTrap(strings.Join([]string{r["trap_result"], r["trap_name"], r["trap_kind"], r["trap_id"], r["trap_reason"]}, " ")); ok {
+		out.trap = &tr
 	}
 	if k, id := r["a_skind"], r["a_sid"]; ValidUserKind(k) && ValidUserID(id) {
 		out.signup = k + ":" + id
@@ -498,6 +517,8 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	states := map[string]map[string]float64{}     // 日 → state → 数
 	signups := map[string]map[string]signupSeen{} // 日 → 作った <kind>:<id> → 最初の登録
 	act := map[string]*activityDay{}              // 日 → ふつうの活動
+	traps := map[string]map[string]*trapIP{}      // 日 → 送り元 → 罠の当たり
+	trap := c.activityTrap()
 	ms := newMultiInput()
 	if multi {
 		in.multi = ms
@@ -519,6 +540,9 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 		}
 		in.add(r)
 		day := r.t.Format(record.DateLayout)
+		if trap && r.trap != nil {
+			addTrapIP(traps, day, r)
+		}
 		if r.seen || r.trunc {
 			a := act[day]
 			if a == nil {
@@ -566,6 +590,11 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	}
 	if inactive {
 		if err := c.emitInactive(ctx, from, to, users, states, act, in, sink); err != nil {
+			return err
+		}
+	}
+	if trap {
+		if err := c.emitTraps(ctx, from, to, traps, sink); err != nil {
 			return err
 		}
 	}

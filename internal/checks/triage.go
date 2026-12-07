@@ -103,6 +103,8 @@ var triageTable = map[string][]TriageRow{
 	// client_mismatch (ADR 0100): A は high、B は medium (新顔) か low (常連・前の日の記録が足りない)。どれも同じ Key で上がらない (Key に日が入る) ので ack は止める。
 	// ADR 0100 の 3 節は「medium は ack できる」としたが、片付けの規則 (ack は上がる余地のある行だけ) に合わせた (ADR 0100 の追記)
 	"client_mismatch": {row(false, noAck, High, Medium, Low)},
+	// trap_hit (ADR 0106 の 1 節): high (lock) は ack を止める (ADR 0068)。medium (record) は同じ Key のまま lock で high に上がるので ack できる
+	"trap_hit": {row(false, noAck, High), row(true, withAck, Medium)},
 }
 
 // TriageChecks は表のあるチェック (名前順)。

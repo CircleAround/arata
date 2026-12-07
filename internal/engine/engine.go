@@ -1762,7 +1762,7 @@ func contains(l []string, s string) bool {
 // partKindsOf は、ソースが時の部品 (B・A。ADR 0098 の 5 節) で続きから読んで出す種類。
 //   - signup_burst のパスで数えるソース (http_access): http_signup (B)
 //   - signup_burst の signup の行で数えるソース: http_signup (A)
-//   - user_inactive_access・user_multi_source のソース: http_user_activity (A)
+//   - user_inactive_access・user_multi_source・trap_hit のソース: http_user_activity (A)
 //   - client_mismatch の wafv2 のソース: waf_client (client_mix。ADR 0100)
 func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Kind != config.KindCloudWatchLogs {
@@ -1773,7 +1773,7 @@ func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Yields == config.YieldsHTTPAccess && sb.CountsPaths(src.ID) || sb.CountsLines(src.ID) {
 		out = append(out, record.KindHTTPSignup)
 	}
-	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) {
+	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) || cfg.Checks.TrapHit.Covers(src.ID) {
 		out = append(out, record.KindHTTPUserActivity)
 	}
 	if src.Format == config.FormatWAFv2 && cfg.Checks.ClientMismatch.Covers(src.ID) && len(cfg.Checks.ClientMismatch.Families) > 0 {

@@ -184,6 +184,10 @@
         "reason": "checks.signup_burst.sources and path_sources are empty (nothing to read; see `arata help ai playbook signup_burst`)"
       },
       {
+        "check": "trap_hit",
+        "reason": "checks.trap_hit.sources is empty (nothing to read; see `arata help ai playbook trap_hit`)"
+      },
+      {
         "check": "unused_region_activity",
         "reason": "no unused_region_event source"
       },

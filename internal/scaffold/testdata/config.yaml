@@ -86,7 +86,7 @@ sources:
   #       - { name: started, regex: 'Started (?P<method>[A-Z]+) "(?P<path>[^"?]*)[^"]*" for (?P<ip>\S+) at ' }
   #       - { name: completed, regex: 'Completed (?P<status>\d{3}) ' }
   #       - { name: no_route, regex: 'ActionController::RoutingError', set: { status: 404 } }
-  #     # ユーザー ID の要るチェック用。アプリに足す行 (actor / auth / signup) の形と出し方は arata help ai user_id。書かなければ読まない
+  #     # ユーザー ID の要るチェック用。アプリに足す行 (actor / auth / signup / trap) の形と出し方は arata help ai user_id。書かなければ読まない
   #     # user_id:                               # ユーザー ID の取り方 (書いたソースは http_user も出す。ID が 0 件の run では、ユーザー ID の要るチェックは skip)
   #     #   from: app_line                       # none | app_line (アプリが出す行) | debug_sql (消えうる取り方。doctor が warn を出し続ける)
   #     #   regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: state=(?P<user_state>[a-z_]{1,32}))?(?: by=(?P<by_kind>[a-z_]{1,32}):(?P<by_id>[A-Za-z0-9_-]{1,64}))?$'
@@ -94,6 +94,8 @@ sources:
   #     #   regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure|impersonate) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?(?: by=(?P<auth_by_kind>[a-z_]{1,32}):(?P<auth_by_id>[A-Za-z0-9_-]{1,64}))?(?: reason=(?P<auth_reason>[a-z_]{1,64}))?$'
   #     # signup:                                # 登録の行 (任意。user_id が要る)
   #     #   regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] signup result=(?P<signup_result>success) kind=(?P<signup_kind>[a-z_]{1,32}) id=(?P<signup_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<signup_via>[a-z_]{1,32}))?(?: by=(?P<signup_by_kind>[a-z_]{1,32}):(?P<signup_by_id>[A-Za-z0-9_-]{1,64}))?$'
+  #     # trap:                                  # 罠の当たりの行 (任意。user_id が要る。checks.trap_hit が読む。ADR 0106)
+  #     #   regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] trap result=(?P<trap_result>[a-z_]{1,32}) name=(?P<trap_name>[a-z0-9_-]{1,64}) kind=(?P<trap_kind>[a-z_]{1,32}) id=(?P<trap_id>[A-Za-z0-9_-]{1,64})(?: reason=(?P<trap_reason>[a-z_]{1,64}))?$'
   #   # expected_complete_rate: 0.8              # まとめられた割合 (最初の行のあるリクエスト / request_id の数) の閾値
   #   # path_ids:                                # パスの中の ID の位置。利用者の総当たりのチェック (user_id_enumeration・user_path_breadth) が使う。書かなければそのチェックは skip。arata help ai user_id
   #   #   segments: ['[0-9]{1,20}', '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}']
@@ -148,9 +150,10 @@ sources:
 #   user_inactive_access    hourly  event  http_user_activity  有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)
 #   user_multi_source       hourly  event  http_user_activity  同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)
 #   client_mismatch         hourly  event  waf_client      TLS の指紋 (JA4) と User-Agent の名乗りの食い違い (アプリ・ブラウザのふりをした道具)。sources と families が要る。WAF のログのクエリが 1 本増える (high / medium。ADR 0100)
+#   trap_hit                hourly  event  http_user_activity  アプリの罠 (ふつうの利用者が触れない入口・隠した項目・存在しない ID) に当たった送り元。lock は high、record は medium。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0106)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
 profiles:
-  hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source は時の単位で続きから読む)
+  hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・trap_hit は時の単位で続きから読む)
     window: 1h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
     min_severity: high                           # この重大度より下の観測は、この run では記録も報告もしない (次の daily が新規として報告する。ADR 0082)。event 型のチェックだけを入れられる
@@ -163,6 +166,7 @@ profiles:
       - user_inactive_access    # 有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)
       - user_multi_source       # 同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)
       - client_mismatch         # TLS の指紋 (JA4) と User-Agent の名乗りの食い違い (アプリ・ブラウザのふりをした道具)。sources と families が要る。WAF のログのクエリが 1 本増える (high / medium。ADR 0100)
+      - trap_hit                # アプリの罠 (ふつうの利用者が触れない入口・隠した項目・存在しない ID) に当たった送り元。lock は high、record は medium。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0106)
   daily:                                         # 前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる
     window: 24h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
@@ -175,6 +179,7 @@ profiles:
       - user_inactive_access    # 有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)
       - user_multi_source       # 同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)
       - client_mismatch         # TLS の指紋 (JA4) と User-Agent の名乗りの食い違い (アプリ・ブラウザのふりをした道具)。sources と families が要る。WAF のログのクエリが 1 本増える (high / medium。ADR 0100)
+      - trap_hit                # アプリの罠 (ふつうの利用者が触れない入口・隠した項目・存在しない ID) に当たった送り元。lock は high、record は medium。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0106)
       - new_principal           # allowlist にもベースラインにも無い主体 (medium)
       - iam_changes             # IAM の変更。deploy タグの主体なら info。アクセスキーの作成と、外の主体を信頼する信頼ポリシーは deploy タグでも下げない。誰でも (*) を信頼する形は high (medium / high)
       - access_denied           # 拒否された API 呼び出しの急増。種類が多ければ権限の列挙の兆候 (medium / high)
@@ -384,6 +389,9 @@ checks:
     critical_wide: 4                             # これ以上で、id に印 (state・作ってから new_within 以内・user_inactive_access の R・N・D) があれば critical (3〜high_wide)
     new_within: 24h                              # 作ったばかりの id (登録の時刻からの長さ。1h〜7d)。集計条件
     relay_ranges: true                           # 同じ中継の事業者の出口 (ip_ranges の icloud_relay) を、まとめて 1 つの広い送り元として数える (data の relay_sources)。中継の一覧が無ければ何もしない (coverage に出す)
+  trap_hit:
+    sources: []                                  # 罠の当たりの行 (request.trap) を読むソースの id (request_lines で request.user_id と request.trap を書いたもの)。空なら読まない。集計条件
+    names: []                                    # 数える罠の名前 (小文字・数字・_・- の 64 文字まで。50 個まで)。空なら形に合う全部
   client_mismatch:
     sources: []                                  # JA4 と UA の名乗りを数える wafv2 のソースの id。空なら読まない。集計条件
     families: []                                 # 名乗りの系統 (8 つまで。例 [{ name: app_ios, kind: app, claim: 'ExampleApp/[^ ]* \([^)]*ios', shape: '<UA の全体の正規表現>', ja4: [<本物のアプリの JA4>] }, { name: browser, kind: browser, claim: 'Mozilla/5\.0 ' }])。空なら何もしない。選び方は playbook。集計条件

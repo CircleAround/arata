@@ -84,7 +84,9 @@ type requestStage struct {
 	authFields []string
 	// signupFields は request.signup の名前付きキャプチャ (ADR 0098 の 1 節)。
 	signupFields []string
-	userPrelude  string
+	// trapFields は request.trap の名前付きキャプチャ (ADR 0106 の 1 節)。
+	trapFields  []string
+	userPrelude string
 }
 
 // requestSet は「行の種類 kind があり、status が取れなかったリクエスト」に補う値。
@@ -357,6 +359,9 @@ type requestRow struct {
 	SignupVia     string // その経路 (Signup のときだけ)
 	SignupBy      bool   // 担当が作った (by の付いた登録)
 	SignupInvalid bool   // signup の行はあるが、値が形に合わない
+	// ADR 0106 の 1 節
+	Trap        *Trap // 罠の当たり (形に合った値。ID は読まない)
+	TrapInvalid bool  // 罠の行はあるが、値が形に合わない
 }
 
 // readRequestRow は Insights の結果の 1 行を読む。読めない値・負の値・NaN は 0、大きすぎる値は上限に丸める。
@@ -507,6 +512,7 @@ const (
 	KindNameUserID = "user_id"
 	KindNameAuth   = "auth"
 	KindNameSignup = "signup"
+	KindNameTrap   = "trap"
 )
 
 // KindCount は行の種類ごとの当たった行の数。
@@ -556,6 +562,9 @@ func (c *Collector) RequestSummary(ctx context.Context, from, to time.Time) (*Re
 	}
 	if len(c.prof.req.signupFields) > 0 {
 		app(KindNameSignup, rlKindSignup, looseSignupLine)
+	}
+	if len(c.prof.req.trapFields) > 0 {
+		app(KindNameTrap, rlKindTrap, looseTrapLine)
 	}
 	for _, r := range rows {
 		s.Lines += int64(math.Min(num(r[MetricLinesTotal]), maxRequestCount))

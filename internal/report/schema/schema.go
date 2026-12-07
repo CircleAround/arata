@@ -253,6 +253,24 @@ type RequestCoverage struct {
 	Auth *AuthCoverage `json:"auth,omitempty"`
 	// Signups は登録の行 (signup) の集計 (request.signup を書いたソースだけ。ADR 0098 の 1 節)。アプリが行を出し始めたかを report で確かめる。
 	Signups *SignupCoverage `json:"signups,omitempty"`
+	// Traps は罠の当たりの行 (trap) の集計 (request.trap を書いたソースだけ。ADR 0106 の 1 節)。アプリが行を出しているかを report で確かめる。
+	Traps *TrapCoverage `json:"traps,omitempty"`
+}
+
+// TrapCoverage は、罠の当たりの行 (trap) の集計。数は「数えたリクエスト」の単位。
+type TrapCoverage struct {
+	// Hits は形に合った罠の当たりの数。ByResult は結果ごと (lock・record・skip・other)。
+	Hits     int64            `json:"hits"`
+	ByResult map[string]int64 `json:"by_result,omitempty"`
+	// Unknown は結果か種類が形に合うが知らない値で、other に寄せた数 (アプリが新しい値を出した日)。
+	Unknown int64 `json:"unknown"`
+	// Invalid は行はあるが、値が形に合わず捨てたリクエストの数。
+	Invalid int64 `json:"invalid"`
+}
+
+// Summary は人が読む 1 行 (report.md と doctor)。
+func (t *TrapCoverage) Summary() string {
+	return fmt.Sprintf("罠 (trap): 当たり %d (%s)、知らない値 %d、形に合わず捨てた %d", t.Hits, countsText(t.ByResult), t.Unknown, t.Invalid)
 }
 
 // UserCoverage は、ユーザー ID の付いたリクエストの集計。数は「数えたリクエスト」(RequestCoverage.Starts) の単位。

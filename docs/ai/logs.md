@@ -25,7 +25,7 @@ arata のチェックは、設定の `sources` に書いた記録からしか動
 | access-analyzer | access_analyzer | access_analyzer (weekly) |
 | waf-config + cloudwatch-logs (wafv2) | waf_config, waf_action | waf_review (weekly) |
 | cloudwatch-logs (text) | log_hygiene | log_hygiene (weekly) |
-| cloudwatch-logs (request_lines) | http_user, http_user_activity | user_denied (daily), user_id_enumeration (daily), user_path_breadth (daily), user_inactive_access (hourly), user_multi_source (hourly) |
+| cloudwatch-logs (request_lines) | http_user, http_user_activity | user_denied (daily), user_id_enumeration (daily), user_path_breadth (daily), user_inactive_access (hourly), user_multi_source (hourly), trap_hit (hourly) |
 | cloudwatch-logs (alb_access / nginx_access / request_lines) | http_signup | signup_burst (hourly) |
 
 - `cloudtrail-lookup` (か `cloudtrail-s3`) だけで 10 個のチェックが動く。最初はこれとアカウント単位のソース (追加の準備が要らない) から始め、アプリ層 (`cloudwatch-logs`) を足していく

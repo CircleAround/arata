@@ -89,6 +89,9 @@ func requestCoverage(rs *collect.RequestStats) *report.RequestCoverage {
 	if s := rs.Signups; s != nil {
 		rc.Signups = &schema.SignupCoverage{Success: s.Success, Via: copyCounts(s.Via), By: s.By, Invalid: s.Invalid}
 	}
+	if t := rs.Traps; t != nil {
+		rc.Traps = &schema.TrapCoverage{Hits: t.Total, ByResult: copyCounts(t.ByResult), Unknown: t.Unknown, Invalid: t.Invalid}
+	}
 	setCompleteRate(rc)
 	return rc
 }
@@ -139,6 +142,11 @@ func addRequestCoverage(t, q *report.RequestCoverage) *report.RequestCoverage {
 		a.Success, a.Failure, a.Impersonate, a.Invalid = a.Success+q.Auth.Success, a.Failure+q.Auth.Failure, a.Impersonate+q.Auth.Impersonate, a.Invalid+q.Auth.Invalid
 		a.Via, a.Reasons = addCounts(a.Via, q.Auth.Via), addCounts(a.Reasons, q.Auth.Reasons)
 		r.Auth = &a
+	}
+	if t.Traps != nil && q.Traps != nil {
+		tr := *t.Traps
+		tr.Hits, tr.Unknown, tr.Invalid, tr.ByResult = tr.Hits+q.Traps.Hits, tr.Unknown+q.Traps.Unknown, tr.Invalid+q.Traps.Invalid, addCounts(tr.ByResult, q.Traps.ByResult)
+		r.Traps = &tr
 	}
 	return &r
 }

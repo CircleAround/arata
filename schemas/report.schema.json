@@ -529,6 +529,9 @@
         },
         "signups": {
           "$ref": "#/$defs/SignupCoverage"
+        },
+        "traps": {
+          "$ref": "#/$defs/TrapCoverage"
         }
       },
       "required": [
@@ -829,6 +832,31 @@
         "still_open",
         "max_severity",
         "collect_errors"
+      ]
+    },
+    "TrapCoverage": {
+      "type": "object",
+      "properties": {
+        "hits": {
+          "type": "integer"
+        },
+        "by_result": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "unknown": {
+          "type": "integer"
+        },
+        "invalid": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hits",
+        "unknown",
+        "invalid"
       ]
     },
     "TriageInfo": {
