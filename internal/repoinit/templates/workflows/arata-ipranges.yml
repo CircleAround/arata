@@ -123,9 +123,11 @@ jobs:
           name="${urls[0]##*/}"
           get "$dir/$name" "${urls[0]}" || { echo "::error::Azure の一覧を取れない"; exit 1; }
           get "$dir/egress-ip-ranges.csv" https://mask-api.icloud.com/egress-ip-ranges.csv || { echo "::error::iCloud プライベートリレーの出口の一覧を取れない"; exit 1; }
-          echo "azure=$dir/$name" >>"$GITHUB_OUTPUT"
-          echo "fetched=$(date -u +%Y-%m-%d)" >>"$GITHUB_OUTPUT"
-          echo "dir=$dir" >>"$GITHUB_OUTPUT"
+          {
+            echo "azure=$dir/$name"
+            echo "fetched=$(date -u +%Y-%m-%d)"
+            echo "dir=$dir"
+          } >>"$GITHUB_OUTPUT"
 
       # 5 つをまとめる。読めない一覧があれば、何も書かずに止まる (arata ipranges build)
       - id: build
