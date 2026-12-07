@@ -40,19 +40,19 @@ import (
 //     日の値 signup_waf_truncated に残す (並べ替えはしない。上限に当たるのは作成の POST が 1 時間に 1 万の組を超えるときだけ)
 //   - JA4 は形 (ja4.Valid) を確かめてから key に置く。JA4 の無い・形の合わない作成の POST は合計 (signup_waf_posts_total) にだけ数える
 const (
-	SignupWAFPartsQuery = "signup_waf"
+	WAFSignupPartsQuery = "signup_waf"
 
-	MetricSignupWAFHours        = "signup_waf_hours"          // key なし。その日のうち、部品を読んだ時の数
-	MetricSignupWAFTruncated    = "signup_waf_truncated"      // key なし。行の上限に当たった時の数
-	MetricSignupWAFPostsTotal   = "signup_waf_posts_total"    // key なし。その日の作成の POST の数 (JA4 の割合の分母)
-	MetricSignupWAFPosts        = "signup_waf_posts"          // key = <JA4>。その日の作成の POST の数 (多い順に 200)
-	MetricSignupWAFJA4WindowMax = "signup_waf_ja4_window_max" // key = <JA4>。その日に始まる窓の中の作成の POST の数の最大
-	MetricSignupWAFJA4WindowAt  = "signup_waf_ja4_window_at"  // key = <JA4>。最大になった窓の始まり (Unix 秒)
-	MetricSignupWAFJA4WindowIPs = "signup_waf_ja4_window_ips" // key = <JA4>。最大になった窓の異なる送り元の数
-	MetricSignupWAFJA4Count     = "signup_waf_ja4_count"      // key = <JA4>。その日の作成の POST の数 (束ねる JA4 だけ)
-	MetricSignupWAFJA4IPs       = "signup_waf_ja4_ips"        // key = <JA4>|<送り元>。その日の送り元ごとの数 (上位 20)
+	MetricWAFSignupHours        = "signup_waf_hours"          // key なし。その日のうち、部品を読んだ時の数
+	MetricWAFSignupTruncated    = "signup_waf_truncated"      // key なし。行の上限に当たった時の数
+	MetricWAFSignupPostsTotal   = "signup_waf_posts_total"    // key なし。その日の作成の POST の数 (JA4 の割合の分母)
+	MetricWAFSignupPosts        = "signup_waf_posts"          // key = <JA4>。その日の作成の POST の数 (多い順に 200)
+	MetricWAFSignupJA4WindowMax = "signup_waf_ja4_window_max" // key = <JA4>。その日に始まる窓の中の作成の POST の数の最大
+	MetricWAFSignupJA4WindowAt  = "signup_waf_ja4_window_at"  // key = <JA4>。最大になった窓の始まり (Unix 秒)
+	MetricWAFSignupJA4WindowIPs = "signup_waf_ja4_window_ips" // key = <JA4>。最大になった窓の異なる送り元の数
+	MetricWAFSignupJA4Count     = "signup_waf_ja4_count"      // key = <JA4>。その日の作成の POST の数 (束ねる JA4 だけ)
+	MetricWAFSignupJA4IPs       = "signup_waf_ja4_ips"        // key = <JA4>|<送り元>。その日の送り元ごとの数 (上位 20)
 
-	signupWAFTrunc   = "sw_trunc"
+	wafSignupTrunc   = "sw_trunc"
 	signupWAFIPsTop  = 20
 	signupWAFPostTop = 200
 )
@@ -108,7 +108,7 @@ func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
 	if len(q) > ListedQueryLen {
 		return MergedQuery{}, fmt.Errorf("signup_waf: the query is %d characters (up to %d); write fewer or shorter paths and labels", len(q), ListedQueryLen)
 	}
-	return MergedQuery{Name: SignupWAFPartsQuery, Query: q, Metrics: []string{MetricSignupWAFPosts}}, nil
+	return MergedQuery{Name: WAFSignupPartsQuery, Query: q, Metrics: []string{MetricWAFSignupPosts}}, nil
 }
 
 // signupWAFCovered はこのソースで signup_waf を流す設定か。
@@ -145,7 +145,7 @@ func (c *Collector) collectSignupWAF(ctx context.Context, w collect.Window, sink
 func annotateSignupWAF(_ context.Context, _ time.Time, rows []map[string]string, truncated bool) error {
 	if truncated {
 		for _, r := range rows {
-			r[signupWAFTrunc] = "1"
+			r[wafSignupTrunc] = "1"
 		}
 	}
 	return nil
@@ -168,7 +168,7 @@ func readSignupWAFRow(r map[string]string) (signupWAFRow, bool) {
 	if !ok || !(n >= 1) {
 		return signupWAFRow{}, false
 	}
-	row := signupWAFRow{t: t.UTC().Truncate(time.Minute), n: n, trunc: r[signupWAFTrunc] == "1",
+	row := signupWAFRow{t: t.UTC().Truncate(time.Minute), n: n, trunc: r[wafSignupTrunc] == "1",
 		creation: flagOn(r["cp"]) && strings.EqualFold(r["method"], "POST"), trap: flagOn(r["tp"])}
 	if a, err := netip.ParseAddr(r["ip"]); err == nil && a.Zone() == "" {
 		row.ip = a.Unmap().String()
@@ -298,7 +298,7 @@ func signupWAFDays(rows []map[string]string, window time.Duration) map[string]*s
 // emitSignupWAF は [from, to) の部分の行から、部分の行のある日の値を作る。
 func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink collect.RecordSink) error {
 	window := c.checks.SignupBurst.WindowDuration()
-	rows, _, err := c.Parts.Parts(ctx, c.src.ID, SignupWAFPartsQuery, from, to.Add(window))
+	rows, _, err := c.Parts.Parts(ctx, c.src.ID, WAFSignupPartsQuery, from, to.Add(window))
 	if err != nil {
 		return err
 	}
@@ -307,7 +307,7 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 		return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindWAFSignup, Metric: name, Key: key, Value: v})
 	}
 	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
-		_, hours, err := c.Parts.Parts(ctx, c.src.ID, SignupWAFPartsQuery, d, d.AddDate(0, 0, 1))
+		_, hours, err := c.Parts.Parts(ctx, c.src.ID, WAFSignupPartsQuery, d, d.AddDate(0, 0, 1))
 		if err != nil {
 			return err
 		}
@@ -319,21 +319,21 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 		if v == nil {
 			v = &signupWAFDay{}
 		}
-		if err := emit(day, MetricSignupWAFHours, "", float64(hours)); err != nil {
+		if err := emit(day, MetricWAFSignupHours, "", float64(hours)); err != nil {
 			return err
 		}
 		if len(v.trunc) > 0 {
-			if err := emit(day, MetricSignupWAFTruncated, "", float64(len(v.trunc))); err != nil {
+			if err := emit(day, MetricWAFSignupTruncated, "", float64(len(v.trunc))); err != nil {
 				return err
 			}
 		}
 		if v.total > 0 {
-			if err := emit(day, MetricSignupWAFPostsTotal, "", v.total); err != nil {
+			if err := emit(day, MetricWAFSignupPostsTotal, "", v.total); err != nil {
 				return err
 			}
 		}
 		for _, k := range topKeysByValue(v.posts, signupWAFPostTop) {
-			if err := emit(day, MetricSignupWAFPosts, k, v.posts[k]); err != nil {
+			if err := emit(day, MetricWAFSignupPosts, k, v.posts[k]); err != nil {
 				return err
 			}
 		}
@@ -348,13 +348,13 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 			for _, x := range []struct {
 				name string
 				v    float64
-			}{{MetricSignupWAFJA4WindowMax, w.max}, {MetricSignupWAFJA4WindowAt, float64(w.at.Unix())}, {MetricSignupWAFJA4WindowIPs, float64(w.ips)}, {MetricSignupWAFJA4Count, w.count}} {
+			}{{MetricWAFSignupJA4WindowMax, w.max}, {MetricWAFSignupJA4WindowAt, float64(w.at.Unix())}, {MetricWAFSignupJA4WindowIPs, float64(w.ips)}, {MetricWAFSignupJA4Count, w.count}} {
 				if err := emit(day, x.name, k, x.v); err != nil {
 					return err
 				}
 			}
 			for _, ip := range topKeysByValue(w.byIP, signupWAFIPsTop) {
-				if err := emit(day, MetricSignupWAFJA4IPs, k+"|"+ip, w.byIP[ip]); err != nil {
+				if err := emit(day, MetricWAFSignupJA4IPs, k+"|"+ip, w.byIP[ip]); err != nil {
 					return err
 				}
 			}

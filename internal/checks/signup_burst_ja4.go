@@ -46,7 +46,7 @@ func (c SignupBurst) ja4Shares(ctx context.Context, q store.Query, dates []strin
 	read := map[string]bool{}
 	total := map[string]float64{}
 	posts := series{}
-	for _, name := range []string{cwlogs.MetricSignupWAFHours, cwlogs.MetricSignupWAFPostsTotal, cwlogs.MetricSignupWAFPosts} {
+	for _, name := range []string{cwlogs.MetricWAFSignupHours, cwlogs.MetricWAFSignupPostsTotal, cwlogs.MetricWAFSignupPosts} {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: from, To: dates[len(dates)-1]})
 		if err != nil {
 			return nil, err
@@ -56,9 +56,9 @@ func (c SignupBurst) ja4Shares(ctx context.Context, q store.Query, dates []strin
 				continue
 			}
 			switch name {
-			case cwlogs.MetricSignupWAFHours:
+			case cwlogs.MetricWAFSignupHours:
 				read[m.Date] = true
-			case cwlogs.MetricSignupWAFPostsTotal:
+			case cwlogs.MetricWAFSignupPostsTotal:
 				total[m.Date] += m.Value
 			default:
 				if ja4.Valid(m.Key) {
@@ -102,8 +102,8 @@ func (c SignupBurst) ja4Shares(ctx context.Context, q store.Query, dates []strin
 // loadJA4 は日 → JA4 → 値 (数えるソースの大きい方)。
 func (c SignupBurst) loadJA4(ctx context.Context, q store.Query, dates []string) (map[string]map[string]*ja4Value, error) {
 	vals := map[string]map[string]*ja4Value{}
-	for _, name := range []string{cwlogs.MetricSignupWAFJA4WindowMax, cwlogs.MetricSignupWAFJA4WindowAt, cwlogs.MetricSignupWAFJA4WindowIPs,
-		cwlogs.MetricSignupWAFJA4Count, cwlogs.MetricSignupWAFJA4IPs} {
+	for _, name := range []string{cwlogs.MetricWAFSignupJA4WindowMax, cwlogs.MetricWAFSignupJA4WindowAt, cwlogs.MetricWAFSignupJA4WindowIPs,
+		cwlogs.MetricWAFSignupJA4Count, cwlogs.MetricWAFSignupJA4IPs} {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
 		if err != nil {
 			return nil, err
@@ -122,17 +122,17 @@ func (c SignupBurst) loadJA4(ctx context.Context, q store.Query, dates []string)
 				vals[m.Date][fp] = v
 			}
 			switch name {
-			case cwlogs.MetricSignupWAFJA4WindowMax:
+			case cwlogs.MetricWAFSignupJA4WindowMax:
 				v.max = max(v.max, m.Value)
-			case cwlogs.MetricSignupWAFJA4WindowIPs:
+			case cwlogs.MetricWAFSignupJA4WindowIPs:
 				v.ips = max(v.ips, m.Value)
-			case cwlogs.MetricSignupWAFJA4Count:
+			case cwlogs.MetricWAFSignupJA4Count:
 				v.count = max(v.count, m.Value)
-			case cwlogs.MetricSignupWAFJA4WindowAt:
+			case cwlogs.MetricWAFSignupJA4WindowAt:
 				if v.at == 0 || m.Value < v.at {
 					v.at = m.Value
 				}
-			case cwlogs.MetricSignupWAFJA4IPs:
+			case cwlogs.MetricWAFSignupJA4IPs:
 				if a, err := netip.ParseAddr(rest); err == nil && a.String() == rest {
 					v.byIP[rest] = max(v.byIP[rest], m.Value)
 				}

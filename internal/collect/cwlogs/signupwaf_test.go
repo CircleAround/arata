@@ -36,7 +36,7 @@ func TestSignupWAFQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if q.Name != SignupWAFPartsQuery {
+	if q.Name != WAFSignupPartsQuery {
 		t.Fatal(q.Name)
 	}
 	col := signupWAFColumn(riskHigh)
@@ -107,7 +107,7 @@ func TestEmitSignupWAF(t *testing.T) {
 		swRow("2026-10-21 10:00:00.000", "198.51.100.20", swJA4Other, "POST", "1", "0", 1),
 		swRow("2026-10-21 10:50:00.000", "198.51.100.21", swJA4Other, "POST", "1", "0", 1),
 	}
-	if err := parts.PutPart(context.Background(), "waf", SignupWAFPartsQuery, at, time.Hour, rows, 3); err != nil {
+	if err := parts.PutPart(context.Background(), "waf", WAFSignupPartsQuery, at, time.Hour, rows, 3); err != nil {
 		t.Fatal(err)
 	}
 	c := signupWAFChecks()
@@ -119,20 +119,20 @@ func TestEmitSignupWAF(t *testing.T) {
 	m := sink.metrics()
 	day := "2026-10-21|"
 	for k, want := range map[string]float64{
-		day + MetricSignupWAFHours + "|":                               1,
-		day + MetricSignupWAFPostsTotal + "|":                          5,
-		day + MetricSignupWAFPosts + "|" + swJA4Tool:                   3,
-		day + MetricSignupWAFJA4WindowMax + "|" + swJA4Tool:            3,
-		day + MetricSignupWAFJA4WindowIPs + "|" + swJA4Tool:            2,
-		day + MetricSignupWAFJA4WindowAt + "|" + swJA4Tool:             float64(at.Unix()),
-		day + MetricSignupWAFJA4Count + "|" + swJA4Tool:                3,
-		day + MetricSignupWAFJA4IPs + "|" + swJA4Tool + "|203.0.113.7": 2,
+		day + MetricWAFSignupHours + "|":                               1,
+		day + MetricWAFSignupPostsTotal + "|":                          5,
+		day + MetricWAFSignupPosts + "|" + swJA4Tool:                   3,
+		day + MetricWAFSignupJA4WindowMax + "|" + swJA4Tool:            3,
+		day + MetricWAFSignupJA4WindowIPs + "|" + swJA4Tool:            2,
+		day + MetricWAFSignupJA4WindowAt + "|" + swJA4Tool:             float64(at.Unix()),
+		day + MetricWAFSignupJA4Count + "|" + swJA4Tool:                3,
+		day + MetricWAFSignupJA4IPs + "|" + swJA4Tool + "|203.0.113.7": 2,
 	} {
 		if got, ok := m[k]; !ok || got != want {
 			t.Errorf("%s = %v (ok %v), want %v", k, got, ok, want)
 		}
 	}
-	if _, ok := m[day+MetricSignupWAFJA4WindowMax+"|"+swJA4Other]; ok {
+	if _, ok := m[day+MetricWAFSignupJA4WindowMax+"|"+swJA4Other]; ok {
 		t.Errorf("a window of 1 was stored")
 	}
 	for _, r := range sink.recs {

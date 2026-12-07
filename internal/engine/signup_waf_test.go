@@ -13,7 +13,7 @@ import (
 // signup_waf (ADR 0106 の 3 節の 3 段目・4 節): signup_burst が signup_waf.sources を書いたとき、wafv2 のソースに 1 本足したクエリを時の単位で続きから読む。
 // hourly は wafv2 の形式の集計を流さず、signup_waf の読んでいない時だけを読む。値はすべて架空。実 AWS には接続しない。
 
-const signupWAFProfiles = signupProfiles + `  signup_waf:
+const wafSignupProfiles = signupProfiles + `  signup_waf:
     sources: [waf]
     creation_paths: [/users]
 `
@@ -29,7 +29,7 @@ func signupWAFQueryCount(h *harness) int {
 }
 
 func TestSignupWAFAcrossProfiles(t *testing.T) {
-	h := newHarnessWith(t, nginxSource+wafSources, signupWAFProfiles)
+	h := newHarnessWith(t, nginxSource+wafSources, wafSignupProfiles)
 	ctx := context.Background()
 	h.logs.On("as lines_total", linesRows("2026-10-21", 1000, 1000))
 	h.logs.On("(?<sw_create>", cwlogstest.Response{Rows: []map[string]string{
@@ -72,7 +72,7 @@ func TestSignupWAFNotConfigured(t *testing.T) {
 
 // doctor: signup_waf を queries の行で確かめ、費用を signup_waf_cost と cost の行に出す。
 func TestDoctorSignupWAF(t *testing.T) {
-	h := newHarnessWith(t, nginxSource+wafSources, signupWAFProfiles)
+	h := newHarnessWith(t, nginxSource+wafSources, wafSignupProfiles)
 	h.logs.LogGroups = []string{"aws-waf-logs-prod", "/app/nginx"}
 	h.logs.On("ispresent", cwlogstest.Response{Rows: []map[string]string{cwlogstest.Rows("@message", "x", "arata_matched", "1")}})
 	res := Doctor(context.Background(), h.cfg, h.deps, time.Hour)

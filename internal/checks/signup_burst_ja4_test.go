@@ -23,25 +23,25 @@ const (
 )
 
 func putJA4(m metricSeed, date, source, fp string, max, ips float64, at time.Time, byIP map[string]float64) {
-	m.put(date, source, cwlogs.MetricSignupWAFJA4WindowMax, fp, max)
-	m.put(date, source, cwlogs.MetricSignupWAFJA4WindowIPs, fp, ips)
-	m.put(date, source, cwlogs.MetricSignupWAFJA4WindowAt, fp, float64(at.Unix()))
+	m.put(date, source, cwlogs.MetricWAFSignupJA4WindowMax, fp, max)
+	m.put(date, source, cwlogs.MetricWAFSignupJA4WindowIPs, fp, ips)
+	m.put(date, source, cwlogs.MetricWAFSignupJA4WindowAt, fp, float64(at.Unix()))
 	var n float64
 	for ip, v := range byIP {
-		m.put(date, source, cwlogs.MetricSignupWAFJA4IPs, fp+"|"+ip, v)
+		m.put(date, source, cwlogs.MetricWAFSignupJA4IPs, fp+"|"+ip, v)
 		n += v
 	}
-	m.put(date, source, cwlogs.MetricSignupWAFJA4Count, fp, n)
+	m.put(date, source, cwlogs.MetricWAFSignupJA4Count, fp, n)
 }
 
 // seedWAFPosts は 10-07〜10-20 の作成の POST の平常 (ふつうのブラウザが 1 日 100 件、珍しい JA4 は 1 日 1 件) を作る。
 func seedWAFPosts(m metricSeed, from int) {
 	for d := from; d <= 20; d++ {
 		date := fmt.Sprintf("2026-10-%02d", d)
-		m.put(date, "waf", cwlogs.MetricSignupWAFHours, "", 24)
-		m.put(date, "waf", cwlogs.MetricSignupWAFPostsTotal, "", 101)
-		m.put(date, "waf", cwlogs.MetricSignupWAFPosts, ja4Common, 100)
-		m.put(date, "waf", cwlogs.MetricSignupWAFPosts, ja4Rare, 1)
+		m.put(date, "waf", cwlogs.MetricWAFSignupHours, "", 24)
+		m.put(date, "waf", cwlogs.MetricWAFSignupPostsTotal, "", 101)
+		m.put(date, "waf", cwlogs.MetricWAFSignupPosts, ja4Common, 100)
+		m.put(date, "waf", cwlogs.MetricWAFSignupPosts, ja4Rare, 1)
 	}
 }
 
@@ -131,12 +131,12 @@ func FuzzSignupBurstJA4(f *testing.F) {
 			posts = append(posts, record.Metric{Date: date, Source: "waf", Key: postKey, Value: post})
 		}
 		q := suspensionQuery{metrics: map[string][]record.Metric{
-			cwlogs.MetricSignupWAFHours:        hours,
-			cwlogs.MetricSignupWAFPostsTotal:   totals,
-			cwlogs.MetricSignupWAFPosts:        posts,
-			cwlogs.MetricSignupWAFJA4WindowMax: {m(fp, v)},
-			cwlogs.MetricSignupWAFJA4WindowIPs: {m(fp, ips)},
-			cwlogs.MetricSignupWAFJA4IPs:       {m(ipKey1, v), m(ipKey2, v)},
+			cwlogs.MetricWAFSignupHours:        hours,
+			cwlogs.MetricWAFSignupPostsTotal:   totals,
+			cwlogs.MetricWAFSignupPosts:        posts,
+			cwlogs.MetricWAFSignupJA4WindowMax: {m(fp, v)},
+			cwlogs.MetricWAFSignupJA4WindowIPs: {m(fp, ips)},
+			cwlogs.MetricWAFSignupJA4IPs:       {m(ipKey1, v), m(ipKey2, v)},
 		}}
 		c := ja4Signup()
 		obs, err := c.Evaluate(context.Background(), q, appWindow, prefixAllowlist(t))
