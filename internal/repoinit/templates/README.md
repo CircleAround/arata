@@ -16,7 +16,7 @@ AWS のログを [arata](https://github.com/CircleAround/arata) で定時に監�
 |---|---|---|
 | `.github/workflows/` | 定時の監査、finding の片付け、試しの通知、PR の検査、クラウドの事業者の IP の範囲の取り直し (下の「クラウドの事業者の IP の範囲」。`--collect-every` を付けたときは、取得だけの定時も。下の 9) | 手で直さない (下の「版を上げる・アカウントを足す」) |
 | `ip-ranges.tsv` | クラウドの事業者の IP の範囲の一覧 (`arata-ipranges.yml` が作る。最初は無い) | 手で直さない。取り直しの PR で入れる |
-| `github/` | GitHub の設定の Terraform (非公開、fork の禁止、main の保護、Actions の許可、environment `audit`)。秘密には触れない | 同上 |
+| `github/` | GitHub の設定の Terraform (非公開、main の保護、Actions の許可、environment `audit`。fork の禁止は確かめるだけ)。秘密には触れない | 同上 |
 | `aws/<アカウント>/` | アカウントごとの `arata.yaml`・`allowlist.yaml`・`aratam.yaml` | **PR で育てる** (`arata repo init` は、既にあるものを書き直さない) |
 
 監査するアカウント: @@ACCOUNTS_TEXT@@
@@ -150,6 +150,17 @@ terraform -chdir=github apply
 - PR の承認を必須にするなら、`-var required_approving_review_count=1` を付けます (2 人以上で運用するときに勧めます)
 - main の保護と environment は、非公開のリポジトリでは GitHub の有料プランが要ります
 - Terraform の state は手元に残ります (`.gitignore` 済み)。別の人が当てるときは、上の `import` で取り込み直します
+- **fork の禁止は、Terraform が値を送らず、確かめるだけです** (`check "private_forking_forbidden"`)。非公開の fork を禁じた組織では、GitHub が値の送信を断るためです。
+  許しているなら、plan と apply の最後に警告が出て、`arata repo check --github` が ng になります。直し方は、組織の設定で非公開の fork を禁じる (勧めます) か、
+  このリポジトリだけ禁じるかです (repo check が両方のコマンドを出します)
+- **前の版の一式で作りかけのまま止まったとき** (`422 This organization does not allow private repository forking`): リポジトリは作られていて、
+  state に tainted で残っています。この版の一式に上げてから、取り込みを解いて当て直します。plan でリポジトリが作り直しにならないことを確かめてから apply します:
+
+  ```sh
+  terraform -chdir=github untaint github_repository.audit
+  terraform -chdir=github plan     # github_repository.audit が「作り直し」でないこと
+  terraform -chdir=github apply
+  ```
 - Terraform に無い設定 (fork の PR へのワークフローの権限、OIDC の `sub` の形、組織の fork の設定、書き込み権限を持つ人) は、説明書の「実行するリポジトリと環境を堅くする」で点検します
 
 ### 4. 秘密を登録する

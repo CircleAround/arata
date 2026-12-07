@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/CircleAround/arata/internal/aratamscaffold"
+	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/jsonschema/schematest"
 	"github.com/CircleAround/arata/internal/notify"
 )
@@ -115,7 +116,7 @@ func TestCheckFilesReportsDifferences(t *testing.T) {
 	mustWrite(t, filepath.Join(dir, ".github/scripts/arata-secret-check.sh"), "#!/bin/sh\n")
 	mustWrite(t, filepath.Join(dir, "github/secrets/main.tf"), "# box\n")
 	mustWrite(t, filepath.Join(dir, "github/extra.tf"), "# mine\n")
-	edit(t, filepath.Join(dir, "github/main.tf"), `allow_forking = false`, `allow_forking = true`)
+	edit(t, filepath.Join(dir, "github/main.tf"), `prevent_destroy = true`, `prevent_destroy = false`)
 	o := run()
 	if o.OK {
 		t.Fatal("must not be ok")
@@ -322,6 +323,7 @@ type fakeGitHub struct {
 	auth        []string
 	status      map[string]int // path → 返す状態 (既定は 200)
 	branch      string
+	forking     string // リポジトリの応答の allow_forking の値 (JSON)。空なら項目を返さない
 	environment string // environments/audit の応答の本文。空なら 404
 	policies    string
 	envSecrets  []string
@@ -332,6 +334,7 @@ func newFakeGitHub() *fakeGitHub {
 	return &fakeGitHub{
 		status:      map[string]int{},
 		branch:      "main",
+		forking:     "false",
 		environment: `{"name":"audit","protection_rules":[{"id":1,"type":"branch_policy"}],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`,
 		policies:    `{"total_count":1,"branch_policies":[{"id":1,"name":"main","type":"branch"}]}`,
 		envSecrets:  append([]string{}, SecretNames...),
@@ -365,7 +368,11 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case repo:
 		b, _ := json.Marshal(f.branch)
-		fmt.Fprintf(w, `{"name":"security-audit","default_branch":%s,"private":true}`, b)
+		fork := ""
+		if f.forking != "" {
+			fork = `,"allow_forking":` + f.forking
+		}
+		fmt.Fprintf(w, `{"name":"security-audit","default_branch":%s,"private":true%s}`, b, fork)
 	case repo + "/environments/audit":
 		if f.environment == "" {
 			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
@@ -436,7 +443,7 @@ func TestCheckGitHubPasses(t *testing.T) {
 		t.Fatalf("%+v", o.Rows)
 	}
 	if len(rowsOf(o, ItemSecret, CheckOK)) != 3 || len(rowsOf(o, ItemEnvironment, CheckOK)) != 1 || len(rowsOf(o, ItemDeploymentBranches, CheckOK)) != 1 ||
-		len(rowsOf(o, ItemEnvironmentProtected, CheckOK)) != 1 || len(rowsOf(o, ItemRepositorySecret, CheckOK)) != 1 {
+		len(rowsOf(o, ItemEnvironmentProtected, CheckOK)) != 1 || len(rowsOf(o, ItemRepositorySecret, CheckOK)) != 1 || len(rowsOf(o, ItemForking, CheckOK)) != 1 {
 		t.Fatalf("%+v", o.Rows)
 	}
 	want := []string{
@@ -716,6 +723,36 @@ func TestAratamSlackMethodAgreesWithAratam(t *testing.T) {
 	for _, id := range []string{"c0123456789", "#general", "C012", "X0123456789", "C0123456789ABCDEFGHIJK"} {
 		if ValidChannel(id) {
 			t.Errorf("%s must not be a channel ID", id)
+		}
+	}
+}
+
+// fork の禁止は、Terraform の宣言ではなくリポジトリの値で確かめる (非公開の fork を禁じた組織では、宣言から送れない。Issue #169)。
+// allow_forking が true なら ng、項目が無ければ (読めない) warn。どちらも直し方を添える。
+func TestCheckGitHubForking(t *testing.T) {
+	for _, c := range []struct {
+		forking string
+		status  string
+		code    string
+	}{
+		{"false", CheckOK, ""},
+		{"true", CheckNG, codes.RepoForkingAllowed},
+		{"", CheckWarn, codes.RepoForkingAllowed},
+		{`"yes"`, CheckWarn, codes.RepoForkingAllowed}, // 形の違う応答は信用しない
+	} {
+		f := newFakeGitHub()
+		f.forking = c.forking
+		o := checkGitHub(t, f)
+		rows := rowsOf(o, ItemForking, c.status)
+		if len(rows) != 1 || rows[0].Code != c.code {
+			t.Errorf("allow_forking %q: %+v", c.forking, o.Rows)
+			continue
+		}
+		if c.status != CheckOK && len(rows[0].Fix) == 0 {
+			t.Errorf("allow_forking %q: 直し方が無い: %+v", c.forking, rows[0])
+		}
+		if c.status == CheckNG && o.OK {
+			t.Errorf("allow_forking %q: ng なのに OK", c.forking)
 		}
 	}
 }

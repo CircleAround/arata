@@ -69,6 +69,7 @@ const (
 	RepoSecretMissing            = "REPO_SECRET_MISSING"             // #nosec G101 -- ログの code の名前で、秘密の値ではない
 	RepoSecretUnused             = "REPO_SECRET_UNUSED"              // #nosec G101 -- ログの code の名前で、秘密の値ではない
 	RepoSecretOutsideEnvironment = "REPO_SECRET_OUTSIDE_ENVIRONMENT" // #nosec G101 -- ログの code の名前で、秘密の値ではない
+	RepoForkingAllowed           = "REPO_FORKING_ALLOWED"
 	GitHubAPIFailed              = "GITHUB_API_FAILED"
 )
 
@@ -177,6 +178,7 @@ var All = []Code{
 	{RepoSecretMissing, arataOnly, "一式の使う秘密が environment に登録されていない (repo check --github)"},
 	{RepoSecretUnused, arataOnly, "一式の使わない秘密が environment に残っている (repo check --github。警告)"},
 	{RepoSecretOutsideEnvironment, arataOnly, "リポジトリの (environment でない) 秘密が残っている (どのブランチのジョブにも渡る。repo check --github)"},
+	{RepoForkingAllowed, arataOnly, "リポジトリの allow_forking が false でない (非公開の fork を許している。読めなければ警告。repo check --github。ADR 0111)"},
 	{GitHubAPIFailed, arataOnly, "GitHub の API を読めなかった (認証・権限・リポジトリの名前。repo check --github)"},
 	{ListedQueryFailed, arataOnly, "一覧の IP に絞った問い合わせ (count_rule_status の listed。ADR 0069) が失敗し、その日の listed を作っていない (次の run で流し直す。警告)"},
 

@@ -108,6 +108,8 @@ func (g GitHub) get(ctx context.Context, path string, into any) error {
 type (
 	ghRepository struct {
 		DefaultBranch string `json:"default_branch"`
+		// AllowForking は形を確かめてから読む (真偽でなければ信用しない)。無ければ nil
+		AllowForking json.RawMessage `json:"allow_forking"`
 	}
 	ghEnvironment struct {
 		ProtectionRules []struct {
@@ -207,6 +209,7 @@ func CheckGitHub(ctx context.Context, o *CheckOutput, g GitHub, p Params) {
 	if !githubBranchRE.MatchString(branch) {
 		branch = ""
 	}
+	checkForking(o, p, r.AllowForking)
 
 	var e ghEnvironment
 	err := g.get(ctx, env, &e)
@@ -347,5 +350,25 @@ func checkSecrets(o *CheckOutput, p Params, slug string, names []string) {
 		o.add(ScopeGitHub, ItemSecretUnused, n, CheckWarn, codes.RepoSecretUnused,
 			"この一式が使わない秘密が、environment "+Environment+" に残っている。消すのは、その名前を使うワークフローが main に残っていないことを確かめてから",
 			"gh secret delete "+n+" --env "+Environment+" -R "+slug)
+	}
+}
+
+// checkForking は、リポジトリの非公開の fork の禁止を、リポジトリの値で確かめる (ADR 0111)。
+// 決定: Terraform の宣言は allow_forking を送らない (非公開の fork を禁じた組織では、作成の後の PATCH が 422 で止まる。Issue #169)。
+// 守りは組織の設定のほうが強いので、直し方は組織の設定を先に、このリポジトリだけの設定を次に出す。
+func checkForking(o *CheckOutput, p Params, raw json.RawMessage) {
+	fix := []string{
+		"gh api -X PATCH orgs/" + p.Owner + " -F members_can_fork_private_repositories=false   # 組織の設定で非公開の fork を禁じる (組織の所有者が打つ。強い守り)",
+		"gh api -X PATCH repos/" + p.Owner + "/" + p.Repo + " -F allow_forking=false   # このリポジトリだけ禁じる (組織が fork を許しているとき)",
+	}
+	switch strings.TrimSpace(string(raw)) {
+	case "false":
+		o.add(ScopeGitHub, ItemForking, "", CheckOK, "", "非公開の fork を禁じている (allow_forking: false)")
+	case "true":
+		o.add(ScopeGitHub, ItemForking, "", CheckNG, codes.RepoForkingAllowed,
+			"非公開の fork を許している (allow_forking: true)。fork には allowlist (アカウント ID・ARN) が写る", fix...)
+	default:
+		o.add(ScopeGitHub, ItemForking, "", CheckWarn, codes.RepoForkingAllowed,
+			"allow_forking を読めない (応答に無いか、形が違う)。GitHub の画面か次のコマンドで確かめる: gh api repos/"+p.Owner+"/"+p.Repo+" --jq .allow_forking", fix...)
 	}
 }
