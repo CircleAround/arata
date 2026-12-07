@@ -104,6 +104,9 @@ type Summary struct {
 	// Deferred は下限 (min_severity) より下で、この run では記録せずに次へ回した観測の数 (ADR 0082)。下限を書いたプロファイルの報告にだけ付く。
 	// 中身 (主体・Key) は出さない。
 	Deferred int `json:"deferred,omitempty"`
+	// SettledSeen は、片付け済み (resolve・期日後の snooze) の finding に、片付けた時点の証拠に覆われた観測が来た数 (ADR 0103 の 2 節)。
+	// 新規にも再通知にもせず、一覧に出さない。黙っていることが見えるように数だけ出す。
+	SettledSeen int `json:"settled_seen,omitempty"`
 }
 
 // CollectError は収集失敗 1 件。covered_from / covered_until は失敗するまでに取得できた期間 (取れていなければ空)。
@@ -160,6 +163,18 @@ type Finding struct {
 	// Triage は許す操作と根拠の文書 (`arata review --format json` の triage と同じ。ADR 0068 の 4 節)。run の report.json だけに載せる
 	// (以前の版の report.json と、期間の報告の open には無い)。片付けの案は、ここに無い操作を提案しない。aratam は LLM に渡さない。
 	Triage *TriageInfo `json:"triage,omitempty"`
+	// Evidence は finding の証拠の和 (ADR 0103 の 1 節)。何が増えたら出直すかの材料。値は data と同じく伏せる。schema 12 より前のストアの行には無い。
+	Evidence *Evidence `json:"evidence,omitempty"`
+	// EvidenceGrown は still_open のうち、報告の後 (この run) に同じ重大度のまま証拠が増えたもの (ADR 0103 の 4 節)。通知はしない (aratam は件数の 1 行だけ)。
+	EvidenceGrown bool `json:"evidence_grown,omitempty"`
+}
+
+// Evidence は finding の証拠 (ADR 0103)。重大度・名前付きの値の集合・名前付きの段。truncated なら集合を上限で切った (何にも覆われない)。
+type Evidence struct {
+	Severity  string              `json:"severity"`
+	Sets      map[string][]string `json:"sets,omitempty"`
+	Levels    map[string]int64    `json:"levels,omitempty"`
+	Truncated bool                `json:"truncated,omitempty"`
 }
 
 // TriageInfo は finding の片付けで許す操作と、根拠の文書 (ADR 0068 の 4 節)。

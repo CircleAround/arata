@@ -17,7 +17,7 @@ func TestOutputSchemasAreFixed(t *testing.T) {
 	schematest.Golden(t, schematest.Spec{Name: ProfilesSchema, Version: ProfilesSchemaVersion, Versioned: true, Type: ProfilesView{},
 		Description: "arata profiles --format json の出力。プロファイルごとに実際に走るチェックとパラメータ (由来つき)、どのプロファイルにも入っていないチェック"}, *updateSchemas)
 	schematest.Golden(t, schematest.Spec{Name: TriageResultSchema, Version: TriageResultSchemaVersion, Versioned: true, Type: TriageResult{},
-		Description: "arata ack / snooze / resolve --format json の出力。渡した finding ID ごとの結果 (書いた・試しで通った・止めた・書いていない)。止めた ID の理由は code (ADR 0080)"}, *updateSchemas)
+		Description: "arata ack / snooze / resolve --format json の出力。渡した finding ID ごとの結果 (書いた・試しで通った・止めた・書いていない・既に resolved への resolve で何もしていない)。止めた ID の理由は code (ADR 0080・0103)"}, *updateSchemas)
 	// 最上位が配列の出力は、今の形を版 1 として固定する (schema / schema_version の項目は持てない)
 	schematest.Golden(t, schematest.Spec{Name: ReviewSchema, Version: ReviewSchemaVersion, Type: []ReviewItem{},
 		Description: "arata review --format json の出力。未対応の finding の配列 (最上位が配列。schema の項目は無い)。data の中身はチェックごとで、このスキーマでは縛らない"}, *updateSchemas)

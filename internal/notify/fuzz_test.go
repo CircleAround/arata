@@ -862,13 +862,14 @@ func FuzzSlackConfig(f *testing.F) {
 
 // FuzzLLMInput: LLM に渡す report.json は、どんな入力でも
 //   - 読める JSON なら読める JSON のまま (壊さない)
-//   - silenced と、finding の配列 (findings の各節・already_reported・info) の各要素の triage を持たない
+//   - silenced と、finding の配列 (findings の各節・already_reported・info) の各要素の triage・evidence (ADR 0103) を持たない
 //   - finding の数と id は変えない (除くのは triage だけ)
 func FuzzLLMInput(f *testing.F) {
 	f.Add([]byte(`{"findings":{"new":[{"id":"a1","check":"root_usage","triage":{"allowed":["snooze"]}}]},"info":[{"id":"b2","triage":null}],"silenced":{"x":1}}`))
 	f.Add([]byte(`{"findings":{"new":null,"still_open":[{"id":"c3","data":{"triage":"keep"}}]},"already_reported":"x"}`))
 	f.Add([]byte(`{"findings":[1,2],"info":[[]],"silenced":null}`))
 	f.Add([]byte(`not json`))
+	f.Add([]byte(`{"findings":{"still_open":[{"id":"g1","evidence":{"severity":"high","sets":{"sources":["x"]}},"evidence_grown":true}]}}`))
 	f.Add([]byte(`{"findings":{"new":[{"id":"e1","check":"ecs_exec","data":{"commands":["sh -c x"],"commands_more":2,"command_kinds":["shell_c"]}}]},"info":[{"check":"ecs_exec","data":"x"}]}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		var r schema.Report
@@ -906,6 +907,9 @@ func FuzzLLMInput(f *testing.F) {
 			for _, e := range l {
 				if _, ok := e["triage"]; ok {
 					t.Fatalf("%s: triage left: %s", name, out)
+				}
+				if _, ok := e["evidence"]; ok {
+					t.Fatalf("%s: evidence left: %s", name, out)
 				}
 				// ecs_exec の data.commands と commands_more は LLM に渡さない (ADR 0072)
 				var check string

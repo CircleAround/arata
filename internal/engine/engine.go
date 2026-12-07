@@ -57,6 +57,10 @@ const (
 	CodeStoreConflict = codes.StoreConflict
 	// CodeAckRefused は high 以上の finding の ack を止めたとき (ADR 0068)。
 	CodeAckRefused = codes.AckRefused
+	// CodeFindingResolved は既に resolved の finding への ack・snooze を止めたとき (ADR 0103 の 3 節)。
+	CodeFindingResolved = codes.FindingResolved
+	// CodeFindingNotFound は片付けに渡した finding の ID がストアに無いとき (ADR 0103 の 3 節)。
+	CodeFindingNotFound = codes.FindingNotFound
 	// CodeStoreUnavailable は s3:// のストアに問い合わせられない (権限・通信)。破損ではないので rebuild はしない。
 	CodeStoreUnavailable = codes.StoreUnavailable
 	// CodeInterrupted は SIGINT / SIGTERM で止まった (設定の誤りではない。もう一度実行する)。
@@ -976,6 +980,10 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		return EvalResult{}, err
 	}
 	res := EvalResult{ChecksRun: []string{}, ChecksSkipped: []report.SkippedCheck{}}
+	// 証拠の列を整える (schema 12 への移行と、古い版で片付けた行。ADR 0103 の 9 節)
+	if err := e.reconcileEvidence(ctx); err != nil {
+		return EvalResult{}, err
+	}
 	// 人が allowlist.yaml を直接編集して承認した主体の finding を解消する (approve を経由しない経路)
 	resolved, err := e.resolveAllowlisted(ctx, e.al, w.To, e.deps.Now(), "")
 	if err != nil {

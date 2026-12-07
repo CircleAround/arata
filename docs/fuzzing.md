@@ -31,7 +31,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/notify` | `FuzzParseSummary` | LLM の出力 (text の要約) | 検査を通った文だけが残る。重大度の床・approve の提案の制限。欠落の補完。本文は 3,800 字以内で、緊急の finding の行と LLM の注記が残る。URL・メンション・`<` `>`・目に見えない文字が無い |
 | | `FuzzParseBlockNotes` | LLM の出力 (blocks の要約と「→」) | 「まず対応」の id だけ・1 行・上限以内。Block Kit の上限。「まず対応」の finding が全部載る |
 | | `FuzzNotifyTextByCheck` | report.json のチェック名・重大度 (通知用の text の内訳) | 1 行で、`<` `>`・コード・太字の記号が残らない。チェック名は英数字と `_ . / -` だけ。並ぶのは上限の種類まで。上限以内なら件数の合計は新規 (info を除く) の数 |
-| | `FuzzLLMInput` | report.json (LLM に渡す前) | 読める JSON は読める JSON のまま。silenced と、finding の配列の各要素の triage が残らない。finding の数と id は変わらない |
+| | `FuzzLLMInput` | report.json (LLM に渡す前) | 読める JSON は読める JSON のまま。silenced と、finding の配列の各要素の triage・evidence (ADR 0103) が残らない。finding の数と id は変わらない |
 | | `FuzzParseWriteups` | LLM の出力 (WAF の提案の書き起こし) | BLOCK に強める記述・Block の action・コードフェンスが残らない (目に見えない文字を挟んでも)。規則の行が残る。waf-proposals.md の見出しを増やせない |
 | | `FuzzRunWithReport` | report.json | 通知の流れ全体 (provider: none、text と blocks、timezone は UTC と夏時間のあるゾーン) がパニックしない。Slack の上限。`<` `>` のエスケープ |
 | | `FuzzLogValuesStayInert` | ログ由来の値 (summary・key・data・path) | どの書式でも行を増やせない。目に見えない文字と `<` `>` が残らない (run と期間レポート) |
@@ -45,6 +45,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/collect/cwlogs` | `FuzzNormalizePath` `FuzzMaskSample` `FuzzHistPercentiles` `FuzzBrokenDay` | パス、ログの行、レートの度数・解釈率の行 (Insights の結果) | クエリ・フラグメントとメールアドレスの形が残らない。冪等。サンプル行は伏せてから切り、制御文字を残さない。分位数は p50 ≤ p99 ≤ max で、どれも度数の値。日ごとの解釈率の判定は、閾値を下回った最初の日を返し、それより前の日の行だけを残す (ADR 0096) |
 | | `FuzzSplitStream` `FuzzOutsideStreams` | 解釈率の行の印、ストリームの名前 (Insights の結果。ADR 0097) | 印が stream_prefix と同じ行だけが中 (印の列を除く)、印の無い行だけが外。行を増やさず、元の行を書き換えない。doctor が示す接頭辞は、形式に合う行があり、自分とほかのソースの接頭辞に当たらず、制御文字を含まず 140 文字以内 |
 | `internal/checks` (user_multi_source) | `FuzzRelayWideCount` | 日の値の key の送り元の IP (ログ由来) | 中継の出口をまとめた広い送り元の数は、まとめる前の数を超えない。残した IP が全部なら、中継でない広い送り元の数 + 中継の事業者の数 (とまとめる前の数の小さい方) に等しい。relay_sources の ips の和は中継の出口の数 (ADR 0104) |
+| `internal/checks` (証拠) | `FuzzEvidence` | finding の data・Fingerprint (ログ由来)、ストアの証拠の JSON | 切っていない証拠は自分を覆い、和は両方を覆う。重い重大度は軽い証拠に覆われない。JSON を往復しても変わらない。集合は 256 個・値は 200 バイト (正しい UTF-8) に収まり、切った証拠は何にも覆われない (ADR 0103) |
 | `internal/checks` (waf_review) | `FuzzLabelMatches` | WAF の設定のラベル・ルール名・LabelMatchStatement の鍵 | 前の名前空間を省いた鍵は、マネージドのグループのラベルにも WebACL の外のラベルにも一致しない (ADR 0070) |
 | | `FuzzQueryLiterals` | 設定の glob・接頭辞・正規表現 | Insights の `/.../` と `"..."` を抜け出さない。Go の regexp でも同じ意味 |
 | | `FuzzParseValues` | Insights の結果の値 | 時刻・日・件数 (有限で負でない)・IP の範囲 |

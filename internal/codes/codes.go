@@ -31,6 +31,8 @@ const (
 	StoreCorrupt           = "STORE_CORRUPT"
 	StoreConflict          = "STORE_CONFLICT"
 	AckRefused             = "ACK_REFUSED"
+	FindingResolved        = "FINDING_RESOLVED"
+	FindingNotFound        = "FINDING_NOT_FOUND"
 	StoreUnavailable       = "STORE_UNAVAILABLE"
 	Interrupted            = "INTERRUPTED"
 	RunMissed              = "RUN_MISSED"
@@ -138,6 +140,8 @@ var All = []Code{
 	{StoreCorrupt, arataOnly, "SQLite を開けない・S3 のストアに raw があるのに SQLite が無い"},
 	{StoreConflict, arataOnly, "s3:// のストアを別の実行が先に書いた (何も上書きしていない)"},
 	{AckRefused, arataOnly, "片付けの表が許さない ack を止めた (high・critical と、同じ Key で重大度の上がる余地の無い行。approve / snooze / resolve を使う。ADR 0068)"},
+	{FindingResolved, arataOnly, "既に resolved の finding への ack・snooze を止めた (resolve は何もせずに通す。同じ証拠では戻らない。ADR 0103)"},
+	{FindingNotFound, arataOnly, "片付け (ack・snooze・resolve・approve) に渡した finding の ID がストアに無い (arata review で ID を確かめる。ADR 0103)"},
 	{StoreUnavailable, arataOnly, "s3:// のストアに問い合わせられない (権限・通信)"},
 	{Interrupted, arataOnly, "SIGINT / SIGTERM で止まった"},
 	{RunMissed, arataOnly, "前回の実行から周期の 2 倍以上空いた"},
