@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/CircleAround/arata/internal/allowlist"
@@ -12,6 +13,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/ipranges"
+	"github.com/CircleAround/arata/internal/ja4"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
 )
@@ -30,8 +32,13 @@ import (
 //   - 複数のソースの値は足す (別のソースは別のアプリのログ)
 //   - lock に凍結の行が無い当たり (lock_without_suspension。ADR 0106 の 2 節) は data と summary に添える。重大度は変えない
 //     (罠が凍結を言ったのに凍結の行が無いのは、アプリの側の凍結の失敗か行の出し忘れ。送り元の怪しさは変わらない。doctor が warn にする)
+//   - JA4 (ADR 0106 の 1 節・追記): trap_hit.waf_paths と signup_waf.sources を書けば、WAF のログの罠の入口の要求の JA4 (signup_waf_trap_ja4) を、
+//     アプリの当たりの時刻 (最初と最後) の前後 1 分で送り元に引き当てる。同じ日に同じ JA4 の別の送り元の finding があれば、互いを related で指す (same_ja4_ips)。
+//     JA4 は同じブラウザの多くの正規の利用者で同じ値になるので、Key にも重大度にも使わない
 type TrapHit struct {
 	Config config.TrapHit
+	// WAF は signup_waf の設定 (罠の入口の要求の JA4 を読むソース)。sources が空か Config.WAFPaths が空なら JA4 を添えない。
+	WAF config.SignupWAF
 	// Ranges はクラウドの事業者の範囲 (ADR 0095)。nil なら data に cloud を添えない。
 	Ranges *ipranges.Table
 }
@@ -51,6 +58,16 @@ func (c TrapHit) Disabled() string {
 	return ""
 }
 
+// OptionalNeeds は、罠の入口のパスと signup_waf.sources を書いたときの waf_signup (JA4 を添える。取れなくても skip しない)。
+func (c TrapHit) OptionalNeeds() []record.Kind {
+	if !c.readsJA4() {
+		return nil
+	}
+	return []record.Kind{record.KindWAFSignup}
+}
+
+func (c TrapHit) readsJA4() bool { return len(c.WAF.Sources) > 0 && len(c.Config.WAFPaths) > 0 }
+
 // trapValue は送り元 1 つの、ある日の値 (ソースをまたいで足す)。
 type trapValue struct {
 	lock, record, other float64
@@ -60,6 +77,7 @@ type trapValue struct {
 	reasons             map[string]float64
 	first, last         float64
 	noSusp              float64 // lock なのに凍結の行が無い数
+	ja4                 map[string]bool
 }
 
 func (v *trapValue) severity() Severity {
@@ -140,6 +158,11 @@ func (c TrapHit) Evaluate(ctx context.Context, q store.Query, w collect.Window, 
 			}
 		}
 	}
+	if c.readsJA4() {
+		if err := c.attachJA4(ctx, q, dates, vals); err != nil {
+			return nil, err
+		}
+	}
 	var obs []Observation
 	for _, date := range dates {
 		reported := map[string]*trapValue{}
@@ -150,6 +173,12 @@ func (c TrapHit) Evaluate(ctx context.Context, q store.Query, w collect.Window, 
 			reported[ip] = v
 		}
 		groups := map[string][]string{} // 束 → 送り元
+		byJA4 := map[string][]string{}  // JA4 → 送り元
+		for ip, v := range reported {
+			for fp := range v.ja4 {
+				byJA4[fp] = append(byJA4[fp], ip)
+			}
+		}
 		for ip := range reported {
 			if p, ok := trapPrefix(ip); ok {
 				groups[p] = append(groups[p], ip)
@@ -169,11 +198,52 @@ func (c TrapHit) Evaluate(ctx context.Context, q store.Query, w collect.Window, 
 				}
 			}
 			sort.Strings(siblings)
+			sameJA4 := map[string]bool{}
+			for fp := range reported[ip].ja4 {
+				for _, s := range byJA4[fp] {
+					if s != ip {
+						sameJA4[s] = true
+					}
+				}
+			}
 			shared, _ := sharedSourceOn(al, ip, date)
-			obs = append(obs, c.observe(ip, date, p, siblings, reported[ip], shared))
+			o := c.observe(ip, date, p, siblings, reported[ip], shared)
+			if len(reported[ip].ja4) > 0 {
+				o.Data["ja4"] = sortedKeys(reported[ip].ja4)
+			}
+			if len(sameJA4) > 0 {
+				o.Data["related"] = []string{trapHitName}
+				o.Data["same_ja4_ips"] = sortedKeys(sameJA4)
+				o.Summary += fmt.Sprintf("。同じ指紋 (JA4) の %d つの送り元も当たった", len(sameJA4))
+			}
+			obs = append(obs, o)
 		}
 	}
 	return obs, nil
+}
+
+// attachJA4 は、罠の入口の要求の JA4 を、当たりの時刻の前後 1 分で送り元に引き当てる (数える WAF のソースだけ)。
+func (c TrapHit) attachJA4(ctx context.Context, q store.Query, dates []string, vals map[string]map[string]*trapValue) error {
+	ms, err := q.Metrics(ctx, store.MetricFilter{Metric: cwlogs.MetricWAFSignupTrapJA4, From: dates[0], To: dates[len(dates)-1]})
+	if err != nil {
+		return err
+	}
+	for _, m := range ms {
+		parts := strings.Split(m.Key, "|")
+		if len(parts) != 3 || !c.WAF.Covers(m.Source) || !(m.Value >= 1) || !ja4.Valid(parts[2]) {
+			continue
+		}
+		v := vals[m.Date][parts[0]]
+		sec, err := strconv.ParseFloat(parts[1], 64)
+		if v == nil || err != nil || v.first == 0 || sec < v.first-60 || sec > v.last+60 {
+			continue
+		}
+		if v.ja4 == nil {
+			v.ja4 = map[string]bool{}
+		}
+		v.ja4[parts[2]] = true
+	}
+	return nil
 }
 
 // trapPrefix は送り元の束 (IPv4 の /24・IPv6 の /48)。
