@@ -47,6 +47,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"rate_limited_ip":         "アプリの回数の制限 (429) が 1 日に集まった IP。user_sources を書けば、同じ IP からログインできた利用者の数を添える (low)",
 	"signup_burst":            "同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む",
 	"user_inactive_access":    "有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)",
+	"source_volume_drop":      "cloudwatch-logs のソースの日の行の数が、同じ曜日と直近の中央値の小さいほうから大きく減った日 (ログの停止・形の変更・権限の外れ)。止まったは high、大きな減りは medium。sources が要る。ログを引かず、ほかのチェックの収集が残した日の値を読む (ADR 0109)",
 	"trap_hit":                "アプリの罠 (ふつうの利用者が触れない入口・隠した項目・存在しない ID) に当たった送り元。lock は high、record は medium。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0106)",
 	"account_suspension":      "アプリの凍結の急増 (by の種類ごとに時間帯の平常帯と比べる。medium) と、API の鍵による凍結 (鍵ごとの平常帯。平常の無い鍵は api_key_min_count。high)。sources が要る。クエリを足さない (ADR 0106)",
 	"account_suspension_open": "解除されないまま open_days を過ぎた凍結が、種類ごとの max_open を超えた (state 型。low、罠の凍結 system は medium)。設定は account_suspension を読む (ADR 0106)",
@@ -233,6 +234,13 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"posture.min_password_length":                 "IAM パスワードポリシーの最小文字数の下限",
 	"log_hygiene.sources":                         "見る cloudwatch-logs のソースの id (例 [app_prod])。空なら何も読まない。weekly の run ごとに 1 本、種類ごとの行数だけを数える。集計条件",
 	"log_hygiene.kinds":                           "数える種類: " + strings.Join(config.LogHygieneKinds(), " / ") + "。集計条件",
+	"source_volume_drop.sources":                  "量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。空なら何も見ない。ほかのチェックが読むソースだけが判定できる (どれも読まなければ coverage.notes に出る)。集計条件",
+	"source_volume_drop.baseline_days":            "平常帯 (中央値) に使う直近の日数 (7〜60)。読み終えた日だけを数える",
+	"source_volume_drop.weekday_weeks":            "同じ曜日の平常帯 (中央値) に使う週の数 (1〜8)。直近の平常帯と小さいほうで比べる",
+	"source_volume_drop.min_weekday_points":       "同じ曜日の平常帯を使うのに要る、読み終えた同じ曜日の日の数。足りなければ直近の平常帯だけと比べる",
+	"source_volume_drop.drop_ratio":               "行の数が平常帯のこの割合以下で medium (大きく減った)",
+	"source_volume_drop.stop_ratio":               "行の数が平常帯のこの割合以下で high (止まった)。drop_ratio より小さく",
+	"source_volume_drop.min_lines":                "平常帯の行の数がこれ未満のソースは判定しない (少ないソースの割合は揺れで大きく動く)",
 	"log_hygiene.param_fields":                    "unfiltered_param が見る送信項目の名前 (例 [name, address, tel]。1〜64 字の英数字・_・-、32 個まで)。集計条件",
 	"waf_review.top_paths":                        "wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので overrides では変えられない",
 	"waf_review.rate_path_groups":                 "1 IP あたりの件数を分けて測るパスの接頭辞 (どれにも当たらなければ「その他」)。集計条件",
@@ -322,7 +330,7 @@ const silencedComment = "報告に「黙らせているもの」(ack・snooze �
 // Profiles は雛形のプロファイル。決定: daily には hourly のチェックも入れる (hourly を回さず daily だけ運用しても拾えるように。
 // 両方回しても hourly で報告済みの事象は daily の already_reported に回り、二重には鳴らない)。
 var Profiles = []Profile{
-	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・trap_hit は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
+	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
 	// 決定 (ADR 0101 の 3 節。15 分の取得の実装で時間を測って決めた): fast は hourly と同じチェック (アプリの 4 つに、CloudTrail の 4 つと trap_hit・account_suspension も)。
 	// 15 分の取得の一式は fast だけを判定する (hourly と 2 回の run にすると、1 回のジョブが 1 分を超えて課金が倍になる。設計書の決定)
 	{Name: "fast", Window: "1h", Comment: "15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する",

@@ -60,6 +60,8 @@ type Checks struct {
 	Posture           Posture           `yaml:"posture"`
 	// LogHygiene はアプリのログに残った「載せるべきでない値」を種類ごとの行数で見る weekly のチェック (ADR 0050。loghygiene.go)。
 	LogHygiene LogHygiene `yaml:"log_hygiene"`
+	// SourceVolumeDrop は cloudwatch-logs のソースの日の行の数の急落を見る daily のチェック (ADR 0109。volume.go)。
+	SourceVolumeDrop SourceVolumeDrop `yaml:"source_volume_drop"`
 }
 
 // CredentialHygiene は credential_hygiene の設定。
@@ -606,6 +608,7 @@ func (c *Checks) applyDefaults() {
 		ua.ReturnGap = "24h"
 	}
 	c.UserMultiSource.applyDefaults()
+	c.SourceVolumeDrop.applyDefaults()
 	c.ClientMismatch.applyDefaults()
 	if len(c.UnusedRegionActivity.ComputeAPIs) == 0 {
 		c.UnusedRegionActivity.ComputeAPIs = DefaultComputeAPIs
@@ -744,6 +747,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.UserInactiveAccess.validate(); err != nil {
 		return fmt.Errorf("user_inactive_access: %w", err)
+	}
+	if err := c.SourceVolumeDrop.validate(); err != nil {
+		return fmt.Errorf("source_volume_drop: %w", err)
 	}
 	if err := c.UserMultiSource.validate(); err != nil {
 		return fmt.Errorf("user_multi_source: %w", err)

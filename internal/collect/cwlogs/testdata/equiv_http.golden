@@ -1,6 +1,7 @@
 2026-10-20|endpoint_abuse_count|signup|23:50 = 1
 2026-10-20|endpoint_abuse_follow|signup>message|23:50 = 1
 2026-10-20|endpoint_abuse_ips|signup|23:50 = 1
+2026-10-20|lines_hours| = 24
 2026-10-20|lines_matched| = 555
 2026-10-20|lines_total| = 558
 2026-10-20|probe_hits|198.51.100.10 = 6
@@ -20,6 +21,7 @@
 2026-10-21|endpoint_abuse_ips|signup|03:20 = 25
 2026-10-21|endpoint_abuse_ua_ips|message|03:30|1e334bbc = 6
 2026-10-21|endpoint_abuse_ua_ips|signup|03:20|1e334bbc = 22
+2026-10-21|lines_hours| = 9
 2026-10-21|lines_matched| = 626
 2026-10-21|lines_total| = 629
 2026-10-21|probe_hits|198.51.100.8 = 5

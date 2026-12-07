@@ -28,6 +28,7 @@ posture               posture                    permission  ok      -          
 -                     -                          check       warn    -              probe_paths は skip される: no http_access source (profile daily)
 -                     -                          check       warn    -              rate_limited_ip は skip される: no http_access source (profile daily)
 -                     -                          check       warn    -              signup_burst は skip される: checks.signup_burst.sources and path_sources are empty (nothing to read; see `arata help ai playbook signup_burst`) (profile daily, fast, hourly)
+-                     -                          check       warn    -              source_volume_drop は skip される: checks.source_volume_drop.sources is empty (nothing to read; see `arata help ai playbook source_volume_drop`) (profile daily)
 -                     -                          check       warn    -              trap_hit は skip される: checks.trap_hit.sources is empty (nothing to read; see `arata help ai playbook trap_hit`) (profile daily, fast, hourly)
 -                     -                          check       warn    -              user_denied は skip される: checks.user_denied.sources is empty (nothing to read; see `arata help ai playbook user_denied`) (profile daily)
 -                     -                          check       warn    -              user_id_enumeration は skip される: checks.user_id_enumeration.sources is empty (nothing to read; see `arata help ai playbook user_id_enumeration`) (profile daily)
@@ -41,4 +42,4 @@ posture               posture                    permission  ok      -          
 
 必要な IAM action: access-analyzer:ListAnalyzers, access-analyzer:ListFindings, account:ListRegions, cloudtrail:DescribeTrails, cloudtrail:GetTrailStatus, cloudtrail:LookupEvents, elasticloadbalancing:DescribeLoadBalancers, guardduty:GetDetector, guardduty:GetFindings, guardduty:ListDetectors, guardduty:ListFindings, iam:GenerateCredentialReport, iam:GetAccountPasswordPolicy, iam:GetAccountSummary, iam:GetCredentialReport, s3:GetAccountPublicAccessBlock, wafv2:GetWebACLForResource
   (iam:GenerateCredentialReport だけは書き込み系: 認証情報レポートの生成のみ。拒否されても 4 時間以内に生成済みのレポートがあれば使う)
-結果: ng 2 / warn 19
+結果: ng 2 / warn 20

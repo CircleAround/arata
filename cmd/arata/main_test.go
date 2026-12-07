@@ -360,7 +360,7 @@ func TestExitCodes(t *testing.T) {
 			t.Fatalf("report must still be emitted: %v", err)
 		}
 		cov := rep["coverage"].(map[string]any)
-		if len(cov["sources_failed"].([]any)) != 1 || len(cov["checks_skipped"].([]any)) != 31 { // 利用者ごとの 3 つ・signin_session (session_lookback を書いていない)・signup_burst (path_sources が空) を含む
+		if len(cov["sources_failed"].([]any)) != 1 || len(cov["checks_skipped"].([]any)) != 32 { // 利用者ごとの 3 つ・signin_session (session_lookback を書いていない)・signup_burst (path_sources が空)・source_volume_drop (sources が空) を含む
 			t.Fatalf("coverage: %v", cov)
 		}
 		if sf := cov["sources_failed"].([]any)[0].(map[string]any); sf["source"] != "trail" || sf["code"] != "ACCESS_DENIED" {

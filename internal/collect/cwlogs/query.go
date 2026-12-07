@@ -11,6 +11,7 @@ import (
 const (
 	MetricLinesTotal     = "lines_total"      // 総行数 (key なし)
 	MetricLinesMatched   = "lines_matched"    // 形式プロファイルで解釈できた行数 (key なし)
+	MetricLinesHours     = "lines_hours"      // その日のうち、読み終えた時の数 (key なし。0〜24。行が 0 の時も数える。ADR 0109 の 2 節)
 	MetricSignInFailures = "sign_in_failures" // http_access: sign-in 失敗 (key = ip)
 	MetricProbeHits      = "probe_hits"       // http_access: 機密パスへの 403/404 (key = ip)
 	MetricProbePaths     = "probe_paths"      // http_access: 機密パスへの 403/404 (key = path)
