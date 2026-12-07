@@ -124,3 +124,23 @@ func TestEndpointDeniedSpikeNotOverridable(t *testing.T) {
 		}
 	}
 }
+
+// FuzzDeniedGroup は束の名前とパスの規則: 通った名前は日の値・時の値の key と、クエリの印の名前に入るので、
+// 区切り (| : ,)・空白・引用符・正規表現の記号を含まない。通ったパスは / で始まり、クエリの /…/ と '…' から抜け出せない (FuzzWAFPath と同じ規則)。
+func FuzzDeniedGroup(f *testing.F) {
+	for _, s := range [][2]string{{"login", "/users/sign_in"}, {"app_api", "/api/v1/**"}, {"a|b", "/a"}, {"Login", "/a"}, {"", "/"}, {"a:b", "/a'b"}, {strings.Repeat("a", 33), `/a"b`}} {
+		f.Add(s[0], s[1])
+	}
+	f.Fuzz(func(t *testing.T, name, path string) {
+		d := EndpointDeniedSpike{Statuses: []int{401}, Groups: []DeniedGroup{{Name: name, Paths: []string{path}}}}
+		if d.validate() != nil {
+			return
+		}
+		if len(name) == 0 || len(name) > 32 || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+			t.Fatalf("通ってはいけない名前: %q", name)
+		}
+		if !strings.HasPrefix(path, "/") || len(path) > 201 || strings.ContainsAny(path, "'\"\\ \t\r\n|()[]{}+?^$,#") {
+			t.Fatalf("通ってはいけないパス: %q", path)
+		}
+	})
+}

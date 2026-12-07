@@ -57,7 +57,9 @@ const nginxParse = `parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A
 
 // ALB アクセスログ: `type time elb client:port target:port req_t target_t resp_t elb_status target_status rx tx "request" "ua" ...`。
 // client は IPv6 でも最後の `:port` を外す。path は `METHOD scheme://host:port/path?query HTTP/x` から取り出す。
-const albParse = `parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/`
+// app_status はターゲットのステータス (届いていなければ "-")。endpoint_denied_spike は ALB 自身の 400 と WAF の BLOCK を除くためにこれで数える (ADR 0112 の 3 節)。
+// 名前付きの捕獲を足しただけで、当たる行は変わらない
+const albParse = `parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/`
 
 // WAFv2 のログは JSON なので Insights が自動でフィールド化する。
 const wafPrelude = `fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method`
@@ -79,7 +81,7 @@ func ProfileFor(src config.Source) (Profile, error) {
 		p.setFields("ip", "path", "method", "status", "ua")
 	case config.FormatALBAccess:
 		body, p.MatchField = albParse, "path"
-		p.setFields("ip", "path", "method", "status", "ua", "duration")
+		p.setFields("ip", "path", "method", "status", "app_status", "ua", "duration")
 	case config.FormatWAFv2:
 		body, p.MatchField = wafPrelude, "action"
 		p.setFields("action", "rule", "ip", "path", "method")
