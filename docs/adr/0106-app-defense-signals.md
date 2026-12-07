@@ -489,4 +489,9 @@ retention:
 - **`lock_without_suspension` の日の値の名前は `trap_lock_without_suspension`**: 罠の日の値 (`trap_*`) と並べる。送り元ごとは `trap_ip_lock_without_suspension` (A)
 - **凍結の行が形に合わない lock は数えない**: 凍結の行はあったので、「行が無い」ではない (`suspension_invalid` に数える)
 - **A の旧い部品は数えない**: A の時の部品は残る。凍結の行の数の列 (`a_susp_lines`) の無い部品の行は、凍結の行を読んでいないので「無い」と読まない
-- **重大度は変えない**: `lock_without_suspension` は trap_hit の data と summary に添えるだけ。罠が凍結を言ったのに行が無いのはアプリの側の問題で、送り元の怪しさは変わらない (doctor の warn で知らせる)
+- **重大度も証拠も変えない**: `lock_without_suspension` は trap_hit の data と summary に添えるだけ。罠が凍結を言ったのに行が無いのはアプリの側の問題で、送り元の怪しさは変わらない (doctor の warn で知らせる)。
+  数なので、0103 の証拠 (集合) にも入れない
+- **A の長さ**: 凍結の行は値ごとの突き合わせを置かず、つないだ組に形を 1 度だけ当てる (4 つとも必須で、どの値も空白を含まないので同じものを受ける)。それでも A に約 780 文字を足す
+  (罠は約 1230 文字)。actor (state・by)・auth・signup を全部読む設定では、罠と凍結に passed_exempt 2・after_reset 2 までなら上限 (9000 文字) に収まり、after_reset を 3 つにすると超える。
+  超える組み合わせは、ほかの行と同じく LongQueries が返し、config check と doctor が止める (`TestActivityQueryLengthCombinations`)。段 3 の後半は凍結の対象と操作者を A の軸に足すので、さらに長くなる。
+  A の長さの余白の作り方 (上限の見直し、罠と凍結の A を分けるかどうか) は後半の前に決める

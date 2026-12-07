@@ -358,9 +358,11 @@ func userProfile(st *requestStage, r *config.Request) error {
 		return err
 	}
 	if len(pg) > 0 {
+		// 決定 (A の長さ): 値ごとの突き合わせ (parse 4 本) を置かず、取り出した値をつないだ組に形を 1 度だけ当てる。4 つの値はどれも必須で、
+		// どの値の形も空白を含まないので、組の形への全体一致は値ごとの全体一致と同じものを受ける (FuzzSuspensionTuple)
 		st.suspFields = pg
-		add(rlSuspFlag, r.Suspension.Regex, pg)
-		expr := `coalesce(` + rlValid + `susp_action, ""), " ", coalesce(` + rlValid + `susp_id, ""), " ", coalesce(` + rlValid + `susp_by_kind, ""), " ", coalesce(` + rlValid + `susp_by_id, "")`
+		add(rlSuspFlag, r.Suspension.Regex, nil)
+		expr := `coalesce(` + rlPrefix + `susp_action, ""), " ", coalesce(` + rlPrefix + `susp_id, ""), " ", coalesce(` + rlPrefix + `susp_by_kind, ""), " ", coalesce(` + rlPrefix + `susp_by_id, "")`
 		parts = append(parts, "fields concat("+expr+") as "+rlSuspRaw, "parse "+rlSuspRaw+" /^(?<"+rlValid+"susp>"+suspTuplePattern+")$/")
 	}
 	st.userPrelude = strings.Join(parts, "\n| ")

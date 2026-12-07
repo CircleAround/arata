@@ -25,7 +25,7 @@
   `related: [trap_hit]`・`prefix`・`same_prefix_ips` (同じ IPv4 の /24・IPv6 の /48 の別の送り元も同じ日に当たったとき。互いを指す)、
   `shared`・`shared_note` (shared_sources の IP だけ。note は利用者が書いた文で、信用できない入力として扱う)、
   `cloud` (`{provider, region}`。設定の `ip_ranges` を書き、IP がクラウドの事業者の範囲に当たるときだけ。重大度は変えない。`arata help ai ip_ranges`)、
-  `lock_without_suspension` (lock なのに、同じ要求に凍結の行 `suspension action=lock by=system:…` が無い当たりの数。ソースが `request.suspension` も読むときだけで、あるときだけ。重大度は変えない)
+  `lock_without_suspension` (lock なのに、同じ要求に凍結の行 `suspension action=lock by=system:…` が無い当たりの数。ソースが `request.suspension` も読むときだけで、あるときだけ。重大度も証拠も変えない)
 - 証拠: 同じ Key (同じ送り元・同じ日) で、`names`・`kinds`・`results`・`ids` に無い値が来たら、片付けた後でも新しい証拠になる (ADR 0103・0106 の 6 節)
 - 材料は Logs Insights のクエリ user_activity を時の単位で続きから読んで作る (同じ時を 2 度読まない)。罠の行のために Insights のクエリは増えない
 - 罠の数は report の `coverage.formats[].requests.traps` (当たり・結果ごと・知らない値・形に合わず捨てた数) と、日の値 `trap_hits`・`trap_skip`・`trap_invalid`・`trap_unknown` に出る

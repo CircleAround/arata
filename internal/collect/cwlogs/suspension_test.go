@@ -37,9 +37,8 @@ func TestSuspensionQueries(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		`| parse rl_susp_action /^(?<rl_v_susp_action>[a-z_]{1,32})$/`,
-		`| parse rl_susp_id /^(?<rl_v_susp_id>[A-Za-z0-9_-]{1,64})$/`,
-		`| parse rl_susp_by_kind /^(?<rl_v_susp_by_kind>[a-z_]{1,32})$/`,
+		// 値をつないだ組に形を 1 度だけ当てる (値ごとの parse は置かない。A の長さ)
+		`| parse rl_sx /^(?<rl_v_susp>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/`,
 		"(?<rl_kp>", "count(rl_kp) as rl_susp_lines", "count(rl_v_susp) as rl_susps", "latest(rl_v_susp) as rl_susp",
 		"parse @message /(?<rl_lp>suspension action=)/", "sum(rl_susp_lines) as rl_kind_susp",
 	} {
@@ -48,6 +47,9 @@ func TestSuspensionQueries(t *testing.T) {
 		}
 	}
 	// 解釈率のクエリは凍結の対象と操作者の ID を軸にしない (行を増やさない)
+	if strings.Contains(lines, "rl_v_susp_action") {
+		t.Errorf("値ごとの parse を置いた:\n%s", lines)
+	}
 	by := lines[strings.LastIndex(lines, " by "):]
 	if !strings.Contains(by, "susp_action, susp_by_kind") || strings.Contains(by, "susp_id") || strings.Contains(by, "susp_by_id") {
 		t.Errorf("2 段目の軸: %s", by)

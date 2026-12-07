@@ -892,6 +892,8 @@ ATP・ACFP などのマネージドのルールグループが付けたラベル
   送り元ごとの `trap_ip_lock_without_suspension` (http_user_activity。A の軸に `susp_action`・`susp_by_kind` と列 `a_susp_lines` (凍結の行の数) を足す。0 は書かない)。
   trap_hit の data の `lock_without_suspension` に出る (重大度は変えない)
 - 決定 (旧い部品): A の時の部品は残るので、凍結の列 (`a_susp_lines`) の無い部品の行は「凍結の行が無い」と読まない (分からないものを数えない)
+- 決定 (長さ): 凍結の行は、取り出した 4 つの値をつないだ組に形を 1 度だけ当てる (値ごとの parse を置かない)。A に約 780 文字を足す。
+  actor・auth・signup を全部読む設定に罠と凍結を重ねると、passed_exempt 2・after_reset 2 までが上限に収まる目安。超えれば LongQueries が返し、config check と doctor が止める
 - 次の段 (3 段目の後半): 凍結の対象と操作者を A の軸に足し、時ごとの数 (`suspension_events_hour`)・操作者ごとの数 (`suspension_by_operator`)・解除されていない凍結の表 (`suspension_open`) と、
   チェック `account_suspension` (急増・API の鍵・残る凍結) を作る
 

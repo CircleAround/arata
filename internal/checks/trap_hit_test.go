@@ -2,6 +2,7 @@ package checks
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -142,5 +143,16 @@ func TestTrapHitLockWithoutSuspension(t *testing.T) {
 	}
 	if _, ok := obs["ip|198.51.100.8|2026-10-21"].Data["lock_without_suspension"]; ok {
 		t.Fatal("無いときに出した")
+	}
+	// 決定: 証拠 (ADR 0103) には入れない。数であり、アプリの側の問題 (doctor が warn) で、送り元の新しい振る舞いではない
+	without := o
+	without.Data = map[string]any{}
+	for k, v := range o.Data {
+		if k != "lock_without_suspension" {
+			without.Data[k] = v
+		}
+	}
+	if a, b := EvidenceOf(o), EvidenceOf(without); !reflect.DeepEqual(a.Sets, b.Sets) || !reflect.DeepEqual(a.Levels, b.Levels) {
+		t.Fatalf("証拠に入った: %s / %s", a.String(), b.String())
 	}
 }
