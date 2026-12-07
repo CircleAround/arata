@@ -529,3 +529,8 @@ retention:
 - **`max_open` に `other` を足す**: 知らない種類の上限 (既定 50)。7 節の 3 つの種類の既定は変えない
 - **`user_inactive_access` の related**: S の利用者の ID (`<種類>:<ID>` の ID) に、`system` の開いている凍結があれば `suspended_by: system`・`suspended_at` と `related` に `trap_hit` を添える。
   表 `suspension_open` は開いている凍結だけを持つので、解除された後の S には添えない
+
+### fast のプロファイルに入れるもの (2026-12-07、開発リードの判断)
+
+- 6 節の候補のうち、`trap_hit` (lock) と `account_suspension` (api_key) を 0101 の `fast` に入れた (雛形の `fast` は hourly と同じ周期のチェック。`min_severity: high` なので、届くのは lock・API の鍵の high だけで、record・急増の medium は daily のまま)。
+  入れないと、15 分の取得の一式 (hourly を回さない) では、これらの high が daily まで遅れる。`signup_burst` の束は段 4 の後に決める

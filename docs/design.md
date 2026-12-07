@@ -2225,9 +2225,9 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   high 以上は今の重大度と黙らせたときの重大度の重いほうで決め、並びはその重大度の高い順 → 黙らせた時刻の古い順。各 finding に最後の片付けの操作 (`last_action`: 理由・人・日時・forced)。
   Key・要約・理由・allowlist の対象は findings と同じく個人を特定できる値を伏せる。7 日・30 日は固定値 (設定は足さない)。状態は変えない。
   report.md には「黙らせているもの」の節を出し、理由はコードの中に入れる (Markdown として解釈させない)。`silenced` が無い報告は今までと 1 バイトも変わらない
-- 決定 (ADR 0101 の 3 節): 雛形に `fast` (`window: 1h`・`min_severity: high`、チェックは hourly と同じ。ただし `account_suspension` は ADR 0106 の 6 節で入れるかを別に決めるまで入れない) を入れる。
+- 決定 (ADR 0101 の 3 節): 雛形に `fast` (`window: 1h`・`min_severity: high`、チェックは hourly と同じ。ADR 0106 の 6 節の候補の `trap_hit`・`account_suspension` も入る。ADR 0106 の追記) を入れる。
   15 分の取得 (`--collect-every 15m --flash`) で判定するプロファイルで、アプリのチェックはソースに `parts: 15m` を書いたときに早まる。既存の設定には `config init --diff` の `missing_profile` で見える (暗黙には動かない)。
-  決定 (CloudTrail の 4 つと trap_hit も fast に入れ、15 分の回は fast の 1 回の run だけにする。2026-12-07 の実測): `--collect-every 1h --flash` の一式の 24 回のジョブで、
+  決定 (CloudTrail の 4 つと trap_hit・account_suspension も fast に入れ、15 分の回は fast の 1 回の run だけにする。2026-12-07 の実測): `--collect-every 1h --flash` の一式の 24 回のジョブで、
   `arata run --profile hourly` は 24〜41 秒 (中央値 29 秒)、取得は 20〜32 秒 (中央値 23 秒)、準備は 5 秒ほどで、ジョブは 1 分弱。
   15 分の回に hourly と fast の 2 回の run を置くと 85 秒ほどで、分への切り上げで 2 分 (1 アカウント 30 日で 5,760 分)。1 回にまとめれば 1 分前後 (2,880 分)。
   run の時間の大半はチェックの数でなくストアの取り出しと確定なので、チェックを足しても 1 回の run の時間はほとんど変わらない見込み

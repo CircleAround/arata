@@ -190,9 +190,9 @@ checks:
 		"unused_check user_multi_source |hourly, fast, daily",
 		"unused_check client_mismatch |hourly, fast, daily",
 		"unused_check trap_hit |hourly, fast, daily",
-		"unused_check account_suspension |hourly, daily",
+		"unused_check account_suspension |hourly, fast, daily",
 		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension",
-		"missing_profile profiles.fast |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit",
+		"missing_profile profiles.fast |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension",
 		"missing_profile profiles.weekly |credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene",
 		"param_changed checks.login_bruteforce.min_count 30|20",
 		// 節のあるチェックで、書いていないパラメータ (missing_param)。節の無いチェック (secret_access など) は出さない
@@ -524,7 +524,7 @@ func TestRecommendedWAFLabels(t *testing.T) {
 	}
 }
 
-// fast のプロファイル (ADR 0101 の 3 節): 15 分ごとに判定する。hourly と同じチェック (アプリの 4 つと CloudTrail の 4 つと trap_hit) を、重大度の下限 high で並べる。
+// fast のプロファイル (ADR 0101 の 3 節): 15 分ごとに判定する。hourly と同じチェック (アプリの 4 つと CloudTrail の 4 つと trap_hit・account_suspension) を、重大度の下限 high で並べる。
 // 雛形にそのまま入り、設定として読め、無い設定では config init --diff に missing_profile で出る (上の TestDiff)。
 func TestGenerateFastProfile(t *testing.T) {
 	reg := checks.NewRegistry()
@@ -546,8 +546,8 @@ func TestGenerateFastProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	fast := cfg.Profiles["fast"]
-	if fast.Window != time.Hour || fast.MinSeverity != "high" || strings.Join(fast.Checks, ",") != strings.TrimSuffix(strings.Join(cfg.Profiles["hourly"].Checks, ","), ",account_suspension") ||
-		slices.Contains(fast.Checks, "account_suspension") ||
+	if fast.Window != time.Hour || fast.MinSeverity != "high" || strings.Join(fast.Checks, ",") != strings.Join(cfg.Profiles["hourly"].Checks, ",") ||
+		!slices.Contains(fast.Checks, "account_suspension") || !slices.Contains(fast.Checks, "trap_hit") ||
 		!strings.Contains(strings.Join(fast.Checks, ","), "root_usage") || !strings.Contains(strings.Join(fast.Checks, ","), "client_mismatch") {
 		t.Fatalf("%+v", fast)
 	}
