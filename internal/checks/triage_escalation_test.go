@@ -58,6 +58,13 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return assumeDeniedKey, light[assumeDeniedKey], heavy[assumeDeniedKey]
 		},
 	},
+	"source_volume_drop": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			light := volumeObs(t, 2500) // 平常の 25% (大きく減った)
+			heavy := volumeObs(t, -1)   // 行が無い (止まった)
+			return "web", light["web"], heavy["web"]
+		},
+	},
 	"unused_region_activity": {
 		Medium: func(t *testing.T) (string, Observation, Observation) {
 			key := "eu-west-1|" + secUser

@@ -107,6 +107,10 @@ func logsGuideTable(t *testing.T) string {
 				srcs = append(srcs, l)
 			}
 		}
+		if len(needs) == 0 {
+			// 収集させず、ほかのチェックの収集が残した日の値を読むチェック (source_volume_drop。ADR 0109)
+			srcs, kinds = []string{"cloudwatch-logs (どの形式も。ほかのチェックが読んだソース)"}, []string{"(日の値 lines_total・lines_hours を読むだけ)"}
+		}
 		key := strings.Join(srcs, " + ")
 		if rows[key] == nil {
 			rows[key] = &row{}

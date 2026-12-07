@@ -232,6 +232,10 @@
         "reason": "checks.signup_burst.sources and path_sources are empty (nothing to read; see `arata help ai playbook signup_burst`)"
       },
       {
+        "check": "source_volume_drop",
+        "reason": "checks.source_volume_drop.sources is empty (nothing to read; see `arata help ai playbook source_volume_drop`)"
+      },
+      {
         "check": "trap_hit",
         "reason": "checks.trap_hit.sources is empty (nothing to read; see `arata help ai playbook trap_hit`)"
       },

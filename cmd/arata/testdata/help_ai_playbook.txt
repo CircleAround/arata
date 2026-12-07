@@ -42,6 +42,7 @@ LLM はこの手順に沿って、根拠 (finding の `data`) と利用者の事
 | secret_access | 秘匿値の読み取りの異常 | `arata help ai playbook secret_access` |
 | signin_session | aws login のログインのセッションの出し直し | `arata help ai playbook signin_session` |
 | signup_burst | 同じ送り元からの登録の集中 | `arata help ai playbook signup_burst` |
+| source_volume_drop | ソースの日の行の数の急落 | `arata help ai playbook source_volume_drop` |
 | trap_hit | アプリの罠に当たった送り元 | `arata help ai playbook trap_hit` |
 | unknown_assume_role | 既知リストに無い主体の AssumeRole | `arata help ai playbook unknown_assume_role` |
 | unused_region_activity | ふだん使わないリージョンでの書き込み | `arata help ai playbook unused_region_activity` |
