@@ -32,9 +32,9 @@ parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
 | fields concat(coalesce(rl_v_signup_by_kind, ""), " ", coalesce(rl_v_signup_by_id, "")) as rl_sbp
 | parse rl_sbp /^(?<rl_v_signup_by>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
 | fields bin(1h) as rl_bin
-| parse rl_path /^(?<rl_m_ar_outbound_0>\/)messages(?<rl_m_ar_outbound_0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ar_outbound_1>\/)api\/v1\/messages(?<rl_m_ar_outbound_1_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_ar_email_change_0>\/)account\/email(?<rl_m_ar_email_change_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ar_outbound_0>\/)messages\/?(?<rl_m_ar_outbound_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ar_outbound_1>\/)api\/v1\/messages\/?(?<rl_m_ar_outbound_1_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_ar_email_change_0>\/)account\/email\/?(?<rl_m_ar_email_change_0_g1>[?#].*)?$/
 | filter ispresent(rl_request_id)
 | stats count(rl_path) as rl_starts, min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ar_outbound_0) as ar_outbound_0, earliest(rl_m_ar_outbound_1) as ar_outbound_1, earliest(rl_m_ar_email_change_0) as ar_email_change_0, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_auth_by_kind) as auth_by_kind, latest(rl_v_auth_by_id) as auth_by_id, latest(rl_v_auth_reason) as auth_reason, count(rl_ks) as rl_signup_lines, count(rl_v_signup) as rl_signups, latest(rl_v_signup_result) as signup_result, latest(rl_v_signup_via) as signup_via, count(rl_v_signup_by) as rl_signup_bys, latest(rl_v_signup) as rl_signup, latest(rl_v_signup_by) as rl_signup_by by rl_request_id
 | parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64}) (?<rl_user_st>[a-z_]{1,32}|-)$/

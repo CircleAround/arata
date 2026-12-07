@@ -67,11 +67,11 @@ func signupWAFColumn(label string) string {
 // signupWAFField は stats の前の印の名前。
 func signupWAFField(col string) string { return "rf_" + strings.TrimPrefix(col, "rl_") }
 
-// wafPathAlternation は glob の並びを、全体一致の選択にする (ほかのクエリの paths と同じ globParts。問い合わせとフラグメントは見ない)。
+// wafPathAlternation は glob の並びを、全体一致の選択にする (ほかのクエリの paths と同じ globParts と末尾の "/"。問い合わせとフラグメントは見ない)。
 func wafPathAlternation(paths []string) string {
 	q := make([]string, len(paths))
 	for i, p := range paths {
-		q[i] = strings.Join(globParts(p), "")
+		q[i] = strings.Join(globParts(p), "") + globTrailing(p)
 	}
 	return "(?:" + strings.Join(q, "|") + ")"
 }

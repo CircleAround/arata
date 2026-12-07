@@ -3,8 +3,8 @@ parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
 | parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
 | parse @message /(?<rl_k2>ActionController::RoutingError)/
 | fields bin(1m) as rl_bin
-| parse rl_path /^(?<rl_m_rf0_0>\/)users\/password(?<rl_m_rf0_0_g1>[?#].*)?$/
-| parse rl_path /^(?<rl_m_rf1_0>\/)users\/password\/edit(?<rl_m_rf1_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_rf0_0>\/)users\/password\/?(?<rl_m_rf0_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_rf1_0>\/)users\/password\/edit\/?(?<rl_m_rf1_0_g1>[?#].*)?$/
 | filter ispresent(rl_request_id)
 | stats count(rl_path) as rl_starts, min(rl_bin) as t, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_rf0_0) as rf0_0, earliest(rl_m_rf1_0) as rf1_0, earliest(rl_m_rf0_0) as rf2_0, earliest(rl_m_rf0_0) as rf2_1 by rl_request_id
 | fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status

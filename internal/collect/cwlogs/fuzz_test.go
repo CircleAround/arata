@@ -143,6 +143,53 @@ func FuzzQueryLiterals(f *testing.F) {
 	})
 }
 
+// glob の全体一致は、Go の照合 (MatchGlob) と、クエリに入れる 3 つの正規表現 (EndpointPathRegex・印の flagRegex・signup_waf の選択) が
+// どのパスにも同じ答えを返す (ADR 0112 の追記 2 節。Insights の filter と Go 側の振り分けが同じ意味。ADR 0031)。
+// 末尾の "**" を除いた最後の区間が空になれない glob では、"/" で始まるパス p と p+"/" は同じ答え (1 つだけ無視する) で、p+"//" は一致しない。
+func FuzzMatchGlob(f *testing.F) {
+	for _, s := range [][3]string{
+		{"", "/signup", "/signup/"}, {"", "/signup", "/signup//"}, {"", "/api/**", "/api/x/"}, {"", "/**/messages", "/a/messages/?x"},
+		{"", "/", "//"}, {"", "/docs/", "/docs"}, {"", "/users/:id/edit", "/users/42/edit/"}, {"", "/mess*ges", "/mess?ges"},
+		{"/prod", "/signup", "/prod/signup/"}, {"", "/a?b", "/a?b"}, {"", "/*", "/a#b/"}, {"", "/**/**/x", "/x/"}, {"", "/a//b", "/a//b"},
+	} {
+		f.Add(s[0], s[1], s[2])
+	}
+	f.Fuzz(func(t *testing.T, prefix, glob, path string) {
+		if !strings.HasPrefix(glob, "/") || (prefix != "" && !strings.HasPrefix(prefix, "/")) ||
+			!utf8.ValidString(prefix) || !utf8.ValidString(glob) || !utf8.ValidString(path) || len(glob) > 64 || len(path) > 128 {
+			return
+		}
+		want := MatchGlob(prefix, glob, path)
+		res := map[string]string{"EndpointPathRegex": EndpointPathRegex(prefix, glob), "flagRegex": flagRegex("f", prefix, glob)}
+		if prefix == "" {
+			res["wafPathAlternation"] = "^" + wafPathAlternation([]string{glob}) + endpointSuffix
+		}
+		for name, re := range res {
+			if name == "flagRegex" && !strings.HasPrefix(path, "/") {
+				continue // 印は先頭の "/" を捕獲する (要求のパスは "/" で始まる。空のパスは今も前も EndpointPathRegex とだけ食い違う)
+			}
+			if got := regexp.MustCompile(strings.ReplaceAll(re, "(?<", "(?P<")).MatchString(path); got != want {
+				t.Fatalf("%s(%q, %q) on %q = %v, MatchGlob = %v (%s)", name, prefix, glob, path, got, want, re)
+			}
+		}
+		// 末尾の "**" を除いた最後の区間が空になれる glob ("/x/***"・"/a//**" など。空の区間と "*" の並びは空の区間に当たる) は、
+		// 末尾の "/" を空の区間として受けるので除く
+		segs := strings.Split(glob, "/")[1:]
+		for len(segs) > 0 && segs[len(segs)-1] == "**" {
+			segs = segs[:len(segs)-1]
+		}
+		emptyable := len(segs) > 0 && strings.Trim(segs[len(segs)-1], "*") == "" && segs[len(segs)-1] != "*"
+		if !emptyable && strings.HasPrefix(path, "/") && !strings.HasSuffix(path, "/") && !strings.ContainsAny(path, "?#") {
+			if MatchGlob(prefix, glob, path+"/") != want {
+				t.Fatalf("%q: %q と %q で答えが違う", glob, path, path+"/")
+			}
+			if MatchGlob(prefix, glob, path+"//") {
+				t.Fatalf("%q が %q に一致した (末尾の / は 1 つだけ無視する)", glob, path+"//")
+			}
+		}
+	})
+}
+
 func FuzzParseValues(f *testing.F) {
 	for _, s := range []string{"2026-10-21 00:00:00.000", "2026-10-21 03:20:00", "2026-10-21T03:20:00.123456789+09:00", "2026-10-21", "0000-00-00", "9999-12-31 23:59:59.999",
 		"987", "1.5e3", "-1", "0x10", "1_000", "NaN", "Inf", "-Inf", "1e999", " 12 ", "404", "401 ", "203.0.113.7", "::ffff:203.0.113.7", "fe80::1%eth0", "203.0.113.0/24", ""} {

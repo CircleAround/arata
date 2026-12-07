@@ -47,6 +47,14 @@ func TestEndpointPathRegex(t *testing.T) {
 		// パターンの数字の区間も :id とみなす (正規化したパスと比べるのと同じ)
 		{"/users/1/messages", []string{"/users/42/messages"}, []string{"/users/me/messages"}},
 		{"/a.b", []string{"/a.b"}, []string{"/axb"}},
+		// 末尾の "/" は 1 つだけ無視する (ADR 0112 の追記 2 節)。2 つ以上は無視しない
+		{"/signup", []string{"/signup/", "/signup/?ref=x", "/signup/#x"}, []string{"/signup//", "/signup/x/"}},
+		{"/messages/*", []string{"/messages/1/"}, []string{"/messages/", "/messages//"}},
+		{"/api/**", []string{"/api", "/api/", "/api/x", "/api/x/y/"}, []string{"/api//", "/api/x//", "/apix"}},
+		{"/**/messages", []string{"/messages/", "/a/messages/"}, []string{"/messages//"}},
+		// "/" で終わる glob (根を含む) は、書いた "/" をそのまま要り、さらに "/" を足さない
+		{"/", []string{"/", "/?x"}, []string{"//", "/a"}},
+		{"/docs/", []string{"/docs/"}, []string{"/docs", "/docs//"}},
 	}
 	for _, tc := range cases {
 		re := regexp.MustCompile(EndpointPathRegex("", tc.glob))
@@ -76,12 +84,12 @@ func TestEndpointQueries(t *testing.T) {
 		t.Fatalf("query: %+v", q)
 	}
 	for _, want := range []string{
-		`| filter (((path like /^\/signup([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages([?#].*)?$/ or path like /^\/messages\/[^\/?#]+([?#].*)?$/ or `,
-		`method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview([?#].*)?$/`,
+		`| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or `,
+		`method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/`,
 		// glob ごとの印 (一致したときだけ "/" を捕獲する)。中のグループは名前付き
-		`| parse path /^(?<ep0_0>\/)signup(?<ep0_0_g1>[?#].*)?$/`,
-		`| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+(?<ep1_1_g1>[?#].*)?$/`,
-		`| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages(?<ep1_2_g2>[?#].*)?$/`,
+		`| parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/`,
+		`| parse path /^(?<ep1_1>\/)messages\/[^\/?#]+\/?(?<ep1_1_g1>[?#].*)?$/`,
+		`| parse path /^(?<ep1_2>\/)(?<ep1_2_g1>[^\/?#]+\/)*messages\/?(?<ep1_2_g2>[?#].*)?$/`,
 		"stats count(*) as " + endpointHits + ", min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, ua, method, status, ep0_0, ep1_0, ep1_1, ep1_2",
 		"limit 10000",
 	} {
@@ -90,8 +98,9 @@ func TestEndpointQueries(t *testing.T) {
 		}
 	}
 	// 印の正規表現は元の glob の正規表現と同じ行に一致する
-	for _, path := range []string{"/messages", "/messages/1?x", "/a/b/messages", "/messages/1/2", "/messagesx", "/signup", "/", "/a", "/a/b?x", "/items/42/edit", "/x/items/42/edit"} {
-		for _, g := range []string{"/messages", "/messages/*", "/**/messages", "/**", "/", "/items/:id/edit", "/**/items/*/edit", "/**/**/messages", "/mess*ges"} {
+	for _, path := range []string{"/messages", "/messages/1?x", "/a/b/messages", "/messages/1/2", "/messagesx", "/signup", "/", "/a", "/a/b?x", "/items/42/edit", "/x/items/42/edit",
+		"/messages/", "/messages//", "/messages/1/", "//", "/a/", "/items/42/edit/?x"} {
+		for _, g := range []string{"/messages", "/messages/*", "/**/messages", "/**", "/", "/items/:id/edit", "/**/items/*/edit", "/**/**/messages", "/mess*ges", "/a/"} {
 			re := EndpointPathRegex("", g)
 			flag := regexp.MustCompile(flagRegex("f", "", g))
 			if regexp.MustCompile(re).MatchString(path) != flag.MatchString(path) {
@@ -289,4 +298,50 @@ func abuseCollector(t *testing.T, f *cwlogstest.Fake, ea config.EndpointAbuse) *
 	}
 	c.Sleep = func(context.Context, time.Duration) error { return nil }
 	return c
+}
+
+// MatchGlob は glob の全体一致の Go の照合 (EndpointPathRegex と同じ意味。ADR 0112 の追記 2 節)。束の振り分けなど、Insights の外で同じ規則を使う所が呼ぶ。
+func TestMatchGlob(t *testing.T) {
+	cases := []struct {
+		prefix, glob, path string
+		want               bool
+	}{
+		{"", "/signup", "/signup", true},
+		{"", "/signup", "/signup/", true},
+		{"", "/signup", "/signup?ref=x", true},
+		{"", "/signup", "/signup/?ref=x", true},
+		{"", "/signup", "/signup//", false},
+		{"", "/signup", "/signups", false},
+		{"", "/signup", "/x/signup", false},
+		{"", "/messages/*", "/messages/abc", true},
+		{"", "/messages/*", "/messages/", false},
+		{"", "/messages/*", "/messages/a/b", false},
+		{"", "/**/messages", "/messages", true},
+		{"", "/**/messages", "/a/b/messages/", true},
+		{"", "/**/messages", "//messages", false},
+		{"", "/api/**", "/api", true},
+		{"", "/api/**", "/api/x/y/", true},
+		{"", "/api/**", "/api//", false},
+		{"", "/users/:id/edit", "/users/42/edit", true},
+		{"", "/users/:id/edit", "/users/0f8fad5b-d9cb-469f-a165-70867728950e/edit", true},
+		{"", "/users/:id/edit", "/users/me/edit", false},
+		{"", "/users/1/edit", "/users/42/edit", true},
+		{"", "/mess*ges", "/messages", true},
+		{"", "/mess*ges", "/mess/ges", false},
+		{"", "/a.b", "/axb", false},
+		{"", "/", "/", true},
+		{"", "/", "//", false},
+		{"", "/docs/", "/docs/", true},
+		{"", "/docs/", "/docs", false},
+		{"/prod", "/signup", "/prod/signup/", true},
+		{"/prod", "/signup", "/signup", false},
+	}
+	for _, tc := range cases {
+		if got := MatchGlob(tc.prefix, tc.glob, tc.path); got != tc.want {
+			t.Errorf("MatchGlob(%q, %q, %q) = %v, want %v", tc.prefix, tc.glob, tc.path, got, tc.want)
+		}
+		if got := regexp.MustCompile(EndpointPathRegex(tc.prefix, tc.glob)).MatchString(tc.path); got != tc.want {
+			t.Errorf("EndpointPathRegex(%q, %q) on %q = %v, want %v", tc.prefix, tc.glob, tc.path, got, tc.want)
+		}
+	}
 }

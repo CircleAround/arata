@@ -42,8 +42,8 @@ func TestSignupWAFQuery(t *testing.T) {
 	}
 	col := signupWAFColumn(riskHigh)
 	for _, want := range []string{
-		`| parse path /(?i)^(?<sw_create>(?:\/users|\/api\/signup))([?#].*)?$/`,
-		`| parse path /(?i)^(?<sw_trap>(?:\/fake-admin))([?#].*)?$/`,
+		`| parse path /(?i)^(?<sw_create>(?:\/users\/?|\/api\/signup\/?))([?#].*)?$/`,
+		`| parse path /(?i)^(?<sw_trap>(?:\/fake-admin\/?))([?#].*)?$/`,
 		`| filter (method = "POST" and ispresent(sw_create)) or ispresent(sw_trap)`,
 		`| fields ispresent(sw_create) as cp, ispresent(sw_trap) as tp, strcontains(@message, '"name":"` + riskHigh + `"') as ` + signupWAFField(col),
 		`| stats count(*) as n, sum(` + signupWAFField(col) + `) as ` + col + ` by bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp`,
@@ -85,6 +85,8 @@ func TestSignupWAFPathMatch(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/users": true, "/Users": true, "/users?ref=top": true, "/users#x": true, "/api/v2/signup": true, "/d/123/join": true,
 		"/users/password": false, "/users/sign_in": false, "/users2": false, "/x/users": false, "/api/v2/x/signup": false, "/d/abc/join": false,
+		// 末尾の "/" は 1 つだけ無視する (ADR 0112 の追記 2 節)
+		"/users/": true, "/Users/?ref=top": true, "/api/v2/signup/": true, "/users//": false,
 	} {
 		if got := re.MatchString(path); got != want {
 			t.Errorf("%s: %v, want %v", path, got, want)
