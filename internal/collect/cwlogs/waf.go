@@ -395,6 +395,9 @@ func (c *Collector) collectWAF(ctx context.Context, qs []MergedQuery, lines []ma
 	if err := c.emitRuleActions(ctx, lines, sink); err != nil {
 		return err
 	}
+	if err := c.emitWAFLabels(ctx, lines, sink); err != nil {
+		return err
+	}
 	limits := dayCounts{} // 位置の上限を超えたリクエストの数 (waf_position_limit)
 	blockRows, err := c.fetch(ctx, qs[1], from, to, time.Hour, false)
 	if err != nil {

@@ -266,7 +266,11 @@ func (c *Collector) formatQueries() []MergedQuery {
 func (c *Collector) formatQueriesOf(p Profile) []MergedQuery {
 	switch p.Yields {
 	case record.KindWAFAction:
-		return WAFQueries(p, c.checks)
+		qs := WAFQueries(p, c.checks)
+		if w, ok := c.wafLabels(); ok {
+			qs[0].Query = withWAFLabels(qs[0].Query, w)
+		}
+		return qs
 	case record.KindHTTPUser:
 		// 決定 (ADR 0075): http_user だけを出すソースは、解釈率のクエリ (ユーザー ID と auth の割合を 2 段目の軸で数える) の 1 本だけ。
 		// http_access の集計は入口のアクセスログの側が出すので、探索パスの印も付けない (checks を渡さない)
@@ -434,6 +438,9 @@ func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink co
 	from, to := DayStart(w.Start()), w.To
 	c.coveredTo, c.limited = time.Time{}, false
 	qs := c.queries()
+	if long := c.wafLabelsLong(); long != "" {
+		return errors.New(long)
+	}
 	if c.hourly() {
 		var ok bool
 		var err error

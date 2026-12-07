@@ -228,6 +228,47 @@ type FormatCoverage struct {
 	// OutsideCode は、外の行が下限 (日ごとに 10 行以上、かつ中の形式に合う行の 1% 以上) を超えた日があれば STREAM_PREFIX_OUTSIDE (警告)。
 	// code (解釈率) とは別に出す (行が外に移ると、解釈率の FORMAT_MISMATCH と同時に起きる)。
 	OutsideCode string `json:"outside_code,omitempty"`
+	// WAFLabels は wafv2 のソースの、マネージドのルールグループのラベルの件数の集計 (checks.waf_managed_labels を書いたソースだけ。ADR 0106 の 3 節)。
+	WAFLabels *WAFLabelCoverage `json:"waf_labels,omitempty"`
+}
+
+// WAFLabelCoverage は、設定のラベル (checks.waf_managed_labels.labels) の付いた要求を数えた結果 (この run が読んだ範囲)。
+// days_with_any が 0 の日が続けば、ルールグループが外れたかログの形が変わった。missing_credential_share は守りの設定のずれの材料
+// (割合がほぼ 1 なら、ルールグループの設定の利用者名・パスワードの項目の名前がフォームと合っていない疑い。doctor と waf_review が知らせる)。
+type WAFLabelCoverage struct {
+	// Days は読んだ日の数、DaysWithAny はどれかのラベルが付いた日の数。
+	Days        int `json:"days"`
+	DaysWithAny int `json:"days_with_any"`
+	// MissingCredentialShare は WebACL と名前空間 (atp・acfp) ごとの signal:missing_credential の割合
+	// (その名前空間の missing_credential を labels に書いたときだけ)。
+	MissingCredentialShare []WAFLabelShare `json:"missing_credential_share,omitempty"`
+}
+
+// WAFLabelShare は WebACL と名前空間の、signal:missing_credential の数 (missing) と分母 (total。その名前空間のどれかのラベルが付いた要求か、
+// ACFP は作成のパスの印 signal:creation_page の要求)。Share は missing / total (分母が 0 なら null)。
+type WAFLabelShare struct {
+	WebACL    string   `json:"web_acl"`
+	Namespace string   `json:"namespace"`
+	Missing   int64    `json:"missing"`
+	Total     int64    `json:"total"`
+	Share     *float64 `json:"share"`
+}
+
+// Summary は報告と doctor の 1 行。
+func (w *WAFLabelCoverage) Summary() string {
+	s := fmt.Sprintf("WAF のラベル: どれかが付いた日 %d/%d", w.DaysWithAny, w.Days)
+	var parts []string
+	for _, x := range w.MissingCredentialShare {
+		v := "-"
+		if x.Share != nil {
+			v = fmt.Sprintf("%.2f", *x.Share)
+		}
+		parts = append(parts, fmt.Sprintf("%s の %s %s (%d/%d)", x.WebACL, x.Namespace, v, x.Missing, x.Total))
+	}
+	if len(parts) > 0 {
+		s += "、missing_credential の割合: " + strings.Join(parts, "、")
+	}
+	return s
 }
 
 // RequestCoverage は request_lines 形式のソースが行を request_id でまとめた結果。

@@ -13,6 +13,11 @@ finding になるのは、正規の画面で多数の IP が BLOCK された誤�
   - `evidence.block_basis: premise_partial` (Or の一部だけが前提) と `unknown` (文を読めない) は `undetermined`。どの条件で止めたか分からない
   - `reason: excluded_by_config` は、設定 `intended_block_rules` に書いた、意図して止めるルール
 - `about: label_rule` (`reason: informational`): 目印のルール。後ろのルール (`consumers`) が使うラベル (`labels`) を付けるための COUNT で、BLOCK にする候補ではない。COUNT のままが正しい (ADR 0070)
+- `about: label_config_drift` (`reason: informational`): 守りの設定のずれ (ADR 0106 の 3 節)。`checks.waf_managed_labels` で数えている ATP・ACFP の
+  `signal:missing_credential` が、その名前空間の要求の**ほぼ全部** (`missing_credential_share` 以上、分母が `missing_credential_min` 以上) に付いた日がある
+  (`evidence` の `namespace`・`days`・`max_share`・`missing`・`total`)。ルールグループの設定の利用者名・パスワードの項目の名前が、実際のフォームと合っていない疑い
+  (資格の検査 `signal:credential_compromised` などが効いていない)。WAF のコンソールでルールグループの設定の項目の名前と、フォームの `name` を人に見比べてもらう。
+  半分ほどの割合では出ない (合った設定でも、パスワードの無い正規の送信に付く)。割合は毎回 report の `coverage.formats[].waf_labels` に出る
 - `about: count_rule_status` (`reason: informational`): COUNT で動いているルールの状況 (`matches`・`suspect_ratio`・`matching_days` / `days`。`suspect_ratio` は探索パスへの一致と、BLOCK されたリクエストでの一致の割合)。提案ではなく、COUNT → BLOCK を計画する材料
   - 設定に `ip_list.count_suspect` があれば、`suspect_ratio` は怪しい IP の一覧 (直近の BLOCK・探索・sign-in の失敗の多い IP) からの、BLOCK されなかったリクエストでの一致も含む (`listed_matches`。ADR 0069)。一覧は上位の IP だけで数えるので、`listed_is_lower_bound: true` なら下限。`listed_min_block_share` (渡した IP が占める BLOCK の割合の最も低い日) が低い・`listed_coverage: low` なら、下限の意味が弱いと添える。一覧は大学・会社・携帯の回線などの共有の IP を含み得るので、割合が高くても、正規の利用者の一致が混ざっている可能性を書き添える。費用を抑えたい利用者は `max_ips: 500`・`max_queries: 1` にできる (1 本ごとに 1 日分を読む)。listed は定時の run ごとに直近 2 日の確定した日だけを流すので、`LISTED_QUERY_FAILED` (警告) が 2 日より長く続いた日は listed が抜ける (`listed_days` が日数より少ない)。直った後に `arata collect --source <wafv2 のソース> --window <抜けた日の 0 時まで遡る長さ>` で、その日の listed を後から足せる (流した日は流し直さない)
 - `about: challenge_impact` (`reason: informational`): Challenge / CAPTCHA を出した数の多いルールの、出した数 (`issued`)・解かれた割合 (`solve_ratio`)・GET 以外の件数 (`issued_non_get`)・主なパス
