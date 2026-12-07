@@ -263,6 +263,9 @@ type Store interface {
 	// PutParts / Parts は Logs Insights の部分の行 (ADR 0065)。PutParts は (source, query, hour) を丸ごと置き換え、retentionDays より古い日を消す。
 	PutParts(ctx context.Context, source, query string, hour time.Time, rows []map[string]string, retentionDays int) error
 	Parts(ctx context.Context, source, query string, from, to time.Time) ([]map[string]string, int, error)
+	// PutPart / PartSpans は長さ付きの部品 (1 時間か 15 分。ADR 0101 の 1 節)。同じ時間の範囲に別の長さの部品は置けない (ErrPartOverlap)。
+	PutPart(ctx context.Context, source, query string, start time.Time, length time.Duration, rows []map[string]string, retentionDays int) error
+	PartSpans(ctx context.Context, source, query string, from, to time.Time) ([]PartSpan, error)
 	// ReplaceIPListDay は (source, date) の一覧の行を丸ごと置き換え、keepFrom より前の日の行を消す (ADR 0069)。
 	ReplaceIPListDay(ctx context.Context, source, date string, rows []IPListRow, keepFrom string) error
 	// TouchUsers は date (YYYY-MM-DD) に活動した利用者 (<kind>:<id>) の、date より前の最後の活動の日を返し、最後の活動の日を date に進める (ADR 0098 の 4 節)。
