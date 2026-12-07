@@ -202,6 +202,19 @@ CREATE TABLE IF NOT EXISTS ip_user_days (
 );
 CREATE INDEX IF NOT EXISTS ip_user_days_ip ON ip_user_days(ip, date);
 
+-- 凍結の状態 (ADR 0106 の 2 節)。解釈率のクエリの時の部品から作る派生の表。raw には書かない (rebuild は既存の SQLite から引き継ぐ)。
+-- 開いている (解除されていない) のは last_lock > last_release の行。時刻は UNIX 秒。持つのは対象の ID・凍結した種類・時刻だけ (操作者の ID は日の値だけに残す)。
+-- 保持の期間 (retention.suspension_open) より前に最後の動きのある行は書くときに消す。
+CREATE TABLE IF NOT EXISTS suspension_open (
+  source       TEXT NOT NULL,
+  id           TEXT NOT NULL,
+  by_kind      TEXT NOT NULL,
+  locked_at    INTEGER NOT NULL,
+  last_lock    INTEGER NOT NULL,
+  last_release INTEGER NOT NULL,
+  PRIMARY KEY (source, id)
+);
+
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL

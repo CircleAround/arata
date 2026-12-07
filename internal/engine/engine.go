@@ -896,6 +896,11 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			c.IPUsers = e.st
 			c.IPUsersRetentionDays = e.cfg.Retention.IPUserDaysDays()
 		}
+		if src.Request != nil && src.Request.Suspension != nil {
+			// 凍結の状態 (ADR 0106 の 2 節)。解釈率のクエリの日ごとの結果から当てる
+			c.Suspensions = e.st
+			c.SuspensionRetentionDays = e.cfg.Retention.SuspensionOpenDays()
+		}
 		if e.cfg.Checks.ClientMismatch.Covers(src.ID) && e.al != nil {
 			// allowlist の client_fingerprints の組には、止める案の IP を引かない (ADR 0100 の 5 節)
 			c.ClientAllowed = e.al.ClientFingerprintAllowed

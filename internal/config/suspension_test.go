@@ -48,3 +48,20 @@ func TestRequestSuspensionInvalid(t *testing.T) {
 		}
 	}
 }
+
+// retention.suspension_open (ADR 0106 の 2 節) は日の単位。既定は 400 日 (user_last_seen と同じ)。
+func TestRetentionSuspensionOpen(t *testing.T) {
+	if DefaultRetention.SuspensionOpenRaw != "400d" {
+		t.Fatalf("既定: %q", DefaultRetention.SuspensionOpenRaw)
+	}
+	cfg, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"retention:\n  suspension_open: 30d\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Retention.SuspensionOpenDays() != 30 {
+		t.Fatalf("%v", cfg.Retention.SuspensionOpen)
+	}
+	if _, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"retention:\n  suspension_open: 36h\n")); err == nil || !strings.Contains(err.Error(), "retention.suspension_open must be whole days") {
+		t.Fatalf("日の単位でない: %v", err)
+	}
+}

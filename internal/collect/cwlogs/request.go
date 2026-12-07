@@ -365,7 +365,10 @@ type requestRow struct {
 	Trap        *Trap // 罠の当たり (形に合った値。ID は読まない)
 	TrapInvalid bool  // 罠の行はあるが、値が形に合わない
 	// ADR 0106 の 2 節
-	Susp        *Suspension // 凍結の行 (形に合った値。対象と操作者の ID は読まない)
+	Susp        *Suspension // 凍結の行 (形に合った値)
+	SuspLegacy  bool        // 対象と操作者の ID の列の無い行 (段 3 の前半の版の部品)。数だけを数える
+	SuspT0      time.Time   // 凍結の行のある要求の最初の時刻のうち最も早いもの (ゼロは読めない)
+	SuspT1      time.Time   // 同じく最も遅いもの
 	SuspInvalid bool        // 凍結の行はあるが、値が形に合わない
 	LockNoSusp  bool        // 罠の lock なのに、system の lock の凍結の行が無い (凍結の行が形に合わないときは数えない)
 }

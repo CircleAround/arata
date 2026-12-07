@@ -64,6 +64,8 @@ var carriedTables = []struct{ name, cols string }{
 	{"user_last_seen", `source, kind, id, first_date, last_date, prev_date`},
 	// IP ごとの利用者の数は raw から作れない (時の部品から作る派生の表。ADR 0099 の 7 節)
 	{"ip_user_days", `date, source, ip, users`},
+	// 凍結の状態は raw から作れない (時の部品から作る派生の表。ADR 0106 の 2 節)
+	{"suspension_open", `source, id, by_kind, locked_at, last_lock, last_release`},
 }
 
 const maxLineWarnings = 20

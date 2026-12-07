@@ -1,5 +1,10 @@
 package config
 
+import "time"
+
+// SuspensionOpenDays は retention.suspension_open の日数。
+func (r Retention) SuspensionOpenDays() int { return int(r.SuspensionOpen / (24 * time.Hour)) }
+
 // RequestSuspensionFields は request.suspension.regex の名前付きキャプチャ (ADR 0106 の 2 節)。どれも必須。
 var RequestSuspensionFields = []string{"susp_action", "susp_id", "susp_by_kind", "susp_by_id"}
 
