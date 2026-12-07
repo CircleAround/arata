@@ -318,7 +318,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `MATCH_RATE_HISTORY_UNAVAILABLE` | 決定 (ADR 0054): 直近の解釈率を読めず、急落 (`FORMAT_DRIFT`) の判定をしていない (警告)。続くと「見ていない」状態が隠れるので、INFO にしない |
 | `INIT_INCOMPLETE` / `ALLOWLIST_MISSING` | 決定 (ADR 0054): init が途中で止まった・前の init が終わっていない (警告) / allowlist のファイルが無く、空として扱った (警告) |
 | `REBUILD_WARNING` / `REBUILT_FROM_SCRATCH` | 決定 (ADR 0054): rebuild の警告 (読み飛ばした行など) / raw だけから作り直した。次の run で未解決の指摘がすべて new として再報告される (影響が別なので code を分ける。警告) |
-| `REPO_SET_DIFFERS` / `REPO_NOTIFY_MISMATCH` / `REPO_FLASH_PROFILE` | 決定 (ADR 0060): `repo check` のファイルの検査。一式がこの版の一式と揃っていない (生成物の違い・残りもの・ワークフローの使う秘密・アカウントの設定が無い) / `aratam.yaml` が、ワークフローの渡す秘密 (bot トークン) で送る設定でない / 決定 (ADR 0082): `--flash` の一式なのに、`arata.yaml` の `profiles.hourly` に `min_severity` が無い |
+| `REPO_SET_DIFFERS` / `REPO_NOTIFY_MISMATCH` / `REPO_FLASH_PROFILE` | 決定 (ADR 0060): `repo check` のファイルの検査。一式がこの版の一式と揃っていない (生成物の違い・残りもの・ワークフローの使う秘密・アカウントの設定が無い) / `aratam.yaml` が、ワークフローの渡す秘密 (bot トークン) で送る設定でない / 決定 (ADR 0082・0101): `--flash` の一式なのに、`arata.yaml` の `profiles.hourly` (15 分の取得では `profiles.fast`) に `min_severity` が無い |
 | `REPO_ENVIRONMENT_MISSING` / `REPO_ENVIRONMENT_OPEN` / `REPO_ENVIRONMENT_PROTECTED` | 決定 (ADR 0060): `repo check --github`。environment が無い / デプロイできるブランチが既定のブランチだけでない / レビュー担当か待ち時間が付いている (警告) |
 | `REPO_SECRET_MISSING` / `REPO_SECRET_UNUSED` / `REPO_SECRET_OUTSIDE_ENVIRONMENT` | 決定 (ADR 0060): `repo check --github`。使う秘密が environment に無い / 使わない秘密が残っている (警告) / リポジトリの (environment でない) 秘密が残っている (この一式の名前なら ng、ほかは警告) |
 | `GITHUB_API_FAILED` | 決定 (ADR 0060): `repo check --github` が GitHub の API を読めなかった (応答の本文は出さない) |
@@ -1122,7 +1122,7 @@ profiles:
 
 決定 (既定は雛形として書き出す。ADR 0014):
 - エンジンは実行時に暗黙の既定のプロファイルを持たない。`profiles` は必須で、**実行されるのは設定に書いたチェックだけ**。
-  推奨の設定は `arata config init [--out PATH] [--force]` が雛形として書き出す。雛形は全プロファイル (hourly / daily / weekly。その周期のチェックが無い版ではコメントで示す)・
+  推奨の設定は `arata config init [--out PATH] [--force]` が雛形として書き出す。雛形は全プロファイル (hourly / fast / daily / weekly。その周期のチェックが無い版ではコメントで示す。fast は周期でなく名前で 4 つを選ぶ。ADR 0101 の 3 節)・
   全チェック・各チェックの既定パラメータをすべてコメント付きで明示し、`default-*` の省略記法は使わない。sources は cloudtrail-lookup を有効にし、cloudwatch-logs はコメントの例で示す。
   daily には hourly のチェックも入れる (hourly を回さない運用でも拾える。両方回しても hourly で報告済みの事象は already_reported に回る)。
 - 雛形のチェック一覧は Registry、パラメータの既定値は `config.DefaultChecks()`、保持期間は `config.DefaultRetention` から生成する (手書きの一覧とずれない)。
@@ -2218,6 +2218,9 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   high 以上は今の重大度と黙らせたときの重大度の重いほうで決め、並びはその重大度の高い順 → 黙らせた時刻の古い順。各 finding に最後の片付けの操作 (`last_action`: 理由・人・日時・forced)。
   Key・要約・理由・allowlist の対象は findings と同じく個人を特定できる値を伏せる。7 日・30 日は固定値 (設定は足さない)。状態は変えない。
   report.md には「黙らせているもの」の節を出し、理由はコードの中に入れる (Markdown として解釈させない)。`silenced` が無い報告は今までと 1 バイトも変わらない
+- 決定 (ADR 0101 の 3 節): 雛形に `fast` (`window: 1h`・`min_severity: high`・`signup_burst`・`user_inactive_access`・`user_multi_source`・`client_mismatch`) を入れる。
+  15 分の取得で判定するプロファイルで、ソースに `parts: 15m` を書いたときに意味がある。既存の設定には `config init --diff` の `missing_profile` で見える (暗黙には動かない)。
+  CloudTrail の hourly の 4 つを fast に足して 1 回の run にするかは、15 分の取得の実装で時間を測って決める
 - 決定 (ADR 0082): プロファイルに `min_severity` (`critical | high | medium | low`。雛形では hourly に `high`) を書いたときだけ、下限より下の観測を差分判定に渡す前に捨てる。
   findings に書かず (first_seen も reported_at も付かない)、報告にも出さない。次の下限なしの run (daily) が同じ観測を新規として報告する。ack / snooze の状態も触らない。
   入れられるのは event 型のチェックだけ (state 型は観測を捨てると既存の finding を解消してしまう。`run` は `CONFIG_INVALID`、`config check` と `doctor` は ng)。
@@ -2304,7 +2307,7 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   Slack のトークンは aratam と知らせの step の `env` にだけ渡す (ADR 0078 の「秘密は認証の 2 つだけ」を、この場合に限り置き換え)。
   判定が 0・3 のときだけ aratam を呼ぶ (ほかは確定していないので、次の回か daily が報告する。「実行されていない」を毎時に送らない)。
   知らせ (`--alert-channel` があるとき) は、通知が失敗し、report.json の new・changed・recurred が 1 以上の回だけ送る (その指摘は報告済みなので)。
-  `repo check --flash` は各アカウントの `arata.yaml` の `profiles.hourly.min_severity` を確かめ、無ければ `REPO_FLASH_PROFILE` の ng にして足す行を出す (項目 `flash`)
+  `repo check --flash` は各アカウントの `arata.yaml` の `profiles.hourly.min_severity` (15 分の取得の一式では `profiles.fast`。ADR 0101 の 3 節) を確かめ、無ければ `REPO_FLASH_PROFILE` の ng にして足す行を出す (項目 `flash`)
 - 決定 (`arata repo check`。ADR 0060): 引数は `repo init` と同じ。何も書かない。出力は doctor と同じ ok / warn / ng / skip の行で、`--format json` のスキーマは `repo-check`
   (`missing_secrets` に、足りない秘密のコマンド・値の形・取得元)。ng があれば終了コード 2、warn だけなら 0。ng と warn の行は、標準エラーにも code 付きで出す
   - ファイルの検査 (いつも): この版の一式との差 (`--diff` と同じ比べ方。`github/` の下は `terraform` の項目)、ワークフローが参照する秘密 (YAML として読み、式 `${{ }}` の中の
