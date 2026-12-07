@@ -9,7 +9,7 @@
 | ジョブ | 内容 | いつ |
 |---|---|---|
 | `gitleaks` | 秘密 (AWS のキー、トークン、Webhook、秘密鍵)、架空の値以外の 12 桁の数字・IP・メール。コミットの差分とメッセージ (読む範囲は下)、PR のタイトルと本文 | PR、main への push、毎日、手動 |
-| `words` | 禁止語。全履歴 (削除されたファイル、コミットメッセージ、タグ)、参照の名前、PR のタイトルと本文 | PR (フォークと Dependabot を除く)、main への push、毎日 |
+| `words` | 禁止語。全履歴 (削除されたファイル、コミットメッセージ、タグ) と参照の名前。PR ではその PR のコミット (`base..head`) と枝の名前だけ (ADR 0108)。PR のタイトルと本文 | PR (フォークと Dependabot を除く)、main への push、毎日 |
 | `github-text` | PR・Issue・コメント・レビュー・Release の本文に上の両方 | 毎日、手動 |
 
 `gitleaks` が読むコミットの範囲はイベントで違う (理由は [ADR 0088](adr/0088-gitleaks-pr-range.md))。
@@ -80,7 +80,7 @@ GitHub のプランによっては、非公開リポジトリで ruleset が効�
 
 ```bash
 make scan-sensitive           # 作業ツリーの禁止語と、未コミットの変更の秘密 (コミットの前)
-make scan-sensitive-push      # 送るコミットの秘密 (push の前)
+make scan-sensitive-push      # 送るコミットの秘密と禁止語 (push の前)
 make scan-sensitive-history   # 全履歴の禁止語と秘密 (main の CI と同じ)
 make scan-sensitive-github    # GitHub の本文 (gh の認証が要る)
 ```
@@ -92,7 +92,7 @@ printf '#!/bin/sh\nexec make scan-sensitive\n' > "$(git rev-parse --git-path hoo
 chmod +x "$(git rev-parse --git-path hooks)/pre-commit"
 ```
 
-`make scan-sensitive` はコミットした変更を読まないので、push の前には `make scan-sensitive-push` を流す。読むのは上流があれば `上流..HEAD`、無ければ `origin/main..HEAD` の差分とコミットメッセージで、禁止語は見ない (`make scan-sensitive-history` で見る)。`origin/main` が古いと範囲が広がるので、先に `git fetch` する。
+`make scan-sensitive` はコミットした変更を読まないので、push の前には `make scan-sensitive-push` を流す。読むのは上流があれば `上流..HEAD`、無ければ `origin/main..HEAD` の差分とコミットメッセージ (gitleaks) と、同じ範囲の禁止語 (`wordscan -range`。ADR 0108)。`origin/main` が古いと範囲が広がるので、先に `git fetch` する。
 
 push のたびに自動で回すには、pre-push のフックにする。送る参照ごとに、そのリモートの追跡参照にまだ無いコミットを読み、見つかれば push を止める。
 
@@ -103,6 +103,7 @@ chmod +x "$(git rev-parse --git-path hooks)/pre-push"
 
 - フックは全部の worktree で共通。`tools/scan-commits.sh` が無い古い枝や、`bin/gitleaks` が無い worktree では push が止まる。後者は `make bin/gitleaks` で入れる (別の場所のものを使うなら環境変数 `GITLEAKS`)
 - 同じ名前のフックがすでにあれば、上書きせずに中身を足す
+- フックが読むのは秘密 (gitleaks) だけ。禁止語は `make scan-sensitive-push` で読む (ADR 0108)
 
 ## 見つかったときの対処
 

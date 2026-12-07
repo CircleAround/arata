@@ -184,13 +184,14 @@ checks:
 		"unused_check access_analyzer |weekly",
 		"unused_check waf_review |weekly",
 		"unused_check log_hygiene |weekly",
-		"unused_check signup_burst |hourly, daily",
-		"unused_check user_inactive_access |hourly, daily",
-		"unused_check user_multi_source |hourly, daily",
-		"unused_check client_mismatch |hourly, daily",
+		"unused_check signup_burst |hourly, fast, daily",
+		"unused_check user_inactive_access |hourly, fast, daily",
+		"unused_check user_multi_source |hourly, fast, daily",
+		"unused_check client_mismatch |hourly, fast, daily",
 		"unused_check trap_hit |hourly, daily",
 		"unused_check account_suspension |hourly, daily",
 		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension",
+		"missing_profile profiles.fast |signup_burst, user_inactive_access, user_multi_source, client_mismatch",
 		"missing_profile profiles.weekly |credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene",
 		"param_changed checks.login_bruteforce.min_count 30|20",
 		// 節のあるチェックで、書いていないパラメータ (missing_param)。節の無いチェック (secret_access など) は出さない
@@ -436,15 +437,15 @@ ip_list: {}
 func TestDiffMinSeverity(t *testing.T) {
 	reg := checks.NewRegistry()
 	b := Generate(reg, config.AuditAccountNone)
-	if n := strings.Count(string(b), "\n    min_severity: high "); n != 1 {
-		t.Fatalf("the template must write min_severity: high once (hourly): %d", n)
+	if n := strings.Count(string(b), "\n    min_severity: high "); n != 2 {
+		t.Fatalf("the template must write min_severity: high twice (hourly, fast): %d", n)
 	}
 	p := filepath.Join(t.TempDir(), "arata.yaml")
 	if err := os.WriteFile(p, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(p)
-	if err != nil || cfg.Profiles["hourly"].MinSeverity != "high" || cfg.Profiles["daily"].MinSeverity != "" {
+	if err != nil || cfg.Profiles["hourly"].MinSeverity != "high" || cfg.Profiles["fast"].MinSeverity != "high" || cfg.Profiles["daily"].MinSeverity != "" {
 		t.Fatalf("hourly only: %v %+v", err, cfg.Profiles)
 	}
 	old := strings.Replace(string(b), "\n    min_severity: high ", "\n    # min_severity: high ", 1)
@@ -518,6 +519,40 @@ func TestRecommendedWAFLabels(t *testing.T) {
 	for _, l := range RecommendedWAFLabels {
 		if !config.ValidWAFManagedLabel(l) || strings.Contains(l, "_response") {
 			t.Errorf("%q", l)
+		}
+	}
+}
+
+// fast のプロファイル (ADR 0101 の 3 節): 15 分ごとに判定する 4 つのアプリのチェックを、重大度の下限 high で並べる。
+// 雛形にそのまま入り、設定として読め、無い設定では config init --diff に missing_profile で出る (上の TestDiff)。
+func TestGenerateFastProfile(t *testing.T) {
+	reg := checks.NewRegistry()
+	b := string(Generate(reg, config.AuditAccountNone))
+	i := strings.Index(b, "\n  fast:")
+	if i < 0 {
+		t.Fatal("雛形に profiles.fast が無い")
+	}
+	j := strings.Index(b[i+1:], "\n  daily:")
+	if j < 0 || !strings.Contains(b[i:i+1+j], "parts: 15m") {
+		t.Fatalf("fast の説明に parts: 15m が無い:\n%s", b[i:i+1+max(j, 0)])
+	}
+	p := filepath.Join(t.TempDir(), "arata.yaml")
+	if err := os.WriteFile(p, []byte(b), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fast := cfg.Profiles["fast"]
+	if fast.Window != time.Hour || fast.MinSeverity != "high" ||
+		strings.Join(fast.Checks, ",") != "signup_burst,user_inactive_access,user_multi_source,client_mismatch" {
+		t.Fatalf("%+v", fast)
+	}
+	// 4 つとも event 型 (min_severity を書けるのは event 型だけ。ADR 0082)
+	for _, n := range fast.Checks {
+		if c, ok := reg.Get(n); !ok || c.Mode() != checks.ModeEvent {
+			t.Errorf("%s は event 型でない", n)
 		}
 	}
 }

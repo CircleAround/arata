@@ -215,6 +215,32 @@ type mark struct {
 	re   func(name string) string
 }
 
+// markKeyName は印の正規表現を比べるときに入れる名前 (名前付きグループの名前の違いを消す)。
+const markKeyName = "mk"
+
+// shareMarks は、同じ正規表現 (名前付きグループの名前だけが違う) になる印を 1 つにまとめる。parse を当てる印 (最初の 1 つ) と、
+// 印の名前 → parse を当てた印の名前を返す。
+//
+// 決定: Insights は、同じ項目に名前だけ違う同じ正規表現の parse を 2 度当てる文を MalformedQueryException「Query cannot be compiled」で断る
+// (sandbox で確かめた)。同じパスの glob を複数の役 (再設定の段・after_reset の種類・passed_exempt・罠の入口など) に書くと起きるので、
+// parse は 1 本にし、ほかの印はその結果を共有する
+func shareMarks(marks []mark) ([]mark, map[string]string) {
+	var uniq []mark
+	of := make(map[string]string, len(marks))
+	byKey := map[string]string{}
+	for _, m := range marks {
+		k := m.re(markKeyName)
+		if first, ok := byKey[k]; ok {
+			of[m.name] = first
+			continue
+		}
+		byKey[k] = m.name
+		of[m.name] = m.name
+		uniq = append(uniq, m)
+	}
+	return uniq, of
+}
+
 // head は集計の stats の手前までを組み立てる。cond はリクエスト単位の条件 (空なら絞らない)。
 // 1 行 = 1 リクエストの形式では、前処理 → filter → 印。request_lines では 1 段目を挟む (bin は最初の行の時刻の区切り。lines は解釈率のクエリか)。
 // users なら、1 段目の結果にユーザー ID と auth の列 (user_kind・user_id・by_kind・by_id・auth_result … 形に合った最後の値) を足す (user.go)。
@@ -224,12 +250,22 @@ type mark struct {
 func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, users bool, pc pathCols, extra ...string) string {
 	var b strings.Builder
 	b.WriteString(p.Prelude)
+	uniq, of := shareMarks(marks)
 	if p.req == nil {
 		if cond != "" {
 			b.WriteString("\n| filter " + cond)
 		}
-		for _, m := range marks {
+		for _, m := range uniq {
 			b.WriteString("\n| parse path /" + m.re(m.name) + "/")
+		}
+		var alias []string
+		for _, m := range marks {
+			if of[m.name] != m.name {
+				alias = append(alias, of[m.name]+" as "+m.name)
+			}
+		}
+		if len(alias) > 0 {
+			b.WriteString("\n| fields " + strings.Join(alias, ", "))
 		}
 		if pc != noPaths && p.paths != nil {
 			b.WriteString("\n| " + p.paths.Query("path"))
@@ -247,7 +283,7 @@ func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, use
 		}
 	}
 	b.WriteString("\n| fields bin(" + bin + ") as " + rlBin)
-	for _, m := range marks {
+	for _, m := range uniq {
 		b.WriteString("\n| parse " + rlPrefix + "path /" + m.re(rlMark+m.name) + "/")
 	}
 	paths := pc != noPaths && p.paths != nil
@@ -284,7 +320,7 @@ func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, use
 		}
 	}
 	for _, m := range marks {
-		aggs = append(aggs, "earliest("+rlMark+m.name+") as "+m.name)
+		aggs = append(aggs, "earliest("+rlMark+of[m.name]+") as "+m.name)
 	}
 	if paths {
 		aggs = append(aggs, "earliest("+pathids.TemplateField+") as "+rlTemplate)

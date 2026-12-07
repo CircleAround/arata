@@ -110,7 +110,7 @@
 | [0085](0085-ecs-workload-changes.md) | ECS の負荷を変える操作 (タスク定義の登録・タスクの起動・サービスの更新) を、デプロイする主体の外からのものと、ロール・秘匿値の参照の変化で報告する (`ecs_workload_changes`) | 提案 |
 | [0086](0086-public-access-block-prior-state.md) | Public Access Block の変更を前の状態 (posture の snapshot か前の Put / Delete の記録) と比べ、開けた (high)・締めた (info)・前が分からない (medium) に分ける。何も変わらない変更は報告しない | 採用 |
 | [0087](0087-user-checks-daily-first.md) | ログインした利用者の総当たりのチェック (ADR 0071) を、利用者ごとのチェックの土台より先に、日の単位のクエリで実装する。U1・U2 は 0071 の実装が持ち、土台の後も判定と日の値の key・意味 (異なりは日の正確な値) を変えない。パスの型に `:any` と末尾の拡張子の一覧 (`formats`) を足し、`denied_statuses` に GET の 3xx を書けるようにする | 採用 |
-| [0088](0088-gitleaks-pr-range.md) | CI の gitleaks は、PR ではその PR のコミットだけを読み、全部の枝の履歴は main への push・定期実行・手動で読む。手元では push の前に送るコミットを読み、誤検知は `.gitleaksignore` で外す | 採用 |
+| [0088](0088-gitleaks-pr-range.md) | CI の gitleaks は、PR ではその PR のコミットだけを読み、全部の枝の履歴は main への push・定期実行・手動で読む。手元では push の前に送るコミットを読み、誤検知は `.gitleaksignore` で外す | 採用 (禁止語の範囲を変えない点は 0108 で置き換え) |
 | [0089](0089-user-kind-mismatch.md) | ログインしている種類の組のどれもふだん使わない (ほかの種類がふだん使う) パスの型への要求を報告する (`user_kind_mismatch`。成功は high)。actor の行はログインしている scope ごとに 1 行で、0071 の利用者は最後の行の組のまま | 採用 |
 | [0090](0090-baseline-collected-days.md) | 平常帯の中央値は、そのソースを収集した日 (CloudTrail は収集し終えた日、アクセスログは `lines_total` のある日。どちらも値のある日を足す) だけで取る。収集していない日は数えず、収集した日で値の無い日は 0。導入直後の扱いは各チェックのまま | 採用 |
 | [0091](0091-ecs-exec-usual-shape.md) | ECS Exec (`ecs_exec`) は、その主体の「いつもの形」(クラスター × コンテナ・1 日の回数・MFA・送信元の種類) に収まり、同じ日にほかの普通でない指摘が無いときだけ low に下げる (AWS の IP の範囲は一覧を加工して同梱する) | 提案 |
@@ -130,3 +130,4 @@
 | [0105](0105-inactive-passed-exempt.md) | user_inactive_access に、状態と入口 (メソッドと glob のパス、全体一致) で passed に数えない除外 (`passed_exempt`) を書けるようにする。除外に当たって通った要求はクエリ A の中で数え (`a_n_ex`)、data に残す。除外の分しか通っていない組は medium | 採用 |
 | [0106](0106-app-defense-signals.md) | アプリと WAF に入る新しい守りを読んで合図にする: 罠の当たり (`trap_hit`。送り元と日で束ね、lock は high・record は medium)、凍結の見張り (`account_suspension`。急増・API の鍵・解除されない凍結)、WAF の ATP と ACFP のラベル (1 本目のクエリに列を足して日と時で記録し、急増を medium、危険のラベルの付いた登録を後の動きで high)、`signup_burst` に送り元の束 (/24・/48)・JA4・登録の方法の偏り。ASN の表は足さない。罠の行と凍結の行はクエリ A に混ぜ、1 本目のクエリだけを過去の日に流す `arata backfill` を足す | 採用 |
 | [0107](0107-reset-takeover-severity.md) | 再設定の後の利用 (R) の重さを印の強さで決める。怪しい送り元 (X) を強い・弱いに分け (中継・共有の送り元が一覧に当たっただけは弱い)、再設定の流れの形 (申し込み → メールのリンク → 更新) を要求のパスで見て、本人の形なら X を 1 段下げる。high は R と強い印 1 つか、R と弱い印 2 つ。R と弱い印 1 つは medium。再設定の後の書き込みの件数を data と通知に出す (0098 の 2 節の R+X・R+D・N+D+X の重大度と、0104 の「中継の出口は X にしない」を弱い X に置き換え。匿名のネットワークの範囲は 0104 の仕組みに足す) | 採用 |
+| [0108](0108-wordscan-pr-range.md) | 禁止語の検査 (`words`) も、PR ではその PR のコミット (`wordscan -range base..head`) と枝の名前だけを読み、main への push・定期実行・手動は全履歴。手元の `make scan-sensitive-push` も送るコミットの禁止語を読む | 採用 |

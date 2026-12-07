@@ -392,7 +392,7 @@ func (c *Collector) emitSignals(day string, a *activityDay, in *signalInput, emi
 				return err
 			}
 			if in.multi != nil {
-				if n := len(countMulti(in.multi.hours[s.at.Truncate(time.Hour)][cd.user]).wide); n >= config.MultiSourceStoreMin {
+				if n := len(countMulti(in.multi.hourIPs(s.at.Truncate(time.Hour), cd.user)).wide); n >= config.MultiSourceStoreMin {
 					if err := emit(day, MetricSignalIPWide, k, float64(n)); err != nil {
 						return err
 					}

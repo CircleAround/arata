@@ -207,3 +207,124 @@ func FuzzResetFlowRows(f *testing.F) {
 		}
 	})
 }
+
+// 決定 (ADR 0107 の追記): flow.sources は、アプリの監査の行 (request_lines の request の行。yields: http_user) も受ける。
+// Rails のフォームは _method=put で更新を送るので、入口の nginx の行では更新が POST に見え、同じパスの申し込みと見分けられない。
+// アプリの request の行 (Started PUT …) には PUT と出る。同じ 1 回の再設定 (申し込み → リンク → 更新) を、両方のソースに置いて比べる。
+func TestCollectResetFlowRequestLines(t *testing.T) {
+	at := func(m, s int) time.Time { return time.Date(2026, 10, 21, 2, m, s, 0, time.UTC) }
+	flow := config.ResetFlow{Sources: []string{"web"},
+		Request: []config.Endpoint{{Method: "POST", Path: "/password/reset"}},
+		Link:    []config.Endpoint{{Method: "GET", Path: "/password/reset/edit"}},
+		Update:  []config.Endpoint{{Method: "PUT", Path: "/password/reset"}},
+		Window:  "15m", MaxUpdateAttempts: 5}
+	collectSteps := func(t *testing.T, src config.Source, ev []cwlogstest.Event) map[string]float64 {
+		t.Helper()
+		c := checksCfg()
+		c.UserInactiveAccess.Flow = flow
+		sim := &cwlogstest.Sim{Events: ev}
+		f := &cwlogstest.Fake{}
+		f.On("as "+resetFlowCol("update"), sim.Response(nil))
+		col, err := New(src, c, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		col.Sleep = func(context.Context, time.Duration) error { return nil }
+		col.Now = func() time.Time { return resetFlowNow }
+		col.Parts = &memParts{}
+		col.Select(map[record.Kind]bool{record.KindHTTPUserActivity: true})
+		if !col.resetFlowSelected() || col.Queries()[ResetFlowPartsQuery] == "" {
+			t.Fatalf("%s (%s) で C を流さない", src.Format, src.Yields)
+		}
+		sink := &sinkRecorder{}
+		if err := col.Collect(t.Context(), collect.Window{From: resetFlowNow.Add(-24 * time.Hour), To: resetFlowNow}, sink); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]float64{}
+		for k, v := range sink.metrics() {
+			if strings.Contains(k, "|"+MetricResetFlowSteps+"|") {
+				out[k[strings.Index(k, MetricResetFlowSteps)+len(MetricResetFlowSteps)+1:]] = v
+			}
+		}
+		return out
+	}
+	min := func(m int) string { return itoa(at(m, 0).Truncate(time.Minute).Unix()) }
+	// nginx: 更新 (フォームの POST + _method=put) は POST に見え、申し込みとして数えられる。更新は 0
+	nginx := collectSteps(t, nginxSource(), []cwlogstest.Event{
+		nginxEv(at(1, 5), "203.0.113.7", "POST", "/password/reset", 302, "Browser/1", 1),
+		nginxEv(at(3, 0), "203.0.113.7", "GET", "/password/reset/edit?reset_password_token=x", 200, "Browser/1", 1),
+		nginxEv(at(4, 10), "203.0.113.7", "POST", "/password/reset", 302, "Browser/1", 1),
+	})
+	if want := map[string]float64{"request|203.0.113.7|" + min(1): 1, "request|203.0.113.7|" + min(4): 1, "link|203.0.113.7|" + min(3): 1}; !mapsEqual(nginx, want) {
+		t.Fatalf("nginx の段: %v, want %v", nginx, want)
+	}
+	// アプリの request の行: 同じ要求の更新は PUT と出て、更新として数える
+	app := userSource(actorStateByRegex, "")
+	app.Yields = config.YieldsHTTPUser
+	var ev []cwlogstest.Event
+	ev = append(ev, railsReq(at(1, 5), "", rid(1), "POST", "/password/reset", "203.0.113.7", 302)...)
+	ev = append(ev, railsReq(at(3, 0), "", rid(2), "GET", "/password/reset/edit?reset_password_token=x", "203.0.113.7", 200)...)
+	ev = append(ev, railsReq(at(4, 10), "", rid(3), "PUT", "/password/reset", "203.0.113.7", 302)...)
+	got := collectSteps(t, app, ev)
+	if want := map[string]float64{"request|203.0.113.7|" + min(1): 1, "link|203.0.113.7|" + min(3): 1, "update|203.0.113.7|" + min(4): 1}; !mapsEqual(got, want) {
+		t.Fatalf("request_lines の段: %v, want %v", got, want)
+	}
+}
+
+func mapsEqual(a, b map[string]float64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
+}
+
+// 申し込みと更新が同じパスでメソッドだけ違うアプリ (POST と PUT の /users/password)。パスの印の parse は 1 本にまとめ、両方の段で共有する
+// (Insights は、同じ項目に名前だけ違う同じ正規表現の parse を 2 度当てる文を「Query cannot be compiled」で断る。Sim も断る)。
+func TestResetFlowQuerySamePath(t *testing.T) {
+	f := config.ResetFlow{Sources: []string{"web"},
+		Request: []config.Endpoint{{Method: "POST", Path: "/users/password"}},
+		Link:    []config.Endpoint{{Method: "GET", Path: "/users/password/edit"}},
+		Update:  []config.Endpoint{{Method: "PUT", Path: "/users/password"}, {Method: "PATCH", Path: "/users/password"}},
+		Window:  "15m", MaxUpdateAttempts: 5}
+	at := func(m int) time.Time { return time.Date(2026, 10, 21, 2, m, 0, 0, time.UTC) }
+	for _, src := range []config.Source{nginxSource(), railsSource()} {
+		p, err := ProfileFor(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := ResetFlowQuery(p, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ev []cwlogstest.Event
+		if src.Format == config.FormatNginxAccess {
+			ev = []cwlogstest.Event{
+				nginxEv(at(1), "203.0.113.7", "POST", "/users/password", 302, "Browser/1", 1),
+				nginxEv(at(2), "203.0.113.7", "GET", "/users/password/edit?reset_password_token=x", 200, "Browser/1", 1),
+				nginxEv(at(3), "203.0.113.7", "PUT", "/users/password", 302, "Browser/1", 1),
+			}
+		} else {
+			ev = append(ev, railsReq(at(1), "", rid(1), "POST", "/users/password", "203.0.113.7", 302)...)
+			ev = append(ev, railsReq(at(2), "", rid(2), "GET", "/users/password/edit?reset_password_token=x", "203.0.113.7", 200)...)
+			ev = append(ev, railsReq(at(3), "", rid(3), "PUT", "/users/password", "203.0.113.7", 302)...)
+		}
+		rows := (&cwlogstest.Sim{Events: ev}).Rows(q.Query, at(0), at(10), nil)
+		got := map[string]string{}
+		for _, r := range rows {
+			for _, s := range config.FlowSteps {
+				if v := r[resetFlowCol(s)]; v != "" && v != "0" {
+					got[s] += v
+				}
+			}
+		}
+		if got["request"] != "1" || got["link"] != "1" || got["update"] != "1" {
+			t.Errorf("%s: 段の数 %v (rows %v)", src.Format, got, rows)
+		}
+		checkGolden(t, "reset_flow_query_same_path_"+string(src.Format)+".golden", q.Query+"\n")
+	}
+}

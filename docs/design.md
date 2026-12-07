@@ -318,7 +318,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `MATCH_RATE_HISTORY_UNAVAILABLE` | 決定 (ADR 0054): 直近の解釈率を読めず、急落 (`FORMAT_DRIFT`) の判定をしていない (警告)。続くと「見ていない」状態が隠れるので、INFO にしない |
 | `INIT_INCOMPLETE` / `ALLOWLIST_MISSING` | 決定 (ADR 0054): init が途中で止まった・前の init が終わっていない (警告) / allowlist のファイルが無く、空として扱った (警告) |
 | `REBUILD_WARNING` / `REBUILT_FROM_SCRATCH` | 決定 (ADR 0054): rebuild の警告 (読み飛ばした行など) / raw だけから作り直した。次の run で未解決の指摘がすべて new として再報告される (影響が別なので code を分ける。警告) |
-| `REPO_SET_DIFFERS` / `REPO_NOTIFY_MISMATCH` / `REPO_FLASH_PROFILE` | 決定 (ADR 0060): `repo check` のファイルの検査。一式がこの版の一式と揃っていない (生成物の違い・残りもの・ワークフローの使う秘密・アカウントの設定が無い) / `aratam.yaml` が、ワークフローの渡す秘密 (bot トークン) で送る設定でない / 決定 (ADR 0082): `--flash` の一式なのに、`arata.yaml` の `profiles.hourly` に `min_severity` が無い |
+| `REPO_SET_DIFFERS` / `REPO_NOTIFY_MISMATCH` / `REPO_FLASH_PROFILE` | 決定 (ADR 0060): `repo check` のファイルの検査。一式がこの版の一式と揃っていない (生成物の違い・残りもの・ワークフローの使う秘密・アカウントの設定が無い) / `aratam.yaml` が、ワークフローの渡す秘密 (bot トークン) で送る設定でない / 決定 (ADR 0082・0101): `--flash` の一式なのに、`arata.yaml` の `profiles.hourly` (15 分の取得では `profiles.fast`) に `min_severity` が無い |
 | `REPO_ENVIRONMENT_MISSING` / `REPO_ENVIRONMENT_OPEN` / `REPO_ENVIRONMENT_PROTECTED` | 決定 (ADR 0060): `repo check --github`。environment が無い / デプロイできるブランチが既定のブランチだけでない / レビュー担当か待ち時間が付いている (警告) |
 | `REPO_SECRET_MISSING` / `REPO_SECRET_UNUSED` / `REPO_SECRET_OUTSIDE_ENVIRONMENT` | 決定 (ADR 0060): `repo check --github`。使う秘密が environment に無い / 使わない秘密が残っている (警告) / リポジトリの (environment でない) 秘密が残っている (この一式の名前なら ng、ほかは警告) |
 | `GITHUB_API_FAILED` | 決定 (ADR 0060): `repo check --github` が GitHub の API を読めなかった (応答の本文は出さない) |
@@ -756,7 +756,8 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (再設定の流れと書き込み。ADR 0107 の 3 節・4 節・追記): `flow` を書いたソースでは、クエリ **C** (`reset_flow`。(1 分, 送り元) ごとの段 request・link・update の数) を A・B と同じく時の単位で続きから読み、
   日の値 `reset_flow_steps` (key = `<段>|<送り元>|<分>`)・`reset_flow_hours` を作る。チェックが R の再設定の送り元と同じまとまり (/24・/64・中継の事業者) の、再設定の前の `flow.window` の段を数え、
   `no_link`・`update_repeat` (強い)・`request_elsewhere` (弱い)・本人の形 (X を 1 段下げる) を決める。`after_reset` を書くと A に通った書き込みと入口の種類ごとの数の列が増え、
-  R の候補の再設定の後 `reset_window` の数を日の値 `inactive_signal_after` に出す (種類ごとの数が 1 以上なら強い印 `sensitive_after`)。`client_mismatch` との重なりは次の段
+  R の候補の再設定の後 `reset_window` の数を日の値 `inactive_signal_after` に出す (種類ごとの数が 1 以上なら強い印 `sensitive_after`)。`client_mismatch` との重なりは次の段。
+  `flow.sources` は http_access のソースのほか、`request_lines` のアプリの request の行のソース (`yields: http_user` も) を受ける (フォームの `_method=put` の更新は nginx の行では POST に見える。ADR 0107 の追記)
   `suspect_ip_reasons` と `cloud_ranges` は既定を持たない (雛形が `[sign_in_failure]`・`true` を書く。書かなくてもチェックは動き、その材料を使わない)。ADR 0098 の 7 節の案の `suspect_ip_list.reasons` は、パラメータの表が葉の項目を扱うので 1 段の `suspect_ip_reasons` にした
 - 決定 (related): `signup_burst` の作られた ID が同じ日に S か R を持てば、`signup_burst` に `related: [user_inactive_access]`・`related_users` を、
   `user_inactive_access` の finding に `related: [signup_burst]`・`signup_ip` を書く。`signup_burst` の `first_use` に、ID ごとの最初の利用の送り元・時刻・`same_ip` を書く
@@ -774,6 +775,11 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `wide_2h` は前後の時と合わせた 2 時間の多い方)、`multi_source_ips`・`multi_source_ip_requests`・`multi_source_ip_passed` (key = `…|<ip>`。その時の IP を最初の時刻の順に 20 まで)、
   `multi_source_marks` (key = `…|state`・`…|new_id`・`…|R`・`…|N`・`…|D`)、`multi_source_states`、`multi_source_dropped`、`multi_source_no_signup`。
   広い送り元が 3 以上の利用者だけを、日ごとに多い順に 500 まで残す
+- 決定 (窓。ADR 0101 の 2 節・5 節): 15 分の部品の時は、始点が UTC の 0・15・30・45 分の 60 分の窓 (続く 4 つの 15 分の箱の和。1 時間の部品の時の箱は入れない) で数える。
+  1 時間の部品の時は今までどおり正時の 1 時間の箱 (1 時間の部品からは 15 分の格子を作れない)。どちらかは部品の長さ (`PartSpans`) で決める。
+  `multi_source_wide` と `…|hour` は「その日の最も多い窓 (同じ数なら早い窓) とその始点」、`wide_2h` は窓の前か後の 1 時間と合わせた 2 時間 (8 つの箱) の多い方。
+  IP の上限 (256) は箱ごとと窓ごと (窓では最初の要求の早い順に 256)。窓は始点の日に属し、`critical_wide` (報告する最も低い数) 以上の窓が前の日から切れ目なく続く間は前の日の値に入れる
+  (さかのぼるのは 1 日だけ)。分布は始点の日の (利用者, 窓) の数で、15 分の窓では数が 4 倍になる
 - 決定 (分布): `multi_source_dist` (key = `<単位>|<統計>`。単位は `ip`・`p24`・`wide4`・`wide6`・`wide`、統計は `p50`・`p99`・`p999`・`max` と `ge3`〜`ge8` (その数以上の時がある利用者の数))。
   閾値を実データで決め直す材料として、報告しない日も残す
 - 決定 (作ったばかりの id): その時の終わりから `new_within` の中に登録 (signup の行) があれば `new_id` (値は登録の時刻)。A を `new_within` だけ前から読む。
@@ -1119,7 +1125,7 @@ profiles:
 
 決定 (既定は雛形として書き出す。ADR 0014):
 - エンジンは実行時に暗黙の既定のプロファイルを持たない。`profiles` は必須で、**実行されるのは設定に書いたチェックだけ**。
-  推奨の設定は `arata config init [--out PATH] [--force]` が雛形として書き出す。雛形は全プロファイル (hourly / daily / weekly。その周期のチェックが無い版ではコメントで示す)・
+  推奨の設定は `arata config init [--out PATH] [--force]` が雛形として書き出す。雛形は全プロファイル (hourly / fast / daily / weekly。その周期のチェックが無い版ではコメントで示す。fast は周期でなく名前で 4 つを選ぶ。ADR 0101 の 3 節)・
   全チェック・各チェックの既定パラメータをすべてコメント付きで明示し、`default-*` の省略記法は使わない。sources は cloudtrail-lookup を有効にし、cloudwatch-logs はコメントの例で示す。
   daily には hourly のチェックも入れる (hourly を回さない運用でも拾える。両方回しても hourly で報告済みの事象は already_reported に回る)。
 - 雛形のチェック一覧は Registry、パラメータの既定値は `config.DefaultChecks()`、保持期間は `config.DefaultRetention` から生成する (手書きの一覧とずれない)。
@@ -2219,6 +2225,9 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   high 以上は今の重大度と黙らせたときの重大度の重いほうで決め、並びはその重大度の高い順 → 黙らせた時刻の古い順。各 finding に最後の片付けの操作 (`last_action`: 理由・人・日時・forced)。
   Key・要約・理由・allowlist の対象は findings と同じく個人を特定できる値を伏せる。7 日・30 日は固定値 (設定は足さない)。状態は変えない。
   report.md には「黙らせているもの」の節を出し、理由はコードの中に入れる (Markdown として解釈させない)。`silenced` が無い報告は今までと 1 バイトも変わらない
+- 決定 (ADR 0101 の 3 節): 雛形に `fast` (`window: 1h`・`min_severity: high`・`signup_burst`・`user_inactive_access`・`user_multi_source`・`client_mismatch`) を入れる。
+  15 分の取得で判定するプロファイルで、ソースに `parts: 15m` を書いたときに意味がある。既存の設定には `config init --diff` の `missing_profile` で見える (暗黙には動かない)。
+  CloudTrail の hourly の 4 つを fast に足して 1 回の run にするかは、15 分の取得の実装で時間を測って決める
 - 決定 (ADR 0082): プロファイルに `min_severity` (`critical | high | medium | low`。雛形では hourly に `high`) を書いたときだけ、下限より下の観測を差分判定に渡す前に捨てる。
   findings に書かず (first_seen も reported_at も付かない)、報告にも出さない。次の下限なしの run (daily) が同じ観測を新規として報告する。ack / snooze の状態も触らない。
   入れられるのは event 型のチェックだけ (state 型は観測を捨てると既存の finding を解消してしまう。`run` は `CONFIG_INVALID`、`config check` と `doctor` は ng)。
@@ -2305,7 +2314,7 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   Slack のトークンは aratam と知らせの step の `env` にだけ渡す (ADR 0078 の「秘密は認証の 2 つだけ」を、この場合に限り置き換え)。
   判定が 0・3 のときだけ aratam を呼ぶ (ほかは確定していないので、次の回か daily が報告する。「実行されていない」を毎時に送らない)。
   知らせ (`--alert-channel` があるとき) は、通知が失敗し、report.json の new・changed・recurred が 1 以上の回だけ送る (その指摘は報告済みなので)。
-  `repo check --flash` は各アカウントの `arata.yaml` の `profiles.hourly.min_severity` を確かめ、無ければ `REPO_FLASH_PROFILE` の ng にして足す行を出す (項目 `flash`)
+  `repo check --flash` は各アカウントの `arata.yaml` の `profiles.hourly.min_severity` (15 分の取得の一式では `profiles.fast`。ADR 0101 の 3 節) を確かめ、無ければ `REPO_FLASH_PROFILE` の ng にして足す行を出す (項目 `flash`)
 - 決定 (`arata repo check`。ADR 0060): 引数は `repo init` と同じ。何も書かない。出力は doctor と同じ ok / warn / ng / skip の行で、`--format json` のスキーマは `repo-check`
   (`missing_secrets` に、足りない秘密のコマンド・値の形・取得元)。ng があれば終了コード 2、warn だけなら 0。ng と warn の行は、標準エラーにも code 付きで出す
   - ファイルの検査 (いつも): この版の一式との差 (`--diff` と同じ比べ方。`github/` の下は `terraform` の項目)、ワークフローが参照する秘密 (YAML として読み、式 `${{ }}` の中の

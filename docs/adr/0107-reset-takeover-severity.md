@@ -340,3 +340,5 @@ checks:
   - まとまりが中継の出口 (事業者で 1 つ) か、再設定の送り元が `shared_sources` なら、`update_repeat` を印にせず、本人の形の条件 3 (更新の数) も見ない (レビューでの追補)。
     窓の `update` は出口を共有する他人の更新の和で、利用者の多いアプリでは本人の再設定でも上限を超え、R と組んで high になる (この ADR がなくす誤報と同じ向き)。
     他人の要求と取り違える数は、弱い X と同じく中継・共有では使わない (検討した選択肢の「中継・共有の送り元では数えない」と同じ考え)。`no_link` が他人のリンクで消えるのは見落とす向きなので、そのまま数える (引き受けるコスト)。data の `flow` に `shared: true` を残す
+- 2026-12-07 (`flow.sources` の追補。決定の形は変わらないので新しい ADR は作らない): `flow.sources` は、http_access のソースのほか、`request_lines` のソースのアプリの request の行 (`yields: http_user` も) を受け、C をその行 (1 段目で request_id ごとにまとめた method・path・ip・status) から組む。
+  Rails のフォームは更新を `_method=put` の POST で送るので、入口の nginx の行では更新が POST に見え、同じパスの申し込みと見分けられない (`update` が数えられず、`request` が増える)。アプリの行には PUT と出る

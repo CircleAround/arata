@@ -100,8 +100,11 @@ func ResetFlowQuery(p Profile, f config.ResetFlow) (MergedQuery, error) {
 }
 
 // resetFlowCovered はこのソースで、再設定の流れの段を数える設定か。
+// 決定 (ADR 0107 の追記): アプリの監査の行 (request_lines の request の行。yields: http_user) も数える。フォームの _method=put で送る更新は、
+// 入口の nginx の行では POST に見えて同じパスの申し込みと見分けられないが、アプリの request の行には PUT と出る。数え方は同じ (1 段目で request_id ごとにまとめる)
 func (c *Collector) resetFlowCovered() bool {
-	return c.prof.Yields == record.KindHTTPAccess && c.checks.UserInactiveAccess.Flow.Covers(c.src.ID)
+	ok := c.prof.Yields == record.KindHTTPAccess || c.prof.Yields == record.KindHTTPUser && c.prof.RequestLines()
+	return ok && c.checks.UserInactiveAccess.Flow.Covers(c.src.ID)
 }
 
 // resetFlowSelected は C を流すか (プロファイルが http_user_activity を求めたときだけ。collect・init は流さない)。
