@@ -157,7 +157,7 @@ sources:
 #   source_volume_drop       daily   state                  cloudwatch-logs のソースの日の行の数が、同じ曜日と直近の中央値の小さいほうから大きく減った日 (ログの停止・形の変更・権限の外れ)。止まったは high、大きな減りは medium。sources が要る。ログを引かず、ほかのチェックの収集が残した日の値を読む (ADR 0109)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
 profiles:
-  hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・trap_hit は時の単位で続きから読む)
+  hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension は時の単位で続きから読む)
     window: 1h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
     min_severity: high                           # この重大度より下の観測は、この run では記録も報告もしない (次の daily が新規として報告する。ADR 0082)。event 型のチェックだけを入れられる

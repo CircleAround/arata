@@ -969,7 +969,7 @@ arata repo init <README.md のコマンドの引数> --schedule --collect-every 
 
 | 1 時間ごとに知らせる | daily で知らせる (これまでどおり) |
 |---|---|
-| ルートの利用 (critical)、知らない主体の ECS Exec (high)、allowlist に無い呼び出し元の AssumeRole (high)、既知の OIDC のロールへの知らない入り口からの引き受け (high) | 既知の主体の ECS Exec (medium)、**知らない主体の、すべて失敗した ECS Exec (medium)**、知らない OIDC のロール (medium)、そのほかの daily のチェック |
+| ルートの利用 (critical)、知らない主体の ECS Exec (high)、allowlist に無い呼び出し元の AssumeRole (high)、既知の OIDC のロールへの知らない入り口からの引き受け (high)。アプリのログのチェックを設定したソースでは、登録の集中 (`signup_burst`)・有効でない利用者の要求 (`user_inactive_access`)・多数の送り元からの同じ利用者 (`user_multi_source`)・TLS の指紋の食い違い (`client_mismatch`)・罠の lock (`trap_hit`)・API の鍵による凍結 (`account_suspension`) の high 以上 | 既知の主体の ECS Exec (medium)、**知らない主体の、すべて失敗した ECS Exec (medium)**、知らない OIDC のロール (medium)、アプリのログのチェックの medium (罠の record、凍結の急増など)、そのほかの daily のチェック |
 
 下限より下の指摘は、1 時間ごとの回では**記録しません** (報告済みにしません)。だから daily が新規として知らせます。
 1 時間ごとの回で知らせた指摘は、daily の通知では「本日報告済み N 件」に回り、二度は鳴りません (同じ日に新しい記録が加われば、daily が「変化」として出し直します)。
