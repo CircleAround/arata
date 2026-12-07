@@ -282,3 +282,49 @@ func mapsEqual(a, b map[string]float64) bool {
 	}
 	return true
 }
+
+// 申し込みと更新が同じパスでメソッドだけ違うアプリ (POST と PUT の /users/password)。パスの印の parse は 1 本にまとめ、両方の段で共有する
+// (Insights は、同じ項目に名前だけ違う同じ正規表現の parse を 2 度当てる文を「Query cannot be compiled」で断る。Sim も断る)。
+func TestResetFlowQuerySamePath(t *testing.T) {
+	f := config.ResetFlow{Sources: []string{"web"},
+		Request: []config.Endpoint{{Method: "POST", Path: "/users/password"}},
+		Link:    []config.Endpoint{{Method: "GET", Path: "/users/password/edit"}},
+		Update:  []config.Endpoint{{Method: "PUT", Path: "/users/password"}, {Method: "PATCH", Path: "/users/password"}},
+		Window:  "15m", MaxUpdateAttempts: 5}
+	at := func(m int) time.Time { return time.Date(2026, 10, 21, 2, m, 0, 0, time.UTC) }
+	for _, src := range []config.Source{nginxSource(), railsSource()} {
+		p, err := ProfileFor(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := ResetFlowQuery(p, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ev []cwlogstest.Event
+		if src.Format == config.FormatNginxAccess {
+			ev = []cwlogstest.Event{
+				nginxEv(at(1), "203.0.113.7", "POST", "/users/password", 302, "Browser/1", 1),
+				nginxEv(at(2), "203.0.113.7", "GET", "/users/password/edit?reset_password_token=x", 200, "Browser/1", 1),
+				nginxEv(at(3), "203.0.113.7", "PUT", "/users/password", 302, "Browser/1", 1),
+			}
+		} else {
+			ev = append(ev, railsReq(at(1), "", rid(1), "POST", "/users/password", "203.0.113.7", 302)...)
+			ev = append(ev, railsReq(at(2), "", rid(2), "GET", "/users/password/edit?reset_password_token=x", "203.0.113.7", 200)...)
+			ev = append(ev, railsReq(at(3), "", rid(3), "PUT", "/users/password", "203.0.113.7", 302)...)
+		}
+		rows := (&cwlogstest.Sim{Events: ev}).Rows(q.Query, at(0), at(10), nil)
+		got := map[string]string{}
+		for _, r := range rows {
+			for _, s := range config.FlowSteps {
+				if v := r[resetFlowCol(s)]; v != "" && v != "0" {
+					got[s] += v
+				}
+			}
+		}
+		if got["request"] != "1" || got["link"] != "1" || got["update"] != "1" {
+			t.Errorf("%s: 段の数 %v (rows %v)", src.Format, got, rows)
+		}
+		checkGolden(t, "reset_flow_query_same_path_"+string(src.Format)+".golden", q.Query+"\n")
+	}
+}

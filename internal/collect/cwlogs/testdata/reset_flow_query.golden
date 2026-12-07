@@ -2,9 +2,8 @@ parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]
 | parse path /^(?<rf0_0>\/)password\/reset(?<rf0_0_g1>[?#].*)?$/
 | parse path /^(?<rf0_1>\/)api\/v1\/password\/reset(?<rf0_1_g1>[?#].*)?$/
 | parse path /^(?<rf1_0>\/)password\/reset\/edit(?<rf1_0_g1>[?#].*)?$/
-| parse path /^(?<rf2_0>\/)password\/reset(?<rf2_0_g1>[?#].*)?$/
-| parse path /^(?<rf2_1>\/)password\/reset(?<rf2_1_g1>[?#].*)?$/
 | parse path /^(?<rf2_2>\/)api\/v1\/users\/(?<rf2_2_g1>[0-9]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/password(?<rf2_2_g2>[?#].*)?$/
+| fields rf0_0 as rf2_0, rf0_0 as rf2_1
 | fields concat(coalesce(method, ""), " ", concat(coalesce(rf0_0, "-"), coalesce(rf0_1, "-"))) as rf_s0
 | parse rf_s0 /^(?<rf_request>(?:POST \/.|POST .\/))$/
 | fields concat(coalesce(method, ""), " ", coalesce(rf1_0, "-")) as rf_s1

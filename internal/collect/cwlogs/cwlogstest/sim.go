@@ -24,7 +24,9 @@ type Event struct {
 //     `fields <式> as <name>, …` (式は文字列・項目・concat・coalesce・ispresent と、分岐が定数の if。expr.go)、
 //     `fields coalesce(<g>, if(<f> > 0, "<値>", "")) as <name>` (stats の後の補い。collector が作る形だけ)。
 //     `fields if(<条件>, "<値>", <項目>)` は受け付けない: 本物は else に項目を置くと null を返し、取れていた値が消える (実データで確認)
-//   - `parse <field> /<re>/` (名前付きキャプチャをフィールドにする。同じ名前を 2 度定義するクエリは、本物と同じく受け付けない)
+//   - `parse <field> /<re>/` (名前付きキャプチャをフィールドにする。同じ名前を 2 度定義するクエリは、本物と同じく受け付けない。
+//     同じ項目に、名前付きキャプチャの名前だけが違う同じ正規表現の parse を 2 度当てるクエリも受け付けない。本物は MalformedQueryException
+//     「Query cannot be compiled」で断る (sandbox で確かめた。片方だけ・正規表現の中身が違う 2 本なら通る))
 //   - `filter ispresent(<f>)`、`filter <f> in ["<値>", ...]` (完全な文字列の一致。本物と同じ)。それ以外の `filter` はクエリから読まず、テストが Go で渡す (Response に渡す関数)。
 //     評価する位置は、最初の stats より後ろに filter があればその位置 (リクエスト単位の filter)、無ければ最初の stats の直前
 //   - `stats <集計>, ... [by <軸>, ...]` を何段でも (ADR 0051。2 段目以降は前の段の結果の行を集計する)。
@@ -50,6 +52,7 @@ func (s *Sim) Response(filter func(map[string]string) bool) Response {
 
 var (
 	parseLine   = regexp.MustCompile(`^parse (\S+) /(.*)/$`)
+	captureName = regexp.MustCompile(`\(\?<[A-Za-z_][A-Za-z0-9_]*>`)
 	statsLine   = regexp.MustCompile(`^stats (.*?)(?: by (.*))?$`)
 	binExpr     = regexp.MustCompile(`^bin\((\d+)([dhm])\) as (\S+)$`)
 	aggExpr     = regexp.MustCompile(`^(count|sum|min|max|earliest|latest)\(([^)]*)\) as (\S+)$`)
@@ -116,7 +119,7 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 		}
 	}
 	var ops []simOp
-	defined := map[string]bool{}
+	defined, parsed := map[string]bool{}, map[string]bool{}
 	define := func(name string) {
 		if defined[name] {
 			panic("sim: ephemeral field is already defined: " + name)
@@ -178,6 +181,11 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 		case parseLine.MatchString(line):
 			m := parseLine.FindStringSubmatch(line)
 			field, re := m[1], regexp.MustCompile(m[2])
+			key := field + " " + captureName.ReplaceAllString(m[2], "(?<>")
+			if parsed[key] {
+				panic("sim: the same regex (but for the capture names) is parsed twice from " + field + " (Insights: Query cannot be compiled): " + line)
+			}
+			parsed[key] = true
 			for _, n := range re.SubexpNames() {
 				if n != "" {
 					define(n)

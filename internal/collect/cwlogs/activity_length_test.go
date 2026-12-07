@@ -28,10 +28,10 @@ func TestActivityQueryLengthCombinations(t *testing.T) {
 			src.Request.Suspension = &config.RequestSuspension{Regex: suspensionRegex}
 		}
 		for i := 0; i < c.after; i++ {
-			ch.UserInactiveAccess.AfterReset.Outbound = append(ch.UserInactiveAccess.AfterReset.Outbound, config.Endpoint{Method: "POST", Path: "/api/v1/messages/:id"})
+			ch.UserInactiveAccess.AfterReset.Outbound = append(ch.UserInactiveAccess.AfterReset.Outbound, config.Endpoint{Method: "POST", Path: "/api/v1/messages/:id/" + string(rune('a'+i))}) // 別の入口 (同じパスは 1 本の parse にまとまる)
 		}
 		for i := 0; i < c.exempt; i++ {
-			ch.UserInactiveAccess.PassedExempt = append(ch.UserInactiveAccess.PassedExempt, config.PassedExempt{States: []string{"locked"}, Method: "GET", Path: "/api/v1/version"})
+			ch.UserInactiveAccess.PassedExempt = append(ch.UserInactiveAccess.PassedExempt, config.PassedExempt{States: []string{"locked"}, Method: "GET", Path: "/api/v1/version/" + string(rune('a'+i))})
 		}
 		col, err := New(src, ch, &cwlogstest.Fake{})
 		if err != nil {

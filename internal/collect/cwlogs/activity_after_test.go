@@ -60,7 +60,7 @@ func TestActivityQueryAfterReset(t *testing.T) {
 	c.UserInactiveAccess.AfterReset = big
 	for i := 0; i < config.MaxPassedExempt; i++ {
 		c.UserInactiveAccess.PassedExempt = append(c.UserInactiveAccess.PassedExempt,
-			config.PassedExempt{States: []string{"locked", "withdrawn"}, Method: "DELETE", Path: "/api/v1/**/sessions/:id/" + strings.Repeat("y", 30) + "/*.json"})
+			config.PassedExempt{States: []string{"locked", "withdrawn"}, Method: "DELETE", Path: "/api/v1/**/sessions/:id/" + strings.Repeat("y", 30-i) + "/*.json"}) // 別の入口 (同じパスは 1 本の parse にまとまる)
 	}
 	col, err = New(signalSource(), c, &cwlogstest.Fake{})
 	if err != nil {
