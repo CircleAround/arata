@@ -117,6 +117,8 @@ type Source struct {
 	BucketRegion string `yaml:"bucket_region"`
 	// Collect は cloudwatch-logs の読み方。"hourly" なら時の単位で続きだけを読み、部分の行から日の値を作る (ADR 0065)。空なら日の頭から読み直す (今まで)。
 	Collect string `yaml:"collect"`
+	// Parts は時の部品の長さ (15m か 1h。書かなければ 1 時間)。cloudwatch-logs だけ (ADR 0101 の 1 節、parts.go)。
+	Parts string `yaml:"parts"`
 	// MaxCollect は 1 回の収集でこのソースが集める範囲の上限 (0 なら上限なし)。超えたら上限まで集めて位置を進め、run は partial。
 	// 決定 (ADR 0064): 資格情報が 1 時間で切れる環境 (GitHub Actions の役割の連鎖) で、止まった後の追いつきが毎回途中で失敗し続けないため。
 	// CloudTrail の種類 (cloudtrail-lookup・cloudtrail-s3・cloudtrail-unused-regions) だけ。1h 以上
@@ -472,6 +474,9 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("config: source %s: unsupported kind %q", s.ID, s.Kind)
 		}
 		if err := s.validateCollect(); err != nil {
+			return fmt.Errorf("config: source %s: %w", s.ID, err)
+		}
+		if err := s.validateParts(); err != nil {
 			return fmt.Errorf("config: source %s: %w", s.ID, err)
 		}
 		if s.Kind == KindCloudWatchLogs {

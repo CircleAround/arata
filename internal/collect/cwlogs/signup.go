@@ -14,6 +14,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // 登録の成功の集中 (signup_burst のパスで数える形。ADR 0098 の 3 節) と、クエリごとの時の部品 (5 節)。
@@ -47,7 +48,7 @@ const (
 	MetricSignupWindowAt  = "signup_window_at"  // key = 送り元。最大になった窓の始まり (UNIX 秒。同じ最大なら早い方)
 	MetricSignupCount     = "signup_count"      // key = 送り元。その日の登録の成功の数 (窓の最大を残した送り元だけ)
 	MetricSignupTotal     = "signup_total"      // key なし。その日の登録の成功の数 (全部の送り元)
-	MetricSignupHours     = "signup_hours"      // key なし。その日のうち、B を読み終えた時の数 (0〜24)
+	MetricSignupHours     = "signup_hours"      // key なし。その日のうち、B の部品を読んだ時の数 (0〜24。15 分の部品が 1 つでもあれば 1)
 )
 
 // SignupPathsQuery は B (登録のパス × メソッド × 成功のステータスの、(1 分, 送り元) ごとの数)。
@@ -108,48 +109,78 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 	return c.emitSignup(ctx, DayStart(first).AddDate(0, 0, -1), to, sb.WindowDuration(), sink)
 }
 
-// readPartHours は、時の部品で続きから読むクエリ q (B・A) の、部分の行の無い時を 1 時間ずつ読んで部分の行に残す。
-// first は初めて読んだ時 (読む時が無ければゼロ)、to は読み終えた範囲の終わり。
-// annotate (nil でなければ) は、読んだ時の行を部分の行に置く前に書き添える (A の user_last_seen。activity.go)。truncated はその時が行の上限に当たったか。
+// readPartHours は、時の部品で続きから読むクエリ q (B・A・client_mix) の、部分の行の無い部品を読んで部分の行に残す。
+// 部品の長さはソースの parts (1 時間か 15 分。ADR 0101 の 1 節)。
+// first は初めて読んだ部品の始まり (読む部品が無ければゼロ)、to は読み終えた範囲の終わり。
+// annotate (nil でなければ) は、読んだ部品の行を部分の行に置く前に書き添える (A の user_last_seen。activity.go)。truncated はその部品が行の上限に当たったか。
+//
+// 決定 (長さの切り替え。ADR 0101 の 1 節): 1 時間の部品のある時は読み直さない。15 分の部品のある時を 1 時間で読むときは、欠けている 15 分の部品だけを
+// 15 分で読んで埋める (同じ時間に 2 つの形を置かない。ストアも拒む)。
 func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q MergedQuery, truncated *bool,
 	annotate func(ctx context.Context, h time.Time, rows []map[string]string, truncated bool) error) (first, to time.Time, err error) {
+	length := c.src.PartLength()
 	from := DayStart(w.Start())
 	to = w.To.UTC()
 	if lim := c.Now().UTC().Add(-c.src.IngestDelay - c.signupMargin()); to.After(lim) {
 		to = lim
 	}
-	to = to.Truncate(time.Hour)
-	for h := from; h.Before(to); h = h.Add(time.Hour) {
-		if _, n, err := c.Parts.Parts(ctx, c.src.ID, q.Name, h, h.Add(time.Hour)); err != nil {
-			return time.Time{}, to, err
-		} else if n > 0 {
-			continue
+	to = to.Truncate(length)
+	read := func(start time.Time, l time.Duration) error {
+		partTruncated := false
+		rows, err := c.partHour(ctx, q, start, l, &partTruncated)
+		if err != nil {
+			return err
 		}
-		hourTruncated := false
-		rows, err := c.partHour(ctx, q, h, &hourTruncated)
+		*truncated = *truncated || partTruncated
+		if annotate != nil {
+			if err := annotate(ctx, start, rows, partTruncated); err != nil {
+				return err
+			}
+		}
+		if err := c.Parts.PutPart(ctx, c.src.ID, q.Name, start, l, rows, c.partDays(from, start)); err != nil {
+			return err
+		}
+		if first.IsZero() {
+			first = start
+		}
+		return nil
+	}
+	for h := from; h.Before(to); h = h.Add(time.Hour) {
+		spans, err := c.Parts.PartSpans(ctx, c.src.ID, q.Name, h, h.Add(time.Hour))
 		if err != nil {
 			return time.Time{}, to, err
 		}
-		*truncated = *truncated || hourTruncated
-		if annotate != nil {
-			if err := annotate(ctx, h, rows, hourTruncated); err != nil {
+		have := map[time.Time]bool{}
+		hourPart := false
+		for _, s := range spans {
+			have[s.Start] = true
+			hourPart = hourPart || s.Length == time.Hour
+		}
+		if hourPart {
+			continue
+		}
+		if length == time.Hour && len(spans) == 0 {
+			if err := read(h, time.Hour); err != nil {
 				return time.Time{}, to, err
 			}
+			continue
 		}
-		if err := c.Parts.PutParts(ctx, c.src.ID, q.Name, h, rows, c.partDays(from, h)); err != nil {
-			return time.Time{}, to, err
-		}
-		if first.IsZero() {
-			first = h
+		for p := h; p.Before(h.Add(time.Hour)) && p.Before(to); p = p.Add(store.PartQuarter) {
+			if have[p] {
+				continue
+			}
+			if err := read(p, store.PartQuarter); err != nil {
+				return time.Time{}, to, err
+			}
 		}
 	}
 	return first, to, nil
 }
 
-// partHour は q を時 h に流し、その時に始まった要求の行だけを返す。範囲がロググループの外なら行なし。
-func (c *Collector) partHour(ctx context.Context, q MergedQuery, h time.Time, truncated *bool) ([]map[string]string, error) {
-	end := h.Add(time.Hour)
-	rows, err := c.Query(ctx, q.Query, h, c.queryEnd(end))
+// partHour は q を部品 [start, start + length) に流し、その部品の中で始まった要求の行だけを返す。範囲がロググループの外なら行なし。
+func (c *Collector) partHour(ctx context.Context, q MergedQuery, start time.Time, length time.Duration, truncated *bool) ([]map[string]string, error) {
+	end := start.Add(length)
+	rows, err := c.Query(ctx, q.Query, start, c.queryEnd(end))
 	if errors.Is(err, ErrOutOfRange) {
 		return nil, nil
 	}
@@ -159,11 +190,11 @@ func (c *Collector) partHour(ctx context.Context, q MergedQuery, h time.Time, tr
 	if len(rows) >= MaxRows {
 		*truncated = true
 		c.Logger.Warn("aggregate truncated at row limit; counts are lower bounds", "code", codes.AggregateTruncated, "source", c.src.ID, "query", q.Name,
-			"metrics", strings.Join(q.Metrics, ","), "limit", MaxRows, "hour", h.Format(time.RFC3339))
+			"metrics", strings.Join(q.Metrics, ","), "limit", MaxRows, "hour", start.Format(time.RFC3339))
 	}
 	out := rows[:0:0]
 	for _, r := range rows {
-		if t, ok := parseTime(r["t"]); ok && !t.Before(h) && t.Before(end) {
+		if t, ok := parseTime(r["t"]); ok && !t.Before(start) && t.Before(end) {
 			out = append(out, r)
 		}
 	}

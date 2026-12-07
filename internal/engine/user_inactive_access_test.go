@@ -159,11 +159,35 @@ func TestDoctorUserActivity(t *testing.T) {
 		t.Fatalf("web queries: %+v", r)
 	}
 	r := rows["web/activity_cost"]
-	for _, want := range []string{"user_activity", "hourly", "sdaily", "1 時間ずつ", "1 日分", "max_scan_gb が未設定"} {
+	for _, want := range []string{"user_activity", "hourly", "sdaily", "1 時間ずつ", "1 日 24 本", "1 日分", "max_scan_gb が未設定"} {
 		if !strings.Contains(r.Detail, want) {
 			t.Errorf("activity_cost lacks %q: %+v", want, r)
 		}
 	}
+}
+
+// doctor: parts: 15m のソースは、部品の長さと 1 日の本数を activity_cost の行に出す (ADR 0101 の 4 節)。
+func TestDoctorUserActivityQuarterParts(t *testing.T) {
+	h := newHarnessWith(t, activitySource, activityProfiles)
+	for i := range h.cfg.Sources {
+		if h.cfg.Sources[i].ID == "web" {
+			h.cfg.Sources[i].Parts = "15m"
+		}
+	}
+	h.logs.LogGroups = []string{"prod-app"}
+	h.logs.On("ispresent", cwlogstest.Response{Rows: []map[string]string{cwlogstest.Rows("@message", "x", "arata_matched", "1")}})
+	res := Doctor(context.Background(), h.cfg, h.deps, time.Hour)
+	for _, r := range res.Rows {
+		if r.Source == "web" && r.Item == "activity_cost" {
+			for _, want := range []string{"15 分ずつ", "1 日 96 本", "1 日分"} {
+				if !strings.Contains(r.Detail, want) {
+					t.Errorf("activity_cost lacks %q: %+v", want, r)
+				}
+			}
+			return
+		}
+	}
+	t.Fatal("activity_cost の行が無い")
 }
 
 // R+X (ADR 0098 の 2 節。3 段目の後半): 同じ送り元が 1 時間に 2 つの id を再設定し、その 1 人が 10 分後に使った。

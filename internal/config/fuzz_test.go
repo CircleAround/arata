@@ -93,6 +93,8 @@ func FuzzLoad(f *testing.F) {
 		"name: a\nstore: dir:///tmp/x\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: info, checks: [root_usage]}}\n",
 		"name: a\nstore: dir:///tmp/x\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: '', checks: [root_usage]}}\n",
 		"name: a\nstore: dir:///tmp/x\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: ~, checks: [root_usage]}}\n",
+		"name: a\nstore: dir:///tmp/x\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, parts: 15m}, {id: t, kind: cloudtrail-lookup, parts: 1h}]\nprofiles: {daily: {window: 24h, checks: [probe_paths]}}\n",
+		"name: a\nstore: dir:///tmp/x\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, parts: 15M}]\n",
 		"sources: [null]\nprofiles: {x: null}\nchecks: null\n", "profiles: {a: {window: 9223372036854775807d}}\n", "name: [1]\n", "- x\n", "a: &a [*a]\n", "",
 	} {
 		f.Add([]byte(s))
@@ -127,6 +129,10 @@ func FuzzLoad(f *testing.F) {
 				t.Fatalf("パスの区切りを含む source の id を受け入れた: %q", s.ID)
 			}
 			ids[s.ID] = true
+			// 部品の長さは 15 分か 1 時間だけで、cloudwatch-logs だけ (ADR 0101 の 1 節。ストアの部品の書式と重なりの検査はこの 2 つだけを前提にする)
+			if l := s.PartLength(); (l != 15*time.Minute && l != time.Hour) || (s.Parts != "" && s.Kind != KindCloudWatchLogs) || (s.Parts != "" && s.Parts != PartsQuarter && s.Parts != PartsHour) {
+				t.Fatalf("parts を検証せずに受け入れた: %+v", s)
+			}
 			// cloudtrail-s3 の値は S3 のキーと読み取り専用ロールのパラメータになる (ADR 0063): バケットは名前だけ、接頭辞に空・.・.. の区間やワイルドカードが無い、アカウントは 12 桁
 			if s.Kind == KindCloudTrailS3 {
 				if !bucketName.MatchString(s.Bucket) || !accountID.MatchString(s.AccountID) || len(s.Regions) == 0 {

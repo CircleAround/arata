@@ -529,8 +529,12 @@ func (d *doctor) partCost(src config.Source, item, name string, kinds ...record.
 	if len(by) == 0 {
 		detail += "このクエリを要るチェックを入れたプロファイルが無い (読まれない)"
 	} else {
-		detail += fmt.Sprintf("%s の run と collect --incremental が、読み終えた時を 1 時間ずつ 1 本で読む (読んだ時は読み直さない)。何回 run しても 1 日に読むのは 1 日分。"+
-			"初めての run は窓の始まりの日の頭から読む (Logs Insights の東京の単価 %.4f USD/GB)", strings.Join(by, "・"), InsightsUSDPerGB)
+		unit, perDay := "1 時間", 24
+		if src.PartLength() == 15*time.Minute {
+			unit, perDay = "15 分", 96 // ADR 0101 の 4 節。読む量はほぼ同じで、本数が 4 倍
+		}
+		detail += fmt.Sprintf("%s の run と collect --incremental が、読み終えた部品を %sずつ 1 本で読む (1 日 %d 本。読んだ部品は読み直さない)。何回 run しても 1 日に読むのは 1 日分。"+
+			"初めての run は窓の始まりの日の頭から読む (Logs Insights の東京の単価 %.4f USD/GB)", strings.Join(by, "・"), unit, perDay, InsightsUSDPerGB)
 	}
 	if src.MaxScanGB <= 0 {
 		status = DoctorWarn

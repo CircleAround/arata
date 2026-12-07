@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/pathids"
@@ -37,6 +38,8 @@ type Profile struct {
 	req *requestStage
 	// paths はパスの型の規則 (path_ids。paths.go)。書いていなければ nil。
 	paths *pathids.Compiled
+	// partBin は時の部品 (A・client_mix) の時の軸の bin (ソースの parts。"1h" か "15m"。ADR 0101 の 1 節)。
+	partBin string
 	// streamPrefix は stream_prefix (空なら絞らない)。unfiltered は前処理から先頭の `filter @logStream like` を除いたもの (stream.go)。
 	streamPrefix, unfiltered string
 	// siblings は同じロググループのほかのソースの stream_prefix (外に数えない。stream.go)。
@@ -63,7 +66,7 @@ var plainField = regexp.MustCompile(`^[A-Za-z_@][A-Za-z0-9_.@]*$`)
 
 // ProfileFor は設定のソースから形式プロファイルを作る。config.Validate を通ったソースを前提とする。
 func ProfileFor(src config.Source) (Profile, error) {
-	p := Profile{Format: src.Format, Yields: record.Kind(src.Yields), StripPrefix: src.StripPathPrefix, paths: src.PathRules()}
+	p := Profile{Format: src.Format, Yields: record.Kind(src.Yields), StripPrefix: src.StripPathPrefix, paths: src.PathRules(), partBin: partBinOf(src)}
 	var body string
 	p.fields = map[string]bool{}
 	if src.Format == config.FormatText {
@@ -193,4 +196,20 @@ func GlobRegex(glob string) string {
 // stringLiteral は Insights の "..." 文字列リテラル。
 func stringLiteral(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// partBinOf はソースの部品の長さの bin の書式 (Insights の bin)。
+func partBinOf(src config.Source) string {
+	if src.PartLength() == 15*time.Minute {
+		return "15m"
+	}
+	return "1h"
+}
+
+// partAxis は時の部品の時の軸の bin (ゼロ値の Profile は 1 時間)。
+func (p Profile) partAxis() string {
+	if p.partBin == "" {
+		return "1h"
+	}
+	return p.partBin
 }
