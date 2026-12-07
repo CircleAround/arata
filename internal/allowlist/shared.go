@@ -3,6 +3,7 @@ package allowlist
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -190,4 +191,29 @@ func (s NewSharedSource) render(indent string) string {
 		b.WriteString(l + "\n")
 	}
 	return b.String()
+}
+
+// SharedSourceCovering は、範囲 p (IPv4 の /24・IPv6 の /48 などの束) を丸ごと含む、at に期限内の人の多い送信元 (最も狭いもの) を返す (ADR 0106 の 4 節)。
+// 束の一部だけを含む項目は返さない (束の中のほかの送り元の登録まで下限を上げない)。
+func (l *List) SharedSourceCovering(p netip.Prefix, at time.Time) (*SharedSourceEntry, bool) {
+	if l == nil || !p.IsValid() {
+		return nil, false
+	}
+	p = p.Masked()
+	var best *SharedSourceEntry
+	bestOnes := -1
+	for i := range l.SharedSources {
+		e := &l.SharedSources[i]
+		if e.net == nil || !e.active(at) {
+			continue
+		}
+		ones, _ := e.net.Mask.Size()
+		if ones > p.Bits() || !e.net.Contains(net.IP(p.Addr().AsSlice())) {
+			continue
+		}
+		if ones > bestOnes {
+			best, bestOnes = e, ones
+		}
+	}
+	return best, best != nil
 }

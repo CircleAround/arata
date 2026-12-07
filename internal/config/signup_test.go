@@ -117,3 +117,34 @@ func TestSignupBurstOverrides(t *testing.T) {
 		}
 	}
 }
+
+// 送り元の束と登録の方法の偏り (ADR 0106 の 4 節・7 節)。閾値は仮の値。
+func TestSignupBurstPrefixAndVia(t *testing.T) {
+	d := DefaultChecks().SignupBurst
+	if d.PrefixMinCount != 6 || d.ViaBaselineDays != 14 || d.ViaMinBaselineDays != 7 || d.ViaFactor != 3 || d.ViaMinCount != 10 {
+		t.Fatalf("既定: %+v", d)
+	}
+	for _, c := range []struct{ body, want string }{
+		{"prefix_min_count: 1", "prefix_min_count"},
+		{"via_baseline_days: 0\nvia_min_baseline_days: 3", ""},
+		{"via_min_baseline_days: 20", "via_min_baseline_days"},
+		{"via_factor: -1", "via_factor"},
+		{"via_min_count: -1", "via_min_count"},
+	} {
+		s := DefaultChecks().SignupBurst
+		err := yamlValidate(t, c.body, &s)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%q: %v", c.body, err)
+		}
+	}
+}
+
+// yamlValidate は body を s に重ね、既定を埋めて確かめる。
+func yamlValidate(t *testing.T, body string, s *SignupBurst) error {
+	t.Helper()
+	if err := yaml.Unmarshal([]byte(body), s); err != nil {
+		t.Fatal(err)
+	}
+	s.applyDefaults()
+	return s.validate()
+}

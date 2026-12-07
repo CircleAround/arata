@@ -31,6 +31,8 @@ type SignupBurst struct {
 	Ranges *ipranges.Table
 	// Inactive は user_inactive_access の設定 (related。作られた ID が同じ日に S・R を持つか)。sources が空なら related を付けない。
 	Inactive config.UserInactiveAccess
+	// Trap は trap_hit の設定 (束の判定で、束の送り元の罠の当たりを重ねる。ADR 0106 の 4 節)。sources が空なら重ねない。
+	Trap config.TrapHit
 }
 
 const signupBurstName = "signup_burst"
@@ -155,6 +157,7 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 		return nil, err
 	}
 	var obs []Observation
+	ipObs := map[string]map[string]bool{} // 日 → finding にした送り元 (束の related)
 	for _, date := range dates {
 		ips := make([]string, 0, len(vals[date]))
 		for ip := range vals[date] {
@@ -179,9 +182,27 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 			o := c.observe(ip, date, *v, minCount, shared)
 			addClientRelated(o, tools[date][ip])
 			obs = append(obs, o)
+			if ipObs[date] == nil {
+				ipObs[date] = map[string]bool{}
+			}
+			ipObs[date][ip] = true
 		}
 	}
-	return obs, nil
+	// 登録の方法の偏りと送り元の束 (ADR 0106 の 4 節)
+	vias, err := c.evaluateVia(ctx, q, dates)
+	if err != nil {
+		return nil, err
+	}
+	for _, date := range dates {
+		for _, via := range sortedMapKeys(vias[date]) {
+			obs = append(obs, c.observeVia(via, date, vias[date][via]))
+		}
+	}
+	prefixes, err := c.evaluatePrefixes(ctx, q, dates, al, ipObs, vias)
+	if err != nil {
+		return nil, err
+	}
+	return append(obs, prefixes...), nil
 }
 
 func (c SignupBurst) observe(ip, date string, v signupValue, minCount float64, shared *allowlist.SharedSourceEntry) Observation {

@@ -24,6 +24,18 @@
   送り元の IP が、同じ日に client_mismatch が止める案のために引いた IP にあれば `related` に `client_mismatch` (アプリやブラウザを名乗る道具から来た。その finding の `block_hint` を見る)
 - 材料は Logs Insights のクエリ (パスで数える形は signup_paths、signup の行で数える形は user_activity) を時の単位で続きから読んで作る (同じ時を 2 度読まない)。1 日に読む量は、そのソースの 1 日分
 
+送り元の束と登録の方法の偏り (ADR 0106 の 4 節。同じクエリから作り、読む量は増えない):
+
+- **送り元の束 (medium か high)**: 同じ IPv4 の /24・IPv6 の /48 の送り元からの登録を、送り元と別に同じ窓で数える。窓の中の数の最大が `prefix_min_count` (既定 6) 以上で、
+  その窓に 2 つ以上の送り元があれば報告する (1 つの送り元の集中は上の判定が受け持つ)。Key は `prefix|<束>|<日>`。
+  束だけなら **medium** (携帯の回線は多数の利用者が同じ /24 を共有する)。同じ日に、束の登録の方法が下の偏った方法と同じか (`via`)、束の送り元に trap_hit の当たりがあれば (`trap`)
+  **high** (同じ Key のまま上がる)。束が `shared_sources` に丸ごと覆われる日は下限が `shared_min_count`。`source_ips` の送り元は、その日の数を窓の最大から引く (少なめに数える)
+  - data: `prefix`・`date`・`max_count`・`window_ips` (その窓の送り元の数)・`window_start`・`count`・`min_count`・`ips` (送り元ごとの数。上位 20)・`via` (方法ごとの数。signup の行で数える形だけ)・
+    `with` (重なった印: `via`・`trap`)・`related` (`signup_burst`: 束の中の送り元にも finding がある (`related_ips`)、`trap_hit`: 罠の当たり)
+- **登録の方法の偏り (medium)**: signup の行の `via` (例 `form`・`oauth`・`app`・`invite`) ごとの時の数を、直近 `via_baseline_days` (既定 14) 日のうち登録を読んだ日の、
+  同じ時の中央値 × `via_factor` (既定 3。下限 `via_min_count` 既定 10) と比べ、超えた時があれば報告する。Key は `via=<方法>|<日>`。読んだ日が `via_min_baseline_days` (既定 7) に
+  満たない間は判定しない。signup の行で数えるソース (`sources`) だけ。data: `via`・`date`・`hours` (超えた時)・`by_hour` (時ごとの `count`・`baseline_median`・`threshold`)
+
 ## まず確かめること
 
 1. `window_start` から `window` の間の、その IP の要求をアプリのログで見る。CloudWatch Logs Insights で、その IP と時間に絞る。
@@ -34,6 +46,8 @@
 3. 同じ IP の probe_paths・login_bruteforce・rate_limited_ip・endpoint_abuse を `arata review --format json` で探す。同じ送り元が並べば機械的な送信の材料が増える
 4. `cloud` があれば、その IP はクラウドの事業者の範囲。家庭や会社の回線ではない材料になる (VPN・プロキシの出口もある)
 5. `shared` があれば、人の多い送信元 (学校・会場) の下限 (`shared_min_count`) を超えた。その日に一斉の登録の予定があったかを運用者に確かめる
+6. 束 (`prefix|…`) なら、`ips` の送り元ごとの数と `with` を見る。`with` が無い束は、携帯の回線や会社の出口の偶然の集まりのことがある。方法の偏り (`via=…`) なら、
+   その方法の入口 (フォーム・アプリの API) に宣伝や連携の変更があったかを運用者に確かめる
 
 ## 判断の分かれ目
 
@@ -58,11 +72,14 @@
 | 重大度 | 上がる余地 | 許す操作 |
 |---|---|---|
 | high | なし | snooze・resolve |
+| medium (`via=`) | なし | snooze・resolve |
+| medium | あり | ack・snooze・resolve |
 
-上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・Fingerprint の部分・印の付いた作られた ID (`ids_marked`)・窓の中の最多の段 (`window_steps`。min_count の何倍か)・日。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
+上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・Fingerprint の部分・印の付いた作られた ID (`ids_marked`)・窓の中の最多の段 (`window_steps`。min_count の何倍か)・束に重なった印 (`with`)・方法の偏りの超えた時 (`hours`)・日。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
 
 - resolve: 確かめて片付いた集中 (アカウントの対処を終えた、心当たりがあった)。Key に日が入るので、次の日の集中は新規として報告される
 - snooze: アプリの側の対処 (回数の制限・アカウントの停止) を入れるまで
+- ack: 束だけの medium を確かめたが、同じ日に方法の偏りや罠の当たりが重なったら知りたいとき (同じ Key のまま high に上がれば出直す)
 - 表で許さない ack は arata が止める (`ACK_REFUSED`)。終わった出来事だと確かめたうえでどうしても ack するなら、人が `--force --reason "<理由>"` を付ける (記録に force が残り、週次の報告に出る)。LLM は `--force` を提案しない
 
 ## やってはいけないこと

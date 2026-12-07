@@ -229,8 +229,11 @@ var evidenceSpecs = map[string]evidenceSpec{
 		}
 	}},
 	// 印の付いた作られた ID と、窓の中の最多の段 (min_count の何倍か。ADR 0098)
-	"signup_burst": {names: []string{"ids_marked", "window_steps"}, extra: func(d map[string]any, e *Evidence) {
+	// 束は重なった印 (with)、方法の偏りは平常帯を超えた時 (hours。ADR 0106 の 6 節)
+	"signup_burst": {names: []string{"ids_marked", "window_steps", "with", "hours"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "ids_marked", evStrings(d["related_users"])...)
+		addSet(e, "with", evStrings(d["with"])...)
+		addSet(e, "hours", evStrings(d["hours"])...)
 		if mx, ok := evNum(d["max_count"]); ok {
 			if mn, ok := evNum(d["min_count"]); ok && mn > 0 {
 				setLevel(e, "window_steps", mx/mn)

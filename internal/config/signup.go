@@ -34,6 +34,16 @@ type SignupBurst struct {
 	MinCount float64 `yaml:"min_count"`
 	// SharedMinCount は allowlist の shared_sources (人の多い送信元) の下限 (min_count の代わり)。
 	SharedMinCount float64 `yaml:"shared_min_count"`
+	// PrefixMinCount は送り元の束 (IPv4 の /24・IPv6 の /48) の、window の中の登録の成功の数の下限 (medium。ADR 0106 の 4 節)。
+	// 束が shared_sources に覆われる日は shared_min_count (大きい方)。
+	PrefixMinCount float64 `yaml:"prefix_min_count"`
+	// ViaBaselineDays・ViaMinBaselineDays・ViaFactor・ViaMinCount は登録の方法の偏り (ADR 0106 の 4 節): 方法ごとの時の数を、
+	// 直近 via_baseline_days 日のうち登録を読んだ日の同じ時の中央値 × via_factor (下限 via_min_count) と比べる。
+	// 読んだ日が via_min_baseline_days に満たない間は判定しない。signup の行で数えるソース (sources) だけ。
+	ViaBaselineDays    int     `yaml:"via_baseline_days"`
+	ViaMinBaselineDays int     `yaml:"via_min_baseline_days"`
+	ViaFactor          float64 `yaml:"via_factor"`
+	ViaMinCount        float64 `yaml:"via_min_count"`
 }
 
 // CountsPaths はソース id で、パスとステータスで登録の成功を数えるか。
@@ -57,6 +67,15 @@ func (s *SignupBurst) applyDefaults() {
 	}
 	setFloat(&s.MinCount, 3)
 	setFloat(&s.SharedMinCount, 15)
+	setFloat(&s.PrefixMinCount, 6)
+	if s.ViaBaselineDays == 0 {
+		s.ViaBaselineDays = 14
+	}
+	if s.ViaMinBaselineDays == 0 {
+		s.ViaMinBaselineDays = 7
+	}
+	setFloat(&s.ViaFactor, 3)
+	setFloat(&s.ViaMinCount, 10)
 }
 
 func (s SignupBurst) validate() error {
@@ -69,6 +88,18 @@ func (s SignupBurst) validate() error {
 	}
 	if s.SharedMinCount < s.MinCount {
 		return fmt.Errorf("shared_min_count >= min_count")
+	}
+	if s.PrefixMinCount < 2 {
+		return fmt.Errorf("prefix_min_count >= 2")
+	}
+	if s.ViaBaselineDays < 1 || s.ViaMinBaselineDays < 0 || s.ViaMinBaselineDays > s.ViaBaselineDays {
+		return fmt.Errorf("via_baseline_days >= 1, 0 <= via_min_baseline_days <= via_baseline_days")
+	}
+	if s.ViaFactor <= 0 {
+		return fmt.Errorf("via_factor > 0")
+	}
+	if s.ViaMinCount < 0 {
+		return fmt.Errorf("via_min_count >= 0")
 	}
 	for _, p := range s.Paths {
 		if len(p) == 0 || p[0] != '/' {
