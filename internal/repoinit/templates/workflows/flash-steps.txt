@@ -1,18 +1,18 @@
-      # 取得の前に、hourly のプロファイルを判定し、重大度の下限 (arata.yaml の profiles.hourly.min_severity。雛形では high) 以上を知らせる (ADR 0082)。
+      # 取得の前に、@@FLASH_PROFILE@@ のプロファイルを判定し、重大度の下限 (arata.yaml の profiles.@@FLASH_PROFILE@@.min_severity。雛形では high) 以上を知らせる (ADR 0082)。
       # 下限より下の指摘は、この回では記録しない (報告済みにしない) ので、次の daily が新規として知らせる。
       # min_severity が書いてあることは、PR の検査 (arata-check.yml の arata repo check --flash) が確かめる。
       # 判定を取得より先にするのは、取得が追いつきで長引いても知らせを遅らせないため (判定は自分の要る CloudTrail の続きだけを読む)。
       # ログの方針は監査と同じ (INFO 以外の level / code / source だけ)。
       # 終了コード 3 (一部のソースが取れなかった) は警告にして、取れた分の指摘を知らせる。取れなかった分は次の回か daily が読む。
       # ほかの失敗では aratam を呼ばない: 判定は確定していない (ストアに書いていない) ので、次の回か daily が報告する。
-      # 呼ぶと、report.json が無いので「arata の出力が無いか古い」を毎時に緊急用へ送ってしまう。
-      - id: hourly
-        name: arata run --profile hourly
+      # 呼ぶと、report.json が無いので「arata の出力が無いか古い」を@@FLASH_EACH@@に緊急用へ送ってしまう。
+      - id: @@FLASH_PROFILE@@
+        name: arata run --profile @@FLASH_PROFILE@@
         timeout-minutes: 15
         run: |
-          log="$RUNNER_TEMP/arata-hourly.log"
+          log="$RUNNER_TEMP/arata-@@FLASH_PROFILE@@.log"
           status=0
-          arata run -c "$ARATA_CONFIG_DIR/arata.yaml" --profile hourly --out "$RUNNER_TEMP/arata-out" >"$log" 2>&1 || status=$?
+          arata run -c "$ARATA_CONFIG_DIR/arata.yaml" --profile @@FLASH_PROFILE@@ --out "$RUNNER_TEMP/arata-out" >"$log" 2>&1 || status=$?
           jq -Rc 'fromjson? | objects | select(.level != "INFO") | {level, code, source}' "$log" || true
           echo "arata exit=$status"
           case "$status" in
@@ -30,7 +30,7 @@
       # 通知の冒頭に「この回は high 以上だけを見ています」の 1 行が付く。
       - id: notify
         name: aratam notify
-        if: always() && steps.hourly.outputs.reported == 'true'
+        if: always() && steps.@@FLASH_PROFILE@@.outputs.reported == 'true'
         timeout-minutes: 5
         env:
           # Slack の秘密は bot トークンの 1 つだけ。この step と、下の知らせの step にだけ渡す (arata の step には渡さない。ADR 0082 の 4 節)
