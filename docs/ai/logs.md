@@ -115,7 +115,7 @@ sources:
 | `queries` | `QUERY_INVALID` なら `regex` や `fields` の書き方を Logs Insights が受け付けていない |
 | `match_rate` | 直近 `--window` (既定 24h) の 100 行を形式で読めた割合。`expected_match_rate` 未満なら `FORMAT_MISMATCH` (ng) で、読めなかった行の例が出る。「行が無い」(warn) は、ログが届いていないか `stream_prefix` の誤り |
 | `requests` | `request_lines` のソースだけ。直近 `--window` の行をまとめた結果。まとめられた割合 (最初の行のあるリクエスト / request_id の数) が `expected_complete_rate` 未満、または request_id の異なりの数が最初の行の数の半分未満 (鍵の取り違え) なら `FORMAT_MISMATCH` (ng)。「行の種類」は種類ごとの当たった行数で、0 の種類があれば warn (その行の正規表現を見直す)。使い回し・タグの無い最初の行があるときも warn。`request.user_id` / `request.auth` を書いたソースには、ID の付いたリクエストの割合と auth の数も出る (`from: debug_sql` の間・ID が 0 件・形に合わない値を捨てたときは warn) |
-| `cost` | wafv2 のソースの 1 日のスキャン量と費用の概算、`max_scan_gb` の推奨値 |
+| `cost` | wafv2 のソースの 1 日のスキャン量と費用の概算、`max_scan_gb` の推奨値。`checks.waf_managed_labels` を書いたソースは `waf_labels` の行も出る (ラベルの名前が WebACL のマネージドのグループに有るか・直近 24h にどれかのラベルが付いたか・ATP / ACFP の `missing_credential` がほぼ全部か。ADR 0106) |
 | `check` | 「skip される: no ... source」は、そのチェックの記録を出すソースが設定に無い (上の対応表)。使わないチェックなら `profiles` から外す |
 
 - 解釈率が 1.00 に近ければよい。混在するロググループでは低くて正常なので、落ち着いた値の少し下を `expected_match_rate` にする。低すぎる閾値は形式の変化を見逃す

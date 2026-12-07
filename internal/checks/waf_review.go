@@ -54,6 +54,9 @@ const AboutChallengeImpact = "challenge_impact"
 // AboutCountRuleStatus は COUNT のルールの状況 (observation の about)。提案ではなく計画の材料。
 const AboutCountRuleStatus = "count_rule_status"
 
+// AboutLabelConfigDrift は守りの設定のずれ (ATP・ACFP の signal:missing_credential がほぼ全部の要求に付いた日。ADR 0106 の 3 節) の observation の about。
+const AboutLabelConfigDrift = "label_config_drift"
+
 // AboutLabelRule は目印のルール (後ろのルールが使うラベルを付けるための COUNT。BLOCK にする候補ではない。ADR 0070) の observation の about。
 const AboutLabelRule = "label_rule"
 
@@ -89,6 +92,8 @@ type WAFReview struct {
 	SignInPaths []string
 	// ProbePaths は探索パスの接頭辞 (誤検知の候補から外す)。
 	ProbePaths []string
+	// Labels はマネージドのルールグループのラベルの件数の条件 (守りの設定のずれ。ADR 0106 の 3 節)。labels が空なら見ない。
+	Labels config.WAFManagedLabels
 }
 
 func (WAFReview) Name() string               { return "waf_review" }
@@ -154,12 +159,12 @@ func groupID(rule record.SnapshotItem) string {
 }
 
 type reviewer struct {
-	c     WAFReview
-	q     store.Query
-	acls  map[string]*wafACLConf
-	end   string
-	props []schema.Proposal
-	obs   []Observation
+	c          WAFReview
+	q          store.Query
+	acls       map[string]*wafACLConf
+	start, end string
+	props      []schema.Proposal
+	obs        []Observation
 }
 
 func (c WAFReview) Propose(ctx context.Context, q store.Query, w collect.Window) ([]schema.Proposal, []Observation, error) {
@@ -171,8 +176,8 @@ func (c WAFReview) Propose(ctx context.Context, q store.Query, w collect.Window)
 	if err != nil {
 		return nil, nil, err
 	}
-	r := &reviewer{c: c, q: q, acls: loadWAFConfig(items), end: dates[len(dates)-1]}
-	for _, f := range []func(context.Context) error{r.falsePositives, r.challenges, r.countRuleStatus, r.probeAllowed, r.rateLimits, r.unusedRules, r.positionLimits} {
+	r := &reviewer{c: c, q: q, acls: loadWAFConfig(items), start: dates[0], end: dates[len(dates)-1]}
+	for _, f := range []func(context.Context) error{r.falsePositives, r.challenges, r.countRuleStatus, r.probeAllowed, r.rateLimits, r.unusedRules, r.positionLimits, r.labelDrift} {
 		if err := f(ctx); err != nil {
 			return nil, nil, err
 		}

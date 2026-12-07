@@ -221,6 +221,10 @@ type doctor struct {
 	now    time.Time
 	window time.Duration
 	res    *DoctorResult
+	// waf はソースごとの WebACL の設定の読み取りの結果 (wafResources と wafLabels で 1 回だけ読む)。
+	waf map[string]wafConfigRead
+	// labelRows はソースごとの直近 24h のラベルの数の行 (費用の実測の 1 本。--no-measure-scan なら無い)。
+	labelRows map[string][]map[string]string
 }
 
 func (d *doctor) add(src config.Source, item, status, code, detail string) {
@@ -480,6 +484,7 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	if prof.Yields == record.KindWAFAction {
 		daily = d.wafCost(ctx, src, c)
 		d.wafResources(ctx, src)
+		d.wafLabels(ctx, src)
 		if c.ClientCovered() {
 			d.clientShare(ctx, src, c)
 		}

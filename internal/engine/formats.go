@@ -30,6 +30,7 @@ func (e *Engine) formatCoverage(ctx context.Context, st collect.FormatStats, col
 		Expected: st.Expected, BytesScanned: st.BytesScanned, Truncated: st.Truncated}
 	fc.Requests = requestCoverage(st.Requests)
 	fc.OutsideMatched = st.OutsideMatched
+	fc.WAFLabels = wafLabelCoverage(st.WAFLabels)
 	if len(st.OutsideDays) > 0 {
 		fc.OutsideCode = codes.StreamPrefixOutside
 	}
@@ -64,6 +65,62 @@ func (e *Engine) formatCoverage(ctx context.Context, st collect.FormatStats, col
 		e.log.Warn("match rate dropped sharply; log format may have changed", attrs...)
 	}
 	return fc
+}
+
+// wafLabelCoverage はラベルの件数の集計を report の形にする (数えていないソースでは nil)。
+func wafLabelCoverage(w *collect.WAFLabelStats) *report.WAFLabelCoverage {
+	if w == nil {
+		return nil
+	}
+	out := &report.WAFLabelCoverage{Days: w.Days, DaysWithAny: w.DaysWithAny}
+	for _, s := range w.Shares {
+		out.MissingCredentialShare = append(out.MissingCredentialShare, wafLabelShare(s.ACL, s.Namespace, int64(s.Missing), int64(s.Total)))
+	}
+	return out
+}
+
+func wafLabelShare(acl, ns string, missing, total int64) schema.WAFLabelShare {
+	s := schema.WAFLabelShare{WebACL: acl, Namespace: ns, Missing: missing, Total: total}
+	if total > 0 {
+		r := round3(float64(missing) / float64(total))
+		s.Share = &r
+	}
+	return s
+}
+
+// addWAFLabelCoverage は q の数を t に足した複製を返す (init が日ごとの結果を合わせる)。割合は作り直す。
+func addWAFLabelCoverage(t, q *report.WAFLabelCoverage) *report.WAFLabelCoverage {
+	if t == nil || q == nil {
+		if q == nil {
+			return t
+		}
+		r := *q
+		return &r
+	}
+	r := report.WAFLabelCoverage{Days: t.Days + q.Days, DaysWithAny: t.DaysWithAny + q.DaysWithAny}
+	type key struct{ acl, ns string }
+	sum := map[key][2]int64{}
+	var order []key
+	for _, l := range [][]schema.WAFLabelShare{t.MissingCredentialShare, q.MissingCredentialShare} {
+		for _, s := range l {
+			k := key{s.WebACL, s.Namespace}
+			if _, ok := sum[k]; !ok {
+				order = append(order, k)
+			}
+			v := sum[k]
+			sum[k] = [2]int64{v[0] + s.Missing, v[1] + s.Total}
+		}
+	}
+	sort.Slice(order, func(i, j int) bool {
+		if order[i].acl != order[j].acl {
+			return order[i].acl < order[j].acl
+		}
+		return order[i].ns < order[j].ns
+	})
+	for _, k := range order {
+		r.MissingCredentialShare = append(r.MissingCredentialShare, wafLabelShare(k.acl, k.ns, sum[k][0], sum[k][1]))
+	}
+	return &r
 }
 
 // requestCoverage は request_lines のリクエスト単位の集計を report の形にする (それ以外の形式では nil)。
