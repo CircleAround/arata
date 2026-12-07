@@ -3,6 +3,7 @@ package cwlogs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -19,33 +20,53 @@ import (
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
 )
 
-// memParts は部分の行の置き場所の偽物 (ストアと同じく、(ソース, クエリ, 時) ごとに丸ごと置き換える)。
+// memParts は部分の行の置き場所の偽物 (ストアと同じく、(ソース, クエリ, 始まり) ごとに丸ごと置き換える。部品の長さは 1 時間か 15 分。
+// 同じ時間の範囲に別の長さの部品は置けない。ADR 0101 の 1 節)。
 type memParts struct {
-	m map[string]map[time.Time][]map[string]string
+	m map[string]map[time.Time]memPart
 }
 
-func (p *memParts) PutParts(_ context.Context, source, query string, hour time.Time, rows []map[string]string, retentionDays int) error {
+type memPart struct {
+	length time.Duration
+	rows   []map[string]string
+}
+
+func (p *memParts) PutParts(ctx context.Context, source, query string, hour time.Time, rows []map[string]string, retentionDays int) error {
+	return p.PutPart(ctx, source, query, hour.UTC().Truncate(time.Hour), time.Hour, rows, retentionDays)
+}
+
+func (p *memParts) PutPart(_ context.Context, source, query string, start time.Time, length time.Duration, rows []map[string]string, retentionDays int) error {
 	if p.m == nil {
-		p.m = map[string]map[time.Time][]map[string]string{}
+		p.m = map[string]map[time.Time]memPart{}
+	}
+	start = start.UTC()
+	if (length != time.Hour && length != 15*time.Minute) || !start.Truncate(length).Equal(start) {
+		return fmt.Errorf("memParts: bad part %s %s", start, length)
 	}
 	k := source + "|" + query
 	if p.m[k] == nil {
-		p.m[k] = map[time.Time][]map[string]string{}
+		p.m[k] = map[time.Time]memPart{}
 	}
-	h := hour.UTC().Truncate(time.Hour)
-	p.m[k][h] = append([]map[string]string{}, rows...)
+	h := start.Truncate(time.Hour)
+	for x, part := range p.m[k] {
+		if part.length != length && !x.Before(h) && x.Before(h.Add(time.Hour)) {
+			return fmt.Errorf("%w (memParts)", store.ErrPartOverlap)
+		}
+	}
+	p.m[k][start] = memPart{length: length, rows: append([]map[string]string{}, rows...)}
 	// ストアと同じく、書いた時の日から retentionDays 日より前の、そのソースの部分の行を消す
 	if retentionDays > 0 {
-		cut := DayStart(h).AddDate(0, 0, -retentionDays)
-		for kk, hours := range p.m {
+		cut := DayStart(start).AddDate(0, 0, -retentionDays)
+		for kk, parts := range p.m {
 			if !strings.HasPrefix(kk, source+"|") {
 				continue
 			}
-			for x := range hours {
+			for x := range parts {
 				if x.Before(cut) {
-					delete(hours, x)
+					delete(parts, x)
 				}
 			}
 		}
@@ -53,17 +74,29 @@ func (p *memParts) PutParts(_ context.Context, source, query string, hour time.T
 	return nil
 }
 
-func (p *memParts) Parts(_ context.Context, source, query string, from, to time.Time) ([]map[string]string, int, error) {
-	var hours []time.Time
-	for h := range p.m[source+"|"+query] {
-		if !h.Before(from) && h.Before(to) {
-			hours = append(hours, h)
+func (p *memParts) PartSpans(_ context.Context, source, query string, from, to time.Time) ([]store.PartSpan, error) {
+	var starts []time.Time
+	for x := range p.m[source+"|"+query] {
+		if !x.Before(from) && x.Before(to) {
+			starts = append(starts, x)
 		}
 	}
-	sort.Slice(hours, func(i, j int) bool { return hours[i].Before(hours[j]) })
+	sort.Slice(starts, func(i, j int) bool { return starts[i].Before(starts[j]) })
+	var out []store.PartSpan
+	for _, x := range starts {
+		part := p.m[source+"|"+query][x]
+		out = append(out, store.PartSpan{Start: x, Length: part.length, Rows: part.rows})
+	}
+	return out, nil
+}
+
+func (p *memParts) Parts(ctx context.Context, source, query string, from, to time.Time) ([]map[string]string, int, error) {
+	spans, _ := p.PartSpans(ctx, source, query, from.UTC().Truncate(time.Hour), to.UTC())
 	var out []map[string]string
-	for _, h := range hours {
-		out = append(out, p.m[source+"|"+query][h]...)
+	hours := map[time.Time]bool{}
+	for _, s := range spans {
+		out = append(out, s.Rows...)
+		hours[s.Start.Truncate(time.Hour)] = true
 	}
 	return out, len(hours), nil
 }

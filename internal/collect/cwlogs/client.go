@@ -56,7 +56,7 @@ const (
 	MetricClientMixUnclaimed = "client_mix_unclaimed" // key = <JA4>。どの系統も名乗らない要求の数 (上位 200)
 	MetricClientMixNoUA      = "client_mix_no_ua"     // key なし。UA の無い要求の数
 	MetricClientMixInvalid   = "client_mix_invalid"   // key なし。JA4 の形でない値の要求の数
-	MetricClientMixHours     = "client_mix_hours"     // key なし。その日のうち、読み終えた時の数 (0〜24)
+	MetricClientMixHours     = "client_mix_hours"     // key なし。その日のうち、部品を読んだ時の数 (0〜24。15 分の部品が 1 つでもあれば 1)
 	MetricClientMixTruncated = "client_mix_truncated" // key なし。行の上限に当たった時の数
 	MetricClientMixExcluded  = "client_mix_excluded"  // key = <系統>|<JA4>。exclude_waf_labels・exclude_waf_rules で B の候補から外した要求の数
 
@@ -101,7 +101,7 @@ func ClientMixQuery(p Profile, c config.Checks) (MergedQuery, error) {
 		}
 	}
 	b.WriteString("\n| fields " + strings.Join(flags, ", "))
-	b.WriteString("\n| stats count(*) as n, count_distinct(ip) as ips by bin(1h) as t, ja4Fingerprint as ja4, " + strings.Join(by, ", "))
+	b.WriteString("\n| stats count(*) as n, count_distinct(ip) as ips by bin(" + p.partAxis() + ") as t, ja4Fingerprint as ja4, " + strings.Join(by, ", "))
 	b.WriteString("\n| limit " + fmt.Sprint(MaxRows))
 	q := b.String()
 	if len(q) > ListedQueryLen {

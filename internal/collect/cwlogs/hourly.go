@@ -31,6 +31,9 @@ import (
 type PartStore interface {
 	PutParts(ctx context.Context, source, query string, hour time.Time, rows []map[string]string, retentionDays int) error
 	Parts(ctx context.Context, source, query string, from, to time.Time) ([]map[string]string, int, error)
+	// PutPart / PartSpans は長さ付きの部品 (1 時間か 15 分。ADR 0101 の 1 節。store.Dir と同じ)。
+	PutPart(ctx context.Context, source, query string, start time.Time, length time.Duration, rows []map[string]string, retentionDays int) error
+	PartSpans(ctx context.Context, source, query string, from, to time.Time) ([]store.PartSpan, error)
 }
 
 // LastSeenStore は利用者の最後の活動の日の置き場所 (store.Store.TouchUsers。ADR 0098 の 4 節)。

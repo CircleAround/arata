@@ -61,7 +61,7 @@ const (
 	MetricInactiveFirst        = "inactive_first"          // key = <kind>:<id>|<state>|<送り元>。その日の最初の要求の時刻 (UNIX 秒) と送り元
 	MetricInactiveStates       = "inactive_state_requests" // key = state。state ごとの要求の数 (ignore_states と、どちらにも無い状態を含む)
 	MetricInactiveDropped      = "inactive_dropped"        // key なし。inactiveStoreTop を超えて残さなかった利用者の数
-	MetricActivityHours        = "activity_hours"          // key なし。その日のうち、A を読み終えた時の数 (0〜24)
+	MetricActivityHours        = "activity_hours"          // key なし。その日のうち、A の部品を読んだ時の数 (0〜24。15 分の部品が 1 つでもあれば 1)
 	// D (休眠。ADR 0098 の 2 節・4 節)
 	MetricInactiveSignals        = "inactive_signals"         // key = 印の組 (今は D)。その日に、その組だけを持った利用者の数 (報告しない組の数。組み合わせを見直す材料)
 	MetricInactiveDormantUnknown = "inactive_dormant_unknown" // key なし。D が分からなかった利用者の数 (始まりの日から dormant_days が過ぎていない、前の日が分からない)
@@ -141,7 +141,7 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 		marks0 = append(marks0, mark{exemptMark(i), func(name string) string { return flagRegex(name, p.StripPrefix, glob) }})
 	}
 	var b strings.Builder
-	b.WriteString(p.head("1h", "t", "", marks0, false, true, true, noPaths, extra...))
+	b.WriteString(p.head(p.partAxis(), "t", "", marks0, false, true, true, noPaths, extra...))
 	if r.hasUserField("by_id") {
 		b.WriteString("\n| filter not ispresent(by_id)")
 	}
