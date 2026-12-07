@@ -2,7 +2,7 @@
 
 ## この指摘の意味
 
-allowlist に無い主体 (呼び出し元) が IAM ロールを引き受けた、または引き受けようとした (hourly、high)。
+allowlist に無い主体 (呼び出し元) が IAM ロールを引き受けた、または引き受けようとした (hourly、high。同じ組の引き受けが全部断られたときは medium)。
 AWS のサービス主体 (EC2・Lambda などのインスタンスロール) は対象外。OIDC での引き受け (`AssumeRoleWithWebIdentity`。CI など) も対象外で、oidc_assume_role が見る。
 
 ### 呼び出し元がアカウントしか分からないとき (`caller_identity: account_only`)
@@ -26,7 +26,6 @@ AWS のサービス主体 (EC2・Lambda などのインスタンスロール) �
 - **内部** (`direction: internal`): 呼び出し元もロールも自アカウント
 - 向きが書かれていない (`direction` が無い): 記録から決められなかった。`caller` と `role_arn` のアカウント ID を読み、どちらが自アカウントかを人に確かめる。推測で向きを書かない
 - **MFA** (`mfa`): `true` (あり)・`false` (なし)・`unknown` (不明。記録に MFA の項目が無い。**「なし」ではない**)・`mixed` (イベントによって違う)
-
 - **既知の行き先** (allowlist の `assume_destinations`): 外向き・行き先が既知・MFA ありの引き受けは high にならず、行き先ごとの info の行
   (Key `known-destination:<アカウント>`) に件数が残る。通常業務の記録で、対応は要らない
 - `destination_status` がある finding は、行き先は既知だが MFA ありと確かめられない (`approved`) か期限切れ (`expired`)。「既知だから問題ない」と書かない
@@ -45,7 +44,7 @@ AWS のサービス主体 (EC2・Lambda などのインスタンスロール) �
 3. 引き受けたロールの信頼ポリシー: `aws iam get-role --role-name <ロール名> --query Role.AssumeRolePolicyDocument`
    (コンソールは IAM > ロール > 対象 > 信頼関係)。Principal に何が書かれているか、`sts:ExternalId` などの条件があるか
 4. `allowlist_status: expired` なら、以前承認した主体の期限切れ。期限の延長でよいかを確かめる
-5. `has_errors` があれば引き受けは失敗している (信頼ポリシーで拒否)。成功が混ざるかは CloudTrail で確かめる:
+5. `has_errors` があれば引き受けは失敗している (信頼ポリシーで拒否)。全部が断られたなら medium、成功が混ざれば high。どれが成功したかは CloudTrail で確かめる:
    `aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRole --start-time <first_time> --end-time <last_time>`
 6. 引き受けた後の操作: AssumeRole のイベントの `responseElements.credentials.accessKeyId` (一時キー) で
    `aws cloudtrail lookup-events --lookup-attributes AttributeKey=AccessKeyId,AttributeValue=<一時キー>` を引く
@@ -94,12 +93,13 @@ AWS のサービス主体 (EC2・Lambda などのインスタンスロール) �
 | 重大度 | 上がる余地 | 許す操作 |
 |---|---|---|
 | high・info | なし | approve・snooze・resolve |
+| medium | あり | approve・snooze・resolve |
 
 上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・Fingerprint の部分・最後の記録の時刻 (`through`)・日。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
 
 - approve: 正規の呼び出し元なら approve (外向きで MFA ありの通常業務なら `--destination`)。基準は `arata help ai approve`
 - snooze: 承認したくないが当面続くもの (移行期間など) は、期日を決めて
-- resolve: 終わった 1 回の引き受け (調べて説明がついたもの)。同じ組がまた起きれば新規として報告される
+- resolve: 終わった 1 回の引き受け (調べて説明がついたもの)。同じ組がまた起きれば新規として報告される。medium は全部が断られた引き受けで、断られた試行だと確かめたら resolve でよい (同じ組の成功が加われば high で出直す)
 - 表で許さない ack は arata が止める (`ACK_REFUSED`)。終わった出来事だと確かめたうえでどうしても ack するなら、人が `--force --reason "<理由>"` を付ける (記録に force が残り、週次の報告に出る)。LLM は `--force` を提案しない
 
 ## やってはいけないこと

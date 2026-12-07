@@ -63,7 +63,7 @@ var triageTable = map[string][]TriageRow{
 	"root_usage":           {row(false, noAck, Critical)},
 	"defense_evasion":      {row(false, noAck, Critical, High, Medium)},
 	"ecs_exec":             {row(false, noAck, High), row(true, noAck, Medium, Low)},
-	"unknown_assume_role":  {row(false, apNoAck, High, Info)},
+	"unknown_assume_role":  {row(false, apNoAck, High, Info), row(true, apNoAck, Medium)},
 	"oidc_assume_role":     {row(false, noAck, High, Medium), row(true, withAck, Low), row(false, noAck, Info)},
 	"secret_access":        {row(false, noAck, High), keyRow(BulkExemptUnmatchedKeyPrefix, noAck, Medium), row(true, withAck, Medium, Low), row(false, noAck, Info)},
 	"guardduty_findings":   {row(false, noAck, High, Medium, Low)},
