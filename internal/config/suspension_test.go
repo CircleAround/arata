@@ -65,3 +65,31 @@ func TestRetentionSuspensionOpen(t *testing.T) {
 		t.Fatalf("日の単位でない: %v", err)
 	}
 }
+
+// checks.account_suspension (ADR 0106 の 2 節・7 節)。sources は既定で空 (ADR 0014)。閾値の既定は 7 節の仮の値。
+func TestAccountSuspensionConfig(t *testing.T) {
+	d := DefaultChecks().AccountSuspension
+	if len(d.Sources) != 0 || d.Baseline.BaselineDays != 14 || d.Baseline.MinBaselineDays != 7 || d.Baseline.Factor != 3 || d.Baseline.MinCount != 5 ||
+		d.APIKeyMinCount != 20 || d.OpenDays != 30 || d.MaxOpen != (MaxOpen{Admin: 50, APIKey: 50, System: 200, Other: 50}) {
+		t.Fatalf("既定: %+v", d)
+	}
+	cfg, err := Load(write(t, logsSource(railsRequest+actorStateBlock+suspensionBlock(suspensionRegex))+
+		"checks:\n  account_suspension:\n    sources: [web]\n    min_count: 8\n    max_open: { system: 10 }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cfg.Checks.AccountSuspension
+	if !a.Covers("web") || a.Covers("api") || a.Baseline.MinCount != 8 || a.MaxOpen.System != 10 || a.MaxOpen.Admin != 50 || a.MaxOpenFor("system") != 10 || a.MaxOpenFor("robot") != 50 {
+		t.Fatalf("%+v", a)
+	}
+	for _, c := range []struct{ src, checks, want string }{
+		{railsRequest + actorStateBlock, "  account_suspension:\n    sources: [web]\n", "has no request.suspension"},
+		{railsRequest + actorStateBlock + suspensionBlock(suspensionRegex), "  account_suspension:\n    sources: [nope]\n", "nope"},
+		{railsRequest + actorStateBlock + suspensionBlock(suspensionRegex), "  account_suspension:\n    open_days: -1\n", "open_days"},
+		{railsRequest + actorStateBlock + suspensionBlock(suspensionRegex), "  account_suspension:\n    max_open: { admin: -1 }\n", "max_open"},
+	} {
+		if _, err := Load(write(t, logsSource(c.src)+"checks:\n"+c.checks)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: %v", c.checks, err)
+		}
+	}
+}

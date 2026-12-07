@@ -59,6 +59,8 @@
 - 取得に失敗したソース: なし
 - 実行したチェック: access_denied, ai_path_usage, defense_evasion, ecs_exec, iam_changes, new_principal, oidc_assume_role, principal_new_source, public_exposure, root_usage, secret_access, unknown_assume_role
 - スキップしたチェック:
+  - account_suspension: checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension`)
+  - account_suspension_open: checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`)
   - client_mismatch: checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`)
   - cost_anomaly: no cost_anomaly source
   - endpoint_abuse: no http_access source

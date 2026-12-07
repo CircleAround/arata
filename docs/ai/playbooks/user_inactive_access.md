@@ -48,7 +48,7 @@
   `after_reset` (書いたとき。`window`・`writes` (通った書き込みの数)・`kinds` (種類ごとの数)・`approx: true`。中身・宛先は出さない。再設定の前の書き込みを含みうる概数)、`reset_at`・`reset_ip` (R の再設定の時刻と送り元)、`use_at`・`use_ip` (利用の最初の時刻と送り元)、`prev_date` (D のとき。前回の活動の日。記録なしは `none`)、
   `x_reasons` (X のとき。送り元 → 理由: `anonymous`・`ip_list`・`cloud`・`reset_many`・`signup_burst`・`multi_source`)、`anonymous` (匿名のネットワークの出口の送り元 → `{provider}`)、
   `relay` (再設定と利用の送り元のうち中継の出口のもの。送り元 → `{provider, region, not_x}`。`not_x` は中継の出口のために X にしなかった理由で、外さなければ無い)。
-  作られた ID が同じ日の `signup_burst` の送り元のものなら `related: [signup_burst]` と `signup_ip`
+  作られた ID が同じ日の `signup_burst` の送り元のものなら `related: [signup_burst]` と `signup_ip`。S の利用者が罠で凍結されている (`request.suspension` の行で `by=system`。解除されていない) なら `suspended_by: system`・`suspended_at` と `related` に `trap_hit` (罠に当たった機械が凍結の後も叩いている。重大度は変えない)
 - **D (休眠)** は、前回の活動の日が `dormant_days` (既定 90) より前か、記録の無い利用者。arata は利用者ごとの最後の活動の日 (種類・ID・日だけ) をストアに持つ。
   D だけでは報告しない。数は report の coverage.notes に「報告しない印の組」として出る。始まりの日から `dormant_days` が過ぎるまでは「分からない」で、残りの日数が notes に出る
 

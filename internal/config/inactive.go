@@ -523,6 +523,16 @@ func (c *Config) validateInactiveSources() error {
 	if err != nil {
 		return err
 	}
+	// account_suspension は凍結の行を解釈率のクエリで読む (ADR 0106 の 2 節)
+	err = check("account_suspension", c.Checks.AccountSuspension.Sources, func(s Source) error {
+		if s.Request.Suspension == nil {
+			return fmt.Errorf("has no request.suspension (account_suspension.sources reads the suspension lines)")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
 	sb := c.Checks.SignupBurst
 	return check("signup_burst", sb.Sources, func(s Source) error {
 		if s.Request.Signup == nil {

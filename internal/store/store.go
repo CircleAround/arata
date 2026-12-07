@@ -231,6 +231,8 @@ type Query interface {
 	IPListDays(ctx context.Context, from, to string) ([]IPListRow, error)
 	// IPUserDays は IP ごとの利用者の数の、date が [from, to] の行 (ADR 0099 の 7 節)。空の from / to は条件にしない。
 	IPUserDays(ctx context.Context, from, to string) ([]IPUserRow, error)
+	// OpenSuspensions はソースの開いている凍結 (ID の順) と、表の始まりの日 (まだ無ければ "") を返す (ADR 0106 の 2 節)。
+	OpenSuspensions(ctx context.Context, source string) (rows []SuspensionOpen, since string, err error)
 }
 
 // StatusUpdate は SetFindingStatuses の 1 件 (引数の意味は SetFindingStatus と同じ)。
@@ -292,8 +294,6 @@ type Store interface {
 	// ApplySuspensions は日 date の凍結の材料 (ID ごと) を suspension_open に当て、keepFrom (ゼロでなければ) より前に最後の動きのある行を消す (ADR 0106 の 2 節)。
 	// 返すのは消した行のうち開いていた (解除されていない) 凍結の数。形に合わない ID・知らない種類の材料は書かない。同じ日を何度当てても、前の日を後から当てても結果は同じ。
 	ApplySuspensions(ctx context.Context, source, date string, evs []SuspensionEvent, keepFrom time.Time) (dropped int, err error)
-	// OpenSuspensions はソースの開いている凍結 (ID の順) と、表の始まりの日 (まだ無ければ "") を返す。
-	OpenSuspensions(ctx context.Context, source string) (rows []SuspensionOpen, since string, err error)
 	// AddFindingEvents は状態遷移を追記する。
 	AddFindingEvents(ctx context.Context, evs []FindingEvent) error
 	// Path はストアのファイルがあるローカルのディレクトリ (s3 では一時ディレクトリ)。
