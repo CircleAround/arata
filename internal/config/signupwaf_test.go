@@ -56,14 +56,14 @@ func TestSignupWAF(t *testing.T) {
 
 // ValidWAFPath を通ったパスは、Insights のクエリの正規表現 (/…/) と文字列から抜け出せない (ADR 0106 の 3 節。ファズ)。
 func FuzzWAFPath(f *testing.F) {
-	for _, s := range []string{"/users", "/api/signup", "/", "/a b", "/a'b", `/a"b`, `/a\b`, "/a/b", "/a(b", "/a|b", "/a.b", "users", "/" + strings.Repeat("a", 200)} {
+	for _, s := range []string{"/users", "/api/signup", "/", "/a.b", "/api/*/signup", "/a/**", "/a'b", `/a"b`, `/a\b`, "/a/b", "/a(b", "/a|b", "/a.b", "users", "/" + strings.Repeat("a", 200)} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		if !ValidWAFPath(s) {
 			return
 		}
-		if !strings.HasPrefix(s, "/") || len(s) > 201 || strings.ContainsAny(s, "'\"\\ \t\r\n|()[]{}*+?^$,") {
+		if !strings.HasPrefix(s, "/") || len(s) > 201 || strings.ContainsAny(s, "'\"\\ \t\r\n|()[]{}+?^$,") {
 			t.Fatalf("通ってはいけないパス: %q", s)
 		}
 	})

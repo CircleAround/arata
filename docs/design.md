@@ -928,8 +928,8 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
 
 ```
 <wafHead>
-| parse path /(?i)^(?<sw_create>(?:\/users|\/api\/signup))/
-| parse path /(?i)^(?<sw_trap>(?:\/fake-admin))/                       (trap_hit.waf_paths があるときだけ)
+| parse path /(?i)^(?<sw_create>(?:\/users|\/api\/signup))([?#].*)?$/
+| parse path /(?i)^(?<sw_trap>(?:\/fake-admin))([?#].*)?$/            (trap_hit.waf_paths があるときだけ)
 | filter (method = "POST" and ispresent(sw_create)) or ispresent(sw_trap)
 | fields ispresent(sw_create) as cp, ispresent(sw_trap) as tp, strcontains(@message, '"name":"<危険のラベル>"') as rf_<h>, …
 | stats count(*) as n, sum(rf_<h>) as rl_<h>, … by bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp
@@ -937,7 +937,8 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
 ```
 
 - 決定 (読み方): 時の単位で続きから読む (readPartHours)。何回 run しても 1 日に読むのは WAF のログ 1 日分 (client_mix と同じ増え方)。doctor の `cost` の行と `signup_waf_cost` の行に出す
-- 決定 (パス): 作成のパスと罠の入口のパスは前方一致・大小文字を問わない (ACFP の作成のパスと同じ)。`/` で始まり、英数字と `/_.~%:@-` だけ (クエリの /…/ と '…' から抜け出せない。`FuzzWAFPath`)。
+- 決定 (パス): 作成のパスと罠の入口のパスは glob の全体一致で、大小文字を問わない。書き方はほかのクエリの paths と同じ (`*`・`**`・`:id`。問い合わせとフラグメントは見ない)。
+  前方一致にしない (`/users` を書いて `/users/password` の POST を作成に数えない。`FuzzSignupWAFPathRegex`)。`/` で始まり、英数字と `/_.~%:@*-` だけ (クエリの /…/ と '…' から抜け出せない。`FuzzWAFPath`)。
   wafv2 の `strip_path_prefix` は付けない (WAF が見た URI のまま)。作成は POST だけ、罠の入口はメソッドを問わない (罠は GET でも踏まれる)。終わりの action は問わない
 - 決定 (危険のラベル): `signup_waf_risk.labels` を列にする (名前のハッシュ。waf_managed_labels と同じ)。クエリの形を決めるので、overrides で変えられない
 - 日の値 (From は `waf_signup`): `signup_waf_hours`・`signup_waf_truncated`・`signup_waf_posts_total` (作成の POST の数)・`signup_waf_posts` (key = `<JA4>`。多い順に 200)・

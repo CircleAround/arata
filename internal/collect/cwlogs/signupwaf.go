@@ -21,8 +21,8 @@ import (
 // signup_waf (WAF のログとの突き合わせ。ADR 0106 の 3 節の 3 段目・4 節・1 節)。wafv2 のソースに足す 1 本のクエリ。
 //
 //	<wafHead>
-//	| parse path /(?i)^(?<sw_create>(?:<作成のパス>|…))/
-//	[| parse path /(?i)^(?<sw_trap>(?:<罠の入口のパス>|…))/]                      (trap_hit.waf_paths があるときだけ)
+//	| parse path /(?i)^(?<sw_create>(?:<作成のパス>|…))([?#].*)?$/
+//	[| parse path /(?i)^(?<sw_trap>(?:<罠の入口のパス>|…))([?#].*)?$/]                      (trap_hit.waf_paths があるときだけ)
 //	| filter (method = "POST" and ispresent(sw_create)) or ispresent(sw_trap)
 //	| fields ispresent(sw_create) as cp, ispresent(sw_trap) as tp [, strcontains(@message, '"name":"<危険のラベル>"') as rf_<h>, …]
 //	| stats count(*) as n [, sum(rf_<h>) as rl_<h>, …] by bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp
@@ -31,7 +31,8 @@ import (
 // 決定 (ADR 0106 の 3 節・4 節・1 節の実装):
 //   - クエリの形は段 6 の最初の PR で決め切る (作成の POST・罠の入口・危険のラベルの印を全部入れる)。読むのは signup_burst の JA4 (この PR)、
 //     signup_waf_risk (危険のラベルと登録の成功の突き合わせ)・trap_hit の JA4 の related (後の PR)。後の PR は部分の行から日の値を足すだけで、クエリを変えない
-//   - 作成のパス・罠の入口のパスは、前方一致・大小文字を問わない (ACFP の作成のパスと同じ)。パスは config.ValidWAFPath を通ったもの (/…/ と '…' から抜け出せない)。
+//   - 作成のパス・罠の入口のパスは glob の全体一致で、大小文字を問わない。書き方はほかのクエリの paths と同じ (`*`・`**`・`:id`。問い合わせとフラグメントは見ない)。
+//     前方一致にしない (/users を書いて /users/password の POST を作成に数えない。ADR 0106 の追記)。パスは config.ValidWAFPath を通ったもの。
 //     wafv2 の strip_path_prefix は付けない (ACFP と同じく、WAF が見た URI のまま比べる)
 //   - 作成は POST だけ。罠の入口はメソッドを問わない (罠は GET でも踏まれる。開発リードの判断)。メソッドは stats の軸に置き、作成の POST は cp かつ POST で数える
 //   - 終わりの action は問わない (止めた作成の POST も、同じ道具の試みとして数える)
@@ -66,10 +67,11 @@ func signupWAFColumn(label string) string {
 // signupWAFField は stats の前の印の名前。
 func signupWAFField(col string) string { return "rf_" + strings.TrimPrefix(col, "rl_") }
 
+// wafPathAlternation は glob の並びを、全体一致の選択にする (ほかのクエリの paths と同じ globParts。問い合わせとフラグメントは見ない)。
 func wafPathAlternation(paths []string) string {
 	q := make([]string, len(paths))
 	for i, p := range paths {
-		q[i] = regexLiteral(p)
+		q[i] = strings.Join(globParts(p), "")
 	}
 	return "(?:" + strings.Join(q, "|") + ")"
 }
@@ -82,11 +84,11 @@ func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
 	}
 	var b strings.Builder
 	b.WriteString(wafHead(p))
-	b.WriteString("\n| parse path /(?i)^(?<sw_create>" + wafPathAlternation(paths) + ")/")
+	b.WriteString("\n| parse path /(?i)^(?<sw_create>" + wafPathAlternation(paths) + ")" + endpointSuffix + "/")
 	trap := len(c.TrapHit.WAFPaths) > 0
 	flags := []string{"ispresent(sw_create) as cp"}
 	if trap {
-		b.WriteString("\n| parse path /(?i)^(?<sw_trap>" + wafPathAlternation(c.TrapHit.WAFPaths) + ")/")
+		b.WriteString("\n| parse path /(?i)^(?<sw_trap>" + wafPathAlternation(c.TrapHit.WAFPaths) + ")" + endpointSuffix + "/")
 		b.WriteString("\n| filter (method = \"POST\" and ispresent(sw_create)) or ispresent(sw_trap)")
 		flags = append(flags, "ispresent(sw_trap) as tp")
 	} else {
