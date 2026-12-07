@@ -9,6 +9,9 @@
 - **critical**: `checks.user_inactive_access.states` にある状態で、**通った要求**が 1 件以上。通った = 2xx、または GET・HEAD 以外の 3xx (送信の後の転送)
 - **medium**: 同じ状態の要求が、その日はすべて拒まれた (401・403・GET の 3xx など)。アプリは拒めているが、古い cookie や token がまだ使われている記録。
   同じ日に通った要求が来れば、同じ Key のまま critical に上がる
+- **passed_exempt (除外の入口)**: `checks.user_inactive_access.passed_exempt` に書いた (状態, メソッド, パス) の入口に当たって通った要求は、通った数に数えない (ADR 0105)。
+  凍結などの状態でもアプリが通す作りの入口 (サインアウト、アプリの版の確認など) のため。件数は data の `passed_exempt` と summary に残る。
+  除外の分しか通っていない組は medium (すべて拒まれたのと同じ)。除外の外で 1 件でも通れば critical
 - **medium (`unknown_state=`)**: `states` にも `ignore_states` にも無い state の値の要求。値ごと・日ごとに 1 つ。アプリが新しい状態を出している
 - **high (乗っ取りの兆候)**: 次の印の組。アカウントの乗っ取り (パスワードの再設定の穴、外に出た token) の疑いとして扱う
   - **R+D・R+X**: パスワードの再設定 (auth の行の `via=reset`) の後 `reset_window` (既定 1h) の中に、その利用者の要求があり、休眠 (D) か怪しい送り元 (X) が重なった
@@ -25,7 +28,8 @@
 - 代わりにログインした操作 (`by` の付いた要求) は数えない
 - Key は `<kind>:<id>|<日>` (利用者ごと・日ごとに 1 つ。同じ日の複数のソース・複数の state は 1 つにまとめる)。`unknown_state` は `unknown_state=<値>|<日>`
 - 材料は Logs Insights のクエリ (user_activity) を時の単位で続きから読んで作る (同じ時を 2 度読まない)。1 日に読む量は、そのソースの 1 日分
-- data: `user` (`<kind>:<id>`)、`date` (UTC の日)、`states`、`requests`・`passed`・`rejected` (要求の数)、`first_at` (その日の最初の要求の時刻。RFC 3339)、
+- data: `user` (`<kind>:<id>`)、`date` (UTC の日)、`states`、`requests`・`passed`・`rejected` (要求の数。`passed` は除外の入口の外で通った数)、
+  `passed_exempt` (除外の入口に当たって通った数。1 以上のときだけ)、`first_at` (その日の最初の要求の時刻。RFC 3339)、
   `first_ip` (その送り元。読めなければ無い)、`signals` (印の組。`S`・`R`・`N`・`D`・`X` の順)。`unknown_state` は `state`・`date`・`requests`・`unknown_state: true`。
   印の組 (high) は `reset_at`・`reset_ip` (R の再設定の時刻と送り元)、`use_at`・`use_ip` (利用の最初の時刻と送り元)、`prev_date` (D のとき。前回の活動の日。記録なしは `none`)、
   `x_reasons` (X のとき。送り元 → 理由の一覧: `ip_list`・`cloud`・`reset_many`・`signup_burst`・`multi_source`)。
@@ -51,6 +55,11 @@
 ## 判断の分かれ目
 
 - **アプリの作りによる誤報**: その状態の利用者にもアプリが通す作り (停止しても閲覧だけ許す、確認の前でも使える) なら、その状態を `states` から外して `ignore_states` に書く
+- **少数の入口だけを通す作り** (凍結中もサインアウト・版の確認だけは 2xx): 状態は `states` に残したまま、その入口を `passed_exempt` に書く。
+  例 `passed_exempt: [{ states: [suspended], method: GET, path: /api/app/version }]`。`path` は glob (`*` は 1 区間、`**` は 0 区間以上、`:id` は数字か UUID) で、
+  常に全体一致。問い合わせ (`?…`) は書かない (照合で見ない)。`method` は必須で、メソッドごとに 1 行。書く入口は、凍結した利用者に何も渡さない入口に限る
+  (除外は本文や問い合わせを見ない)。どの入口が通っているかは「まず確かめること」の 2 のクエリで、そのパスとステータスを見て決める
+- `passed_exempt` があっても critical なら、除外の外の入口で通っている。除外を広げる前に、その入口が本当に凍結した利用者に通してよい入口かをアプリの管理者に確かめる
 - **要対応**: 退会・停止の後に通った要求がある。とくに送信・変更の要求、心当たりのない送り元、同じ日に複数の利用者
 - medium (すべて拒まれた) は、ブラウザに残った古い cookie の再送のことが多い。件数が続く・送り元が変わるなら、token が外に出ている疑いとして critical と同じに見る
 - `unknown_state`: アプリの側に、その値の意味を確かめる。有効でない状態なら `states`、通す作りなら `ignore_states` に書く
@@ -63,7 +72,8 @@
 2. **承認**: 対象外 (有効でない身元の要求は承認しない)
 3. **expected_denied**: 対象外
 4. **片付け**: 片付けは下の「片付け」の節
-5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states` (全体の checks: でだけ変えられる。overrides では変えられない)
+5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states`、通す作りの入口は `passed_exempt` (全体の checks: でだけ変えられる。overrides では変えられない。
+   変えた後に読んだ時から効く。既に読んだ時の数は変わらない)
 
 ## 片付け
 
