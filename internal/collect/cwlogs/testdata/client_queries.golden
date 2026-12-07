@@ -1,0 +1,52 @@
+== client_mix (外す物なし)
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "ALLOW" and ispresent(ja4Fingerprint) and not isIpInSubnet(ip, "192.0.2.0/24")
+| parse @message /"name":"[Uu][Ss][Ee][Rr]-[Aa][Gg][Ee][Nn][Tt]","value":"(?<ua>[^"]{0,512})/
+| parse ua /^(?<cm_app_ios>(?:ExampleApp\/[^ ]* \([^)]*ios))/
+| parse ua /^(?<sm_app_ios>(?:ExampleApp\/[0-9]+\.[0-9]+\.[0-9]+ \(ios; [a-z]{2}_[A-Z]{2}\)))$/
+| parse ua /^(?<cm_browser>(?:Mozilla\/5\.0 ))/
+| fields ispresent(ua) as has_ua, ispresent(cm_app_ios) as c_app_ios, ispresent(sm_app_ios) as s_app_ios, ispresent(cm_browser) as c_browser
+| stats count(*) as n, count_distinct(ip) as ips by bin(1h) as t, ja4Fingerprint as ja4, has_ua, c_app_ios, s_app_ios, c_browser
+| limit 10000
+
+== client_mix (ラベルと規則で外す)
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "ALLOW" and ispresent(ja4Fingerprint) and not isIpInSubnet(ip, "192.0.2.0/24")
+| parse @message /"name":"[Uu][Ss][Ee][Rr]-[Aa][Gg][Ee][Nn][Tt]","value":"(?<ua>[^"]{0,512})/
+| parse ua /^(?<cm_app_ios>(?:ExampleApp\/[^ ]* \([^)]*ios))/
+| parse ua /^(?<sm_app_ios>(?:ExampleApp\/[0-9]+\.[0-9]+\.[0-9]+ \(ios; [a-z]{2}_[A-Z]{2}\)))$/
+| parse ua /^(?<cm_browser>(?:Mozilla\/5\.0 ))/
+| parse @message /"labels":\[[^\]]*"name":"(?<x_waf_label>(?:awswaf:managed:aws:bot-control:bot:verified|awswaf:managed:aws:bot-control:bot:developer_platform:verified))"/
+| parse @message /"terminatingRuleId":"(?<x_waf_rule>(?:allow-good-bots))"/
+| fields ispresent(ua) as has_ua, ispresent(cm_app_ios) as c_app_ios, ispresent(sm_app_ios) as s_app_ios, ispresent(cm_browser) as c_browser, ispresent(x_waf_label) as x_label, ispresent(x_waf_rule) as x_rule
+| stats count(*) as n, count_distinct(ip) as ips by bin(1h) as t, ja4Fingerprint as ja4, has_ua, c_app_ios, s_app_ios, c_browser, x_label, x_rule
+| limit 10000
+
+== client_ip (app_ios、ラベルと規則で外す)
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "ALLOW" and ja4Fingerprint in ["t13d311100_eeeeeeeeeeee_ffffffffffff"] and not isIpInSubnet(ip, "192.0.2.0/24")
+| parse @message /"name":"[Uu][Ss][Ee][Rr]-[Aa][Gg][Ee][Nn][Tt]","value":"(?<ua>[^"]{0,512})/
+| parse ua /^(?<cm_app_ios>(?:ExampleApp\/[^ ]* \([^)]*ios))/
+| filter ispresent(cm_app_ios)
+| stats count(*) as n by ip
+| sort n desc
+| limit 20
+
+== client_ip (browser、ラベルと規則で外す)
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "ALLOW" and ja4Fingerprint in ["t13d311100_eeeeeeeeeeee_ffffffffffff"] and not isIpInSubnet(ip, "192.0.2.0/24")
+| parse @message /"name":"[Uu][Ss][Ee][Rr]-[Aa][Gg][Ee][Nn][Tt]","value":"(?<ua>[^"]{0,512})/
+| parse ua /^(?<cm_browser>(?:Mozilla\/5\.0 ))/
+| filter ispresent(cm_browser)
+| parse @message /"labels":\[[^\]]*"name":"(?<x_waf_label>(?:awswaf:managed:aws:bot-control:bot:verified|awswaf:managed:aws:bot-control:bot:developer_platform:verified))"/
+| parse @message /"terminatingRuleId":"(?<x_waf_rule>(?:allow-good-bots))"/
+| filter not ispresent(x_waf_label)
+| filter not ispresent(x_waf_rule)
+| stats count(*) as n by ip
+| sort n desc
+| limit 20
+

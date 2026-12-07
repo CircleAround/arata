@@ -668,6 +668,12 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   決定: 書いていないときは、rate_limited_ip か login_bruteforce が動く設定でだけ、その旨と手順の頁を ok の行で示す (任意の項目なので `config init --diff` には出さない。状態の語彙は閉じているので info を足さない。開発リードの判断)
 - config check: `ip_ranges` の形と版 (ok / ng)。`shared_sources` の範囲がクラウドの範囲と重なれば warn (6-1)
 - 監査のリポジトリ: `arata repo init` の一式の `arata-ipranges.yml` が月に 1 度取り直し、差分があれば枝に push して Issue で知らせる (9 章)
+- 中継の出口 (ADR 0104): 事業者 `icloud_relay` (iCloud プライベートリレーの `egress-ip-ranges.csv`) を同じファイルに入れる (`--icloud-relay F --icloud-relay-fetched YYYY-MM-DD`)。
+  - 決定: リージョンは国 (CSV の 2 つ目の欄)。一覧に版も日付も無いので、版と版の日は取った日 (`fetched=YYYY-MM-DD`)。`--icloud-relay-fetched` はほかの一覧には渡せない
+  - 決定: 引くときはクラウドと中継を分ける (`Lookup` はクラウドだけ、`LookupRelay` は中継だけ。`Overlapping` (shared_sources の warn) はクラウドだけ)。ファイルの形の版は上げない
+  - `user_multi_source.relay_ranges`: 同じ中継の事業者の出口を 1 つの広い送り元として数える (チェックの側で数え直す。収集は変えない)。data に `relay_sources`・`wide_sources_raw`。送り元ごとの `relay` は設定に依らず添える
+  - `user_inactive_access.relay_ranges`: 中継の出口は X の `ip_list`・`cloud` の理由にしない。data の `relay` に `{provider, region, not_x}` を残す
+  - どちらも既定を持たない (書かなければ false。雛形は true)。中継の一覧が無いのに書けば coverage.notes
 
 ### 2-10. 登録の成功の集中 (`http_signup`。ADR 0098 の 3 節・5 節。実装の 1 段目)
 
@@ -716,11 +722,14 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (時の部品): B と同じ。(source, `user_activity`, hour) の部分の行で続きから読み、読んだ日と前の日を作り直す。`http_signup` と `http_user_activity` のどちらかを要る run だけが A を読み、
   出すのは要る種類だけ (hourly に S だけを入れたなら、signup の日の値は出さない)
 - 決定 (S の日の値。種類 `http_user_activity`): `inactive_requests`・`inactive_passed` (key = `<kind>:<id>|<state>`)、`inactive_first` (key = `…|<state>|<ip>`、値は UNIX 秒。IP が読めなければ空)。
-  `states` にある状態の利用者だけを、日ごとに要求の多い順に 500 まで。`inactive_state_requests` (key = state。全部の state)、`inactive_dropped`、`activity_hours`
+  `inactive_passed_exempt` (key = `<kind>:<id>|<state>`。通った数のうち `passed_exempt` の入口に当たった数。1 以上のときだけ。ADR 0105)。
+  `states` にある状態の利用者だけを、日ごとに除外の外で通った数・通った数・要求の多い順に 500 まで。`inactive_state_requests` (key = state。全部の state)、`inactive_dropped`、`activity_hours`
 - 決定 (signup の行の日の値。種類 `http_signup`): 同じ ID の登録は日ごとに最初の 1 回だけ数え、B と同じ滑る窓の値 (`signup_window_max` など) を作る。
   加えて `signup_window_ids` (key = `<ip>|<kind>:<id>`、値は時刻) と `signup_window_via` (key = `<ip>|<via>`)。最初の窓の IP ごとに ID は 20 まで
 - 決定 (チェック): `user_inactive_access` は `states` の状態で通った要求があれば critical、すべて拒まれたら medium、`states` にも `ignore_states` にも無い値は `unknown_state=<値>|<日>` (medium)。
-  `states` は既定を持たない (アプリが決める値。雛形に `[withdrawn, suspended, deleted]` を案として書く)。`signup_burst` は `sources` と `path_sources` の両方を読み、data に `created_ids`・`via`
+  `states` は既定を持たない (アプリが決める値。雛形に `[withdrawn, suspended, deleted]` を案として書く)。
+  `passed_exempt` (既定は空) の入口 (状態, メソッド, glob のパスの全体一致) に当たって通った要求は passed に数えず data の `passed_exempt` に残し、除外の分しか通っていない組は medium。
+  クエリ A は 1 段目で規則ごとのパスの印 `ix<i>` を付け、2 段目で `concat(通った印の数字, メソッド, state, 印の並び)` を規則の和の 1 つの `parse` で `a_ex` にし、`count(a_ex) as a_n_ex` を足す (ADR 0105)。`signup_burst` は `sources` と `path_sources` の両方を読み、data に `created_ids`・`via`
 - doctor: queries の行に A、`activity_cost` の行に読むプロファイルと「1 日に読むのは 1 日分」
 - 決定 (3 段目の後半。A の auth の列): state を読み、auth の相手 (`auth_kind`・`auth_id`) を読むソースでは、A に成功の auth の列を足す。
   `concat(coalesce(auth_result, ""), " ", coalesce(auth_via, ""), " ", coalesce(auth_kind, ""), " ", coalesce(auth_id, ""))` を `parse` して
@@ -796,6 +805,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 | `client_mix_invalid` | なし | JA4 の形でない値の要求の数 |
 | `client_mix_hours` | なし | その日のうち読み終えた時の数 |
 | `client_mix_truncated` | なし | 行の上限に当たった時の数 (あるときだけ) |
+| `client_mix_excluded` | `<系統>\|<JA4>` | `exclude_waf_labels`・`exclude_waf_rules` で B の候補から外した要求の数 (あるときだけ。`client_mix`・`client_mix_hour` には入れない) |
 | `client_ip` | `<系統>\|<a 部と b 部>\|<IP>` | 止める案のために引いた時の、その IP の件数 (上位 20) |
 | `client_ip_hour` | `<系統>\|<a 部と b 部>` | 引いた時 (UNIX 秒) |
 | `client_ip_skipped` | 同じ | `max_ip_lookups` を超えて引かなかった束 (1) |
@@ -804,6 +814,10 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   その束の件数の最も多い 1 時間を `filter action = "ALLOW" and ja4Fingerprint in [<束の JA4>]` と系統の名乗り (`filter ispresent(cm_<系統>)`) で引き直し、`stats count(*) as n by ip` の上位 20 を取る。
   1 日・1 ソースに `max_ip_lookups` (仮 6、1〜24) 束まで。A を先に、同じ印なら件数の多い時の多い束から。結果は時の部品 (`metric_parts` の (source, `client_ip`, hour)) に置き、引いた束は引き直さない
 - 決定: JA4 は時の部品から読んだ値も形 (`ja4.Valid`) を確かめ直してから文に入れる。IP は netip の正規の形だけを残す
+- 決定 (WAF が検証済みのボットとして通した要求を B から外す。ADR 0100 の追記): `exclude_waf_labels` (WAF のラベルの完全な名前) と `exclude_waf_rules` (`terminatingRuleId`) を書くと、
+  クエリが `@message` の `"labels":[…]` の中の `"name":"<ラベル>"` と `"terminatingRuleId":"<規則>"` を正規表現で見て、印 (`x_label`・`x_rule`) を stats の軸に足す。
+  ラベルは Insights の平坦化 (`labels.0.name`、…) では位置が決まらないので、配列を正規表現で見る (名前は `]` を含まないので配列の外に出ない)。
+  外すのは B の候補だけ (A と、B の候補でない名乗りは印を見ない)。IP を知るクエリも、ブラウザの束では `filter not ispresent(…)` で外す。既定は空で、クエリは変わらない (ADR 0014)
 
 - doctor: `client_cost` (時の部品のクエリの費用)、wafv2 の `cost` の行の client_mix の 1 日分と、IP を知るクエリの最大 (`max_ip_lookups` × 1 時間)、`client_ja4` (直近 1 時間の通した要求のうち JA4 のある割合)
 - 未確認 (実データで確かめる): `httpRequest.headers` の形と UA の取り出し、`ispresent` を `fields` で作って stats の軸にできるか、`ja4Fingerprint` の無い割合、1 時間の行の数、`min_count` (仮 20)
@@ -1560,7 +1574,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | user_path_breadth | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が触った型の異なりの数が、本人とアプリの平常帯を超え。決定: ADR 0071 | low |
 | rate_limited_ip | daily | http_access (+ `user_sources` を書けば http_user) | アプリの回数の制限 (既定 429) が 1 日に `min_count` (既定 20) 以上返った IP。同じ IP からログインできた利用者の数 (`ip_users`) を添える。平常帯は持たない。決定: ADR 0094 の 2 節 | low |
 | signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0098 の 3 節 | high |
-| user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節 | critical |
+| user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105 | critical |
 | user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。hourly と daily の両方に入る。決定: ADR 0099 | critical |
 | client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B) で、前の `baseline_days` 日に無かった束 (新顔) は medium、あった束 (常連) と前の日の記録が `min_baseline_days` に満たない間は low。A・B とも (系統, a 部と b 部) で束ね、束の 1 時間の件数が `min_count` (仮 20) 未満なら判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |

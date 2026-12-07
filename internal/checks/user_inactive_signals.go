@@ -25,6 +25,9 @@ import (
 //     allowlist の source_ips の送り元は X にしない
 //   - X の multi_source (ADR 0099 の 6 節): 候補の再設定か利用の送り元の時に、その利用者が user_multi_source の critical_wide 以上の広い送り元から使われた
 //     (収集の inactive_signal_ip_wide。user_multi_source も同じソースを読むときだけ)
+//   - 中継の出口 (ADR 0104 の 4 節): relay_ranges を書けば、中継の出口は ip_list・cloud の理由で X にしない (共有の出口で、多数の正規の利用者が使う)。
+//     ほかの理由 (reset_many・signup_burst・multi_source) は今までどおり。再設定と利用の送り元が中継の出口なら、data の relay に
+//     {provider, region} と、外した理由 (not_x) を残す (X を強い印・弱い印に分ける判断が使えるように)。relay_ranges を書かなくても relay は添える
 //   - 同じ利用者・同じ日の S と重なれば 1 つの finding にまとめる (重大度は重い方。critical は critical のまま)
 //   - 作られた ID が同じ日の signup_burst の送り元のものなら、related に signup_burst を、signup_ip にその送り元を書く
 
@@ -191,17 +194,27 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 	if err != nil {
 		return nil, nil, err
 	}
-	reasons := func(date, ip string) []string {
+	// reasons は X の理由と、中継の出口のために外した理由 (not_x) を返す
+	reasons := func(date, ip string) ([]string, []string) {
 		if al != nil && al.SourceIPAllowed(ip) {
-			return nil
+			return nil, nil
 		}
-		var out []string
+		_, relay := c.Ranges.LookupRelayString(ip)
+		relay = relay && c.Config.RelayRanges
+		var out, notX []string
+		weak := func(reason string) {
+			if relay {
+				notX = append(notX, reason)
+			} else {
+				out = append(out, reason)
+			}
+		}
 		if suspect[date][ip] {
-			out = append(out, xIPList)
+			weak(xIPList)
 		}
 		if c.Config.CloudRanges && c.Ranges != nil {
 			if _, ok := c.Ranges.LookupString(ip); ok {
-				out = append(out, xCloud)
+				weak(xCloud)
 			}
 		}
 		if resetMany[date][ip] {
@@ -210,7 +223,7 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 		if bursts[date][ip] {
 			out = append(out, xSignupBurst)
 		}
-		return out
+		return out, notX
 	}
 	byKey := map[string]int{}
 	for i, o := range obs {
@@ -221,9 +234,18 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 		for _, user := range sortedMapKeys(cands[date]) {
 			v := cands[date][user]
 			x := map[string][]string{}
+			relay := map[string]map[string]any{}
 			for _, role := range []string{"reset", "use"} {
 				for ip := range v.ips[role] {
-					r := reasons(date, ip)
+					r, notX := reasons(date, ip)
+					if e, ok := c.Ranges.LookupRelayString(ip); ok {
+						if relay[ip] == nil {
+							relay[ip] = map[string]any{"provider": e.Provider, "region": e.Region}
+						}
+						if len(notX) > 0 {
+							relay[ip]["not_x"] = notX
+						}
+					}
 					if c.Multi.CriticalWide > 0 && v.wide[role+"|"+ip] >= float64(c.Multi.CriticalWide) && !(al != nil && al.SourceIPAllowed(ip)) {
 						r = append(r, xMultiSource)
 					}
@@ -248,6 +270,9 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 				continue
 			}
 			o := c.observeSignals(user, date, flags, v, x)
+			if len(relay) > 0 {
+				o.Data["relay"] = relay
+			}
 			key := user + "|" + date
 			if i, ok := byKey[key]; ok {
 				obs[i] = mergeSignals(obs[i], o)

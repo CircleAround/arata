@@ -1,6 +1,6 @@
-// Package ipranges はクラウドの事業者の IP の範囲 (ADR 0095) を扱う。
-// 利用者が手元に取った事業者の一覧 (AWS・Google Cloud・Azure・OCI) を 1 つのファイルにまとめ (Build・Write)、
-// そのファイルを読み (Parse)、IP を最も狭く当たる範囲で引く (Lookup)。arata はどの一覧も同梱せず、取りにも行かない。
+// Package ipranges はクラウドの事業者の IP の範囲 (ADR 0095) と中継の出口 (ADR 0104) を扱う。
+// 利用者が手元に取った事業者の一覧 (AWS・Google Cloud・Azure・OCI、iCloud プライベートリレー) を 1 つのファイルにまとめ (Build・Write)、
+// そのファイルを読み (Parse)、IP を最も狭く当たる範囲で引く (クラウドは Lookup、中継は LookupRelay)。arata はどの一覧も同梱せず、取りにも行かない。
 //
 // まとめたファイルの形 (UTF-8、行は LF):
 //
@@ -12,7 +12,9 @@
 //   - 範囲は (事業者, リージョン) ごとにまとめる (含まれる範囲を落とし、隣り合う範囲を 1 つにする)。リージョンが違えばまとめない
 //   - 行は事業者・リージョン・範囲の順に並べる。build の時刻は書かない (同じ一覧からは同じバイト列になり、取り直しで差分が無ければ PR が要らない)
 //   - 読むファイルは利用者のリポジトリの物 (信用できない入力)。CIDR は正規の形 (netip の String と同じ、ホスト部が 0) だけを受け、
-//     事業者は 4 つのどれか、リージョンは英数字と . _ - だけ。形が違えば読まない (config check の error)
+//     事業者は Providers か RelayProviders のどれか、リージョンは英数字と . _ - だけ。形が違えば読まない (config check の error)
+//   - 中継の出口 (ADR 0104) は同じファイルに、同じ行の形で入れる (事業者の名前で種類が分かる)。引くときはクラウドと中継を分ける:
+//     クラウドの範囲を引く所 (rate_limited_ip の cloud など) に中継の出口が混ざらず、中継の出口を引く所にクラウドが混ざらない
 package ipranges
 
 import (
@@ -36,8 +38,21 @@ const (
 	OCI   = "oci"
 )
 
-// Providers は受け付ける事業者 (名前の順)。
+// ICloudRelay は iCloud プライベートリレーの出口 (ADR 0104。data の relay.provider)。
+const ICloudRelay = "icloud_relay"
+
+// Providers は受け付けるクラウドの事業者 (名前の順)。
 var Providers = []string{AWS, Azure, GCP, OCI}
+
+// RelayProviders は受け付ける中継の事業者 (名前の順。ADR 0104)。
+var RelayProviders = []string{ICloudRelay}
+
+// IsRelay は p が中継の事業者か。
+func IsRelay(p string) bool { return slices.Contains(RelayProviders, p) }
+
+func allProviders() string {
+	return strings.Join(append(slices.Clone(Providers), RelayProviders...), ", ")
+}
 
 // Header はまとめたファイルの 1 行目 (形の版)。
 const Header = "# arata ip_ranges 1"
@@ -77,7 +92,12 @@ type Source struct {
 type Table struct {
 	sources []Source
 	ranges  []Range
-	// byBits は範囲の長さごとの、ホスト部を 0 にした範囲 → その範囲の行 (事業者の名前の順)。lens は長さの降順 (IPv4 と IPv6 で別)
+	// cloud はクラウドの事業者の範囲の索引、relay は中継の出口の索引 (ADR 0104)
+	cloud, relay *index
+}
+
+// index は引くための索引。byBits は範囲の長さごとの、ホスト部を 0 にした範囲 → その範囲の行 (事業者の名前の順)。lens は長さの降順 (IPv4 と IPv6 で別)
+type index struct {
 	byBits       map[netip.Prefix][]Range
 	lens4, lens6 []int
 }
@@ -98,7 +118,7 @@ func (t *Table) Ranges() []Range {
 	return slices.Clone(t.ranges)
 }
 
-func validProvider(p string) bool { return slices.Contains(Providers, p) }
+func validProvider(p string) bool { return slices.Contains(Providers, p) || IsRelay(p) }
 
 // ValidRegion はリージョンの形 (空か、英数字で始まり英数字と . _ - の 64 文字まで)。
 func ValidRegion(r string) bool { return r == "" || regionRe.MatchString(r) }
@@ -125,47 +145,45 @@ func newTable(sources []Source, ranges []Range) *Table {
 	slices.SortFunc(sources, func(a, b Source) int { return cmp.Compare(a.Provider, b.Provider) })
 	slices.SortFunc(ranges, compareRange)
 	ranges = slices.CompactFunc(ranges, func(a, b Range) bool { return compareRange(a, b) == 0 })
-	t := &Table{sources: sources, ranges: ranges, byBits: map[netip.Prefix][]Range{}}
+	var cloud, relay []Range
+	for _, r := range ranges {
+		if IsRelay(r.Provider) {
+			relay = append(relay, r)
+		} else {
+			cloud = append(cloud, r)
+		}
+	}
+	return &Table{sources: sources, ranges: ranges, cloud: newIndex(cloud), relay: newIndex(relay)}
+}
+
+func newIndex(ranges []Range) *index {
+	x := &index{byBits: map[netip.Prefix][]Range{}}
 	seen4, seen6 := map[int]bool{}, map[int]bool{}
 	for _, r := range ranges {
-		t.byBits[r.Prefix] = append(t.byBits[r.Prefix], r)
+		x.byBits[r.Prefix] = append(x.byBits[r.Prefix], r)
 		if r.Prefix.Addr().Is4() {
 			if !seen4[r.Prefix.Bits()] {
 				seen4[r.Prefix.Bits()] = true
-				t.lens4 = append(t.lens4, r.Prefix.Bits())
+				x.lens4 = append(x.lens4, r.Prefix.Bits())
 			}
 		} else if !seen6[r.Prefix.Bits()] {
 			seen6[r.Prefix.Bits()] = true
-			t.lens6 = append(t.lens6, r.Prefix.Bits())
+			x.lens6 = append(x.lens6, r.Prefix.Bits())
 		}
 	}
 	desc := func(a, b int) int { return cmp.Compare(b, a) }
-	slices.SortFunc(t.lens4, desc)
-	slices.SortFunc(t.lens6, desc)
-	return t
+	slices.SortFunc(x.lens4, desc)
+	slices.SortFunc(x.lens6, desc)
+	return x
 }
 
-// Lookup は ip を含む範囲のうち最も狭いものを返す。同じ広さなら事業者の名前の順で先のもの (同じ事業者ならリージョンの順)。
-// IPv4 に写した IPv6 は IPv4 として引く。ゾーン付きの IP は当たらない。
+// Lookup は ip を含むクラウドの事業者の範囲のうち最も狭いものを返す (中継の出口は見ない。LookupRelay)。
+// 同じ広さなら事業者の名前の順で先のもの (同じ事業者ならリージョンの順)。IPv4 に写した IPv6 は IPv4 として引く。ゾーン付きの IP は当たらない。
 func (t *Table) Lookup(ip netip.Addr) (Range, bool) {
-	if t == nil || !ip.IsValid() || ip.Zone() != "" {
+	if t == nil {
 		return Range{}, false
 	}
-	ip = ip.Unmap()
-	lens := t.lens6
-	if ip.Is4() {
-		lens = t.lens4
-	}
-	for _, bits := range lens {
-		p, err := ip.Prefix(bits)
-		if err != nil {
-			continue
-		}
-		if rs := t.byBits[p]; len(rs) > 0 {
-			return rs[0], true
-		}
-	}
-	return Range{}, false
+	return t.cloud.lookup(ip)
 }
 
 // LookupString は Lookup の文字列版 (読めない IP は当たらない)。
@@ -177,7 +195,59 @@ func (t *Table) LookupString(ip string) (Range, bool) {
 	return t.Lookup(a)
 }
 
-// Overlapping は p と重なる範囲 (p を含むものと p に含まれるもの) を、事業者・リージョン・範囲の順で返す。
+// LookupRelay は ip を含む中継の出口の範囲 (ADR 0104) のうち最も狭いものを返す (クラウドの範囲は見ない)。規則は Lookup と同じ。
+func (t *Table) LookupRelay(ip netip.Addr) (Range, bool) {
+	if t == nil {
+		return Range{}, false
+	}
+	return t.relay.lookup(ip)
+}
+
+// LookupRelayString は LookupRelay の文字列版 (読めない IP は当たらない)。
+func (t *Table) LookupRelayString(ip string) (Range, bool) {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return Range{}, false
+	}
+	return t.LookupRelay(a)
+}
+
+// HasRelay は中継の出口の一覧を持つか (持たないなら、中継をまとめる設定は何もしない。coverage.notes に出す)。
+func (t *Table) HasRelay() bool {
+	if t == nil {
+		return false
+	}
+	for _, s := range t.sources {
+		if IsRelay(s.Provider) {
+			return true
+		}
+	}
+	return false
+}
+
+func (x *index) lookup(ip netip.Addr) (Range, bool) {
+	if x == nil || !ip.IsValid() || ip.Zone() != "" {
+		return Range{}, false
+	}
+	ip = ip.Unmap()
+	lens := x.lens6
+	if ip.Is4() {
+		lens = x.lens4
+	}
+	for _, bits := range lens {
+		p, err := ip.Prefix(bits)
+		if err != nil {
+			continue
+		}
+		if rs := x.byBits[p]; len(rs) > 0 {
+			return rs[0], true
+		}
+	}
+	return Range{}, false
+}
+
+// Overlapping は p と重なるクラウドの事業者の範囲 (p を含むものと p に含まれるもの) を、事業者・リージョン・範囲の順で返す。
+// 中継の出口は返さない (shared_sources に中継の出口を書くのは、人の多い送信元として筋が通る。ADR 0104)。
 func (t *Table) Overlapping(p netip.Prefix) []Range {
 	if t == nil || !p.IsValid() {
 		return nil
@@ -188,7 +258,7 @@ func (t *Table) Overlapping(p netip.Prefix) []Range {
 	}
 	var out []Range
 	for _, r := range t.ranges {
-		if r.Prefix.Overlaps(p) {
+		if !IsRelay(r.Provider) && r.Prefix.Overlaps(p) {
 			out = append(out, r)
 		}
 	}
@@ -230,7 +300,7 @@ func (t *Table) Write(w io.Writer) error {
 func validSource(s Source) error {
 	switch {
 	case !validProvider(s.Provider):
-		return fmt.Errorf("unknown provider (want one of %s)", strings.Join(Providers, ", "))
+		return fmt.Errorf("unknown provider (want one of %s)", allProviders())
 	case !versionRe.MatchString(s.Version) || len(s.Version) > 256:
 		return errors.New("version must be printable ASCII without tabs (256 bytes at most)")
 	case !validDate(s.Date):
@@ -297,7 +367,7 @@ func Parse(r io.Reader) (*Table, error) {
 			return nil, fmt.Errorf("ip_ranges: line %d: want <provider><TAB><region><TAB><cidr>", n)
 		}
 		if !validProvider(f[0]) {
-			return nil, fmt.Errorf("ip_ranges: line %d: unknown provider (want one of %s)", n, strings.Join(Providers, ", "))
+			return nil, fmt.Errorf("ip_ranges: line %d: unknown provider (want one of %s)", n, allProviders())
 		}
 		if !seen[f[0]] {
 			return nil, fmt.Errorf("ip_ranges: line %d: provider %s has no source line before it", n, f[0])

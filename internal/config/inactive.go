@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -34,6 +35,63 @@ type UserInactiveAccess struct {
 	SuspectIPReasons []string `yaml:"suspect_ip_reasons"`
 	// CloudRanges は印 X にクラウドの事業者の範囲 (ADR 0095。ip_ranges) を使うか。ip_ranges が無ければ使わない。判定だけ。
 	CloudRanges bool `yaml:"cloud_ranges"`
+	// RelayRanges は、中継の出口 (ADR 0104。ip_ranges の icloud_relay) を、印 X の ip_list・cloud の理由にしないか。判定だけ。
+	// 決定 (ADR 0104 の 4 節): 中継の出口は多数の正規の利用者が共有するので、一覧に当たっても「怪しい送り元」の根拠にならない。
+	// 外した理由は data の relay に残す (X を強い印・弱い印に分ける ADR が使えるように)。既定を持たない (雛形が true を書く)
+	RelayRanges bool `yaml:"relay_ranges"`
+	// PassedExempt は、その状態の利用者がその入口に来て通っても passed に数えない規則 (ADR 0105)。既定は空 (ADR 0014)。収集の条件。
+	// 凍結 (suspended など) の利用者にも、アプリが壊れないよう少数の入口 (サインアウト、版の確認など) を通す作りのため。
+	PassedExempt []PassedExempt `yaml:"passed_exempt"`
+}
+
+// PassedExempt は passed_exempt の規則 1 つ (ADR 0105)。
+//
+// 決定 (ADR 0105):
+//   - path は正規表現でなく glob (endpoint_abuse.paths と同じ書き方。`*` は 1 区間、`**` は 0 区間以上、`:id` は数字か UUID の区間)。
+//     照合は Logs Insights の中で行うので、Insights と Go で同じ意味になる正規表現に arata が変える。全体一致で、問い合わせ (?…) と # の後は見ない
+//   - method は必須で 1 つ (省略で全メソッドにしない。GET の版の確認を除いたつもりで、同じパスへの POST まで除かないため)
+//   - states は必須で、states の部分集合 (ignore_states とどちらにも無い状態は、もともと passed を数えない)
+type PassedExempt struct {
+	States []string `yaml:"states"`
+	Method string   `yaml:"method"`
+	Path   string   `yaml:"path"`
+}
+
+// MaxPassedExempt は passed_exempt の規則の数の上限 (クエリ A の長さと、Insights の concat の引数の上限 10 個のため)。
+const MaxPassedExempt = 10
+
+var (
+	exemptMethod = regexp.MustCompile(`^[A-Z]{1,16}$`)
+	// exemptPath は path に書ける文字 (glob の * と :id を含む)。空白・引用符・? と # (問い合わせとフラグメントは照合で見ない)・正規表現の記号は書けない。
+	exemptPath = regexp.MustCompile(`^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`)
+)
+
+func (e PassedExempt) validate(u UserInactiveAccess) error {
+	if len(e.States) == 0 {
+		return fmt.Errorf("states is required (the states whose users the app still serves at this entry)")
+	}
+	for _, s := range e.States {
+		if !containsString(u.States, s) {
+			return fmt.Errorf("states: %q is not in states (%v)", s, u.States)
+		}
+	}
+	if e.Method == "" {
+		return fmt.Errorf("method is required (write one rule per method)")
+	}
+	if !exemptMethod.MatchString(e.Method) {
+		return fmt.Errorf("method %q must be an upper-case HTTP method (e.g. GET)", e.Method)
+	}
+	switch {
+	case strings.HasPrefix(e.Path, "^") || strings.HasSuffix(e.Path, "$"):
+		return fmt.Errorf("path %q must be a glob like endpoint_abuse.paths, not a regular expression (it always matches the whole path; drop ^ and $)", e.Path)
+	case e.Path == "" || e.Path[0] != '/':
+		return fmt.Errorf("path %q must start with /", e.Path)
+	case strings.ContainsAny(e.Path, "?#"):
+		return fmt.Errorf("path %q must not contain a query (?…) or #: they are ignored when matching", e.Path)
+	case !exemptPath.MatchString(e.Path):
+		return fmt.Errorf("path %q must be a glob like endpoint_abuse.paths (* is one segment, ** is zero or more, :id is digits or a UUID), not a regular expression", e.Path)
+	}
+	return nil
 }
 
 // ResetWindowDuration は reset_window の期間 (検証済みの前提。解釈できなければ 0)。
@@ -110,6 +168,20 @@ func (u UserInactiveAccess) validate() error {
 	}
 	if g, err := ParseDuration(u.ReturnGap); err != nil || g < 24*time.Hour || g%(24*time.Hour) != 0 || int(g/(24*time.Hour)) > u.DormantDays {
 		return fmt.Errorf("return_gap %q must be whole days between 1d and dormant_days (%d) (the last activity is known by the day)", u.ReturnGap, u.DormantDays)
+	}
+	if len(u.PassedExempt) > MaxPassedExempt {
+		return fmt.Errorf("passed_exempt: at most %d rules (got %d)", MaxPassedExempt, len(u.PassedExempt))
+	}
+	rules := map[string]bool{}
+	for i, e := range u.PassedExempt {
+		if err := e.validate(u); err != nil {
+			return fmt.Errorf("passed_exempt[%d]: %w", i, err)
+		}
+		k := strings.Join(e.States, ",") + " " + e.Method + " " + e.Path
+		if rules[k] {
+			return fmt.Errorf("passed_exempt[%d]: the same rule is listed twice", i)
+		}
+		rules[k] = true
 	}
 	if len(u.Sources) > 0 && len(u.States) == 0 {
 		return fmt.Errorf("states is required with sources: the states your app writes for users who must not be served (e.g. [withdrawn, suspended, deleted])")
