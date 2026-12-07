@@ -746,8 +746,11 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 日の値 (3 段目の後半。From は `http_user_activity`): `inactive_signal_users` (key = `<kind>:<id>|<組>`、値は印の時刻)、`inactive_signal_ips` (key = `<kind>:<id>|<reset か use>|<ip>`。候補ごと・役割ごとに 5 まで)、
   `inactive_signal_prev` (key = `<kind>:<id>`。D の候補の前の日。記録なしは 0)、`inactive_signal_dropped`、`inactive_reset_ips` (key = ip。値は最大の id の数。100 まで)。候補は日ごとに時刻の順に 500 まで。
   From が `http_signup` の `signup_window_use` (key = `<ip>|<kind>:<id>|<利用の ip>`、値は時刻。残した ID の、同じ日の登録の後の最初の利用。日をまたいで追わない)
-- 決定 (チェック): high は R と D か X、N と D と X。X は、候補の送り元が怪しい IP の一覧 (`suspect_ip_reasons` の理由)・クラウドの範囲 (`cloud_ranges`)・`reset_many`・同じ日の signup_burst の送り元のどれかに当たるとき
-  (allowlist の `source_ips` は X にしない)。同じ利用者・同じ日の S にはまとめる。X を足した組の数は coverage.notes に出す。
+- 決定 (チェック。ADR 0107 で重さを置き換えた): 印に強い・弱いを持たせ、R と強い印 1 つ以上か弱い印 2 つ以上で high、R と弱い印 1 つで medium。N と D と強い X で high、弱い X で medium。
+  強い印は強い X と `inactive_state` (同じ日の S)、弱い印は弱い X と D。X は、候補の送り元が匿名のネットワークの出口 (`tor_exit`)・怪しい IP の一覧 (`suspect_ip_reasons` の理由)・クラウドの範囲 (`cloud_ranges`)・
+  `reset_many`・同じ日の signup_burst の送り元・`multi_source` のどれかに当たるとき (allowlist の `source_ips` は X にしない)。強さは、匿名なら `anonymous` で強い、
+  そうでなく送り元が中継の出口か `shared_sources` なら弱い、そうでなければ `strong_ip_reasons` の理由・`reset_many`・`signup_burst`・`multi_source` が強い、ほかは弱い。弱い X は 1 つ。
+  同じ利用者・同じ日の S にはまとめる。X を足した組の数と、報告した組の印ごとの数は coverage.notes に出す。
   `suspect_ip_reasons` と `cloud_ranges` は既定を持たない (雛形が `[sign_in_failure]`・`true` を書く。書かなくてもチェックは動き、その材料を使わない)。ADR 0098 の 7 節の案の `suspect_ip_list.reasons` は、パラメータの表が葉の項目を扱うので 1 段の `suspect_ip_reasons` にした
 - 決定 (related): `signup_burst` の作られた ID が同じ日に S か R を持てば、`signup_burst` に `related: [user_inactive_access]`・`related_users` を、
   `user_inactive_access` の finding に `related: [signup_burst]`・`signup_ip` を書く。`signup_burst` の `first_use` に、ID ごとの最初の利用の送り元・時刻・`same_ip` を書く

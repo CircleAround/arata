@@ -133,6 +133,37 @@ func TestUserInactiveAccessSignals(t *testing.T) {
 	}
 }
 
+// X の強さの設定 (ADR 0107 の 2 節)。strong_ip_reasons は suspect_ip_reasons の部分集合、anonymous は匿名のネットワークの出口を強い X にするか。どちらも判定だけ。
+func TestUserInactiveAccessXStrength(t *testing.T) {
+	c := DefaultChecks().UserInactiveAccess
+	if len(c.StrongIPReasons) != 0 || c.Anonymous {
+		t.Fatalf("既定 (ADR 0014): %+v", c)
+	}
+	list := "ip_list:\n  reasons:\n    waf_block: {}\n    probe: {}\n    sign_in_failure: {}\n"
+	cfg, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"checks:\n"+inactiveChecks+
+		"    suspect_ip_reasons: [waf_block, probe, sign_in_failure]\n    strong_ip_reasons: [waf_block, probe]\n    anonymous: true\n"+list))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := cfg.Checks.UserInactiveAccess; !u.Anonymous || strings.Join(u.StrongIPReasons, ",") != "waf_block,probe" || !u.StrongIPReason("probe") || u.StrongIPReason("sign_in_failure") {
+		t.Fatalf("%+v", u)
+	}
+	for _, k := range []string{"strong_ip_reasons", "anonymous"} {
+		if CollectionParams[k] {
+			t.Errorf("%s は判定だけ", k)
+		}
+	}
+	for _, c := range []struct{ name, body, want string }{
+		{"suspect_ip_reasons に無い理由", "    suspect_ip_reasons: [sign_in_failure]\n    strong_ip_reasons: [waf_block]\n" + list, "strong_ip_reasons"},
+		{"suspect_ip_reasons が空", "    strong_ip_reasons: [probe]\n" + list, "strong_ip_reasons"},
+	} {
+		_, err := Load(write(t, logsSource(railsRequest+actorStateBlock)+"checks:\n"+inactiveChecks+c.body))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
 // passed_exempt (ADR 0105): 凍結などの状態でもアプリが通す入口を、passed に数えない。
 func TestUserInactiveAccessPassedExempt(t *testing.T) {
 	if len(DefaultChecks().UserInactiveAccess.PassedExempt) != 0 {

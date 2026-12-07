@@ -90,17 +90,30 @@ func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query
 	}
 	notes, err := c.notes(ctx, q, dates)
 	for _, src := range sortedMapKeys(combos) {
-		var parts []string
+		var parts, marks []string
 		for _, k := range sortedMapKeys(combos[src]) {
+			if m, ok := strings.CutPrefix(k, marksNotePrefix); ok {
+				marks = append(marks, fmt.Sprintf("%s %.0f 人", m, combos[src][k]))
+				continue
+			}
 			parts = append(parts, fmt.Sprintf("%s %.0f 人", k, combos[src][k]))
 		}
-		notes = append(notes, fmt.Sprintf("user_inactive_access: %s の X を足した組 (窓の中の日の和): %s", src, strings.Join(parts, "、")))
+		if len(parts) > 0 {
+			notes = append(notes, fmt.Sprintf("user_inactive_access: %s の X を足した組 (窓の中の日の和): %s", src, strings.Join(parts, "、")))
+		}
+		if len(marks) > 0 {
+			// 印の強弱を実データで見直す材料 (ADR 0107 の 5 節。報告した組の、印=強さごとの数)
+			notes = append(notes, fmt.Sprintf("user_inactive_access: %s の報告した組の印 (窓の中の日の和): %s", src, strings.Join(marks, "、")))
+		}
 	}
 	if c.Config.CloudRanges && c.Ranges == nil {
 		notes = append(notes, "user_inactive_access: cloud_ranges を書いたが ip_ranges が無いので、X にクラウドの事業者の範囲を使っていない (arata help ai ip_ranges)")
 	}
 	if c.Config.RelayRanges && !c.Ranges.HasRelay() {
 		notes = append(notes, "user_inactive_access: relay_ranges を書いたが ip_ranges に中継の出口の一覧 (icloud_relay) が無いので、X から中継の出口を外していない (arata help ai ip_ranges)")
+	}
+	if c.Config.Anonymous && !c.Ranges.HasAnonymous() {
+		notes = append(notes, "user_inactive_access: anonymous を書いたが ip_ranges に匿名のネットワークの出口の一覧 (tor_exit) が無いので、X に匿名のネットワークを使っていない (arata help ai ip_ranges)")
 	}
 	if len(c.Config.SuspectIPReasons) > 0 && c.IPList == nil {
 		notes = append(notes, "user_inactive_access: suspect_ip_reasons を書いたが ip_list が無いので、X に怪しい IP の一覧を使っていない")

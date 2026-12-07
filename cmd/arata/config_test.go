@@ -109,7 +109,7 @@ func TestConfigInitDiff(t *testing.T) {
 	}
 	schematest.Conforms(t, scaffold.DiffSchema, c.stdout.Bytes(), &[]scaffold.DiffItem{})
 	var items []struct{ Kind, Path string }
-	if err := json.Unmarshal(c.stdout.Bytes(), &items); err != nil || len(items) != 18 || !hasDiffPath(items, "checks.user_multi_source.relay_ranges") || !hasDiffPath(items, "checks.signin_session.session_lookback") || !hasDiffPath(items, "checks.user_inactive_access.states") || !hasDiffPath(items, "profiles.weekly.silenced") || !hasDiffPath(items, "profiles.hourly.min_severity") || !hasDiffPath(items, "checks.probe_paths.statuses") || !hasDiffPath(items, "ip_list") {
+	if err := json.Unmarshal(c.stdout.Bytes(), &items); err != nil || len(items) != 20 || !hasDiffPath(items, "checks.user_multi_source.relay_ranges") || !hasDiffPath(items, "checks.user_inactive_access.strong_ip_reasons") || !hasDiffPath(items, "checks.signin_session.session_lookback") || !hasDiffPath(items, "checks.user_inactive_access.states") || !hasDiffPath(items, "profiles.weekly.silenced") || !hasDiffPath(items, "profiles.hourly.min_severity") || !hasDiffPath(items, "checks.probe_paths.statuses") || !hasDiffPath(items, "ip_list") {
 		t.Fatalf("json: %v %s", err, c.stdout)
 	}
 	t.Chdir(t.TempDir()) // ./arata.yaml も無い

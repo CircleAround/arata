@@ -10,7 +10,7 @@ import (
 	"github.com/CircleAround/arata/internal/store"
 )
 
-// R・N・D・X の組と重大度 (ADR 0098 の 2 節。3 段目の後半)。X はチェックの側で決める。値はすべて架空。
+// R・N・D・X の組と重大度 (ADR 0098 の 2 節。3 段目の後半。重さは ADR 0107 の印の強さ)。X はチェックの側で決める。値はすべて架空。
 // cloudTable: 192.0.2.0/25 は aws、198.51.100.0/24 は azure。appAllowlist: 203.0.113.0/24 は source_ips。X の無い送り元は 192.0.2.200 以降。
 
 func putCand(m metricSeed, date, user, combo string, at time.Time, prev string, ips ...string) {
@@ -48,12 +48,12 @@ func TestUserInactiveAccessSignals(t *testing.T) {
 	m := metricSeed{st, t}
 	d := "2026-10-21"
 	at := func(h, mi int) time.Time { return time.Date(2026, 10, 21, h, mi, 0, 0, time.UTC) }
-	putCand(m, d, "user:70", "R+D", at(2, 10), "2026-05-01", "reset", "192.0.2.220", "use", "192.0.2.221") // R+D: X が無くても high
+	putCand(m, d, "user:70", "R+D", at(2, 10), "2026-05-01", "reset", "192.0.2.220", "use", "192.0.2.221") // R+D: 休眠は弱い印 1 つで medium (ADR 0107)
 	putCand(m, d, "user:71", "R", at(2, 15), "", "reset", "192.0.2.201", "use", "192.0.2.202")             // R+X (2 つの id を再設定した送り元)
 	m.put(d, "app", cwlogs.MetricResetIPs, "192.0.2.201", 2)
-	putCand(m, d, "user:72", "N+D", at(3, 0), "", "use", "192.0.2.203")                       // N+D+X (怪しい IP の一覧。記録なしの休眠)
+	putCand(m, d, "user:72", "N+D", at(3, 0), "", "use", "192.0.2.203")                       // N+D+弱い X (sign_in_failure の一覧。記録なしの休眠): medium (ADR 0107)
 	putCand(m, d, "user:73", "N+D", at(3, 5), "2026-03-01", "use", "192.0.2.204")             // N+D だけ: 報告しない
-	putCand(m, d, "user:74", "R", at(4, 0), "", "reset", "192.0.2.205", "use", "192.0.2.10")  // R+X (クラウド)
+	putCand(m, d, "user:74", "R", at(4, 0), "", "reset", "192.0.2.205", "use", "192.0.2.10")  // R+弱い X (クラウド): medium (ADR 0107)
 	putCand(m, d, "user:75", "R", at(4, 5), "", "reset", "203.0.113.9", "use", "192.0.2.230") // source_ips の送り元は X にしない
 	m.put(d, "app", cwlogs.MetricResetIPs, "203.0.113.9", 3)
 	putCand(m, d, "user:76", "R", at(5, 0), "", "reset", "192.0.2.206", "use", "192.0.2.207") // R+X (同じ日の signup_burst の送り元)。作られた ID でもある
@@ -84,10 +84,10 @@ func TestUserInactiveAccessSignals(t *testing.T) {
 		signals string
 		x       string // X の理由 (送り元=理由)
 	}{
-		"user:70|2026-10-21": {High, "R,D", ""},
+		"user:70|2026-10-21": {Medium, "R,D", ""},
 		"user:71|2026-10-21": {High, "R,X", "192.0.2.201=reset_many"},
-		"user:72|2026-10-21": {High, "N,D,X", "192.0.2.203=ip_list"},
-		"user:74|2026-10-21": {High, "R,X", "192.0.2.10=cloud"},
+		"user:72|2026-10-21": {Medium, "N,D,X", "192.0.2.203=ip_list"},
+		"user:74|2026-10-21": {Medium, "R,X", "192.0.2.10=cloud"},
 		"user:76|2026-10-21": {High, "R,X", "192.0.2.207=signup_burst"},
 		"user:50|2026-10-21": {Critical, "S,R,D", ""},
 	} {
