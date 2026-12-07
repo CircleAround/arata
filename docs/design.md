@@ -848,7 +848,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (送り元ごとの日の値。From は `http_user_activity`): `trap_ip_hits` (key = `<送り元>|<result>|<name>|<kind>`。skip は数えない)、`trap_ip_ids` (key = `<送り元>|<id>`。
   値は最初の時刻。送り元ごとに早い順に 20 まで。`none` は入れない)、`trap_ip_reasons` (key = `<送り元>|<reason>`)、`trap_ip_first`・`trap_ip_last`、`trap_ip_dropped`、`trap_ip_hours`。
   送り元は日ごとに lock の多い順・当たりの多い順に 500 まで
-- 決定 (lock に凍結の行が無い `lock_without_suspension`): 凍結の行 (ADR 0106 の 2 節) を読む段で足す。この段では数えない
+- 決定 (lock に凍結の行が無い `lock_without_suspension`): 凍結の行 (ADR 0106 の 2 節) を読む段 3 で足した (2-16)
 - 未確認 (実データで確かめる): null の軸が group by で行を落とさないこと (A の state・作った ID と同じ扱いのはず)、アプリの罠の行の 1 日の数
 
 ### 2-15. WAF のマネージドのルールグループのラベルの件数 (`waf_managed_labels`。ADR 0106 の 3 節の 1 段目。実装の 2 段目)
@@ -875,6 +875,27 @@ ATP・ACFP などのマネージドのルールグループが付けたラベル
   割合が `missing_credential_share` (雛形 0.95) 以上で分母が `missing_credential_min` (雛形 20) 以上の日だけ (合った設定でも、パスワードの無い正規の送信に多く付く。ADR 0106 の 3 節)
 - 決定 (雛形): 既定は空 (ADR 0014)。雛形が ATP と ACFP の推奨 (応答の検査のラベルを除く 21 個) を書き出す。`sources` を書くまで数えない
 - 未確認 (メンテの Insights で確かめる): `strcontains` を 20 本余り足した `waf_lines` の時間と受理、`"name":"<ラベル>"` の形が実際のログの書き方 (空白の有無) と合うか
+
+### 2-16. 凍結の行 (`request.suspension`。ADR 0106 の 2 節。実装の 3 段目の前半)
+
+アプリが凍結・解除に成功したときだけ出す 1 行 `suspension action=<lock|release> id=<対象の ID> by=<admin|api_key|system>:<操作者の ID>` を、ソースの `request.suspension.regex` で読む。
+罠による凍結は `by=system:<罠の名前>` で、trap の行と同じ request_id に出る。例の値は架空。
+
+- 決定 (設定): 名前付きキャプチャは `susp_action`・`susp_id`・`susp_by_kind`・`susp_by_id` (どれも必須) だけ。`$` で終える。`request.user_id` が要る (数は http_user の日の値)
+- 決定 (値の形): 4 つの値を同じ行の組 (`<action> <id> <by の種類> <by の ID>`) にし、どれかが形に合わなければ組にしない (`suspension_invalid` に数える)。
+  action と by の種類は値の一覧ではなく形 (小文字と `_`) で受け、action の `lock`・`release`、種類の `admin`・`api_key`・`system` のほかは `other` に寄せて `suspension_unknown` に数える。
+  ID は actor と同じ形。クエリの中の突き合わせと Go の判定 (`ParseSuspension`) は同じものを受ける (`FuzzSuspensionTuple`)
+- 決定 (日の値。From は `http_user`。解釈率のクエリの 2 段目の軸に `susp_action`・`susp_by_kind` を足す。ID は軸にしない): `suspension_events` (key = `<action>|<by の種類>`)、
+  `suspension_invalid`、`suspension_unknown`。report の `coverage.formats[].requests.suspensions` と、doctor の「行の種類」の `suspension` (緩い形 `suspension action=` の数と並べる。知らない値は warn)
+- 決定 (罠の lock に凍結の行が無い要求): 罠の結果が `lock` なのに、同じ request_id に system の lock の凍結の行が無い要求を数える (罠と凍結の両方の行を読むソースだけ)。
+  凍結の行があっても形に合わなければ数えない (`suspension_invalid` に数える)。日の値 `trap_lock_without_suspension` (http_user。解釈率のクエリの罠の軸と凍結の軸の組で数える。doctor が warn) と、
+  送り元ごとの `trap_ip_lock_without_suspension` (http_user_activity。A の軸に `susp_action`・`susp_by_kind` と列 `a_susp_lines` (凍結の行の数) を足す。0 は書かない)。
+  trap_hit の data の `lock_without_suspension` に出る (重大度は変えない)
+- 決定 (旧い部品): A の時の部品は残るので、凍結の列 (`a_susp_lines`) の無い部品の行は「凍結の行が無い」と読まない (分からないものを数えない)
+- 決定 (長さ): 凍結の行は、取り出した 4 つの値をつないだ組に形を 1 度だけ当てる (値ごとの parse を置かない)。A に約 780 文字を足す。
+  actor・auth・signup を全部読む設定に罠と凍結を重ねると、passed_exempt 2・after_reset 2 までが上限に収まる目安。超えれば LongQueries が返し、config check と doctor が止める
+- 次の段 (3 段目の後半): 凍結の対象と操作者を A の軸に足し、時ごとの数 (`suspension_events_hour`)・操作者ごとの数 (`suspension_by_operator`)・解除されていない凍結の表 (`suspension_open`) と、
+  チェック `account_suspension` (急増・API の鍵・残る凍結) を作る
 
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 

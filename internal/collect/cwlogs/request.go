@@ -85,7 +85,9 @@ type requestStage struct {
 	// signupFields は request.signup の名前付きキャプチャ (ADR 0098 の 1 節)。
 	signupFields []string
 	// trapFields は request.trap の名前付きキャプチャ (ADR 0106 の 1 節)。
-	trapFields  []string
+	trapFields []string
+	// suspFields は request.suspension の名前付きキャプチャ (ADR 0106 の 2 節)。
+	suspFields  []string
 	userPrelude string
 }
 
@@ -362,6 +364,10 @@ type requestRow struct {
 	// ADR 0106 の 1 節
 	Trap        *Trap // 罠の当たり (形に合った値。ID は読まない)
 	TrapInvalid bool  // 罠の行はあるが、値が形に合わない
+	// ADR 0106 の 2 節
+	Susp        *Suspension // 凍結の行 (形に合った値。対象と操作者の ID は読まない)
+	SuspInvalid bool        // 凍結の行はあるが、値が形に合わない
+	LockNoSusp  bool        // 罠の lock なのに、system の lock の凍結の行が無い (凍結の行が形に合わないときは数えない)
 }
 
 // readRequestRow は Insights の結果の 1 行を読む。読めない値・負の値・NaN は 0、大きすぎる値は上限に丸める。
@@ -513,6 +519,8 @@ const (
 	KindNameAuth   = "auth"
 	KindNameSignup = "signup"
 	KindNameTrap   = "trap"
+	// KindNameSuspension は凍結の行 (request.suspension。ADR 0106 の 2 節)。
+	KindNameSuspension = "suspension"
 )
 
 // KindCount は行の種類ごとの当たった行の数。
@@ -565,6 +573,9 @@ func (c *Collector) RequestSummary(ctx context.Context, from, to time.Time) (*Re
 	}
 	if len(c.prof.req.trapFields) > 0 {
 		app(KindNameTrap, rlKindTrap, looseTrapLine)
+	}
+	if len(c.prof.req.suspFields) > 0 {
+		app(KindNameSuspension, rlKindSusp, looseSuspLine)
 	}
 	for _, r := range rows {
 		s.Lines += int64(math.Min(num(r[MetricLinesTotal]), maxRequestCount))
