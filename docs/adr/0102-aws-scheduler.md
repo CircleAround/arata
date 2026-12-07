@@ -1,7 +1,8 @@
 # 0102. 定時の実行を AWS に置けるようにする: EventBridge Scheduler が CodeBuild (Lambda の計算の種類、Arm) を起こし、GitHub Actions と同じ手順を回す。配備は利用者の側の素の CloudFormation で、arata は監査対象を読むだけのまま
 
 - 日付: 2026-12-07
-- 状態: 提案
+- 状態: 保留 (2026-12-07、オーナーの判断)
+  - 保留の理由: 各社の AWS の中へ移すほかの仕組みの計画があり、それと合わせて移し方を決める。それまで 15 分の実行 (ADR 0101) は GitHub Actions で回す
 - 関係する判断: ADR 0101 (15 分の実行。**この ADR の前提**。6 節で「常用の置き場所は 0102 で決める」とした)・0034 (S3 ストア)・0040 (GitHub Actions の実行の仕組みを素の CloudFormation で配る)・
   0059・0060 (`arata repo init`・`repo check`。秘密の箱を持たず、送り方は bot だけ)・0078 (取得のワークフロー)・0082 (`--flash`)・0103 (finding の一生)・
   0014 (暗黙の既定を持たない)・0017 と 0043 (依存と待機期間)・0020 (sandbox は CDK)
