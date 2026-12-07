@@ -96,7 +96,14 @@ const (
 	// MetricSignupWindowUse は key = <送り元>|<kind>:<id>|<利用の送り元>。残した ID の、同じ日の登録の後の最初の利用の送り元と時刻 (UNIX 秒。利用が無ければ出さない)。
 	// 決定 (3 段目の後半): 同じ日の A の行だけで見る (日をまたいで追わない)
 	MetricSignupWindowUse = "signup_window_use"
+	// MetricSignupIDs は key = <kind>:<id>|<送り元>。その日に作った ID の最初の登録の時刻 (UNIX 秒)。束の送り元に限らず全部 (signup_waf_risk の材料。ADR 0106 の追記)。
+	// 決定: signup_waf_risk.labels を書いたときだけ出す (opt-in)。1 日 signupIDsDayTop まで (早い順)。超えた数は signup_ids_dropped
+	MetricSignupIDs        = "signup_ids"
+	MetricSignupIDsDropped = "signup_ids_dropped" // key なし
 )
+
+// signupIDsDayTop は signup_ids に 1 日に残す ID の数。
+const signupIDsDayTop = 5000
 
 // 通った印 (a_ok は 2xx、a_pr は GET・HEAD 以外の 3xx)。
 const passedPattern = `^(?:(?:GET|HEAD) 3\d\d|\S+ (?<a_pr>3\d\d)|\S+ (?<a_ok>2\d\d))$` // #nosec G101 -- 名前に pass を含むだけの、ステータスの形を見る正規表現で、秘密の値ではない
@@ -717,6 +724,11 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	if !signup {
 		return nil
 	}
+	if c.checks.SignupWAFRisk.Enabled() {
+		if err := c.emitSignupIDs(ctx, from, to, signups, sink); err != nil {
+			return err
+		}
+	}
 	// 登録は (1 分, 送り元, 1) の行にして、パスで数える形と同じ窓の数え方を使う
 	var hits []map[string]string
 	ids := map[string]map[string][]string{} // 日 → 送り元 → 作った ID
@@ -760,6 +772,49 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 		return out
 	}
 	return c.emitSignupDays(ctx, from, to, c.checks.SignupBurst.WindowDuration(), hits, ActivityPartsQuery, extra, sink)
+}
+
+// emitSignupIDs は [from, to) の、部分の行のある日の作った ID を全部出す (signup_waf_risk の材料)。
+func (c *Collector) emitSignupIDs(ctx context.Context, from, to time.Time, signups map[string]map[string]signupSeen, sink collect.RecordSink) error {
+	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
+		_, hours, err := c.Parts.Parts(ctx, c.src.ID, ActivityPartsQuery, d, d.AddDate(0, 0, 1))
+		if err != nil {
+			return err
+		}
+		if hours == 0 {
+			continue
+		}
+		day := d.Format(record.DateLayout)
+		var list []string
+		for id, s := range signups[day] {
+			if s.ip.IsValid() {
+				list = append(list, id)
+			}
+		}
+		sort.Slice(list, func(i, j int) bool {
+			a, b := signups[day][list[i]], signups[day][list[j]]
+			if !a.t.Equal(b.t) {
+				return a.t.Before(b.t)
+			}
+			return list[i] < list[j]
+		})
+		emit := func(name, key string, v float64) error {
+			return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindHTTPSignup, Metric: name, Key: key, Value: v})
+		}
+		if len(list) > signupIDsDayTop {
+			if err := emit(MetricSignupIDsDropped, "", float64(len(list)-signupIDsDayTop)); err != nil {
+				return err
+			}
+			list = list[:signupIDsDayTop]
+		}
+		for _, id := range list {
+			s := signups[day][id]
+			if err := emit(MetricSignupIDs, id+"|"+s.ip.String(), float64(s.t.Unix())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // emitInactive は S の日の値を、部分の行のある日だけ出す。

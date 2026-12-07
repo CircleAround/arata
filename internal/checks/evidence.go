@@ -223,6 +223,11 @@ var evidenceSpecs = map[string]evidenceSpec{
 	}},
 	// 凍結の急増は平常帯を超えた時、API の鍵は凍結のあった時と、日の数がしきい値の何段目か (ADR 0106 の 6 節)。数は入れない
 	// ラベルの急増は平常帯を超えた時 (ADR 0106 の 6 節)
+	// 付いていた危険のラベルと後の動きの印 (ADR 0106 の 5 節の表)。Fingerprint の部分と同じものなので、集合に二重に入れない
+	"signup_waf_risk": {names: []string{"labels", "later"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "labels", evStrings(d["labels"])...)
+		addSet(e, "later", evStrings(d["later"])...)
+	}},
 	"waf_label_spike": {names: []string{"hours"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)
 	}},
