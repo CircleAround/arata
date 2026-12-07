@@ -265,6 +265,15 @@ func TestUserInactiveAccessFlow(t *testing.T) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}
 	}
+	// 決定 (ADR 0107 の追記): flow.sources は、アプリの監査の行 (request_lines の request の行。yields: http_user) も受ける。
+	// フォームの _method=put で送る更新は、nginx の行では POST に見え、同じパスの申し込みと見分けられない。アプリの行は PUT と出る
+	if _, err := Load(write(t, logsSource("    yields: http_user\n"+src)+"checks:\n"+inactiveChecks+flow)); err != nil {
+		t.Errorf("request_lines (yields: http_user) のソースを flow に書けない: %v", err)
+	}
+	wafSrc := "  - id: waf\n    kind: cloudwatch-logs\n    log_group: aws-waf-logs-example\n    format: wafv2\n"
+	if _, err := Load(write(t, logsSource(src+wafSrc)+"checks:\n"+inactiveChecks+strings.Replace(flow, "[web]", "[waf]", 1))); err == nil || !strings.Contains(err.Error(), "request_lines") {
+		t.Errorf("要求の行でないソース (wafv2) は flow に書けない: %v", err)
+	}
 	many := "    after_reset:\n      outbound: ["
 	for i := 0; i <= MaxAfterResetEndpoints; i++ {
 		many += "{ method: POST, path: /m" + strings.Repeat("x", i) + " }, "

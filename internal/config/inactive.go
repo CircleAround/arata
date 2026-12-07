@@ -85,7 +85,8 @@ const MaxAfterResetEndpoints = 8
 //   - 書かなければ (ゼロ値) 本人の形・no_link・update_repeat は「分からない」で印にしない。暗黙の既定を持たない (ADR 0014)
 //   - API の経路も段に書く (画面と API の両方)。書き方は playbook
 type ResetFlow struct {
-	// Sources は段の数を数える cloudwatch-logs のソース (http_access を出し、送り元・パス・メソッド・ステータスを取り出すもの)。
+	// Sources は段の数を数える cloudwatch-logs のソース (http_access を出すか、request_lines で yields: http_user のアプリの行。
+	// 送り元・パス・メソッド・ステータスを取り出すもの)。
 	Sources []string `yaml:"sources,omitempty"`
 	// Request は再設定の申し込み、Link はメールのリンクを開く、Update は新しいパスワードの送信の入口。
 	Request []Endpoint `yaml:"request,omitempty"`
@@ -486,8 +487,10 @@ func (c *Config) validateInactiveSources() error {
 		if !found {
 			return fmt.Errorf("user_inactive_access: flow: sources: source %q is not defined", id)
 		}
-		if s.Kind != KindCloudWatchLogs || s.Yields != YieldsHTTPAccess {
-			return fmt.Errorf("user_inactive_access: flow: sources: source %q must be a cloudwatch-logs source that yields http_access", id)
+		// 決定 (ADR 0107 の追記): アプリの監査の行 (request_lines の request の行。yields: http_user) も受ける。フォームの _method=put で送る更新は、
+		// nginx の行では POST に見えて同じパスの申し込みと見分けられないが、アプリの行には PUT と出る
+		if s.Kind != KindCloudWatchLogs || (s.Yields != YieldsHTTPAccess && !(s.Format == FormatRequestLines && s.Yields == YieldsHTTPUser)) {
+			return fmt.Errorf("user_inactive_access: flow: sources: source %q must be a cloudwatch-logs source that yields http_access, or a request_lines source (yields: http_user)", id)
 		}
 		for _, f := range signupFields {
 			if !s.providesField(f) {
