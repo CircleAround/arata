@@ -206,3 +206,36 @@ func TestCheckFlashProfile(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 }
+
+// 15 分で回す一式 (ADR 0101 の 3 節・6 節) は profiles.fast の min_severity を確かめる。どのプロファイルを見るかは取得の間隔で決める。
+func TestCheckFlashProfileFast(t *testing.T) {
+	if FlashProfile("1h") != "hourly" || FlashProfile("6h") != "hourly" || FlashProfile("15m") != "fast" {
+		t.Fatalf("%s %s %s", FlashProfile("1h"), FlashProfile("6h"), FlashProfile("15m"))
+	}
+	dir := t.TempDir()
+	prod := filepath.Join(dir, "aws", "prod", "arata.yaml")
+	if err := os.MkdirAll(filepath.Dir(prod), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	check := func() *CheckOutput {
+		t.Helper()
+		o := NewCheck()
+		if err := checkFlashProfile(o, dir, "prod", "fast"); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	mustWrite(t, prod, "profiles:\n  hourly: {window: 1h, min_severity: high, checks: [root_usage]}\n")
+	ng := rowsOf(check(), ItemFlash, CheckNG)
+	if len(ng) != 1 || !strings.Contains(ng[0].Detail, "profiles.fast") || strings.Join(ng[0].Fix, "\n") != "profiles:\n  fast:\n    min_severity: high" {
+		t.Fatalf("%+v", ng)
+	}
+	mustWrite(t, prod, "profiles:\n  fast: {window: 1h, checks: [signup_burst]}\n")
+	if ng := rowsOf(check(), ItemFlash, CheckNG); len(ng) != 1 || !strings.Contains(ng[0].Detail, "profiles.fast に min_severity が無い") {
+		t.Fatalf("%+v", ng)
+	}
+	mustWrite(t, prod, "profiles:\n  fast: {window: 1h, min_severity: high, checks: [signup_burst]}\n")
+	if ok := rowsOf(check(), ItemFlash, CheckOK); len(ok) != 1 || !strings.Contains(ok[0].Detail, "profiles.fast") {
+		t.Fatalf("%+v", ok)
+	}
+}

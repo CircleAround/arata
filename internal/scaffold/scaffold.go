@@ -286,6 +286,8 @@ type Profile struct {
 	Comment string
 	// Cadences はこのプロファイルに入れるチェックの周期。
 	Cadences []checks.Cadence
+	// Checks は周期でなく名前で選ぶときのチェック (書いた順。この版に無いものは出さない)。書けば Cadences は見ない。
+	Checks []string
 	// Silenced は「黙らせているもの」の節を出すか (ADR 0068)。
 	Silenced bool
 	// MinSeverity は重大度の下限 (ADR 0082)。空なら書かない。
@@ -302,6 +304,10 @@ const silencedComment = "報告に「黙らせているもの」(ack・snooze �
 // 両方回しても hourly で報告済みの事象は daily の already_reported に回り、二重には鳴らない)。
 var Profiles = []Profile{
 	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・trap_hit は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
+	// 決定 (ADR 0101 の 3 節): fast は 15 分ごとの取得で判定するアプリの 4 つ。周期ではなく名前で選ぶ (hourly の CloudTrail の 4 つは入れない。
+	// 1 回の run にまとめるかは、15 分の取得 (repo init --collect-every 15m) の実装で時間を測って決める)
+	{Name: "fast", Window: "1h", Comment: "15 分ごとの判定 (ADR 0101)。ソースに parts: 15m を書いたときに意味がある (1 時間の部品では早まらない)。high より下は次の daily が報告する",
+		Checks: []string{"signup_burst", "user_inactive_access", "user_multi_source", "client_mismatch"}, MinSeverity: "high"},
 	{Name: "daily", Window: "24h", Comment: "前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる", Cadences: []checks.Cadence{checks.Hourly, checks.Daily}},
 	{Name: "weekly", Window: "7d", Comment: "設定不備・衛生状態の差分", Cadences: []checks.Cadence{checks.Weekly}, Silenced: true},
 }
@@ -309,6 +315,14 @@ var Profiles = []Profile{
 // ProfileChecks は雛形のプロファイルに入るチェック (周期の順、周期内は登録順)。
 func ProfileChecks(reg *checks.Registry, p Profile) []string {
 	var out []string
+	if len(p.Checks) > 0 {
+		for _, n := range p.Checks {
+			if _, ok := reg.Get(n); ok {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
 	for _, cad := range p.Cadences {
 		for _, n := range reg.Names() {
 			if c, _ := reg.Get(n); c.Cadence() == cad {
@@ -506,6 +520,10 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	for _, p := range Profiles {
 		names := ProfileChecks(reg, p)
 		if len(names) == 0 {
+			if len(p.Checks) > 0 {
+				w("  # %s: この版には %s のチェックが無い\n", p.Name, strings.Join(p.Checks, "・"))
+				continue
+			}
 			w("  # %s: この版には %s のチェックが無い\n", p.Name, cadences(p.Cadences))
 			continue
 		}

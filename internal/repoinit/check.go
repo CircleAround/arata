@@ -257,7 +257,7 @@ func checkAccounts(o *CheckOutput, dir string, p Params) error {
 			o.add(ScopeFiles, ItemAccounts, a, CheckOK, "", "aws/"+a+"/ に arata.yaml と aratam.yaml がある")
 		}
 		if p.Flash {
-			if err := checkFlashProfile(o, dir, a); err != nil {
+			if err := checkFlashProfile(o, dir, a, FlashProfile(p.CollectEvery)); err != nil {
 				return err
 			}
 		}
@@ -289,13 +289,23 @@ func checkAccounts(o *CheckOutput, dir string, p Params) error {
 	return nil
 }
 
-// flashFix は、--flash の一式で arata.yaml に足す行 (ADR 0082 の 5 節)。値は雛形 (config init) と同じ high。
-var flashFix = []string{"profiles:", "  hourly:", "    min_severity: high"}
+// FlashProfile は、--flash の一式が取得の回に判定するプロファイル。15 分の取得は fast (ADR 0101 の 3 節)、ほかは hourly (ADR 0082)。
+func FlashProfile(every string) string {
+	if every == "15m" {
+		return "fast"
+	}
+	return "hourly"
+}
 
-// checkFlashProfile は、--flash の一式で、arata.yaml の profiles.hourly に重大度の下限 (min_severity) があるかを確かめる (ADR 0082 の 5 節)。
-// 無いまま流すと、1 時間ごとの判定が medium 以下も記録して毎時に知らせ、daily では本日報告済みに回る。値 (high / critical など) は利用者の判断で、
+// flashFix は、--flash の一式で arata.yaml に足す行 (ADR 0082 の 5 節)。値は雛形 (config init) と同じ high。
+func flashFix(profile string) []string {
+	return []string{"profiles:", "  " + profile + ":", "    min_severity: high"}
+}
+
+// checkFlashProfile は、--flash の一式で、arata.yaml の profiles.<profile> (hourly か fast) に重大度の下限 (min_severity) があるかを確かめる (ADR 0082 の 5 節・0101 の 3 節)。
+// 無いまま流すと、取得の回ごとの判定が medium 以下も記録して毎回知らせ、daily では本日報告済みに回る。値 (high / critical など) は利用者の判断で、
 // 形と、event 型のチェックだけであることは config check が確かめる。利用者のファイルなので、読めなくても中身は外へ出さない。
-func checkFlashProfile(o *CheckOutput, dir, account string) error {
+func checkFlashProfile(o *CheckOutput, dir, account, profile string) error {
 	rel := "aws/" + account + "/arata.yaml"
 	body, exists, err := readTarget(dir, rel)
 	if err != nil || !exists {
@@ -306,22 +316,23 @@ func checkFlashProfile(o *CheckOutput, dir, account string) error {
 			MinSeverity *string `yaml:"min_severity"`
 		} `yaml:"profiles"`
 	}
+	key := "profiles." + profile
 	switch {
 	case body == nil || len(body) > maxExisting:
 		o.add(ScopeFiles, ItemFlash, account, CheckNG, codes.RepoFlashProfile, rel+" が大きすぎて読めない")
 	case yaml.Unmarshal(body, &doc) != nil:
 		o.add(ScopeFiles, ItemFlash, account, CheckNG, codes.RepoFlashProfile, rel+" を YAML として読めない (arata config check の出力を見る)")
 	default:
-		h, ok := doc.Profiles["hourly"]
+		h, ok := doc.Profiles[profile]
 		switch {
 		case !ok:
 			o.add(ScopeFiles, ItemFlash, account, CheckNG, codes.RepoFlashProfile,
-				rel+" に profiles.hourly が無い (--flash は hourly のプロファイルを 1 時間ごとに判定する。雛形の hourly を写し、次の行を足す。arata config init --diff でも見える)", flashFix...)
+				rel+" に "+key+" が無い (--flash は "+profile+" のプロファイルを取得の回ごとに判定する。雛形の "+profile+" を写し、次の行を足す。arata config init --diff でも見える)", flashFix(profile)...)
 		case h.MinSeverity == nil || *h.MinSeverity == "":
 			o.add(ScopeFiles, ItemFlash, account, CheckNG, codes.RepoFlashProfile,
-				rel+" の profiles.hourly に min_severity が無い (無いと、medium 以下も 1 時間ごとに記録・通知し、daily では本日報告済みに回る)。次の行を足す", flashFix...)
+				rel+" の "+key+" に min_severity が無い (無いと、medium 以下も取得の回ごとに記録・通知し、daily では本日報告済みに回る)。次の行を足す", flashFix(profile)...)
 		default:
-			o.add(ScopeFiles, ItemFlash, account, CheckOK, "", rel+" の profiles.hourly に min_severity がある (値の形は config check が見る)")
+			o.add(ScopeFiles, ItemFlash, account, CheckOK, "", rel+" の "+key+" に min_severity がある (値の形は config check が見る)")
 		}
 	}
 	return nil
