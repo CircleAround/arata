@@ -210,6 +210,10 @@ func TestCollectActivity(t *testing.T) {
 		day + "|" + MetricSignupWindowIDs + "|203.0.113.7|user:62": float64(day21(4, 3, 0).Unix()),
 		day + "|" + MetricSignupWindowVia + "|203.0.113.7|form":    2,
 		day + "|" + MetricSignupWindowVia + "|203.0.113.7|oauth":   1,
+		// 登録の方法ごとの時の数 (ADR 0106 の 4 節)。担当が作った登録 (by) は数えない
+		day + "|" + MetricSignupViaHour + "|form|04":  2,
+		day + "|" + MetricSignupViaHour + "|oauth|04": 1,
+		day + "|" + MetricSignupViaHour + "|form|05":  1,
 	}
 	for k, w := range want {
 		if got, ok := m[k]; !ok || got != w {

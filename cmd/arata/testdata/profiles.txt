@@ -148,6 +148,11 @@ profile daily (window 24h, max_catchup 7d)
   signup_burst.window                          既定値     10m
   signup_burst.min_count                       既定値     3
   signup_burst.shared_min_count                既定値     15
+  signup_burst.prefix_min_count                既定値     6
+  signup_burst.via_baseline_days               既定値     14
+  signup_burst.via_min_baseline_days           既定値     7
+  signup_burst.via_factor                      既定値     3
+  signup_burst.via_min_count                   既定値     10
   user_inactive_access.sources                 既定値     []
   user_inactive_access.states                  既定値     []
   user_inactive_access.ignore_states           既定値     []

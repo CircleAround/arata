@@ -726,7 +726,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 				continue
 			}
 			ip := s.ip.String()
-			hits = append(hits, map[string]string{"t": s.t.Format("2006-01-02 15:04:05.000"), "ip": ip, signupHits: "1"})
+			hits = append(hits, map[string]string{"t": s.t.Format("2006-01-02 15:04:05.000"), "ip": ip, signupHits: "1", "via": s.via})
 			if ids[day] == nil {
 				ids[day] = map[string][]string{}
 			}

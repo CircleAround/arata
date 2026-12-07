@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -49,7 +50,20 @@ const (
 	MetricSignupCount     = "signup_count"      // key = 送り元。その日の登録の成功の数 (窓の最大を残した送り元だけ)
 	MetricSignupTotal     = "signup_total"      // key なし。その日の登録の成功の数 (全部の送り元)
 	MetricSignupHours     = "signup_hours"      // key なし。その日のうち、B の部品を読んだ時の数 (0〜24。15 分の部品が 1 つでもあれば 1)
+
+	// 送り元の束 (IPv4 の /24・IPv6 の /48。ADR 0106 の 4 節)。その日に 2 つ以上の送り元から登録のあった束だけ、窓の最大の多い順に signupStoreTop まで
+	MetricSignupPrefixWindowMax = "signup_prefix_window_max" // key = 束。その日に始まる窓の中の、束の登録の成功の数の最大
+	MetricSignupPrefixWindowAt  = "signup_prefix_window_at"  // key = 束。最大になった窓の始まり (UNIX 秒。同じ最大なら早い方)
+	MetricSignupPrefixWindowIPs = "signup_prefix_window_ips" // key = 束。最大になった窓の中の異なる送り元の数
+	MetricSignupPrefixCount     = "signup_prefix_count"      // key = 束。その日の束の登録の成功の数
+	MetricSignupPrefixIPs       = "signup_prefix_ips"        // key = <束>|<送り元>。その日の送り元ごとの数 (数の多い順に signupPrefixIPsTop まで)
+	MetricSignupPrefixVia       = "signup_prefix_via"        // key = <束>|<方法>。その日の方法ごとの数 (signup の行で数える形だけ。方法の無い登録は数えない)
+	// MetricSignupViaHour は key = <方法>|<時 00〜23>。登録の方法ごとの時の数 (signup の行で数える形だけ。担当が作った登録と、方法の無い登録は数えない)
+	MetricSignupViaHour = "signup_via_hour"
 )
+
+// signupPrefixIPsTop は束ごとに残す送り元の数。
+const signupPrefixIPsTop = 20
 
 // SignupPathsQuery は B (登録のパス × メソッド × 成功のステータスの、(1 分, 送り元) ごとの数)。
 // 送り元・パス・メソッド・ステータスを取り出さない形式なら誤り (config check が先に止める。ここでも黙って条件を落とさない)。
@@ -227,10 +241,21 @@ func (c *Collector) emitSignup(ctx context.Context, from, to time.Time, window t
 func (c *Collector) emitSignupDays(ctx context.Context, from, to time.Time, window time.Duration, rows []map[string]string, part string,
 	extra func(day, ip string) []record.Metric, sink collect.RecordSink) error {
 	byDay := signupWindows(rows, window)
+	prefixes := signupPrefixWindows(rows, window)
 	totals := map[string]float64{}
+	viaHours := map[string]map[string]float64{} // 日 → <方法>|<時> → 数
 	for _, r := range rows {
-		if day, ip, n, ok := readSignupRow(r); ok && ip.IsValid() {
-			totals[day] += n
+		day, ip, n, ok := readSignupRow(r)
+		if !ok || !ip.IsValid() {
+			continue
+		}
+		totals[day] += n
+		if via, ok := signupVia(r); ok {
+			t, _ := parseTime(r["t"])
+			if viaHours[day] == nil {
+				viaHours[day] = map[string]float64{}
+			}
+			addFloatKey(viaHours[day], via+"|"+t.UTC().Format("15"), n)
 		}
 	}
 	emit := func(day, name, key string, v float64) error {
@@ -250,6 +275,14 @@ func (c *Collector) emitSignupDays(ctx context.Context, from, to time.Time, wind
 		}
 		if err := emit(day, MetricSignupTotal, "", totals[day]); err != nil {
 			return err
+		}
+		if err := emitSignupPrefixes(day, prefixes[day], emit); err != nil {
+			return err
+		}
+		for _, k := range sortedKeys(viaHours[day]) {
+			if err := emit(day, MetricSignupViaHour, k, viaHours[day][k]); err != nil {
+				return err
+			}
 		}
 		for _, ip := range topSignupIPs(byDay[day]) {
 			v := byDay[day][ip]
@@ -366,4 +399,157 @@ func signupWindows(rows []map[string]string, window time.Duration) map[string]ma
 		}
 	}
 	return out
+}
+
+// signupVia は行の登録の方法 (signup の行で数える形が書き添えた via)。無い・形の違う値は ok = false。
+func signupVia(r map[string]string) (string, bool) {
+	v := r["via"]
+	return v, signupViaRe.MatchString(v)
+}
+
+var signupViaRe = regexp.MustCompile("^" + signupViaPattern + "$")
+
+// signupPrefix は送り元の束 (IPv4 の /24・IPv6 の /48)。
+func signupPrefix(ip netip.Addr) netip.Prefix {
+	bits := 48
+	if ip.Is4() {
+		bits = 24
+	}
+	p, _ := ip.Prefix(bits)
+	return p
+}
+
+// signupPrefixDay は束 1 つの、ある日の値。
+type signupPrefixDay struct {
+	max   float64   // その日に始まる窓の中の数の最大
+	at    time.Time // 最大になった窓の始まり
+	ips   int       // 最大になった窓の中の異なる送り元の数
+	count float64   // その日の数
+	byIP  map[string]float64
+	via   map[string]float64
+}
+
+// signupPrefixWindows は B (か A の登録) の行から、日 → 束 → その日の値を作る (ADR 0106 の 4 節)。窓の数え方は signupWindows と同じ。
+// 決定: その日に 1 つの送り元からしか登録の無い束は入れない (送り元の判定が受け持ち、同じ集中を 2 度報告しない)。
+// 最大が同じ窓は、送り元の多い方、それも同じなら早い方。
+func signupPrefixWindows(rows []map[string]string, window time.Duration) map[string]map[string]signupPrefixDay {
+	type hit struct {
+		t  time.Time
+		ip string
+		n  float64
+	}
+	byPrefix := map[string][]hit{}
+	days := map[string]map[string]*signupPrefixDay{}
+	for _, r := range rows {
+		day, ip, n, ok := readSignupRow(r)
+		if !ok || !ip.IsValid() {
+			continue
+		}
+		t, _ := parseTime(r["t"])
+		p := signupPrefix(ip).String()
+		byPrefix[p] = append(byPrefix[p], hit{t.Truncate(time.Minute), ip.String(), n})
+		if days[day] == nil {
+			days[day] = map[string]*signupPrefixDay{}
+		}
+		v := days[day][p]
+		if v == nil {
+			v = &signupPrefixDay{byIP: map[string]float64{}, via: map[string]float64{}}
+			days[day][p] = v
+		}
+		v.count = math.Min(v.count+n, maxRequestCount)
+		addFloatKey(v.byIP, ip.String(), n)
+		if via, ok := signupVia(r); ok {
+			addFloatKey(v.via, via, n)
+		}
+	}
+	for p, hits := range byPrefix {
+		sort.Slice(hits, func(i, j int) bool {
+			if !hits[i].t.Equal(hits[j].t) {
+				return hits[i].t.Before(hits[j].t)
+			}
+			return hits[i].ip < hits[j].ip
+		})
+		for i, h := range hits {
+			if i > 0 && hits[i-1].t.Equal(h.t) {
+				continue // 同じ分から始まる窓は 1 度だけ
+			}
+			var sum float64
+			ips := map[string]bool{}
+			for j := i; j < len(hits) && hits[j].t.Before(h.t.Add(window)); j++ {
+				sum = math.Min(sum+hits[j].n, maxRequestCount)
+				ips[hits[j].ip] = true
+			}
+			v := days[h.t.Format(record.DateLayout)][p]
+			if sum > v.max || sum == v.max && len(ips) > v.ips {
+				v.max, v.at, v.ips = sum, h.t, len(ips)
+			}
+		}
+	}
+	out := map[string]map[string]signupPrefixDay{}
+	for day, m := range days {
+		for p, v := range m {
+			if len(v.byIP) < 2 {
+				continue
+			}
+			if out[day] == nil {
+				out[day] = map[string]signupPrefixDay{}
+			}
+			out[day][p] = *v
+		}
+	}
+	return out
+}
+
+// emitSignupPrefixes は日 day の束の日の値を出す (窓の最大が signupStoreMin 以上の束を、最大の多い順に signupStoreTop まで)。
+func emitSignupPrefixes(day string, m map[string]signupPrefixDay, emit func(day, name, key string, v float64) error) error {
+	var keys []string
+	for p, v := range m {
+		if v.max >= signupStoreMin {
+			keys = append(keys, p)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if a, b := m[keys[i]].max, m[keys[j]].max; a != b {
+			return a > b
+		}
+		return keys[i] < keys[j]
+	})
+	if len(keys) > signupStoreTop {
+		keys = keys[:signupStoreTop]
+	}
+	for _, p := range keys {
+		v := m[p]
+		for _, x := range []struct {
+			name string
+			v    float64
+		}{{MetricSignupPrefixWindowMax, v.max}, {MetricSignupPrefixWindowAt, float64(v.at.Unix())}, {MetricSignupPrefixWindowIPs, float64(v.ips)}, {MetricSignupPrefixCount, v.count}} {
+			if err := emit(day, x.name, p, x.v); err != nil {
+				return err
+			}
+		}
+		ips := make([]string, 0, len(v.byIP))
+		for ip := range v.byIP {
+			ips = append(ips, ip)
+		}
+		sort.Slice(ips, func(i, j int) bool {
+			if a, b := v.byIP[ips[i]], v.byIP[ips[j]]; a != b {
+				return a > b
+			}
+			return ips[i] < ips[j]
+		})
+		if len(ips) > signupPrefixIPsTop {
+			ips = ips[:signupPrefixIPsTop]
+		}
+		for _, ip := range ips {
+			if err := emit(day, MetricSignupPrefixIPs, p+"|"+ip, v.byIP[ip]); err != nil {
+				return err
+			}
+		}
+		for _, via := range sortedKeys(v.via) {
+			if err := emit(day, MetricSignupPrefixVia, p+"|"+via, v.via[via]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
