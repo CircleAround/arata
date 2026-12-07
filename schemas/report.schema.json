@@ -86,6 +86,28 @@
     "coverage"
   ],
   "$defs": {
+    "AfterResetCoverage": {
+      "type": "object",
+      "properties": {
+        "users": {
+          "type": "integer"
+        },
+        "writes": {
+          "type": "integer"
+        },
+        "kinds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "users",
+        "writes",
+        "kinds"
+      ]
+    },
     "AllowlistExpiry": {
       "type": "object",
       "properties": {
@@ -428,6 +450,12 @@
         },
         "waf_labels": {
           "$ref": "#/$defs/WAFLabelCoverage"
+        },
+        "reset_flow": {
+          "$ref": "#/$defs/ResetFlowCoverage"
+        },
+        "after_reset": {
+          "$ref": "#/$defs/AfterResetCoverage"
         }
       },
       "required": [
@@ -584,6 +612,31 @@
         "starts",
         "request_id_reused",
         "starts_untagged"
+      ]
+    },
+    "ResetFlowCoverage": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "integer"
+        },
+        "hours": {
+          "type": "integer"
+        },
+        "steps": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "dropped": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "days",
+        "hours",
+        "steps"
       ]
     },
     "SignupCoverage": {

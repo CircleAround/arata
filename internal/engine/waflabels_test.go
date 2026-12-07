@@ -33,3 +33,19 @@ func TestWAFLabelCoverage(t *testing.T) {
 		t.Fatal("片方だけ")
 	}
 }
+
+// 再設定の流れの段の数と、再設定の後の書き込みの数の coverage (数だけ)。数えていないソースは nil。
+// init は日ごとの結果を足さず、最後の日の分を残す (どちらも、読んだ日とその前の日の値を作り直すので、足すと重なる)。
+func TestResetCoverage(t *testing.T) {
+	if resetFlowCoverage(nil) != nil || afterResetCoverage(nil) != nil {
+		t.Fatal("数えていないソース")
+	}
+	rf := resetFlowCoverage(&collect.ResetFlowStats{Days: 2, Hours: 28, Steps: map[string]int64{"request": 2, "link": 1, "update": 10}, Dropped: 3})
+	if rf.Days != 2 || rf.Hours != 28 || rf.Dropped != 3 || fmt.Sprint(rf.Steps) != "map[link:1 request:2 update:10]" {
+		t.Fatalf("%+v", rf)
+	}
+	ar := afterResetCoverage(&collect.AfterResetStats{Users: 2, Writes: 4, Kinds: map[string]int64{"outbound": 2, "email_change": 1}})
+	if ar.Users != 2 || ar.Writes != 4 || fmt.Sprint(ar.Kinds) != "map[email_change:1 outbound:2]" {
+		t.Fatalf("%+v", ar)
+	}
+}

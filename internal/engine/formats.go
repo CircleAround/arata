@@ -31,6 +31,7 @@ func (e *Engine) formatCoverage(ctx context.Context, st collect.FormatStats, col
 	fc.Requests = requestCoverage(st.Requests)
 	fc.OutsideMatched = st.OutsideMatched
 	fc.WAFLabels = wafLabelCoverage(st.WAFLabels)
+	fc.ResetFlow, fc.AfterReset = resetFlowCoverage(st.ResetFlow), afterResetCoverage(st.AfterReset)
 	if len(st.OutsideDays) > 0 {
 		fc.OutsideCode = codes.StreamPrefixOutside
 	}
@@ -65,6 +66,22 @@ func (e *Engine) formatCoverage(ctx context.Context, st collect.FormatStats, col
 		e.log.Warn("match rate dropped sharply; log format may have changed", attrs...)
 	}
 	return fc
+}
+
+// resetFlowCoverage は再設定の流れの段の数を report の形にする (数えていないソースでは nil)。
+func resetFlowCoverage(s *collect.ResetFlowStats) *schema.ResetFlowCoverage {
+	if s == nil {
+		return nil
+	}
+	return &schema.ResetFlowCoverage{Days: s.Days, Hours: s.Hours, Steps: copyCounts(s.Steps), Dropped: s.Dropped}
+}
+
+// afterResetCoverage は再設定の後の書き込みの数を report の形にする (数えていないソースでは nil)。
+func afterResetCoverage(s *collect.AfterResetStats) *schema.AfterResetCoverage {
+	if s == nil {
+		return nil
+	}
+	return &schema.AfterResetCoverage{Users: s.Users, Writes: s.Writes, Kinds: copyCounts(s.Kinds)}
 }
 
 // wafLabelCoverage はラベルの件数の集計を report の形にする (数えていないソースでは nil)。

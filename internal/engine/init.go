@@ -136,6 +136,13 @@ func (e *Engine) Init(ctx context.Context, o InitOptions) (*InitResult, error) {
 					t.OutsideCode = f.OutsideCode
 				}
 				t.WAFLabels = addWAFLabelCoverage(t.WAFLabels, f.WAFLabels)
+				// 再設定の数は足さず、最後の日の分を残す (どちらも読んだ日とその前の日を作り直すので、足すと重なる)
+				if f.ResetFlow != nil {
+					t.ResetFlow = f.ResetFlow
+				}
+				if f.AfterReset != nil {
+					t.AfterReset = f.AfterReset
+				}
 				if q := f.Requests; q != nil && t.Requests != nil {
 					t.Requests = addRequestCoverage(t.Requests, q)
 				} else if q != nil {
