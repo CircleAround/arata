@@ -1,5 +1,5 @@
 {
-  "text": "arata daily (acme): 新規 3 件、最大 critical",
+  "text": "arata daily (acme): 新規 3 件、最大 critical（root_usage 1、login_bruteforce 1、new_principal 1）",
   "blocks": [
     {
       "type": "section",

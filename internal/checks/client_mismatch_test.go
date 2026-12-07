@@ -369,3 +369,45 @@ func TestRelatedToClientMismatch(t *testing.T) {
 		t.Fatalf("%v", ms["user:80|"+d].Data)
 	}
 }
+
+// WAF のラベル・規則で B から外した要求 (ADR 0100 の追記)。数は見えないところで消さず、束の finding の data と coverage.notes に出す。
+func TestClientMismatchWAFExcluded(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	putClientDays(m, "2026-10-13", 7)
+	putClient(m, d, "browser|"+cmTool+"|-", 112, 9, map[string]float64{"04": 100})
+	// 外した要求 (束 eeee の 2 つの JA4 と、finding の無い h1 の束)
+	m.put(d, "waf", cwlogs.MetricClientMixExcluded, "browser|"+cmTool, 300)
+	m.put(d, "waf", cwlogs.MetricClientMixExcluded, "browser|"+cmToolC2, 50)
+	m.put(d, "waf", cwlogs.MetricClientMixExcluded, "browser|"+cmToolH1, 70)
+	// 読まないもの: sources に無いソース、形の崩れた key、知らない系統
+	m.put(d, "other", cwlogs.MetricClientMixExcluded, "browser|"+cmTool, 999)
+	m.put(d, "waf", cwlogs.MetricClientMixExcluded, "browser|not-a-ja4", 5)
+	m.put(d, "waf", cwlogs.MetricClientMixExcluded, "nope|"+cmTool, 5)
+
+	cfg := clientConfig()
+	cfg.ExcludeWAFLabels, cfg.ExcludeWAFRules = []string{"awswaf:managed:aws:bot-control:bot:verified"}, []string{"allow-good-bots"}
+	obs, notes, err := ClientMismatch{Config: cfg}.EvaluateWithNotes(context.Background(), st, appWindow, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(obs) != 1 {
+		t.Fatalf("%+v", obs)
+	}
+	b := obs[0]
+	if b.Data["requests"] != 112.0 || b.Data["waf_excluded_requests"] != 350.0 {
+		t.Fatalf("%+v", b.Data)
+	}
+	// 止める案の規則は、外したラベルの要求に当てない (検証済みのボットを止める案にしない)。外した規則で通る要求は、その規則の後ろに置けば当たらない
+	rule := b.Data["block_hint"].(map[string]any)["rule"].(map[string]any)
+	if l, _ := rule["except_labels"].([]string); len(l) != 1 || l[0] != "awswaf:managed:aws:bot-control:bot:verified" {
+		t.Fatalf("%+v", rule)
+	}
+	if r, _ := rule["after_rules"].([]string); len(r) != 1 || r[0] != "allow-good-bots" {
+		t.Fatalf("%+v", rule)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "420 件") || !strings.Contains(notes[0], "束 2") || !strings.Contains(notes[0], d) || !strings.Contains(notes[0], "exclude_waf") {
+		t.Fatalf("%v", notes)
+	}
+}

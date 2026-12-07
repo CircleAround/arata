@@ -54,12 +54,14 @@ const (
 
 // user_inactive_access の日の値 (From は http_user_activity)。
 const (
-	MetricInactiveRequests = "inactive_requests"       // key = <kind>:<id>|<state>。states にある状態の要求の数
-	MetricInactivePassed   = "inactive_passed"         // key = <kind>:<id>|<state>。そのうち通った数
-	MetricInactiveFirst    = "inactive_first"          // key = <kind>:<id>|<state>|<送り元>。その日の最初の要求の時刻 (UNIX 秒) と送り元
-	MetricInactiveStates   = "inactive_state_requests" // key = state。state ごとの要求の数 (ignore_states と、どちらにも無い状態を含む)
-	MetricInactiveDropped  = "inactive_dropped"        // key なし。inactiveStoreTop を超えて残さなかった利用者の数
-	MetricActivityHours    = "activity_hours"          // key なし。その日のうち、A を読み終えた時の数 (0〜24)
+	MetricInactiveRequests = "inactive_requests" // key = <kind>:<id>|<state>。states にある状態の要求の数
+	MetricInactivePassed   = "inactive_passed"   // key = <kind>:<id>|<state>。そのうち通った数
+	// MetricInactivePassedExempt は key = <kind>:<id>|<state>。通った数のうち、除外の入口 (passed_exempt) に当たった数 (ADR 0105。1 以上のときだけ)
+	MetricInactivePassedExempt = "inactive_passed_exempt"
+	MetricInactiveFirst        = "inactive_first"          // key = <kind>:<id>|<state>|<送り元>。その日の最初の要求の時刻 (UNIX 秒) と送り元
+	MetricInactiveStates       = "inactive_state_requests" // key = state。state ごとの要求の数 (ignore_states と、どちらにも無い状態を含む)
+	MetricInactiveDropped      = "inactive_dropped"        // key なし。inactiveStoreTop を超えて残さなかった利用者の数
+	MetricActivityHours        = "activity_hours"          // key なし。その日のうち、A を読み終えた時の数 (0〜24)
 	// D (休眠。ADR 0098 の 2 節・4 節)
 	MetricInactiveSignals        = "inactive_signals"         // key = 印の組 (今は D)。その日に、その組だけを持った利用者の数 (報告しない組の数。組み合わせを見直す材料)
 	MetricInactiveDormantUnknown = "inactive_dormant_unknown" // key なし。D が分からなかった利用者の数 (始まりの日から dormant_days が過ぎていない、前の日が分からない)
@@ -97,7 +99,14 @@ const passedPattern = `^(?:(?:GET|HEAD) 3\d\d|\S+ (?<a_pr>3\d\d)|\S+ (?<a_ok>2\d
 
 // ActivityQuery は A。state も signup の行も読まない設定、送り元を取り出さない設定では誤り。
 // state を読む設定では、ふつうの利用者の要求も行にする (user_last_seen)。signup の行だけを読む設定では、登録の要求だけを行にする。
-func ActivityQuery(p Profile) (MergedQuery, error) {
+// exempt は user_inactive_access.passed_exempt (ADR 0105。state を読む設定でだけ使う)。空なら A は規則の無いときと 1 文字も変わらない。
+//
+// 決定 (ADR 0105): 除外は Insights の中で数える (入口ごとの件数を持ち帰って Go で分けない)。
+//   - 1 段目で、規則ごとにパスの印 ix<i> を付ける (endpoint_abuse と同じ glob の印。全体一致で、問い合わせと # の後は見ない)
+//   - 2 段目で「通った印 (a_ok・a_pr) の数字、メソッド、state、印の並び」を 1 つの文字列にし、規則の和の 1 つの parse で a_ex を決める。
+//     1 つの要求は、いくつの規則に当たっても 1 回だけ数える (count(a_ex) as a_n_ex)。通っていない要求は除外に数えない
+//   - パスを集計の軸に足すと、ふつうの利用者の行までパスの数だけ増え、行の上限に当たる。除外の数だけを列にする
+func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error) {
 	r := p.req
 	if r == nil || r.userPrelude == "" {
 		return MergedQuery{}, errors.New("user_activity: the source does not read request.user_id")
@@ -123,8 +132,16 @@ func ActivityQuery(p Profile) (MergedQuery, error) {
 			extra = append(extra, "latest("+rlValid+"signup_by) as "+rlPrefix+"signup_by")
 		}
 	}
+	if !state {
+		exempt = nil
+	}
+	var marks0 []mark
+	for i, e := range exempt {
+		glob := e.Path
+		marks0 = append(marks0, mark{exemptMark(i), func(name string) string { return flagRegex(name, p.StripPrefix, glob) }})
+	}
 	var b strings.Builder
-	b.WriteString(p.head("1h", "t", "", nil, false, true, true, noPaths, extra...))
+	b.WriteString(p.head("1h", "t", "", marks0, false, true, true, noPaths, extra...))
 	if r.hasUserField("by_id") {
 		b.WriteString("\n| filter not ispresent(by_id)")
 	}
@@ -184,10 +201,51 @@ func ActivityQuery(p Profile) (MergedQuery, error) {
 	if state {
 		b.WriteString("\n| fields concat(method, \" \", status) as a_ms\n| parse a_ms /" + passedPattern + "/")
 		aggs = append(aggs, "count(a_ok) as a_n_ok", "count(a_pr) as a_n_pr")
+		if len(exempt) > 0 {
+			b.WriteString(exemptLines(exempt))
+			aggs = append(aggs, "count(a_ex) as "+activityExempt)
+		}
 	}
 	b.WriteString("\n| stats " + strings.Join(aggs, ", ") + " by " + strings.Join(group, ", "))
 	b.WriteString("\n| sort a_mark desc\n| limit " + fmt.Sprint(MaxRows))
 	return MergedQuery{Name: ActivityPartsQuery, Query: b.String(), Metrics: []string{MetricInactiveRequests, MetricSignupWindowMax}, Bin: p.binName("t")}, nil
+}
+
+// activityExempt は A の、除外の入口 (passed_exempt) に当たって通った要求の数の列 (ADR 0105)。
+const activityExempt = "a_n_ex"
+
+// exemptMark は passed_exempt の i 番目の規則のパスの印。
+func exemptMark(i int) string { return "ix" + fmt.Sprint(i) }
+
+// exemptLines は、2 段目で除外に当たって通った要求に a_ex を付ける行 (ADR 0105)。
+// a_xs は「<通った数字か -> <メソッド> <state> <印の並び>」。印の並びは規則ごとに 1 文字 ("/" は当たった、"-" は当たらない)。
+// 規則 i は「メソッドと state が合い、i 文字目が /」。値の形 (メソッドは大文字、state は [a-z_]) は config が確かめている。
+// 規則は config.MaxPassedExempt (10) まで。concat の引数は Insights の上限 (10 個) に収まる。
+func exemptLines(exempt []config.PassedExempt) string {
+	var flags []string
+	for i := range exempt {
+		flags = append(flags, `coalesce(`+exemptMark(i)+`, "-")`)
+	}
+	flag := flags[0]
+	if len(flags) > 1 {
+		flag = "concat(" + strings.Join(flags, ", ") + ")"
+	}
+	var alts []string
+	for i, e := range exempt {
+		alts = append(alts, e.Method+" (?:"+strings.Join(e.States, "|")+") "+strings.Repeat(".", i)+`\/`+strings.Repeat(".", len(exempt)-1-i))
+	}
+	return "\n| fields " + flag + " as a_xf" +
+		"\n| fields concat(coalesce(a_ok, a_pr, \"-\"), \" \", coalesce(method, \"\"), \" \", coalesce(user_state, \"\"), \" \", a_xf) as a_xs" +
+		"\n| parse a_xs /^(?<a_ex>\\d\\d\\d) (?:" + strings.Join(alts, "|") + ")$/"
+}
+
+// activityQuery はこのソースの A (user_inactive_access のソースでだけ passed_exempt を使う)。
+func (c *Collector) activityQuery() (MergedQuery, error) {
+	var exempt []config.PassedExempt
+	if c.inactiveCovered() {
+		exempt = c.checks.UserInactiveAccess.PassedExempt
+	}
+	return ActivityQuery(c.prof, exempt)
 }
 
 // inactiveCovered はこのソースで、有効でない利用者の要求 (S) を数えるか。
@@ -221,7 +279,7 @@ func (c *Collector) collectActivity(ctx context.Context, w collect.Window, sink 
 	if c.Parts == nil {
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: errors.New("user_activity: no store for the hourly parts")}
 	}
-	q, err := ActivityQuery(c.prof)
+	q, err := c.activityQuery()
 	if err != nil {
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 	}
@@ -251,6 +309,7 @@ type activityRow struct {
 	auth      string    // 成功の auth の相手 <kind>:<id> (形に合い、none でないときだけ)
 	authVia   string    // その手段 (形に合ったときだけ)
 	n, passed float64
+	exempt    float64 // passed のうち、除外の入口 (passed_exempt) に当たった数 (state の付いた行だけ。ADR 0105)
 }
 
 // readActivityRow は A の結果の 1 行を読む。時刻・数の読めない行は ok = false。形に合わない値は空にする。
@@ -301,6 +360,10 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 		// 通った数 (S の critical と、user_multi_source の送り元ごとの通った数。ADR 0099)
 		if p := math.Floor(num(r["a_n_ok"])) + math.Floor(num(r["a_n_pr"])); out.user != "" && p >= 1 {
 			out.passed = math.Min(p, n)
+		}
+		// 除外の数は、通った数を超えない (部分の行もログ由来の値として読む)
+		if e := math.Floor(num(r[activityExempt])); out.state != "" && e >= 1 {
+			out.exempt = math.Min(e, out.passed)
 		}
 	}
 	if k, id := r["a_skind"], r["a_sid"]; ValidUserKind(k) && ValidUserID(id) {
@@ -401,6 +464,7 @@ func (c *Collector) annotateActivity(ctx context.Context, h time.Time, rows []ma
 // inactiveDay は 1 人の利用者・1 つの state の、ある日の値。
 type inactiveDay struct {
 	n, passed float64
+	exempt    float64 // passed のうち除外の入口に当たった数 (ADR 0105)
 	first     time.Time
 	ip        string
 }
@@ -486,6 +550,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 				users[day][k] = v
 			}
 			v.n, v.passed = math.Min(v.n+r.n, maxRequestCount), math.Min(v.passed+r.passed, maxRequestCount)
+			v.exempt = math.Min(v.exempt+r.exempt, v.passed)
 			if v.first.IsZero() || r.t.Before(v.first) || r.t.Equal(v.first) && ipString(r.ip) < v.ip {
 				v.first, v.ip = r.t, ipString(r.ip)
 			}
@@ -595,6 +660,10 @@ func (c *Collector) emitInactive(ctx context.Context, from, to time.Time, users 
 		}
 		sort.Slice(keys, func(i, j int) bool {
 			a, b := users[day][keys[i]], users[day][keys[j]]
+			// 除外の外で通った数の多い順 (除外の入口だけの利用者が、残す数の上限で critical の利用者を押し出さない。ADR 0105)
+			if pa, pb := a.passed-a.exempt, b.passed-b.exempt; pa != pb {
+				return pa > pb
+			}
 			if a.passed != b.passed {
 				return a.passed > b.passed
 			}
@@ -616,6 +685,11 @@ func (c *Collector) emitInactive(ctx context.Context, from, to time.Time, users 
 				v         float64
 			}{{MetricInactiveRequests, k, v.n}, {MetricInactivePassed, k, v.passed}, {MetricInactiveFirst, k + "|" + v.ip, float64(v.first.Unix())}} {
 				if err := emit(day, m.name, m.key, m.v); err != nil {
+					return err
+				}
+			}
+			if v.exempt > 0 {
+				if err := emit(day, MetricInactivePassedExempt, k, v.exempt); err != nil {
 					return err
 				}
 			}

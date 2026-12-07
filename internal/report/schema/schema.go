@@ -192,11 +192,11 @@ type Coverage struct {
 
 // IPRangesSource は、まとめた範囲の一覧の、事業者 1 つの元の版 (`arata ipranges build` がファイルの頭に書いたもの)。
 type IPRangesSource struct {
-	Provider string `json:"provider" jsonschema:"enum=aws|azure|gcp|oci"`
+	Provider string `json:"provider" jsonschema:"enum=aws|azure|gcp|icloud_relay|oci"`
 	// Version は元の一覧の版 (AWS は syncToken と createDate、Google Cloud は syncToken と creationTime、Azure は changeNumber、
-	// OCI は last_updated_timestamp。key=value を空白で区切る)。
+	// OCI は last_updated_timestamp、中継の出口 icloud_relay は取った日 fetched (一覧に版が無い。ADR 0104)。key=value を空白で区切る)。
 	Version string `json:"version"`
-	// Date は元の一覧の版の日 (UTC、YYYY-MM-DD。Azure はファイルの名前の日付)。
+	// Date は元の一覧の版の日 (UTC、YYYY-MM-DD。Azure はファイルの名前の日付、icloud_relay は取った日)。
 	Date   string `json:"date"`
 	File   string `json:"file"`
 	SHA256 string `json:"sha256"`

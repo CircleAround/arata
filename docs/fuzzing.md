@@ -30,6 +30,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 |---|---|---|---|
 | `internal/notify` | `FuzzParseSummary` | LLM の出力 (text の要約) | 検査を通った文だけが残る。重大度の床・approve の提案の制限。欠落の補完。本文は 3,800 字以内で、緊急の finding の行と LLM の注記が残る。URL・メンション・`<` `>`・目に見えない文字が無い |
 | | `FuzzParseBlockNotes` | LLM の出力 (blocks の要約と「→」) | 「まず対応」の id だけ・1 行・上限以内。Block Kit の上限。「まず対応」の finding が全部載る |
+| | `FuzzNotifyTextByCheck` | report.json のチェック名・重大度 (通知用の text の内訳) | 1 行で、`<` `>`・コード・太字の記号が残らない。チェック名は英数字と `_ . / -` だけ。並ぶのは上限の種類まで。上限以内なら件数の合計は新規 (info を除く) の数 |
 | | `FuzzLLMInput` | report.json (LLM に渡す前) | 読める JSON は読める JSON のまま。silenced と、finding の配列の各要素の triage が残らない。finding の数と id は変わらない |
 | | `FuzzParseWriteups` | LLM の出力 (WAF の提案の書き起こし) | BLOCK に強める記述・Block の action・コードフェンスが残らない (目に見えない文字を挟んでも)。規則の行が残る。waf-proposals.md の見出しを増やせない |
 | | `FuzzRunWithReport` | report.json | 通知の流れ全体 (provider: none、text と blocks、timezone は UTC と夏時間のあるゾーン) がパニックしない。Slack の上限。`<` `>` のエスケープ |
@@ -43,6 +44,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzPostMessageResponse` | 状態コード・本文・`Retry-After` (偽の API) | 成功は 2xx で `ok: true` のときだけ。エラーの文は 1 行で、トークンも本文も含まない。呼び出しは 3 回まで |
 | `internal/collect/cwlogs` | `FuzzNormalizePath` `FuzzMaskSample` `FuzzHistPercentiles` `FuzzBrokenDay` | パス、ログの行、レートの度数・解釈率の行 (Insights の結果) | クエリ・フラグメントとメールアドレスの形が残らない。冪等。サンプル行は伏せてから切り、制御文字を残さない。分位数は p50 ≤ p99 ≤ max で、どれも度数の値。日ごとの解釈率の判定は、閾値を下回った最初の日を返し、それより前の日の行だけを残す (ADR 0096) |
 | | `FuzzSplitStream` `FuzzOutsideStreams` | 解釈率の行の印、ストリームの名前 (Insights の結果。ADR 0097) | 印が stream_prefix と同じ行だけが中 (印の列を除く)、印の無い行だけが外。行を増やさず、元の行を書き換えない。doctor が示す接頭辞は、形式に合う行があり、自分とほかのソースの接頭辞に当たらず、制御文字を含まず 140 文字以内 |
+| `internal/checks` (user_multi_source) | `FuzzRelayWideCount` | 日の値の key の送り元の IP (ログ由来) | 中継の出口をまとめた広い送り元の数は、まとめる前の数を超えない。残した IP が全部なら、中継でない広い送り元の数 + 中継の事業者の数 (とまとめる前の数の小さい方) に等しい。relay_sources の ips の和は中継の出口の数 (ADR 0104) |
 | `internal/checks` (waf_review) | `FuzzLabelMatches` | WAF の設定のラベル・ルール名・LabelMatchStatement の鍵 | 前の名前空間を省いた鍵は、マネージドのグループのラベルにも WebACL の外のラベルにも一致しない (ADR 0070) |
 | | `FuzzQueryLiterals` | 設定の glob・接頭辞・正規表現 | Insights の `/.../` と `"..."` を抜け出さない。Go の regexp でも同じ意味 |
 | | `FuzzParseValues` | Insights の結果の値 | 時刻・日・件数 (有限で負でない)・IP の範囲 |
@@ -90,7 +92,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/engine` | `FuzzValidateTriageInput` | 片付けの `--by` と `--reason` (ワークフローの入力・実行した人を含む) | 受け付けた `--by` は空でなく 64 バイト以内の ASCII で、`@`・空白・改行を含まない。受け付けた `--reason` は正しい UTF-8・300 文字以内で、制御文字 (Cc)・書式の文字 (Cf)・行と段落の区切りを含まない (ADR 0068) |
 | `internal/engine` | `FuzzParseFindingIDs` | ack / snooze / resolve の ID の並び (ワークフローの入力をそのまま渡すこともある) | 受け付けた並びは 1〜100 件で、どれも 12 桁の小文字の 16 進・重複なし・入力に現れた順。書き直して読み直しても同じ。止めたときの文は 1 行で、上限の長さ以内 (ADR 0080) |
 | `internal/report/schema` | `FuzzSilencedReasonStaysInCode` | 「黙らせているもの」の節に出す片付けの理由 | report.md で理由は 1 つのコードの中に収まり (バッククォートで閉じさせない)、改行で行を増やさない (ADR 0068) |
-| `internal/ipranges` | `FuzzParse` `FuzzBuild` | まとめたクラウドの事業者の範囲の一覧 (設定の `ip_ranges`)、事業者の公開の一覧 (利用者が取ったファイル。ADR 0095) | 読めた・作れた一覧の事業者は 4 つのどれかで版の行があり、リージョンは決まった字だけ、範囲は正規の形 (ホスト部 0、IPv4 に写した IPv6 でない)。書き出して読み直すと同じバイト列。引いた範囲は引いた IP を含み、範囲の先頭を引くとその範囲以下の広さが返る。まとめた範囲は同じ事業者・同じリージョンで重ならず、まとめられる隣どうしが残らない |
+| `internal/ipranges` | `FuzzParse` `FuzzBuild` | まとめたクラウドの事業者の範囲と中継の出口の一覧 (設定の `ip_ranges`)、事業者の公開の一覧 (利用者が取ったファイル。ADR 0095・0104) | 読めた・作れた一覧の事業者はクラウドの 4 つか中継のどれかで版の行があり、クラウドの引き方は中継を、中継の引き方はクラウドを返さず、リージョンは決まった字だけ、範囲は正規の形 (ホスト部 0、IPv4 に写した IPv6 でない)。書き出して読み直すと同じバイト列。引いた範囲は引いた IP を含み、範囲の先頭を引くとその範囲以下の広さが返る。まとめた範囲は同じ事業者・同じリージョンで重ならず、まとめられる隣どうしが残らない |
 | `internal/iplist` | `FuzzBuild` | 日の値の key (ログ由来の IP。怪しい IP の一覧。ADR 0069) | 一覧の行の IP はすべて正規の形 (`netip.Addr.String()` で読み直した値と同じ) で、既知の送信元を含まない。理由は 3 つのどれか、件数は正、日とソースは渡したもの (後で Logs Insights の問い合わせの文に入れる値) |
 | `internal/config` | `FuzzParseDuration` `FuzzParseStore` `FuzzLoad` | 設定の値、arata.yaml | 受け入れた値は書いたとおりの意味。source の id と profile 名にパスの区切りが無い。`path_ids` を受け入れたソースは検証した規則を持ち、組み立てた文が長さの上限に収まる |
 | | `FuzzRequestValidate` | 設定の `request:` (`request_lines`。LLM が書く) | 受け付けた設定は、鍵のキャプチャが `request_id` だけ、行のキャプチャが決まった名前だけで、どれも RE2 で読め、ip と path が同じ行にあり、同じ項目を 2 つの行が取り出さず、`set` は 100〜599 の status だけ |

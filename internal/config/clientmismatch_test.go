@@ -23,7 +23,7 @@ const mismatchChecks = `  client_mismatch:
 func TestClientMismatchDefaults(t *testing.T) {
 	c := DefaultChecks().ClientMismatch
 	// sources と families は既定で空 (読まない。ADR 0014)。min_count は 3 節の仮の値
-	if len(c.Sources) != 0 || len(c.Families) != 0 || c.MinCount != 20 || c.MaxIPLookups != 6 || c.BaselineDays != 14 || c.MinBaselineDays != 7 {
+	if len(c.Sources) != 0 || len(c.Families) != 0 || len(c.ExcludeWAFLabels) != 0 || len(c.ExcludeWAFRules) != 0 || c.MinCount != 20 || c.MaxIPLookups != 6 || c.BaselineDays != 14 || c.MinBaselineDays != 7 {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -72,6 +72,16 @@ func TestClientMismatchInvalid(t *testing.T) {
 		{"max_ip_lookups が多すぎる", waf, mismatchChecks + "    max_ip_lookups: 25\n", "max_ip_lookups"},
 		{"baseline_days が長すぎる", waf, mismatchChecks + "    baseline_days: 91\n", "baseline_days"},
 		{"min_baseline_days が baseline_days より長い", waf, mismatchChecks + "    baseline_days: 7\n    min_baseline_days: 8\n", "min_baseline_days"},
+		{"ラベルに使えない文字", waf, mismatchChecks + "    exclude_waf_labels: ['awswaf:managed:aws:bot-control:bot:verified\\\"']\n", "exclude_waf_labels"},
+		{"ラベルが空", waf, mismatchChecks + "    exclude_waf_labels: ['']\n", "exclude_waf_labels"},
+		{"ラベルの / (クエリの /.../ を閉じる)", waf, mismatchChecks + "    exclude_waf_labels: ['a/b']\n", "exclude_waf_labels"},
+		{"ラベルが長すぎる", waf, mismatchChecks + "    exclude_waf_labels: ['" + strings.Repeat("a", 1025) + "']\n", "1024"},
+		{"同じラベルを 2 回", waf, mismatchChecks + "    exclude_waf_labels: [x:y, x:y]\n", "twice"},
+		{"規則に使えない文字 (:)", waf, mismatchChecks + "    exclude_waf_rules: ['allow:good']\n", "exclude_waf_rules"},
+		{"規則に使えない文字 (|)", waf, mismatchChecks + "    exclude_waf_rules: ['a|b']\n", "exclude_waf_rules"},
+		{"規則が長すぎる", waf, mismatchChecks + "    exclude_waf_rules: ['" + strings.Repeat("a", 129) + "']\n", "128"},
+		{"同じ規則を 2 回", waf, mismatchChecks + "    exclude_waf_rules: [allow-good-bots, allow-good-bots]\n", "twice"},
+		{"ラベルが多すぎる", waf, mismatchChecks + "    exclude_waf_labels: [" + strings.TrimSuffix(strings.Repeat("a:b, ", 21), ", ") + "]\n", "exclude_waf_labels"},
 	} {
 		_, err := Load(write(t, logsSource(c.src)+"checks:\n"+c.checks))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -91,7 +101,8 @@ func TestClientMismatchInvalid(t *testing.T) {
 
 // sources・families は集計条件 (クエリの形を決める)、min_count は判定だけ (overrides で変えられる)。
 func TestClientMismatchParams(t *testing.T) {
-	if !CollectionParams["sources"] || !CollectionParams["families"] || !CollectionParams["max_ip_lookups"] || CollectionParams["min_count"] || CollectionParams["baseline_days"] || CollectionParams["min_baseline_days"] {
+	if !CollectionParams["sources"] || !CollectionParams["families"] || !CollectionParams["max_ip_lookups"] ||
+		!CollectionParams["exclude_waf_labels"] || !CollectionParams["exclude_waf_rules"] || CollectionParams["min_count"] || CollectionParams["baseline_days"] || CollectionParams["min_baseline_days"] {
 		t.Fatal("params")
 	}
 }
@@ -114,5 +125,21 @@ func TestClientMismatchJA4Patterns(t *testing.T) {
 		if f.HasJA4(fp) != want {
 			t.Errorf("%s: %v", fp, !want)
 		}
+	}
+}
+
+// WAF が検証済みのボットとして通した要求を B から外す (ADR 0100 の追記)。ラベルは完全な名前、規則は terminatingRuleId。値はすべて架空。
+func TestClientMismatchExcludeWAF(t *testing.T) {
+	checks := mismatchChecks + "    exclude_waf_labels: ['awswaf:managed:aws:bot-control:bot:verified']\n    exclude_waf_rules: [allow-good-bots, Allow_Partner-2]\n"
+	cfg, err := Load(write(t, logsSource("    format: wafv2\n")+"checks:\n"+checks))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cfg.Checks.ClientMismatch
+	if len(c.ExcludeWAFLabels) != 1 || c.ExcludeWAFLabels[0] != "awswaf:managed:aws:bot-control:bot:verified" || len(c.ExcludeWAFRules) != 2 || !c.ExcludesWAF() {
+		t.Fatalf("%+v", c)
+	}
+	if DefaultChecks().ClientMismatch.ExcludesWAF() {
+		t.Fatal("default excludes nothing")
 	}
 }

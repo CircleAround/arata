@@ -21,7 +21,8 @@ func FuzzActivityRows(f *testing.F) {
 	f.Add("2026-10-21 01:00:00.000", "", "192.0.2.10", "5", "", "", "user", "42", "", "", "", "", "2026-1x-01", "2026-13-01")
 	f.Fuzz(func(t *testing.T, at, first, ip, n, ok, pr, kind, id, state, skind, sid, via, prev, since string) {
 		row := map[string]string{"t": at, "a_t": first, "ip": ip, activityHits: n, "a_n_ok": ok, "a_n_pr": pr,
-			"user_kind": kind, "user_id": id, "user_state": state, "a_skind": skind, "a_sid": sid, "signup_via": via, "a_prev": prev, "a_since": since}
+			"user_kind": kind, "user_id": id, "user_state": state, "a_skind": skind, "a_sid": sid, "signup_via": via, "a_prev": prev, "a_since": since,
+			activityExempt: n} // 除外の数 (ADR 0105) は件数と同じ値にして、通った数を超える値も読ませる
 		// v0.40.0 の形の部分の行 (利用者の列が a_kind・a_id・a_state) も同じ規則で読む (版をまたぐ互換)
 		oldRow := map[string]string{"t": at, "ip": ip, activityHits: n, "a_n_ok": ok, "a_n_pr": pr,
 			"a_kind": kind, "a_id": id, "a_state": state, "a_skind": skind, "a_sid": sid, "signup_via": via}
@@ -36,6 +37,10 @@ func FuzzActivityRows(f *testing.F) {
 			// 規則: 数は 1 以上の有限の値で上限で丸める。通った数は数を超えない。身元は形に合ったときだけ
 			if !(r.n >= 1) || r.n > maxRequestCount || r.passed < 0 || r.passed > r.n {
 				t.Fatalf("数 %+v", r)
+			}
+			// 規則 (ADR 0105): 除外の数は通った数を超えず、state の付いた行だけが持つ
+			if r.exempt < 0 || r.exempt > r.passed || r.exempt > 0 && r.state == "" {
+				t.Fatalf("除外 %+v", r)
 			}
 			if r.user != "" && (r.state != "" && (!ValidUserState(r.state) || r.state == "active") || strings.ContainsAny(r.user, "| ")) {
 				t.Fatalf("身元 %+v", r)
@@ -93,7 +98,7 @@ func FuzzActivityRows(f *testing.F) {
 				if m.Key != "D" || m.Value < 1 {
 					t.Fatalf("印の組 %+v", m)
 				}
-			case MetricInactiveRequests, MetricInactivePassed, MetricInactiveFirst:
+			case MetricInactiveRequests, MetricInactivePassed, MetricInactivePassedExempt, MetricInactiveFirst:
 				ks := strings.Split(m.Key, "|")
 				if len(ks) < 2 || !ValidUserState(ks[1]) || ks[1] == "active" {
 					t.Fatalf("state の key %q", m.Key)
@@ -111,6 +116,11 @@ func FuzzActivityRows(f *testing.F) {
 			if strings.Contains(k, "|"+MetricInactivePassed+"|") {
 				if req := got[strings.Replace(k, "|"+MetricInactivePassed+"|", "|"+MetricInactiveRequests+"|", 1)]; v > req {
 					t.Fatalf("通った数 %v が要求の数 %v を超える (%s)", v, req, k)
+				}
+			}
+			if strings.Contains(k, "|"+MetricInactivePassedExempt+"|") {
+				if p := got[strings.Replace(k, "|"+MetricInactivePassedExempt+"|", "|"+MetricInactivePassed+"|", 1)]; !(v >= 1) || v > p {
+					t.Fatalf("除外の数 %v が通った数 %v を超える (%s)", v, p, k)
 				}
 			}
 		}
