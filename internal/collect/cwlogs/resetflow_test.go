@@ -2,6 +2,7 @@ package cwlogs
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -326,5 +327,40 @@ func TestResetFlowQuerySamePath(t *testing.T) {
 			t.Errorf("%s: 段の数 %v (rows %v)", src.Format, got, rows)
 		}
 		checkGolden(t, "reset_flow_query_same_path_"+string(src.Format)+".golden", q.Query+"\n")
+	}
+}
+
+// 再設定の流れの段の数を coverage (FormatStats.ResetFlow) にも出す。集計の流入を、ストアを読めない人が Actions のログで確かめる材料。
+// 数は、この run が日の値を作り直した日 (読んだ日とその前の日) の、段ごとの要求の数の和。送り元・時刻は出さない。
+func TestResetFlowCoverage(t *testing.T) {
+	sim := &cwlogstest.Sim{Events: resetFlowEvents()}
+	col, f := resetFlowCollector(t, sim, &memParts{}, resetFlowNow)
+	f.On("", sim.Response(nil))
+	f.On("as "+resetFlowCol("update"), sim.Response(nil))
+	col.Select(map[record.Kind]bool{record.KindHTTPAccess: true, record.KindHTTPUserActivity: true})
+	if err := col.Collect(t.Context(), collect.Window{From: resetFlowNow.Add(-24 * time.Hour), To: resetFlowNow}, &sinkRecorder{}); err != nil {
+		t.Fatal(err)
+	}
+	st := col.FormatStats()
+	if st == nil || st.ResetFlow == nil {
+		t.Fatalf("reset_flow の coverage が無い: %+v", st)
+	}
+	got := *st.ResetFlow
+	if got.Days != 2 || got.Hours != 28 || got.Dropped != 0 || fmt.Sprint(got.Steps) != "map[link:1 request:2 update:10]" {
+		t.Fatalf("reset_flow = %+v", got)
+	}
+	// 流れを書いていないソースは出さない
+	plain, err := New(nginxSource(), checksCfg(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain.Now = func() time.Time { return resetFlowNow }
+	plain.Parts = &memParts{}
+	plain.Select(map[record.Kind]bool{record.KindHTTPAccess: true})
+	if err := plain.Collect(t.Context(), collect.Window{From: resetFlowNow.Add(-24 * time.Hour), To: resetFlowNow}, &sinkRecorder{}); err != nil {
+		t.Fatal(err)
+	}
+	if st := plain.FormatStats(); st == nil || st.ResetFlow != nil {
+		t.Fatalf("流れの無いソースに reset_flow: %+v", st)
 	}
 }

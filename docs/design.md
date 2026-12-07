@@ -764,7 +764,9 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (再設定の流れと書き込み。ADR 0107 の 3 節・4 節・追記): `flow` を書いたソースでは、クエリ **C** (`reset_flow`。(1 分, 送り元) ごとの段 request・link・update の数) を A・B と同じく時の単位で続きから読み、
   日の値 `reset_flow_steps` (key = `<段>|<送り元>|<分>`)・`reset_flow_hours` を作る。チェックが R の再設定の送り元と同じまとまり (/24・/64・中継の事業者) の、再設定の前の `flow.window` の段を数え、
   `no_link`・`update_repeat` (強い)・`request_elsewhere` (弱い)・本人の形 (X を 1 段下げる) を決める。`after_reset` を書くと A に通った書き込みと入口の種類ごとの数の列が増え、
-  R の候補の再設定の後 `reset_window` の数を日の値 `inactive_signal_after` に出す (種類ごとの数が 1 以上なら強い印 `sensitive_after`)。`client_mismatch` との重なりは次の段。
+  R の候補の再設定の後 `reset_window` の数を日の値 `inactive_signal_after` に出す (種類ごとの数が 1 以上なら強い印 `sensitive_after`)。
+  決定 (coverage): `coverage.formats[].reset_flow` に段ごとの要求の数 (`steps`)・日の数・時の数・残さなかった数、`coverage.formats[].after_reset` に数えた利用者の数・書き込みの和・種類ごとの和を出す
+  (この run が日の値を作り直した日の和。送り元・時刻・利用者の ID は出さない。解釈率を測ったソースだけ。init は足さずに最後の日の分を残す)。監査のリポジトリの user-coverage の段が数だけを出す`client_mismatch` との重なりは次の段。
   `flow.sources` は http_access のソースのほか、`request_lines` のアプリの request の行のソース (`yields: http_user` も) を受ける (フォームの `_method=put` の更新は nginx の行では POST に見える。ADR 0107 の追記)
   `suspect_ip_reasons` と `cloud_ranges` は既定を持たない (雛形が `[sign_in_failure]`・`true` を書く。書かなくてもチェックは動き、その材料を使わない)。ADR 0098 の 7 節の案の `suspect_ip_list.reasons` は、パラメータの表が葉の項目を扱うので 1 段の `suspect_ip_reasons` にした
 - 決定 (related): `signup_burst` の作られた ID が同じ日に S か R を持てば、`signup_burst` に `related: [user_inactive_access]`・`related_users` を、

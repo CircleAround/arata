@@ -1,6 +1,7 @@
 package cwlogs
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -123,5 +124,42 @@ func TestCollectActivityAfterReset(t *testing.T) {
 		if strings.Contains(k, "password_change") || strings.Contains(k, "link_change") {
 			t.Errorf("書いていない種類を出した: %s", k)
 		}
+	}
+}
+
+// 再設定の後の書き込みの数を coverage (FormatStats.AfterReset) にも出す。利用者の ID は出さず、数えた利用者の数・書き込みの和・種類ごとの和だけ。
+func TestAfterResetCoverage(t *testing.T) {
+	var ev []cwlogstest.Event
+	n := 0
+	add := func(at time.Time, method, uri, ip string, status int, extra ...string) {
+		n++
+		ev = append(ev, userReq(at, rid(n), method, uri, ip, status, extra...)...)
+	}
+	add(day21(2, 10, 0), "PUT", "/password/reset", "198.51.100.30", 302, "auth result=success kind=user id=80 via=reset")
+	add(day21(2, 12, 0), "POST", "/messages", "198.51.100.30", 302, "actor kind=user id=80")
+	add(day21(2, 15, 0), "PATCH", "/account/email", "198.51.100.30", 200, "actor kind=user id=80")
+	add(day21(3, 10, 0), "PUT", "/password/reset", "198.51.100.31", 302, "auth result=success kind=user id=81 via=reset")
+	add(day21(3, 20, 0), "GET", "/items", "198.51.100.31", 200, "actor kind=user id=81")
+	sim := &cwlogstest.Sim{Events: ev}
+	f := &cwlogstest.Fake{}
+	f.On("", sim.Response(nil))
+	col, err := New(signalSource(), afterChecks(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col.Now = func() time.Time { return activityNow }
+	col.Parts = &memParts{}
+	col.LastSeenRetentionDays = 400
+	col.Select(map[record.Kind]bool{record.KindHTTPUser: true, record.KindHTTPUserActivity: true})
+	col.LastSeen = &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{"user:80": "2026-10-20", "user:81": "2026-10-20"}}
+	if err := col.Collect(t.Context(), collect.Window{From: activityNow.Add(-time.Hour), To: activityNow}, &sinkRecorder{}); err != nil {
+		t.Fatal(err)
+	}
+	st := col.FormatStats()
+	if st == nil || st.AfterReset == nil {
+		t.Fatalf("after_reset の coverage が無い: %+v", st)
+	}
+	if got := *st.AfterReset; got.Users != 2 || got.Writes != 2 || fmt.Sprint(got.Kinds) != "map[email_change:1 outbound:1]" {
+		t.Fatalf("after_reset = %+v", got)
 	}
 }

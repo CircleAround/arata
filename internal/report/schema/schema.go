@@ -245,6 +245,31 @@ type FormatCoverage struct {
 	OutsideCode string `json:"outside_code,omitempty"`
 	// WAFLabels は wafv2 のソースの、マネージドのルールグループのラベルの件数の集計 (checks.waf_managed_labels を書いたソースだけ。ADR 0106 の 3 節)。
 	WAFLabels *WAFLabelCoverage `json:"waf_labels,omitempty"`
+	// ResetFlow は再設定の流れの段の数 (checks.user_inactive_access.flow の sources に書いたソースだけ。ADR 0107 の 7 節)。
+	ResetFlow *ResetFlowCoverage `json:"reset_flow,omitempty"`
+	// AfterReset は再設定の後の書き込みの数 (checks.user_inactive_access.after_reset を書いたときの、state を読むソースだけ。ADR 0107 の 4 節)。
+	AfterReset *AfterResetCoverage `json:"after_reset,omitempty"`
+}
+
+// ResetFlowCoverage は、再設定の流れの段 (申し込み・リンク・更新) の要求の数 (この run が日の値を作り直した日の和)。
+// 送り元と時刻は出さない (日の値にある)。段の数が続けて 0 なら、入口のパスかメソッドがアプリと合っていない疑い。
+type ResetFlowCoverage struct {
+	// Days は日の値を作り直した日の数、Hours はその日々の読み終えた時の数の和。
+	Days  int `json:"days"`
+	Hours int `json:"hours"`
+	// Steps は段 (request・link・update) ごとの要求の数 (0 も出す)。
+	Steps map[string]int64 `json:"steps"`
+	// Dropped は日ごとの上限を超えて日の値に残さなかった (段, 送り元, 分) の数。0 なら出さない。
+	Dropped int64 `json:"dropped,omitempty"`
+}
+
+// AfterResetCoverage は、再設定の印の付いた利用者の、再設定の後の書き込みの数 (この run が日の値を作り直した日の和)。利用者の ID は出さない。
+type AfterResetCoverage struct {
+	// Users は数えた利用者の数、Writes は通った書き込みの数の和。
+	Users  int64 `json:"users"`
+	Writes int64 `json:"writes"`
+	// Kinds は after_reset に書いた種類ごとの、通った要求の数の和 (0 も出す)。
+	Kinds map[string]int64 `json:"kinds"`
 }
 
 // WAFLabelCoverage は、設定のラベル (checks.waf_managed_labels.labels) の付いた要求を数えた結果 (この run が読んだ範囲)。

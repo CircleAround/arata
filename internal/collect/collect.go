@@ -159,6 +159,26 @@ type FormatStats struct {
 	WAFLabels *WAFLabelStats
 	// OutsideDays は外の行が下限 (cwlogs.OutsideMinLines・OutsideMinRate) を超えた日 (UTC、YYYY-MM-DD)。
 	OutsideDays []string
+	// ResetFlow は再設定の流れの段の数 (checks.user_inactive_access.flow を書いたソースだけ。ADR 0107 の 7 節)。
+	ResetFlow *ResetFlowStats
+	// AfterReset は再設定の後の書き込みの数 (checks.user_inactive_access.after_reset を書き、state を読むソースだけ。ADR 0107 の 4 節)。
+	AfterReset *AfterResetStats
+}
+
+// ResetFlowStats は再設定の流れの段の数 (この run が日の値を作り直した日の和。送り元・時刻は持たない)。
+type ResetFlowStats struct {
+	// Days は日の値を作り直した日の数、Hours はその日々の読み終えた時の数の和。
+	Days, Hours int
+	// Steps は段 (request・link・update) ごとの要求の数。Dropped は日ごとの上限を超えて日の値に残さなかった (段, 送り元, 分) の数。
+	Steps   map[string]int64
+	Dropped int64
+}
+
+// AfterResetStats は再設定の後の書き込みの数 (この run が日の値を作り直した日の和。利用者の ID は持たない)。
+type AfterResetStats struct {
+	// Users は数えた利用者 (再設定の印の付いた候補) の数、Writes は通った書き込みの数の和、Kinds は after_reset の種類ごとの和 (0 も)。
+	Users, Writes int64
+	Kinds         map[string]int64
 }
 
 // WAFLabelStats はラベルの件数の集計 (読んだ範囲。時の単位で読むソースは、その日の頭から)。

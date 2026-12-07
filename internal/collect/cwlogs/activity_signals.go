@@ -1,6 +1,7 @@
 package cwlogs
 
 import (
+	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/config"
 	"net/netip"
 	"sort"
@@ -372,6 +373,7 @@ func (c *Collector) emitSignals(day string, a *activityDay, in *signalInput, emi
 		// 再設定の後の書き込み (R のときだけ。after_reset を書いた種類と、書き込みの数。0 も出す。ADR 0107 の 4 節)
 		if cd.has("R") && !after.IsZero() {
 			writes, kinds := in.afterReset(cd.user, cd.at, w)
+			c.countAfterReset(writes, kinds)
 			if err := emit(day, MetricSignalAfter, cd.user+"|writes", writes); err != nil {
 				return err
 			}
@@ -421,4 +423,25 @@ func (c *Collector) emitSignals(day string, a *activityDay, in *signalInput, emi
 		}
 	}
 	return nil
+}
+
+// countAfterReset は再設定の後の書き込みの数を coverage (FormatStats.AfterReset) に足す (数だけ。利用者の ID は持たない)。
+// 解釈率を測っていない run (c.stats が nil) では足さない (coverage の行そのものが無い)。
+func (c *Collector) countAfterReset(writes float64, kinds map[string]float64) {
+	if c.stats == nil {
+		return
+	}
+	st := c.stats.AfterReset
+	if st == nil {
+		st = &collect.AfterResetStats{Kinds: map[string]int64{}}
+		for _, k := range c.checks.UserInactiveAccess.AfterReset.Kinds() {
+			st.Kinds[k] = 0
+		}
+		c.stats.AfterReset = st
+	}
+	st.Users++
+	st.Writes += int64(writes)
+	for k := range st.Kinds {
+		st.Kinds[k] += int64(kinds[k])
+	}
 }
