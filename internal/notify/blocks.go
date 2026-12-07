@@ -553,7 +553,95 @@ func notifyText(in *Input) string {
 	if m := maxSeverityOf(in); m != "" {
 		s += "、最大 " + m
 	}
+	if by := newByCheck(in); by != "" {
+		s += "（" + by + "）"
+	}
 	return clipRunes(Escape(s), maxNotifyRunes)
+}
+
+// 通知用の text のチェックごとの内訳。
+const (
+	// maxNotifyChecks は並べるチェックの数 (残りは「ほか N 種」)。プッシュ通知の 1 行で読める数にする。
+	maxNotifyChecks = 3
+	// maxCheckNameRunes はチェック名の表示の上限。
+	maxCheckNameRunes = 40
+)
+
+// checkLabel は通知用の text に出すチェック名。report.json の値なので信用せず、識別子に使う文字 (英数字と _ . / -) だけを残して長さを止める。
+func checkLabel(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '.', r == '/', r == '-':
+			return r
+		}
+		return -1
+	}, s)
+	if s == "" {
+		return "?"
+	}
+	return clipRunes(s, maxCheckNameRunes)
+}
+
+// newByCheck は新規の指摘のチェックごとの件数 (「signup_burst 2、user_inactive_access 1」)。無ければ空。
+// 決定: 「新規 N 件」の内訳なので、数えるのは新規だけ (変化・再発・解消・未対応・情報と severity=info は数えない)。
+// 並べ方は、チェックの最も重い重大度 → 件数 (多い順) → チェック名。maxNotifyChecks 種を超えたら「ほか N 種」。件数・並べ方は規則 (LLM に任せない)。
+func newByCheck(in *Input) string {
+	type agg struct {
+		name  string
+		count int
+		rank  int
+	}
+	byName := map[string]*agg{}
+	var order []*agg
+	add := func(check, severity string) {
+		if severity == "info" {
+			return
+		}
+		name := checkLabel(check)
+		a, ok := byName[name]
+		if !ok {
+			a = &agg{name: name}
+			byName[name] = a
+			order = append(order, a)
+		}
+		a.count++
+		if r := severityRank[severity]; r > a.rank {
+			a.rank = r
+		}
+	}
+	if in.Run != nil {
+		for _, f := range in.Run.Findings.New {
+			add(f.Check, f.Severity)
+		}
+	} else if in.Period != nil {
+		seen := map[string]bool{}
+		for _, e := range in.Period.Events.New {
+			if seen[e.FindingID] {
+				continue
+			}
+			seen[e.FindingID] = true
+			add(e.Check, e.Severity)
+		}
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		a, b := order[i], order[j]
+		if a.rank != b.rank {
+			return a.rank > b.rank
+		}
+		if a.count != b.count {
+			return a.count > b.count
+		}
+		return a.name < b.name
+	})
+	var parts []string
+	for i, a := range order {
+		if i == maxNotifyChecks {
+			parts = append(parts, fmt.Sprintf("ほか %d 種", len(order)-maxNotifyChecks))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s %d", a.name, a.count))
+	}
+	return strings.Join(parts, "、")
 }
 
 // ruleSummary は provider: none の要約 (規則)。
