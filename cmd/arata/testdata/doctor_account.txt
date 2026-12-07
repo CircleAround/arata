@@ -35,9 +35,10 @@ posture               posture                    permission  ok      -          
 -                     -                          check       warn    -              user_multi_source は skip される: checks.user_multi_source.sources is empty (nothing to read; see `arata help ai playbook user_multi_source`) (profile daily, fast, hourly)
 -                     -                          check       warn    -              user_path_breadth は skip される: checks.user_path_breadth.sources is empty (nothing to read; see `arata help ai playbook user_path_breadth`) (profile daily)
 -                     -                          check       warn    -              waf_block_trend は skip される: no waf_action source (profile daily)
+-                     -                          check       warn    -              waf_label_spike は skip される: checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`) (profile daily, fast, hourly)
 -                     -                          check       warn    -              waf_review は skip される: no waf_action source (profile weekly)
   記録の集め方: arata help ai logs (「チェックと記録の対応」)
 
 必要な IAM action: access-analyzer:ListAnalyzers, access-analyzer:ListFindings, account:ListRegions, cloudtrail:DescribeTrails, cloudtrail:GetTrailStatus, cloudtrail:LookupEvents, elasticloadbalancing:DescribeLoadBalancers, guardduty:GetDetector, guardduty:GetFindings, guardduty:ListDetectors, guardduty:ListFindings, iam:GenerateCredentialReport, iam:GetAccountPasswordPolicy, iam:GetAccountSummary, iam:GetCredentialReport, s3:GetAccountPublicAccessBlock, wafv2:GetWebACLForResource
   (iam:GenerateCredentialReport だけは書き込み系: 認証情報レポートの生成のみ。拒否されても 4 時間以内に生成済みのレポートがあれば使う)
-結果: ng 2 / warn 18
+結果: ng 2 / warn 19

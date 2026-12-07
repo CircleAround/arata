@@ -109,6 +109,8 @@ var triageTable = map[string][]TriageRow{
 	"trap_hit": {row(false, noAck, High), row(true, withAck, Medium)},
 	// account_suspension (ADR 0106 の 2 節): 急増は medium、API の鍵は high。どちらも同じ Key で重大度が上がらない (Key に日と種類が入る) ので ack は止める
 	"account_suspension": {row(false, noAck, High, Medium)},
+	// 急増は medium のまま上がらない (ADR 0106 の 3 節。重さを上げる重なりは段 6 の signup_waf_risk が受け持つ)
+	"waf_label_spike": {row(false, noAck, Medium)},
 	// account_suspension_open (state 型): 種類で重大度が決まり、上がらない。片付けは解除か max_open・open_days の見直し (数が戻れば resolved)
 	"account_suspension_open": {row(false, noAck, Medium, Low)},
 }

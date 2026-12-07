@@ -53,6 +53,8 @@ type Checks struct {
 	ClientMismatch ClientMismatch `yaml:"client_mismatch"`
 	// WAFManagedLabels は WAF のマネージドのルールグループのラベルの件数を記録する条件 (ADR 0106 の 3 節。waflabels.go)。チェックではない。
 	WAFManagedLabels WAFManagedLabels `yaml:"waf_managed_labels"`
+	// WAFLabelSpike は WAF のラベルの時の数の急増を見る hourly のチェック (ADR 0106 の 3 節の 2 段目。waflabels.go)。
+	WAFLabelSpike WAFLabelSpike `yaml:"waf_label_spike"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene"`
 	Posture           Posture           `yaml:"posture"`
@@ -537,6 +539,7 @@ func (b Baseline) validate() error {
 
 func (c *Checks) applyDefaults() {
 	c.WAFManagedLabels.applyDefaults()
+	c.WAFLabelSpike.Baseline.applyDefaults(20)
 	c.AccountSuspension.applyDefaults()
 	lb := &c.LoginBruteforce
 	if len(lb.Paths) == 0 {
@@ -753,6 +756,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.WAFManagedLabels.validate(); err != nil {
 		return fmt.Errorf("waf_managed_labels: %w", err)
+	}
+	if err := c.WAFLabelSpike.Baseline.validate(); err != nil {
+		return fmt.Errorf("waf_label_spike: %w", err)
 	}
 	if err := c.ClientMismatch.validate(); err != nil {
 		return fmt.Errorf("client_mismatch: %w", err)
