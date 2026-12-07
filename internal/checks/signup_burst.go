@@ -33,6 +33,8 @@ type SignupBurst struct {
 	Inactive config.UserInactiveAccess
 	// Trap は trap_hit の設定 (束の判定で、束の送り元の罠の当たりを重ねる。ADR 0106 の 4 節)。sources が空なら重ねない。
 	Trap config.TrapHit
+	// WAF は signup_waf の設定 (同じ JA4 の作成の POST の束ね。ADR 0106 の 4 節)。sources が空なら束ねない。
+	WAF config.SignupWAF
 }
 
 const signupBurstName = "signup_burst"
@@ -188,7 +190,7 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 			ipObs[date][ip] = true
 		}
 	}
-	// 登録の方法の偏りと送り元の束 (ADR 0106 の 4 節)
+	// 登録の方法の偏り・同じ JA4 の束ね・送り元の束 (ADR 0106 の 4 節)
 	vias, err := c.evaluateVia(ctx, q, dates)
 	if err != nil {
 		return nil, err
@@ -198,7 +200,12 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 			obs = append(obs, c.observeVia(via, date, vias[date][via]))
 		}
 	}
-	prefixes, err := c.evaluatePrefixes(ctx, q, dates, al, ipObs, vias)
+	ja4Obs, ja4s, err := c.evaluateJA4(ctx, q, dates, al, ipObs)
+	if err != nil {
+		return nil, err
+	}
+	obs = append(obs, ja4Obs...)
+	prefixes, err := c.evaluatePrefixes(ctx, q, dates, al, ipObs, vias, ja4s)
 	if err != nil {
 		return nil, err
 	}

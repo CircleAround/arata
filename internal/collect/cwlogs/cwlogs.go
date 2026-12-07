@@ -173,6 +173,9 @@ func (c *Collector) Yields() []record.Kind {
 	if c.clientSelected() {
 		out = append(out, record.KindWAFClient)
 	}
+	if c.signupWAFSelected() {
+		out = append(out, record.KindWAFSignup)
+	}
 	return out
 }
 
@@ -224,6 +227,11 @@ func (c *Collector) Queries() map[string]string {
 	}
 	if c.clientCovered() {
 		if q, err := ClientMixQuery(c.prof, c.checks); err == nil {
+			out[q.Name] = q.Query
+		}
+	}
+	if c.signupWAFCovered() {
+		if q, err := SignupWAFQuery(c.prof, c.checks); err == nil {
 			out[q.Name] = q.Query
 		}
 	}
@@ -373,6 +381,9 @@ func (c *Collector) QueryCount() int {
 	if c.clientCovered() {
 		n++ // client_mix (同じく時の単位で続きから読む。ADR 0100 の 7 節)
 	}
+	if c.signupWAFCovered() {
+		n++ // signup_waf (同じく時の単位で続きから読む。ADR 0106 の 3 節)
+	}
 	return n
 }
 
@@ -422,6 +433,12 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 	// client_mix (ADR 0100) も時の単位で続きから読む (client.go)
 	if c.clientSelected() {
 		if err := c.collectClient(ctx, w, sink); err != nil {
+			return err
+		}
+	}
+	// signup_waf (ADR 0106 の 3 節) も時の単位で続きから読む (signupwaf.go)
+	if c.signupWAFSelected() {
+		if err := c.collectSignupWAF(ctx, w, sink); err != nil {
 			return err
 		}
 	}

@@ -73,6 +73,10 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 	if client {
 		n-- // client_mix は時の単位で続きから読む (1 日に 1 日分)。下で別に足す
 	}
+	signupWAF := c.SignupWAFCovered()
+	if signupWAF {
+		n-- // signup_waf も同じ (ADR 0106 の 3 節)。下で別に足す
+	}
 	var parts []string
 	perRunMax, perDayUSD := 0.0, 0.0
 	for _, name := range sortedProfiles(d.cfg) {
@@ -112,6 +116,12 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 		perDayUSD += (gb + ipGB) * InsightsUSDPerGB
 		parts = append(parts, fmt.Sprintf("client_mix (client_mismatch): 1 日に 1 日分 (約 %.2f GB、約 %.2f USD/日。時の単位で続きから読む)。"+
 			"止める案の IP を知るクエリは 1 日に最大 %.0f 回 × 1 時間 (約 %.2f GB、約 %.2f USD/日。判定に届く組のある日だけ)", gb, gb*InsightsUSDPerGB, lookups, ipGB, ipGB*InsightsUSDPerGB))
+	}
+	// 決定 (ADR 0106 の 3 節): signup_waf も何回 run しても 1 日に 1 日分を読む (client_mix と同じ増え方)
+	if signupWAF && len(parts) > 0 {
+		gb := daily / 1e9
+		perDayUSD += gb * InsightsUSDPerGB
+		parts = append(parts, fmt.Sprintf("signup_waf (signup_burst の JA4・signup_waf_risk・trap_hit の入口): 1 日に 1 日分 (約 %.2f GB、約 %.2f USD/日。時の単位で続きから読む)", gb, gb*InsightsUSDPerGB))
 	}
 	detail := fmt.Sprintf("1 日のログ 約 %.2f GB (%s)", daily/1e9, how)
 	if len(parts) == 0 {

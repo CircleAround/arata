@@ -370,7 +370,7 @@ func TestProfileOverrides(t *testing.T) {
 }
 
 func TestParamChecks(t *testing.T) {
-	if got := strings.Join(ParamChecks(), ","); got != "login_bruteforce,probe_paths,waf_block_trend,waf_review,access_denied,defense_evasion,public_exposure,principal_new_source,secret_access,signin_session,oidc_assume_role,endpoint_abuse,unused_region_activity,cost_anomaly,user_denied,user_id_enumeration,user_path_breadth,rate_limited_ip,signup_burst,user_inactive_access,user_multi_source,trap_hit,account_suspension,client_mismatch,waf_managed_labels,waf_label_spike,credential_hygiene,posture,log_hygiene,source_volume_drop" {
+	if got := strings.Join(ParamChecks(), ","); got != "login_bruteforce,probe_paths,waf_block_trend,waf_review,access_denied,defense_evasion,public_exposure,principal_new_source,secret_access,signin_session,oidc_assume_role,endpoint_abuse,unused_region_activity,cost_anomaly,user_denied,user_id_enumeration,user_path_breadth,rate_limited_ip,signup_burst,user_inactive_access,user_multi_source,trap_hit,account_suspension,client_mismatch,waf_managed_labels,waf_label_spike,signup_waf,signup_waf_risk,credential_hygiene,posture,log_hygiene,source_volume_drop" {
 		t.Fatalf("got %s", got)
 	}
 }

@@ -186,7 +186,7 @@ func (c SignupBurst) trapIPs(ctx context.Context, q store.Query, dates []string)
 
 // evaluatePrefixes は束の判定。ipObs は同じ日の送り元の finding の送り元 (日 → 送り元)、vias は方法の偏り。
 func (c SignupBurst) evaluatePrefixes(ctx context.Context, q store.Query, dates []string, al *allowlist.List, ipObs map[string]map[string]bool,
-	vias map[string]map[string]viaFinding) ([]Observation, error) {
+	vias map[string]map[string]viaFinding, ja4s map[string]map[string][]netip.Addr) ([]Observation, error) {
 	vals, err := c.loadPrefixes(ctx, q, dates)
 	if err != nil {
 		return nil, err
@@ -226,6 +226,10 @@ func (c SignupBurst) evaluatePrefixes(ctx context.Context, q store.Query, dates 
 				continue
 			}
 			var with, related, relatedIPs []string
+			relatedJA4 := ja4InPrefix(ja4s[date], p)
+			if len(relatedJA4) > 0 {
+				with = append(with, "ja4")
+			}
 			for via := range v.via {
 				if _, ok := vias[date][via]; ok {
 					with = append(with, "via")
@@ -244,10 +248,14 @@ func (c SignupBurst) evaluatePrefixes(ctx context.Context, q store.Query, dates 
 				}
 			}
 			sort.Strings(relatedIPs)
-			if len(relatedIPs) > 0 {
+			if len(relatedIPs) > 0 || len(relatedJA4) > 0 {
 				related = append([]string{signupBurstName}, related...)
 			}
-			obs = append(obs, c.observePrefix(key, date, *v, minCount, with, related, relatedIPs, shared))
+			o := c.observePrefix(key, date, *v, minCount, with, related, relatedIPs, shared)
+			if len(relatedJA4) > 0 {
+				o.Data["related_ja4"] = relatedJA4
+			}
+			obs = append(obs, o)
 		}
 	}
 	return obs, nil
@@ -272,7 +280,7 @@ func (c SignupBurst) observePrefix(prefix, date string, v prefixValue, minCount 
 		prefix, v.ips, c.Config.Window, v.max, start, v.count, minCount)
 	if len(with) > 0 {
 		data["with"] = with
-		labels := map[string]string{"via": "偏った登録の方法", "trap": "罠の当たり"}
+		labels := map[string]string{"ja4": "同じ指紋 (JA4) の作成の集中", "via": "偏った登録の方法", "trap": "罠の当たり"}
 		var parts []string
 		for _, w := range with {
 			parts = append(parts, labels[w])

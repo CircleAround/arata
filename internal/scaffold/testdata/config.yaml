@@ -403,6 +403,11 @@ checks:
     via_min_baseline_days: 7                     # 方法の偏りの判定に要る、登録を読んだ過去の日数
     via_factor: 3                                # 方法の平常帯の中央値に掛ける倍率
     via_min_count: 10                            # 方法の平常帯の下限 (時の数がこれ以下なら鳴らさない)
+    ja4_min_count: 5                             # 同じ TLS の指紋 (JA4) の作成の POST の、窓の中の数の下限 (signup_waf を書いたときだけ。medium。ADR 0106)
+    ja4_min_ips: 3                               # JA4 の束ねに要る、その窓の異なる送り元の数
+    ja4_common_share: 0.05                       # 束ねない JA4 の、平常の作成の POST に占める割合 (これ以上はふつうのブラウザとみなす)
+    ja4_baseline_days: 14                        # JA4 の平常の割合に使う過去の日数 (signup_waf を読んだ日だけ)
+    ja4_min_baseline_days: 7                     # JA4 の束ねの判定に要る、signup_waf を読んだ過去の日数
   user_inactive_access:
     sources: []                                  # 有効でない利用者の要求を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件
     states: [withdrawn, suspended, deleted]      # 有効でない状態 (アプリが state= に出す値)。通った要求は critical、すべて拒まれたら medium。案の値。アプリの値に合わせる。集計条件
@@ -427,6 +432,7 @@ checks:
   trap_hit:
     sources: []                                  # 罠の当たりの行 (request.trap) を読むソースの id (request_lines で request.user_id と request.trap を書いたもの)。空なら読まない。集計条件
     names: []                                    # 数える罠の名前 (小文字・数字・_・- の 64 文字まで。50 個まで)。空なら形に合う全部
+    waf_paths: []                                # 罠の入口のパス (前方一致・大小文字を問わない。メソッドは問わない)。signup_waf で送り元の JA4 を引く。signup_waf.sources が要る
   account_suspension:
     sources: []                                  # 凍結を判定するソースの id (request_lines で request.suspension を書いたもの)。空なら判定しない (行の読み取りは request.suspension で決まる)
     baseline_days: 14                            # 平常帯に使う過去の日数 (凍結の行を読んだ日だけ。同じ時の値の中央値)
@@ -456,6 +462,11 @@ checks:
     factor: 3                                    # 平常帯の中央値に掛ける倍率
     min_count: 20                                # 平常帯の下限 (時の数がこれ以下なら鳴らさない)
     min_baseline_days: 7                         # 急増の判定に要る、平常帯に数える過去の日数
+  signup_waf:
+    sources: []                                  # WAF のログとの突き合わせのクエリ signup_waf を流す wafv2 のソースの id (1 日に WAF のログ 1 日分を多く読む。時の単位で続きから読む。ADR 0106)
+    creation_paths: []                           # 作成のパス (前方一致・大小文字を問わない。ACFP の作成のパスと同じ値)。POST だけを数える
+  signup_waf_risk:
+    labels: []                                   # 危険のラベルの完全な名前 (awswaf: から。signup_waf の列になる。例 ACFP の risk_score:high・signal:automated_browser)
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:

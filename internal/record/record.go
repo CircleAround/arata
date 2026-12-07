@@ -32,7 +32,10 @@ const (
 	KindHTTPUserActivity Kind = "http_user_activity"
 	// KindWAFClient は WAF のログの、TLS の指紋 (JA4) と User-Agent の名乗りの組ごとの数 (client_mismatch。ADR 0100)。
 	// ストアに置くのは日の値 (metrics の From) だけ。wafv2 の集計 (waf_action) と分けるのは、このクエリだけを時の単位で続きから読むため。
-	KindWAFClient   Kind = "waf_client"
+	KindWAFClient Kind = "waf_client"
+	// KindWAFSignup は WAF のログの、作成のパスの POST と罠の入口の要求の (1 分, 送り元, JA4) ごとの数 (signup_waf。ADR 0106 の 3 節の 3 段目)。
+	// ストアに置くのは日の値 (metrics の From) だけ。このクエリだけを時の単位で続きから読むために分ける。
+	KindWAFSignup   Kind = "waf_signup"
 	KindMetric      Kind = "metric"
 	KindPostureItem Kind = "posture_item"
 	KindGuardDuty   Kind = "guardduty"

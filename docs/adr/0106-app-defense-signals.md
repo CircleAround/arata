@@ -559,3 +559,20 @@ retention:
 - **蓄積待ちの注記**: `account_suspension` と同じく `coverage.notes` に出す。ただし下限 (`min_count`) を超える時がある日だけ (ふだんの少しのラベルで毎日注記を出さない)
 - **`related` は signup_burst だけ**: `signup_waf_risk` は段 6 で足す。3 節のとおり、`signup_burst` の finding が同じ日にあれば、ラベルの名前空間によらず `related` で指し、ACFP のラベルなら `with_signup_burst: true`。重大度は上げない
 - **片付けは snooze・resolve だけ**: medium のまま上がらないので ack は許さない (0068)
+
+### 段 6 の最初の PR (WAF のログとの突き合わせのクエリと JA4 の束ね) の実装で決めたこと (2026-12-08)
+
+- **段 6 を 3 つの PR に分ける** (開発リードの了承): 6a はクエリ `signup_waf` と日の値、signup_burst の JA4 の束ね。6b は `signup_waf_risk`。6c は trap_hit の JA4 の `related`。
+  クエリの形は 6a で決め切る (作成の POST・罠の入口・危険のラベルの印を全部入れる)。6b・6c は部分の行から日の値を足すだけで、クエリを変えない
+- **罠の入口はメソッドを問わない** (開発リードの判断): 罠は GET でも踏まれる。作成は POST だけ。メソッドは stats の軸に置く。終わりの action は問わない (止めた作成の POST も同じ道具の試み)
+- **読む量**: wafv2 のソースに 1 本足し、時の単位で続きから読む。何回 run しても 1 日に WAF のログ 1 日分 (client_mix と同じ増え方)。`checks.signup_waf.sources` に書いたソースだけ。
+  doctor の `cost` の行と `signup_waf_cost` の行に別に出す
+- **パス**: `creation_paths` と `trap_hit.waf_paths` は前方一致・大小文字を問わない (ACFP の作成のパスと同じ)。`/` で始まり英数字と `/_.~%:@-` だけ (クエリから抜け出せない)。
+  `strip_path_prefix` は付けない。`trap_hit.waf_paths` と `signup_waf_risk.labels` は `signup_waf.sources` が要る
+- **行の上限**: 並べ替えない。上限に当たった時は少なめに数え、日の値 `signup_waf_truncated` に残す (client_mix と同じ)
+- **JA4 の束ね** (4 節): 窓の中の作成の POST の最大が `ja4_min_count` (既定 5) 以上、その窓の送り元が `ja4_min_ips` (既定 3) 以上、平常の割合が `ja4_common_share` (既定 5%) 未満 → medium。
+  平常の割合は、直近 `ja4_baseline_days` (既定 14) 日のうち signup_waf を読んだ日 (`signup_waf_hours`) の作成の POST に占めるその JA4 の割合。読んだ日が `ja4_min_baseline_days` (既定 7) に
+  満たない間は判定しない。日の値に残すのは、その日に 2 つ以上の送り元から作成の POST のあった JA4 だけ (1 つの送り元は送り元の判定が受け持つ)
+- **Key は `ja4=<JA4>|<日>`**: 片付けの表の接頭辞に `|` を書けないので `via=` と同じ形。medium のまま上がらないので ack は許さない
+- **束との重なり**: 束の送り元を含む JA4 の束ねが同じ日にあれば、束の finding を high にする (`with: ja4`、`related_ja4`)
+- **signup_burst は `OptionalNeeds` で `waf_signup` を引かせる**: signup_waf を書かなければ引かず、取れなくても signup_burst を skip しない

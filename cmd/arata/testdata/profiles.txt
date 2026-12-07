@@ -155,6 +155,11 @@ profile daily (window 24h, max_catchup 7d)
   signup_burst.via_min_baseline_days           既定値     7
   signup_burst.via_factor                      既定値     3
   signup_burst.via_min_count                   既定値     10
+  signup_burst.ja4_min_count                   既定値     5
+  signup_burst.ja4_min_ips                     既定値     3
+  signup_burst.ja4_common_share                既定値     0.05
+  signup_burst.ja4_baseline_days               既定値     14
+  signup_burst.ja4_min_baseline_days           既定値     7
   user_inactive_access.sources                 既定値     []
   user_inactive_access.states                  既定値     []
   user_inactive_access.ignore_states           既定値     []
@@ -176,6 +181,7 @@ profile daily (window 24h, max_catchup 7d)
   user_multi_source.relay_ranges               既定値     false
   trap_hit.sources                             既定値     []
   trap_hit.names                               既定値     []
+  trap_hit.waf_paths                           既定値     []
   account_suspension.sources                   既定値     []
   account_suspension.baseline_days             既定値     14
   account_suspension.factor                    既定値     3

@@ -1,0 +1,70 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+// WAF との突き合わせ (signup_waf・signup_waf_risk.labels・trap_hit.waf_paths。ADR 0106 の 3 節の 3 段目・1 節・4 節)。値はすべて架空。
+// どれも既定は空で、書かなければ読まない (ADR 0014)。
+
+const acfpRisk = "awswaf:managed:aws:acfp:risk_score:high"
+
+func TestSignupWAF(t *testing.T) {
+	d := DefaultChecks()
+	if len(d.SignupWAF.Sources) != 0 || len(d.SignupWAF.CreationPaths) != 0 || len(d.SignupWAFRisk.Labels) != 0 || len(d.TrapHit.WAFPaths) != 0 {
+		t.Fatalf("既定は空: %+v %+v %+v", d.SignupWAF, d.SignupWAFRisk, d.TrapHit)
+	}
+	sb := d.SignupBurst
+	if sb.JA4MinCount != 5 || sb.JA4MinIPs != 3 || sb.JA4CommonShare != 0.05 || sb.JA4BaselineDays != 14 || sb.JA4MinBaselineDays != 7 {
+		t.Fatalf("JA4 の既定 (7 節の仮の値): %+v", sb)
+	}
+	waf := logsSource("    format: wafv2\n")
+	body := waf + "checks:\n  signup_waf:\n    sources: [web]\n    creation_paths: [/users, /api/signup]\n" +
+		"  signup_waf_risk:\n    labels: [" + acfpRisk + "]\n  trap_hit:\n    waf_paths: [/fake-admin]\n"
+	cfg, err := Load(write(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cfg.Checks
+	if !c.SignupWAF.Enabled("web") || c.SignupWAF.Enabled("trail") || strings.Join(c.SignupWAF.CreationPaths, ",") != "/users,/api/signup" ||
+		strings.Join(c.SignupWAFRisk.Labels, ",") != acfpRisk || strings.Join(c.TrapHit.WAFPaths, ",") != "/fake-admin" {
+		t.Fatalf("%+v %+v %+v", c.SignupWAF, c.SignupWAFRisk, c.TrapHit)
+	}
+	for _, x := range []struct{ name, src, checks, want string }{
+		{"wafv2 でないソース", logsSource("    format: nginx_access\n"), "  signup_waf:\n    sources: [web]\n    creation_paths: [/users]\n", "wafv2"},
+		{"無いソース", waf, "  signup_waf:\n    sources: [nope]\n    creation_paths: [/users]\n", "not defined"},
+		{"重なったソース", waf, "  signup_waf:\n    sources: [web, web]\n    creation_paths: [/users]\n", "twice"},
+		{"作成のパスが無い", waf, "  signup_waf:\n    sources: [web]\n", "creation_paths"},
+		{"/ で始まらない", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [users]\n", "creation_paths"},
+		{"正規表現の文字", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [\"/users(.*)\"]\n", "creation_paths"},
+		{"引用符", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [\"/a'b\"]\n", "creation_paths"},
+		{"罠の入口の形", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [/users]\n  trap_hit:\n    waf_paths: [\"/a b\"]\n", "waf_paths"},
+		{"読まない罠の入口", waf, "  trap_hit:\n    waf_paths: [/fake-admin]\n", "signup_waf.sources"},
+		{"危険のラベルの形", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [/users]\n  signup_waf_risk:\n    labels: [risk_score:high]\n", "awswaf:"},
+		{"読まない危険のラベル", waf, "  signup_waf_risk:\n    labels: [" + acfpRisk + "]\n", "signup_waf.sources"},
+		{"JA4 の割合", waf, "  signup_burst:\n    ja4_common_share: 1.5\n", "ja4_common_share"},
+		{"JA4 の送り元", waf, "  signup_burst:\n    ja4_min_ips: 1\n", "ja4_min_ips"},
+		{"JA4 の日数", waf, "  signup_burst:\n    ja4_min_baseline_days: 20\n", "ja4_min_baseline_days"},
+	} {
+		_, err := Load(write(t, x.src+"checks:\n"+x.checks))
+		if err == nil || !strings.Contains(err.Error(), x.want) {
+			t.Errorf("%s: got %v, want error containing %q", x.name, err, x.want)
+		}
+	}
+}
+
+// ValidWAFPath を通ったパスは、Insights のクエリの正規表現 (/…/) と文字列から抜け出せない (ADR 0106 の 3 節。ファズ)。
+func FuzzWAFPath(f *testing.F) {
+	for _, s := range []string{"/users", "/api/signup", "/", "/a b", "/a'b", `/a"b`, `/a\b`, "/a/b", "/a(b", "/a|b", "/a.b", "users", "/" + strings.Repeat("a", 200)} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		if !ValidWAFPath(s) {
+			return
+		}
+		if !strings.HasPrefix(s, "/") || len(s) > 201 || strings.ContainsAny(s, "'\"\\ \t\r\n|()[]{}*+?^$,") {
+			t.Fatalf("通ってはいけないパス: %q", s)
+		}
+	})
+}
