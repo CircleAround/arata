@@ -41,7 +41,7 @@ func TestReconcileEvidence(t *testing.T) {
 	if err := e.reconcileEvidence(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want := checks.EvidenceOf(checks.Observation{Check: "user_multi_source", Severity: checks.High, Data: data}, nil).String()
+	want := checks.EvidenceOf(checks.Observation{Check: "user_multi_source", Severity: checks.High, Data: data}).String()
 	get := func(id string) *store.Finding {
 		f, err := st.Finding(ctx, id)
 		if err != nil || f == nil {

@@ -1174,7 +1174,7 @@ type Observation struct {
 - 決定 (ADR 0103。schema 12): 観測ごとに **証拠** (`checks.EvidenceOf`。重大度・名前付きの集合・名前付きの段) を作り、finding に観測した証拠の和 (`evidence`) を持つ。
   「覆われている」は、重大度が重くなく、どの集合も部分集合で、どの段も前の値以下。量そのもの (件数・IP の数) は入れない。
   既定は Fingerprint の重大度より後の部分を位置ごとの集合 (`fp1`・`fp2`…。`,` で分ける) にし、data の `last_time` を段 `through` (最後の記録の時刻)、
-  記録の日を集合 `dates` (data の `date` か `day`、無ければ `first_time` から `last_time` までの日、それも無ければ評価した窓の日) にする。
+  記録の日を集合 `dates` (data の `date` か `day`、無ければ `first_time` から `last_time` までの日) にする。どれも無い観測 (principal_new_source・cost_anomaly) は日を持たない (評価した窓の日は間隔で変わるので使わない。覆いは重大度と日以外の集合で、recurred は下の last_seen の境界で決める)。
   チェックごとの足し方は `evidenceSpecs` (user_multi_source・user_inactive_access・signup_burst・ecs_exec・trap_hit) と playbook の「片付け」の証拠の文 (テストで突き合わせる)。
   集合は 256 個・値は 200 バイトで切り、切った証拠は何にも覆われない
   - event 型の resolved・期日を過ぎた snoozed: 片付け済みの証拠 (`settled_evidence`。resolve・snooze・approve・allowlist による解消の時点の証拠の和) に覆われれば
@@ -1182,7 +1182,7 @@ type Observation struct {
     片付け済みの証拠が無い (schema 12 より前・古い版で片付けた) 行は今までどおり new
   - event 型の open: 重大度が上がれば changed。覆われない観測は、記録の日が前の証拠の日にもその前の日にも無ければ recurred、それ以外は still_open に
     `evidence_grown` を付ける (通知しない)。同じ重大度の Fingerprint の変化では changed にしない (data を書き直すのは Fingerprint が変わったときだけ。重大度は重い側を保つ)
-  - 決定: recurred を記録の日で決める (前回の窓の始まりで決めると、窓の短い hourly だけが同じ日に再発を出す)。前の証拠に日が無い (移行の前の行) ときだけ下の last_seen の境界
+  - 決定: recurred を記録の日で決める (前回の窓の始まりで決めると、窓の短い hourly だけが同じ日に再発を出す)。前の証拠か観測に日が無い (移行の前の行、日の分からない観測) ときは下の last_seen の境界
   - 決定: 窓の中の記録だけを見る event 型は、ADR 0103 の表の `records` (記録の識別子) の代わりに `through` を使う。同じ記録を別の窓 (hourly と daily) で評価し直しても変わらず、
     片付けの後の新しい記録は進む。片付けの前に遅れて届いた古い時刻の記録は、片付けの後に来ても覆われる (見落としうるのは片付けた時刻より前の記録だけ)
   - state 型は今までどおり (未観測で resolved、resolved の再観測は new)。未観測で resolved にした時点の証拠を片付け済みの証拠に残す

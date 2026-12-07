@@ -29,7 +29,7 @@ func (e *Engine) reconcileEvidence(ctx context.Context) error {
 		u := store.EvidenceUpdate{ID: f.ID, Evidence: f.Evidence, SettledEvidence: f.SettledEvidence, SettledAt: f.SettledAt}
 		changed := false
 		if f.Evidence == "" {
-			u.Evidence = checks.EvidenceOf(checks.Observation{Check: f.Check, Key: f.Key, Severity: checks.Severity(f.Severity), Fingerprint: f.Fingerprint, Data: f.Data}, nil).String()
+			u.Evidence = checks.EvidenceOf(checks.Observation{Check: f.Check, Key: f.Key, Severity: checks.Severity(f.Severity), Fingerprint: f.Fingerprint, Data: f.Data}).String()
 			changed = true
 			built++
 		}

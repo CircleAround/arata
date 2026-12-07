@@ -148,7 +148,7 @@ func TestDiffRecurredByDates(t *testing.T) {
 	at := func(d, h int) time.Time { return time.Date(2026, 10, d, h, 5, 0, 0, time.UTC) }
 	obs := func(lastTime string) Observation {
 		return Observation{Check: "root_usage", Key: "root", Severity: Critical, Summary: "s", Fingerprint: fingerprint(Critical, nil, true),
-			Data: map[string]any{"last_time": lastTime}}
+			Data: map[string]any{"first_time": lastTime, "last_time": lastTime}}
 	}
 	if c, _ := r.run(at(21, 2), obs("2026-10-21T01:30:00Z")); c != ClassNew {
 		t.Fatalf("first: %s", c)

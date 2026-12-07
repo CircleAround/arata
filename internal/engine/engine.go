@@ -1041,7 +1041,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		if !e.diffFrom.IsZero() {
 			dw.From = e.diffFrom
 		}
-		diff, err := checks.Diff(ctx, e.st, checks.DiffParams{Check: name, Mode: c.Mode(), Window: dw, EvalWindow: w, Now: e.deps.Now(), NewID: e.deps.NewID}, obs)
+		diff, err := checks.Diff(ctx, e.st, checks.DiffParams{Check: name, Mode: c.Mode(), Window: dw, Now: e.deps.Now(), NewID: e.deps.NewID}, obs)
 		if err != nil {
 			return EvalResult{}, err
 		}

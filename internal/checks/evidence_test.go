@@ -90,25 +90,25 @@ func TestEvidenceTruncates(t *testing.T) {
 }
 
 func TestEvidenceOfDefaultAndSpecs(t *testing.T) {
-	dates := []string{"2026-01-02"}
-	// 既定: Fingerprint の部分 (重大度を除く) を位置ごとの集合に、data の last_time を through に、日を dates に
+	// 既定: Fingerprint の部分 (重大度を除く) を位置ごとの集合に、data の last_time を through に。日の分からない観測は dates を持たない
+	// (評価した窓の日は間隔で変わるので入れない。ADR 0103 の追記)
 	o := Observation{Check: "root_usage", Key: "k", Severity: Critical, Fingerprint: fingerprint(Critical, map[string]bool{"192.0.2.1": true, "192.0.2.2": true}, true),
 		Data: map[string]any{"last_time": "2026-01-02T03:04:05Z"}}
-	e := EvidenceOf(o, dates)
-	want := ev(Critical, map[string][]string{"fp1": {"192.0.2.1", "192.0.2.2"}, "fp2": {"true"}, "dates": {"2026-01-02"}},
+	e := EvidenceOf(o)
+	want := ev(Critical, map[string][]string{"fp1": {"192.0.2.1", "192.0.2.2"}, "fp2": {"true"}},
 		map[string]int64{"through": time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).Unix()})
 	if !reflect.DeepEqual(e, want) {
 		t.Fatalf("既定 = %+v, want %+v", e, want)
 	}
 	// first_time から last_time までの日は、窓の日より先に使う (窓の切り方に依らない)
 	o.Data["first_time"] = "2026-01-01T23:00:00Z"
-	if got := EvidenceOf(o, dates).Sets["dates"]; !reflect.DeepEqual(got, []string{"2026-01-01", "2026-01-02"}) {
+	if got := EvidenceOf(o).Sets["dates"]; !reflect.DeepEqual(got, []string{"2026-01-01", "2026-01-02"}) {
 		t.Fatalf("dates from records = %v", got)
 	}
 	delete(o.Data, "first_time")
 	// data の date は窓の日より先に使う
 	o.Data["date"] = "2026-01-01"
-	if got := EvidenceOf(o, dates).Sets["dates"]; !reflect.DeepEqual(got, []string{"2026-01-01"}) {
+	if got := EvidenceOf(o).Sets["dates"]; !reflect.DeepEqual(got, []string{"2026-01-01"}) {
 		t.Fatalf("dates = %v", got)
 	}
 
@@ -116,7 +116,7 @@ func TestEvidenceOfDefaultAndSpecs(t *testing.T) {
 	um := Observation{Check: "user_multi_source", Severity: High, Fingerprint: fingerprint(High, nil, ""),
 		Data: map[string]any{"date": "2026-01-02", "hour": "2026-01-02T05:00:00Z", "relay_sources": map[string]any{"relay-a": 2},
 			"sources": []any{map[string]any{"wide": "198.51.100.0/24"}, map[string]any{"wide": "203.0.113.0/24", "relay": map[string]any{"provider": "relay-a"}}}}}
-	got := EvidenceOf(um, dates)
+	got := EvidenceOf(um)
 	wantUM := ev(High, map[string][]string{"dates": {"2026-01-02"}, "hours": {"2026-01-02T05:00:00Z"}, "sources": {"198.51.100.0/24", "relay:relay-a"}}, nil)
 	if !reflect.DeepEqual(got, wantUM) {
 		t.Fatalf("user_multi_source = %+v, want %+v", got, wantUM)
@@ -125,13 +125,13 @@ func TestEvidenceOfDefaultAndSpecs(t *testing.T) {
 	// ecs_exec: 最後の記録の時刻と、成功の有無の段 (Fingerprint のセッションの要約は使わない)
 	ex := Observation{Check: "ecs_exec", Severity: Medium, Fingerprint: "medium||true|false|digest",
 		Data: map[string]any{"date": "2026-01-02", "last_time": "2026-01-02T03:00:00Z"}}
-	gotEx := EvidenceOf(ex, dates)
+	gotEx := EvidenceOf(ex)
 	wantEx := ev(Medium, map[string][]string{"dates": {"2026-01-02"}}, map[string]int64{"through": time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC).Unix(), "succeeded": 1})
 	if !reflect.DeepEqual(gotEx, wantEx) {
 		t.Fatalf("ecs_exec = %+v, want %+v", gotEx, wantEx)
 	}
 	ex.Data["denied"] = true
-	if EvidenceOf(ex, dates).Levels["succeeded"] != 0 {
+	if EvidenceOf(ex).Levels["succeeded"] != 0 {
 		t.Fatal("すべて失敗は succeeded 0")
 	}
 }
@@ -149,7 +149,7 @@ func FuzzEvidence(f *testing.F) {
 		var d map[string]any
 		_ = json.Unmarshal([]byte(data), &d)
 		for _, sev := range []Severity{Low, High} {
-			e := EvidenceOf(Observation{Check: check, Severity: sev, Fingerprint: fp, Data: d}, []string{"2026-10-21"})
+			e := EvidenceOf(Observation{Check: check, Severity: sev, Fingerprint: fp, Data: d})
 			for _, l := range e.Sets {
 				if len(l) > maxEvidenceMembers {
 					t.Fatalf("集合の数が上限を超えた: %d", len(l))
@@ -241,7 +241,7 @@ func TestEvidenceOfTrapHit(t *testing.T) {
 	o := Observation{Check: "trap_hit", Key: "ip|192.0.2.1|2026-10-21", Severity: Medium, Fingerprint: fingerprint(Medium, nil, false),
 		Data: map[string]any{"date": "2026-10-21", "names": []string{"admin_login"}, "kinds": []string{"path"}, "results": []string{"record"},
 			"ids": []string{"u-1", "u-2"}, "record": 3.0}}
-	e := EvidenceOf(o, nil)
+	e := EvidenceOf(o)
 	want := map[string][]string{"dates": {"2026-10-21"}, "fp2": {"false"}, "names": {"admin_login"}, "kinds": {"path"}, "results": {"record"}, "ids": {"u-1", "u-2"}}
 	if !reflect.DeepEqual(e.Sets, want) || len(e.Levels) != 0 {
 		t.Fatalf("%s", e.String())
@@ -249,11 +249,11 @@ func TestEvidenceOfTrapHit(t *testing.T) {
 	// 同じ日に別の利用者が当たれば覆われない。数だけが増えても覆われる
 	o2 := o
 	o2.Data = map[string]any{"date": "2026-10-21", "names": []string{"admin_login"}, "kinds": []string{"path"}, "results": []string{"record"}, "ids": []string{"u-1"}, "record": 9.0}
-	if e2 := EvidenceOf(o2, nil); !e2.CoveredBy(&e) {
+	if e2 := EvidenceOf(o2); !e2.CoveredBy(&e) {
 		t.Fatal("数の増加は覆われる")
 	}
 	o2.Data["ids"] = []string{"u-3"}
-	if e2 := EvidenceOf(o2, nil); e2.CoveredBy(&e) {
+	if e2 := EvidenceOf(o2); e2.CoveredBy(&e) {
 		t.Fatal("新しい利用者は覆われない")
 	}
 }

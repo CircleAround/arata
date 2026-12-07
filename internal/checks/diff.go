@@ -41,11 +41,8 @@ type DiffParams struct {
 	Check  string
 	Mode   Mode
 	Window collect.Window
-	// EvalWindow はチェックを評価した窓 (証拠の dates に使う)。ゼロなら Window。
-	// 試しの実行 (ADR 0049) は Window の始まりを前にずらすので、評価した窓を別に渡す。
-	EvalWindow collect.Window
-	Now        time.Time
-	NewID      func() string // finding ID の生成 (テストで固定できる)
+	Now    time.Time
+	NewID  func() string // finding ID の生成 (テストで固定できる)
 }
 
 // Diff は 1 チェック分の観測を findings テーブルと突合し、更新して結果を返す (設計書 4-2、ADR 0103)。
@@ -82,11 +79,6 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 	for _, f := range existing {
 		byKey[f.Key] = f
 	}
-	ew := p.EvalWindow
-	if ew.To.IsZero() {
-		ew = p.Window
-	}
-	dates := windowDates(ew)
 	event := p.Mode == ModeEvent
 	var out []Result
 	seen := map[string]bool{}
@@ -95,7 +87,7 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 			continue
 		}
 		seen[o.Key] = true
-		ev := EvidenceOf(o, dates)
+		ev := EvidenceOf(o)
 		f, ok := byKey[o.Key]
 		prior := findingEvidence(f)
 		var class Class
@@ -137,7 +129,8 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 			switch {
 			case o.Severity.Rank() > Severity(f.Severity).Rank():
 				class = ClassChanged
-			case !covered && recurs(ev, prior, f, p):
+			// 日の分からない観測 (dates を持たない) は、覆いに関わらず今までどおり last_seen と窓で決める (ADR 0103 の追記)
+			case (!covered || len(ev.Sets["dates"]) == 0) && recurs(ev, prior, f, p):
 				class = ClassRecurred
 			default:
 				class, grown = ClassStillOpen, !covered
@@ -222,7 +215,7 @@ func findingEvidence(f store.Finding) *Evidence {
 	if e, ok := ParseEvidence(f.Evidence); ok {
 		return &e
 	}
-	e := EvidenceOf(Observation{Check: f.Check, Key: f.Key, Severity: Severity(f.Severity), Fingerprint: f.Fingerprint, Data: f.Data}, nil)
+	e := EvidenceOf(Observation{Check: f.Check, Key: f.Key, Severity: Severity(f.Severity), Fingerprint: f.Fingerprint, Data: f.Data})
 	return &e
 }
 

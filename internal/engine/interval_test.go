@@ -171,3 +171,49 @@ func TestDailyAfterHourlyResolveStaysSettled(t *testing.T) {
 		t.Fatalf("片付けの後の新しい記録: %+v", res.Report.Findings)
 	}
 }
+
+// 日の分からない観測 (principal_new_source。data に日も記録の時刻も無い): hourly で知らせて resolve した後、
+// 2 日にかかる daily の窓で評価し直しても、同じ観測なら開き直さない (窓の日を証拠に入れない。ADR 0103 の追記)。
+func TestDailyAfterHourlyResolveNoDateCheck(t *testing.T) {
+	ctx := context.Background()
+	h := newHarnessWith(t, "", "  newsrc1h:\n    window: 1h\n    checks: [principal_new_source]\n  newsrc24h:\n    window: 24h\n    checks: [principal_new_source]\n")
+	alice := cloudtrailtest.User(acct, "alice")
+	for d := 2; d <= 31; d++ {
+		at := h.now.Add(-time.Duration(d) * 24 * time.Hour)
+		h.fake.Add(
+			cloudtrailtest.Event(fmt.Sprintf("h-r%d", d), at, alice, "ec2.amazonaws.com", "DescribeInstances", "ap-northeast-1", "203.0.113.1", true, nil),
+			cloudtrailtest.Event(fmt.Sprintf("h-w%d", d), at, alice, "ec2.amazonaws.com", "CreateTags", "ap-northeast-1", "203.0.113.1", false, nil),
+		)
+	}
+	e := h.open(t)
+	if _, err := e.Init(ctx, InitOptions{Window: 32 * 24 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	// 10/21 09:30 に、初めての送信元から書き込む
+	at := h.now.Add(30 * time.Minute)
+	for i := 0; i < 6; i++ {
+		h.fake.Add(cloudtrailtest.Event(fmt.Sprintf("n-w%d", i), at, alice, "ec2.amazonaws.com", "CreateTags", "ap-northeast-1", "198.51.100.7", false, nil))
+	}
+	h.now = h.now.Add(time.Hour)
+	e = h.open(t)
+	r, err := e.Run(ctx, "newsrc1h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Report.Findings.New) != 1 || r.Report.Findings.New[0].Check != "principal_new_source" {
+		t.Fatalf("hourly: %+v", r.Report.Findings)
+	}
+	if _, err := e.ChangeStatuses(ctx, []string{r.Report.Findings.New[0].ID}, store.FindingResolved, time.Time{}, StatusOptions{Reason: "checked", By: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	// 翌日 02:00 の daily: 窓 (10/21 02:00〜10/22 02:00) は 2 日にかかるが、同じ書き込みなので片付け済みのまま
+	h.now = time.Date(2026, 10, 22, 2, 0, 0, 0, time.UTC)
+	r, err = e.Run(ctx, "newsrc24h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(r.Report.Findings.New) + len(r.Report.Findings.Changed) + len(r.Report.Findings.Recurred); n != 0 || r.Report.Summary.SettledSeen != 1 {
+		t.Fatalf("daily の評価し直しで開き直した: %+v settled_seen %d", r.Report.Findings, r.Report.Summary.SettledSeen)
+	}
+}

@@ -240,14 +240,14 @@ var evidenceSpecs = map[string]evidenceSpec{
 	}},
 }
 
-// EvidenceOf は観測の証拠。dates は評価した窓の日 (data に date が無いときに使う。移行では nil)。
+// EvidenceOf は観測の証拠。観測だけから決める (評価した窓・間隔に依らない)。
 //
 // 既定 (表に無いチェック): Fingerprint の重大度より後の部分を、位置ごとの集合 (fp1, fp2, …。`,` で分ける) にする。
 // data の last_time (窓の中の記録を集めるチェック) は段 through (最後の記録の時刻、秒) に、記録の日は集合 dates にする
-// (data の date か day、無ければ first_time から last_time までの日、それも無ければ評価した窓の日 dates)。
+// (data の date か day、無ければ first_time から last_time までの日。どれも無ければ dates を持たない)。
 // 決定 (ADR 0103 の追記): 窓の中の記録だけを見る event 型は、ADR の表の records (記録の識別子) の代わりに through を使う。
 // 同じ記録を別の窓 (hourly と daily) で評価し直しても through は変わらず、片付けの後の新しい記録は through を進める。
-func EvidenceOf(o Observation, dates []string) Evidence {
+func EvidenceOf(o Observation) Evidence {
 	e := Evidence{Sev: string(o.Severity), Sets: map[string][]string{}, Levels: map[string]int64{}}
 	spec := evidenceSpecs[o.Check]
 	if !spec.noFingerprint {
@@ -274,10 +274,9 @@ func EvidenceOf(o Observation, dates []string) Evidence {
 		for d := dayOf(first); !d.After(last); d = d.AddDate(0, 0, 1) {
 			addSet(&e, "dates", d.Format(record.DateLayout))
 		}
-	default:
-		// 日の分からない観測 (principal_new_source など): 評価した窓の日
-		addSet(&e, "dates", dates...)
 	}
+	// 日の分からない観測 (principal_new_source・cost_anomaly): dates を持たない。評価した窓の日は間隔で変わる (daily の窓は 2 日にかかりうる) ので入れず、
+	// 覆いは重大度と日以外の集合で決め、recurred は今までどおり last_seen と窓で決める (ADR 0103 の追記)
 	if spec.extra != nil && o.Data != nil {
 		spec.extra(o.Data, &e)
 	}
