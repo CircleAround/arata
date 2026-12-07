@@ -239,3 +239,53 @@ func TestCheckFlashProfileFast(t *testing.T) {
 		t.Fatalf("%+v", ok)
 	}
 }
+
+// 15 分の取得 (ADR 0101 の 6 節): cron は 10・25・40・55 分。--flash なら fast を判定し、文も 15 分の言い方にする。
+// 1 時間の取得の一式は、今までの文のまま (examples/audit-repo と TestNoFlashOutputIsUnchanged が固定)。
+func TestCollectEveryQuarter(t *testing.T) {
+	if got := CollectCron("15m"); got != "10,25,40,55 * * * *" {
+		t.Fatalf("cron: %s", got)
+	}
+	p := exampleParams()
+	p.CollectEvery = "15m"
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	p.CollectEvery = "30m"
+	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "15m, 1h") {
+		t.Fatalf("%v", err)
+	}
+	p.CollectEvery, p.Flash = "15m", true
+	if !strings.Contains(p.Command(), " --collect-every 15m --flash ") {
+		t.Fatal(p.Command())
+	}
+	_, steps := collectSteps(t, p)
+	var ids []string
+	byID := map[string]flashStep{}
+	for _, s := range steps {
+		ids = append(ids, s.ID)
+		byID[s.ID] = s
+	}
+	if got := strings.Join(ids, ","); got != "checkout,install,secrets,aws,aws-config,fast,notify,collect,alert" {
+		t.Fatalf("steps: %s", got)
+	}
+	if !strings.Contains(byID["fast"].Run, "--profile fast") || strings.Contains(byID["fast"].Run, "hourly") {
+		t.Errorf("fast: %+v", byID["fast"])
+	}
+	if !strings.Contains(byID["notify"].If, "steps.fast.outputs.reported == 'true'") {
+		t.Errorf("notify: %+v", byID["notify"])
+	}
+	wf := string(byPath(t, mustFiles(t, p), ".github/workflows/arata-collect.yml").Body)
+	for _, bad := range []string{"--profile hourly", "profiles.hourly", "1 時間ごと", "毎時に"} {
+		if strings.Contains(wf, bad) {
+			t.Errorf("15 分の一式に %q が残っている", bad)
+		}
+	}
+	if !strings.Contains(wf, "15 分ごとの通知が送れなかったことを知らせる") || !strings.Contains(wf, "プロファイル: fast") {
+		t.Error("知らせの文が 15 分の言い方でない")
+	}
+	readme := string(byPath(t, mustFiles(t, p), "README.md").Body)
+	if !strings.Contains(readme, "`profiles.fast`") || !strings.Contains(readme, "parts: 15m") {
+		t.Error("README に fast と parts: 15m の説明が無い")
+	}
+}
