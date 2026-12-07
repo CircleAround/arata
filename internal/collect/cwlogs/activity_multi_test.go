@@ -228,7 +228,7 @@ func TestWidePrefix(t *testing.T) {
 // A の行 (ログ由来の送り元・利用者・数) から user_multi_source の束を作る所 (ADR 0041)。守る規則:
 //   - 利用者の key は <kind>:<id> の形に合ったものだけ、送り元は netip の正規の形 (IPv4 射影は IPv4)
 //   - 広い送り元の数 ≦ 送り元の数 ≦ IP の数 ≦ maxMultiIPs、IPv4 と IPv6 の広い送り元の和 = 広い送り元の数
-//   - 通った数 ≦ 要求の数、要求の数は maxRequestCount まで
+//   - 通った数 ≦ 要求の数、要求の数は maxRequestCount まで (箱をまとめた窓でも)
 func FuzzActivityMulti(f *testing.F) {
 	f.Add("2026-10-21 02:00:00.000", "1792548600000", "198.51.100.30", "user", "80", "", "3", "1", "", 3)
 	f.Add("2026-10-21 02:00:00.000", "x", "::ffff:203.0.113.1", "user", "a@b", "withdrawn", "1e300", "NaN", "user 9", 40)
@@ -263,7 +263,24 @@ func FuzzActivityMulti(f *testing.F) {
 				}
 			}
 		}
-		for _, users := range ms.hours {
+		// 箱をまとめた窓 (ADR 0101 の 2 節) も、IP の数は maxMultiIPs まで、数は maxRequestCount まで
+		var slots []time.Time
+		for s := range ms.slots {
+			slots = append(slots, s)
+		}
+		for _, users := range ms.slots {
+			for user := range users {
+				for _, v := range mergeMultiIPs(ms, slots, user) {
+					if v.passed > v.n || v.n > maxRequestCount || v.n < 1 {
+						t.Fatalf("窓: %+v", v)
+					}
+				}
+				if n := len(mergeMultiIPs(ms, slots, user)); n > maxMultiIPs {
+					t.Fatalf("窓の IP の数 %d", n)
+				}
+			}
+		}
+		for _, users := range ms.slots {
 			for user, ips := range users {
 				if !validUserKey(user) {
 					t.Fatalf("利用者の key %q", user)
