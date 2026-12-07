@@ -908,7 +908,10 @@ ATP・ACFP などのマネージドのルールグループが付けたラベル
   時は凍結の行のある要求の最初の時刻 (`rl_susp_t0`)。hourly のソースでは部品が 1 時間なので正確、日の頭から読むソースでは、同じ日に同じ操作者が同じ対象に同じ action を 2 度したときだけ概数
 - 決定 (表の材料): 対象の ID ごとに、その日の最初と最後の lock と最後の release (`rl_susp_t0`・`rl_susp_t1`) を `suspension_open` に当てる (5-2)。知らない action (other) は当てない。
   段 3 の前半の版の部品の行 (ID の列が無い) は数だけを数え、時の値の外は使わない
-- 次の段: チェック `account_suspension` (急増・API の鍵・残る凍結) と、`trap_hit`・`user_inactive_access` の related
+- 決定 (判定。ADR 0106 の追記): `account_suspension` (急増・API の鍵。event 型) と `account_suspension_open` (残る凍結。state 型) の 2 つのチェック。設定は `checks.account_suspension` の 1 つ。
+  「凍結の行を読んだ日」は、ソースの `lines_total` のある日のうち `suspension_open_since` 以後 (時ごとの値を書き始めた日。ADR 0090)
+- 決定 (related): `system` の急増は、同じ日に罠の lock の当たりがあれば `related: [trap_hit]`。`user_inactive_access` の S は、その利用者の ID に `system` の開いている凍結があれば
+  `suspended_by: system`・`suspended_at` と `related` に `trap_hit` を添える (重大度は変えない。利用者の ID の `<種類>:` の後と凍結の対象の ID が同じものを同じ利用者とする)
 
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
@@ -1247,7 +1250,7 @@ type Observation struct {
   「覆われている」は、重大度が重くなく、どの集合も部分集合で、どの段も前の値以下。量そのもの (件数・IP の数) は入れない。
   既定は Fingerprint の重大度より後の部分を位置ごとの集合 (`fp1`・`fp2`…。`,` で分ける) にし、data の `last_time` を段 `through` (最後の記録の時刻)、
   記録の日を集合 `dates` (data の `date` か `day`、無ければ `first_time` から `last_time` までの日) にする。どれも無い観測 (principal_new_source・cost_anomaly) は日を持たない (評価した窓の日は間隔で変わるので使わない。覆いは重大度と日以外の集合で、recurred は下の last_seen の境界で決める)。
-  チェックごとの足し方は `evidenceSpecs` (user_multi_source・user_inactive_access・signup_burst・ecs_exec・trap_hit) と playbook の「片付け」の証拠の文 (テストで突き合わせる)。
+  チェックごとの足し方は `evidenceSpecs` (user_multi_source・user_inactive_access・signup_burst・ecs_exec・trap_hit・account_suspension) と playbook の「片付け」の証拠の文 (テストで突き合わせる)。
   集合は 256 個・値は 200 バイトで切り、切った証拠は何にも覆われない
   - event 型の resolved・期日を過ぎた snoozed: 片付け済みの証拠 (`settled_evidence`。resolve・snooze・approve・allowlist による解消の時点の証拠の和) に覆われれば
     **settled** (finding を変えず、報告には `summary.settled_seen` の数だけ)。覆われなければ new で開き直し、data に `reopened`・`new_evidence` (片付け済みの証拠に無かった部分) を足す。
@@ -1696,6 +1699,8 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105 | critical |
 | user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。hourly と daily の両方に入る。決定: ADR 0099 | critical |
 | trap_hit | hourly | http_user_activity (`sources` のソース) | アプリの罠に当たった送り元。`lock` があれば high、`record` か知らない結果があれば medium。`skip` は報告しない。`names` で数える罠を絞れる。hourly と daily の両方に入る。決定: ADR 0106 の 1 節 | high |
+| account_suspension | hourly | http_user (`sources` の request_lines のソースで、`request.suspension` を書いたもの) | 凍結の急増 (by の種類ごとの時の数が、同じ時の平常帯 (凍結の行を読んだ日の中央値 × `factor`、下限 `min_count`) を超えた) は medium。API の鍵の凍結 (鍵ごとの日・時の平常帯を超えた、平常の無い鍵は `api_key_min_count` 以上) は high。hourly と daily の両方に入る。決定: ADR 0106 の 2 節・追記 | high |
+| account_suspension_open | daily | http_user (表 `suspension_open`) | `open_days` を過ぎて解除されていない凍結が、種類ごとの `max_open` を超えた (state 型)。low、`system` は medium。設定は `checks.account_suspension` を読む。決定: ADR 0106 の 2 節・追記 | medium |
 | client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B) で、前の `baseline_days` 日に無かった束 (新顔) は medium、あった束 (常連) と前の日の記録が `min_baseline_days` に満たない間は low。A・B とも (系統, a 部と b 部) で束ね、束の 1 時間の件数が `min_count` (仮 20) 未満なら判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
@@ -1746,6 +1751,8 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
 | user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば同じ Key のまま critical に上がる |
 | trap_hit | event | `ip\|<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-14 の日の値。複数のソースは足す。`source_ips` は対象外、`shared_sources` は数えて印を付ける。同じ /24・/48 の別の送り元の当たりを `related`・`same_prefix_ips` で指す。record の後に lock が来れば同じ Key のまま high に上がる。証拠の集合 (`names`・`kinds`・`results`・`ids`) を data に置く (ADR 0106 の 6 節) |
+| account_suspension | event | `spike\|<種類>\|<日>`、`api_key\|<鍵の ID>\|<日>` | 重大度だけ (数は入れない) | 材料は 2-16 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める)。証拠は時 (`hours`) と、API の鍵の日の数の段 (`count`) |
+| account_suspension_open | state | `open\|<種類>` | 重大度だけ (数・ID の出入りで changed にしない) | 材料は表 `suspension_open` (5-2)。複数のソースは足す。数が `max_open` 以下に戻れば resolved |
 | client_mismatch | event | `<系統>\|<JA4 の a 部と b 部>\|<日>` | 重大度 + A の理由 (B は ALPN) | 材料は 2-13 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める) |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 

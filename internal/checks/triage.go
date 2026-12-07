@@ -105,6 +105,10 @@ var triageTable = map[string][]TriageRow{
 	"client_mismatch": {row(false, noAck, High, Medium, Low)},
 	// trap_hit (ADR 0106 の 1 節): high (lock) は ack を止める (ADR 0068)。medium (record) は同じ Key のまま lock で high に上がるので ack できる
 	"trap_hit": {row(false, noAck, High), row(true, withAck, Medium)},
+	// account_suspension (ADR 0106 の 2 節): 急増は medium、API の鍵は high。どちらも同じ Key で重大度が上がらない (Key に日と種類が入る) ので ack は止める
+	"account_suspension": {row(false, noAck, High, Medium)},
+	// account_suspension_open (state 型): 種類で重大度が決まり、上がらない。片付けは解除か max_open・open_days の見直し (数が戻れば resolved)
+	"account_suspension_open": {row(false, noAck, Medium, Low)},
 }
 
 // TriageChecks は表のあるチェック (名前順)。

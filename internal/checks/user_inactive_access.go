@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -89,6 +90,9 @@ func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query
 	}
 	obs, combos, err := c.addSignals(ctx, q, w, al, dates, obs)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := c.addSuspendedBy(ctx, q, obs); err != nil {
 		return nil, nil, err
 	}
 	notes, err := c.notes(ctx, q, dates)
@@ -332,4 +336,43 @@ func sortedMapKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// addSuspendedBy は、罠で凍結した (by=system) 利用者の S に、suspended_by・suspended_at と trap_hit の related を添える (ADR 0106 の 2 節)。
+// 材料は表 suspension_open (開いている凍結)。重大度は変えない (罠に当たった機械が凍結の後も叩き続けている、と読める材料)。
+// 利用者の ID (<種類>:<ID> の ID) と凍結の対象の ID が同じものを同じ利用者とする。表の無いソースでは何もしない。
+func (c UserInactiveAccess) addSuspendedBy(ctx context.Context, q store.Query, obs []Observation) error {
+	bySystem := map[string]time.Time{}
+	for _, src := range c.Config.Sources {
+		rows, _, err := q.OpenSuspensions(ctx, src)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if r.ByKind == "system" {
+				bySystem[r.ID] = r.LockedAt
+			}
+		}
+	}
+	if len(bySystem) == 0 {
+		return nil
+	}
+	for i, o := range obs {
+		user, _ := o.Data["user"].(string)
+		_, id, ok := strings.Cut(user, ":")
+		if !ok || len(evStrings(o.Data["states"])) == 0 {
+			continue
+		}
+		at, ok := bySystem[id]
+		if !ok {
+			continue
+		}
+		obs[i].Data["suspended_by"] = "system"
+		obs[i].Data["suspended_at"] = at.UTC().Format(time.RFC3339)
+		related := evStrings(o.Data["related"])
+		if !slices.Contains(related, trapHitName) {
+			obs[i].Data["related"] = append(append([]string(nil), related...), trapHitName)
+		}
+	}
+	return nil
 }

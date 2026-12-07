@@ -512,3 +512,20 @@ retention:
   `locked_at` は閉じていた行が開くときだけ決める (2 節の「既にあれば locked_at を変えない」)。保持で消すのは最後の動きが古い行で、開いていたものの数を `suspension_open_dropped` に残す
 - **表を持つソース**: `request.suspension` を書いたソース (チェックの設定ではなく、行を読む設定で決める。日の値と同じ)
 - **前半の版の部品**: ID の列の無い部品の行は数 (と時の値) だけを数え、操作者の値と表には入れない (捨てた行にしない)
+
+### 段 3 の後半の後半 (判定と related) の実装で決めたこと (2026-12-07)
+
+- **残る凍結は別のチェック `account_suspension_open` にする**: 2 節は 3 つの判定を 1 つのチェックに置くが、finding の Mode (event・state) はチェックの単位で決まる
+  (checks.Diff・engine の min_severity・doctor・プロファイルがどれもチェックの Mode を読む)。急増と API の鍵 (event 型) は `account_suspension`、残る凍結 (state 型) は
+  `account_suspension_open` (daily)。設定は `checks.account_suspension` の 1 つのまま (7 節の形)。却下した案: Diff に Key ごとの Mode を足す (finding の一生 (ADR 0103) に触れる)
+- **急増は lock だけを数える**: 解除 (release) の急増は締め出しではない。`other` の種類は急増を見ない (種類が分からない)
+- **「凍結の行を読んだ日」**: ソースの `lines_total` のある日のうち、表の始まりの日 (`suspension_open_since`。時ごとの値を書き始めた日) 以後。2 節の「A を読み終えた時のある日」は、
+  案 C で材料が解釈率のクエリに移ったので、その行を読んだ日にした。読んで凍結の無い日は 0 (ADR 0090)
+- **API の鍵の平常帯**: `baseline_days` に凍結のある鍵は、日の数が日の平常帯 (中央値 × `factor`、下限 `min_count`) を超えたか、時の数が同じ時の平常帯を超えたら high。
+  凍結の無い鍵は `api_key_min_count` 以上。読んだ日が `min_baseline_days` に満たない間も、平常の有無で判定する (急増と違い止めない。鍵の判定は high で、平常の無い鍵の下限が高い)。
+  証拠の段 `count` は、日の数がしきい値の何倍か (1 以上)
+- **data の対象の ID**: 急増の `open_ids` は、その日に凍結してまだ解除されていない対象 (表から。最大 20)。解除済みの対象は日の値に ID を残さないので出せない
+- **残る凍結の Fingerprint は重大度だけ**: 2 節の表は「開いている凍結の ID の要約」だが、ID の出入りのたびに changed で通知することになる。数と ID は data に置く
+- **`max_open` に `other` を足す**: 知らない種類の上限 (既定 50)。7 節の 3 つの種類の既定は変えない
+- **`user_inactive_access` の related**: S の利用者の ID (`<種類>:<ID>` の ID) に、`system` の開いている凍結があれば `suspended_by: system`・`suspended_at` と `related` に `trap_hit` を添える。
+  表 `suspension_open` は開いている凍結だけを持つので、解除された後の S には添えない

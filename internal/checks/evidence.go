@@ -221,6 +221,13 @@ var evidenceSpecs = map[string]evidenceSpec{
 			addSet(e, k, evStrings(d[k])...)
 		}
 	}},
+	// 凍結の急増は平常帯を超えた時、API の鍵は凍結のあった時と、日の数がしきい値の何段目か (ADR 0106 の 6 節)。数は入れない
+	"account_suspension": {names: []string{"hours", "count"}, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "hours", evStrings(d["hours"])...) // 急増は超えた時、API の鍵は凍結のあった時
+		if n, ok := evNum(d["count_steps"]); ok {
+			setLevel(e, "count", n)
+		}
+	}},
 	// 印の付いた作られた ID と、窓の中の最多の段 (min_count の何倍か。ADR 0098)
 	"signup_burst": {names: []string{"ids_marked", "window_steps"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "ids_marked", evStrings(d["related_users"])...)
