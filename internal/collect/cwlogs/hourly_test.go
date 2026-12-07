@@ -433,7 +433,8 @@ func TestHourlyLongCollectKeepsParts(t *testing.T) {
 	later := now.Add(48 * time.Hour) // 10-23 まで 1 回で読む (部分の行を残す日数 1 日より長い)
 	c.Now = func() time.Time { return later.Add(5 * time.Minute) }
 	got, _ := runHourly(t, c, now.Add(-72*time.Hour), []time.Time{later.Add(5 * time.Minute)})
-	rate := []string{MetricWAFIPRateP50, MetricWAFIPRateP99, MetricWAFIPRateMax}
+	// lines_hours は読んだ進み具合 (ADR 0109)。この回は 10-21 も読み終えるので 24 で、短い窓のゴールデン (9) とは違ってよい
+	rate := []string{MetricWAFIPRateP50, MetricWAFIPRateP99, MetricWAFIPRateMax, MetricLinesHours}
 	for k := range got {
 		if skipMetric(k, rate) || got[k] == 0 && !strings.HasPrefix(k, "2026-10-20|") && !strings.HasPrefix(k, "2026-10-21|") {
 			delete(got, k)
@@ -543,6 +544,10 @@ func TestHourlyMismatchJudgedPerDay(t *testing.T) {
 	m := sink.metrics()
 	if m[prev.Format(record.DateLayout)+"|"+MetricLinesTotal+"|"] != 2400 {
 		t.Fatalf("the previous day must be emitted whole: %v", m)
+	}
+	// 読み終えた時の数 (ADR 0109): 前の日は 24。止めた日は出さない (下の検査。読み終えていない日として量の判定もしない)
+	if m[prev.Format(record.DateLayout)+"|"+MetricLinesHours+"|"] != 24 {
+		t.Fatalf("lines_hours of the previous day: %v", m)
 	}
 	for k := range m {
 		if strings.HasPrefix(k, day.Format(record.DateLayout)) {

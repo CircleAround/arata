@@ -542,6 +542,15 @@ func (c *Collector) emitFormat(ctx context.Context, qs []MergedQuery, lines dayC
 			}
 		}
 	}
+	hours, err := c.linesHours(ctx, qs[0].Name, from, to)
+	if err != nil {
+		return err
+	}
+	for _, day := range sortedDays(hours) {
+		if err := sink.Emit(ctx, c.metric(day, MetricLinesHours, "", hours[day][MetricLinesHours])); err != nil {
+			return err
+		}
+	}
 	if c.stats.Total == 0 {
 		if c.hourly() {
 			c.coveredTo = to // 行が無い時も読み終えた
@@ -564,6 +573,47 @@ func (c *Collector) emitFormat(ctx context.Context, qs []MergedQuery, lines dayC
 		c.coveredTo = to
 	}
 	return err
+}
+
+// linesHours は [from の日の頭, to) の日ごとの、読み終えた時の数 (lines_hours。ADR 0109 の 2 節)。
+//
+// 決定: 行が 1 本も無い日は Insights の結果に行が出ず、lines_total が残らない。「完全に止まった日」と「収集していない日」を
+// 見分けるため、行の有無によらず読み終えた時を数える。時の単位で読むソース (ADR 0065) は、その日の部分の行のある時の数
+// (行が 0 の時も部分は残る)。日の頭から読むソースは、読んだ範囲 [from, to) が覆った時の数 (to は今 − ingest_delay より先にしない。
+// 取り込み中の時を読み終えたと数えない)。FORMAT_MISMATCH で止めた日は呼ぶ側が to で外す (値を出さない日は読み終えていない)
+func (c *Collector) linesHours(ctx context.Context, first string, from, to time.Time) (dayCounts, error) {
+	out := dayCounts{}
+	if c.hourly() {
+		for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
+			_, n, err := c.Parts.Parts(ctx, c.src.ID, first, d, minTime(d.AddDate(0, 0, 1), to))
+			if err != nil {
+				return nil, err
+			}
+			out.add(d.Format(record.DateLayout), MetricLinesHours, float64(n))
+		}
+		return out, nil
+	}
+	if lim := c.Now().UTC().Add(-c.src.IngestDelay); to.After(lim) {
+		to = lim
+	}
+	to = to.UTC().Truncate(time.Hour)
+	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
+		start := d
+		if from.After(start) {
+			start = from.UTC().Add(time.Hour - time.Nanosecond).Truncate(time.Hour) // 途中から読んだ時は数えない
+		}
+		if n := minTime(d.AddDate(0, 0, 1), to).Sub(start) / time.Hour; n > 0 {
+			out.add(d.Format(record.DateLayout), MetricLinesHours, float64(n))
+		}
+	}
+	return out, nil
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 // linesByDay は解釈率の行を日ごとの lines_total・lines_matched にする。
