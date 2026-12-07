@@ -222,6 +222,10 @@ var evidenceSpecs = map[string]evidenceSpec{
 		}
 	}},
 	// 凍結の急増は平常帯を超えた時、API の鍵は凍結のあった時と、日の数がしきい値の何段目か (ADR 0106 の 6 節)。数は入れない
+	// ラベルの急増は平常帯を超えた時 (ADR 0106 の 6 節)
+	"waf_label_spike": {names: []string{"hours"}, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "hours", evStrings(d["hours"])...)
+	}},
 	"account_suspension": {names: []string{"hours", "count"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...) // 急増は超えた時、API の鍵は凍結のあった時
 		if n, ok := evNum(d["count_steps"]); ok {

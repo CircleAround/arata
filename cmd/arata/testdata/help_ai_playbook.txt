@@ -54,4 +54,5 @@ LLM はこの手順に沿って、根拠 (finding の `data`) と利用者の事
 | user_multi_source | 同じ利用者が 1 時間に多数の広い送り元から使われた | `arata help ai playbook user_multi_source` |
 | user_path_breadth | ログインした利用者が触ったパスの型の多さ | `arata help ai playbook user_path_breadth` |
 | waf_block_trend | WAF の BLOCK の変化 | `arata help ai playbook waf_block_trend` |
+| waf_label_spike | WAF のマネージドのラベルの急増 | `arata help ai playbook waf_label_spike` |
 | waf_review | WAF の修正提案の候補 | `arata help ai playbook waf_review` |

@@ -94,3 +94,37 @@ func FuzzWAFManagedLabel(f *testing.F) {
 		}
 	})
 }
+
+// waf_label_spike (ADR 0106 の 3 節の 2 段目・7 節)。labels は waf_managed_labels.labels の部分集合で、時の値の要る判定なので
+// waf_managed_labels の sources に collect: hourly のソースが要る。閾値の既定は 7 節の仮の値。
+func TestWAFLabelSpike(t *testing.T) {
+	d := DefaultChecks().WAFLabelSpike
+	if len(d.Labels) != 0 || d.Baseline.BaselineDays != 14 || d.Baseline.MinBaselineDays != 7 || d.Baseline.Factor != 3 || d.Baseline.MinCount != 20 {
+		t.Fatalf("既定: %+v", d)
+	}
+	hourly := logsSource("    format: wafv2\n    collect: hourly\n")
+	managed := "checks:\n  waf_managed_labels:\n    sources: [web]\n    labels: [" + atpMissing + ", " + acfpCreate + "]\n"
+	cfg, err := Load(write(t, hourly+managed+"  waf_label_spike:\n    labels: ["+acfpCreate+"]\n    min_count: 30\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cfg.Checks.WAFLabelSpike; strings.Join(c.Labels, ",") != acfpCreate || c.Baseline.MinCount != 30 {
+		t.Fatalf("%+v", c)
+	}
+	for _, c := range []struct{ name, src, spike, want string }{
+		{"数えないラベル", hourly, "labels: [" + acfpMissing + "]", "waf_managed_labels.labels"},
+		{"重複", hourly, "labels: [" + acfpCreate + ", " + acfpCreate + "]", "twice"},
+		{"時の単位で読むソースが無い", logsSource("    format: wafv2\n"), "labels: [" + acfpCreate + "]", "collect: hourly"},
+		{"倍率", hourly, "labels: [" + acfpCreate + "]\n    factor: -1", "factor"},
+		{"日数", hourly, "labels: [" + acfpCreate + "]\n    min_baseline_days: 20", "min_baseline_days"},
+	} {
+		_, err := Load(write(t, c.src+managed+"  waf_label_spike:\n    "+c.spike+"\n"))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+	// labels が空なら、ソースの形を問わない (判定しない)
+	if _, err := Load(write(t, logsSource("    format: wafv2\n")+managed)); err != nil {
+		t.Fatal(err)
+	}
+}

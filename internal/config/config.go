@@ -532,6 +532,9 @@ func (c *Config) Validate() error {
 	if err := c.validateWAFLabelSources(); err != nil {
 		return err
 	}
+	if err := c.validateWAFLabelSpike(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
 	if err := c.validateSignupSources(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}

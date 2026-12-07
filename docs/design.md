@@ -1709,6 +1709,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | trap_hit | hourly | http_user_activity (`sources` のソース) | アプリの罠に当たった送り元。`lock` があれば high、`record` か知らない結果があれば medium。`skip` は報告しない。`names` で数える罠を絞れる。hourly と daily の両方に入る。決定: ADR 0106 の 1 節 | high |
 | account_suspension | hourly | http_user (`sources` の request_lines のソースで、`request.suspension` を書いたもの) | 凍結の急増 (by の種類ごとの時の数が、同じ時の平常帯 (凍結の行を読んだ日の中央値 × `factor`、下限 `min_count`) を超えた) は medium。API の鍵の凍結 (鍵ごとの日・時の平常帯を超えた、平常の無い鍵は `api_key_min_count` 以上) は high。hourly と daily の両方に入る。決定: ADR 0106 の 2 節・追記 | high |
 | account_suspension_open | daily | http_user (表 `suspension_open`) | `open_days` を過ぎて解除されていない凍結が、種類ごとの `max_open` を超えた (state 型)。low、`system` は medium。設定は `checks.account_suspension` を読む。決定: ADR 0106 の 2 節・追記 | medium |
+| waf_label_spike | hourly | waf_action (`waf_managed_labels.sources` の `collect: hourly` の wafv2 のソース。日の値 `waf_label_hour`) | `labels` のラベルの時の数 (WebACL をまたいで足す) が、同じ時の平常帯 (収集した日のうち、ラベルの名前空間が初めて付いた日以後の中央値 × `factor`、下限 `min_count`) を超えた。`min_baseline_days` に満たない間は判定しない。同じ日の signup_burst を related。決定: ADR 0106 の 3 節 | medium |
 | client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B) で、前の `baseline_days` 日に無かった束 (新顔) は medium、あった束 (常連) と前の日の記録が `min_baseline_days` に満たない間は low。A・B とも (系統, a 部と b 部) で束ね、束の 1 時間の件数が `min_count` (仮 20) 未満なら判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
@@ -1762,6 +1763,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | trap_hit | event | `ip\|<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-14 の日の値。複数のソースは足す。`source_ips` は対象外、`shared_sources` は数えて印を付ける。同じ /24・/48 の別の送り元の当たりを `related`・`same_prefix_ips` で指す。record の後に lock が来れば同じ Key のまま high に上がる。証拠の集合 (`names`・`kinds`・`results`・`ids`) を data に置く (ADR 0106 の 6 節) |
 | account_suspension | event | `spike\|<種類>\|<日>`、`api_key\|<鍵の ID>\|<日>` | 重大度だけ (数は入れない) | 材料は 2-16 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める)。証拠は時 (`hours`) と、API の鍵の日の数の段 (`count`) |
 | account_suspension_open | state | `open\|<種類>` | 重大度だけ (数・ID の出入りで changed にしない) | 材料は表 `suspension_open` (5-2)。複数のソースは足す。数が `max_open` 以下に戻れば resolved |
+| waf_label_spike | event | `<ラベル>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_label_hour`。証拠は超えた時 (`hours`)。ACFP のラベルで同じ日に signup_burst があれば `with_signup_burst` |
 | client_mismatch | event | `<系統>\|<JA4 の a 部と b 部>\|<日>` | 重大度 + A の理由 (B は ALPN) | 材料は 2-13 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める) |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 

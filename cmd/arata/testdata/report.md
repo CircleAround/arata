@@ -78,3 +78,4 @@
   - user_multi_source: checks.user_multi_source.sources is empty (nothing to read; see `arata help ai playbook user_multi_source`)
   - user_path_breadth: checks.user_path_breadth.sources is empty (nothing to read; see `arata help ai playbook user_path_breadth`)
   - waf_block_trend: no waf_action source
+  - waf_label_spike: checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`)

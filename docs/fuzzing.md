@@ -48,6 +48,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (証拠) | `FuzzEvidence` | finding の data・Fingerprint (ログ由来)、ストアの証拠の JSON | 切っていない証拠は自分を覆い、和は両方を覆う。重い重大度は軽い証拠に覆われない。JSON を往復しても変わらない。集合は 256 個・値は 200 バイト (正しい UTF-8) に収まり、切った証拠は何にも覆われない (ADR 0103) |
 | `internal/checks` (signup_burst) | `FuzzSignupBurstPrefix` | 束と方法の日の値の key と値 (ログ由来。ADR 0106 の 4 節) | Key は `prefix\|<正規の束>\|<日>` か `via=<方法>\|<日>` で日は窓の日。束の finding は窓の送り元が 2 つ以上で窓の最大が下限以上、data の送り元はどれも束の中。方法の finding の時は 00〜23 の 2 桁だけ |
 | `internal/checks` (account_suspension) | `FuzzAccountSuspension` | 凍結の日の値の key と値 (時・操作者。ログ由来。ADR 0106 の 2 節) | Key は `spike\|<admin・api_key・system>\|<日>` か `api_key\|<ID の形>\|<日>` で日は窓の日。急増は medium、API の鍵は high。data の時は 00〜23 の 2 桁だけ。証拠の段 `count` は 1 以上 |
+| `internal/checks` (waf_label_spike) | `FuzzWAFLabelSpike` | ラベルの時の値の key と値 (WebACL の名前は WAF の設定から。ADR 0106 の 3 節) | Key は `<labels のラベル>\|<日>` で日は窓の日、重大度は medium。data の時は 00〜23 の 2 桁だけで、by_hour の値はしきい値を超え、しきい値は min_count 以上 |
 | `internal/checks` (waf_review) | `FuzzLabelMatches` | WAF の設定のラベル・ルール名・LabelMatchStatement の鍵 | 前の名前空間を省いた鍵は、マネージドのグループのラベルにも WebACL の外のラベルにも一致しない (ADR 0070) |
 | | `FuzzQueryLiterals` | 設定の glob・接頭辞・正規表現 | Insights の `/.../` と `"..."` を抜け出さない。Go の regexp でも同じ意味 |
 | | `FuzzParseValues` | Insights の結果の値 | 時刻・日・件数 (有限で負でない)・IP の範囲 |

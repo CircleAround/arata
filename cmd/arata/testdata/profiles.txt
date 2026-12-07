@@ -31,6 +31,7 @@ profile daily (window 24h, max_catchup 7d)
   user_multi_source        hourly   event  explicit
   user_path_breadth        daily    event  default-daily
   waf_block_trend          daily    event  default-daily
+  waf_label_spike          hourly   event  explicit
   PARAM                                        ORIGIN     VALUE
   login_bruteforce.paths                       既定値     [/users/sign_in, /login, /signin]
   login_bruteforce.methods                     既定値     [POST]
@@ -191,6 +192,11 @@ profile daily (window 24h, max_catchup 7d)
   client_mismatch.min_baseline_days            既定値     7
   client_mismatch.exclude_waf_labels           既定値     []
   client_mismatch.exclude_waf_rules            既定値     []
+  waf_label_spike.labels                       既定値     []
+  waf_label_spike.baseline_days                既定値     14
+  waf_label_spike.factor                       既定値     3
+  waf_label_spike.min_count                    既定値     20
+  waf_label_spike.min_baseline_days            既定値     7
   source_volume_drop.sources                   既定値     []
   source_volume_drop.baseline_days             既定値     14
   source_volume_drop.weekday_weeks             既定値     4

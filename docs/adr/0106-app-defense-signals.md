@@ -547,3 +547,15 @@ retention:
   方法の無い登録は数えない。読んだ日が足りない間の注記は出さない (signup_burst は注記を出す仕組みを持たない。後で要れば足す)
 - **束の medium は ack できる**: 同じ日に方法の偏りか罠の当たりが重なれば、同じ Key のまま high に上がる。方法の偏りの medium は上がらないので ack できない
 - **罠は trap_hit の設定に従う**: 束に重ねる罠の当たりは、`trap_hit.sources` のソースと `names` の罠だけ (`skip` は日の値に送り元が無いので重ならない)
+
+### 段 5 (ラベルの急増 `waf_label_spike`) の実装で決めたこと (2026-12-07)
+
+- **`signup_burst` は 0101 の雛形で既に `fast` にある**: 「fast に入れるもの」の残り (`signup_burst` の束) は、雛形の `fast` が hourly と同じ周期のチェックなので既に入っている。束の high (方法の偏り・罠が重なったもの) も 15 分で届く
+- **`waf_label_spike` は `fast` にも入る** (hourly と同じ周期): medium だけなので、`min_severity: high` の `fast` からは届かず、daily が報告する
+- **ソースは `waf_managed_labels.sources`**: 急増のチェックにソースを持たせない (同じソースを 2 か所に書かせない)。時の値は `collect: hourly` のソースにしか無いので、`labels` を書いたら、
+  その中に `collect: hourly` のソースが 1 つは要る (`config check` が止める)。`labels` は `waf_managed_labels.labels` の部分集合で、overrides で変えられない (数えていないラベルを書けば黙って鳴らなくなる)
+- **平常帯に数える日**: ソースを読んだ日 (`lines_total`) のうち、そのソースが時の値を書き始めた日 (どれかのラベルの `waf_label_hour` の最初の日) 以後。日の頭から読んでいた間の日 (時の値が無い) を 0 と数えない。
+  加えて 3 節のとおり名前空間の始まりの日以後。名前空間の無いラベル (`awswaf:managed:token:` など) は、数えるどれかのラベルが初めて付いた日から (そのラベル自身の初めての日にすると、まれなラベルの初めての急増の日に平常帯が無くなる)
+- **蓄積待ちの注記**: `account_suspension` と同じく `coverage.notes` に出す。ただし下限 (`min_count`) を超える時がある日だけ (ふだんの少しのラベルで毎日注記を出さない)
+- **`related` は signup_burst だけ**: `signup_waf_risk` は段 6 で足す。3 節のとおり、`signup_burst` の finding が同じ日にあれば、ラベルの名前空間によらず `related` で指し、ACFP のラベルなら `with_signup_burst: true`。重大度は上げない
+- **片付けは snooze・resolve だけ**: medium のまま上がらないので ack は許さない (0068)

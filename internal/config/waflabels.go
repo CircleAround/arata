@@ -27,6 +27,15 @@ type WAFManagedLabels struct {
 	MissingCredentialMin float64 `yaml:"missing_credential_min"`
 }
 
+// WAFLabelSpike は waf_label_spike (ラベルの時の数の急増。ADR 0106 の 3 節の 2 段目) の設定。
+// ソースは waf_managed_labels.sources のうち collect: hourly のもの (時の値 waf_label_hour は時の単位で読むソースだけにある)。
+type WAFLabelSpike struct {
+	// Labels は急増を見るラベル (waf_managed_labels.labels の部分集合)。空なら判定しない。
+	Labels []string `yaml:"labels"`
+	// Baseline は時間帯ごとの平常帯 (同じ UTC の時の、収集した日の中央値 × factor。下限 min_count)。min_baseline_days に満たない間は判定しない。
+	Baseline Baseline `yaml:",inline"`
+}
+
 // MaxWAFManagedLabels は数えるラベルの上限 (クエリの列の数と長さ)。
 const MaxWAFManagedLabels = 60
 
@@ -113,6 +122,30 @@ func (w WAFManagedLabels) validate() error {
 		return fmt.Errorf("missing_credential_min must be >= 1 (got %g)", w.MissingCredentialMin)
 	}
 	return nil
+}
+
+// validateWAFLabelSpike は waf_label_spike.labels が waf_managed_labels.labels の部分集合で、時の単位で読むソースがあるかを確かめる。
+func (c *Config) validateWAFLabelSpike() error {
+	s := c.Checks.WAFLabelSpike
+	if len(s.Labels) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, l := range s.Labels {
+		if seen[l] {
+			return fmt.Errorf("waf_label_spike: labels: %q is listed twice", l)
+		}
+		seen[l] = true
+		if !containsString(c.Checks.WAFManagedLabels.Labels, l) {
+			return fmt.Errorf("waf_label_spike: labels: %q is not in waf_managed_labels.labels (only counted labels can be judged)", l)
+		}
+	}
+	for _, src := range c.Sources {
+		if c.Checks.WAFManagedLabels.Covers(src.ID) && src.CollectHourly() {
+			return nil
+		}
+	}
+	return fmt.Errorf("waf_label_spike: needs a source in waf_managed_labels.sources with collect: hourly (hourly label counts are written only for such sources)")
 }
 
 // validateWAFLabelSources は waf_managed_labels.sources が wafv2 のソースかを確かめる。
