@@ -274,4 +274,5 @@ func (c UserInactiveAccess) afterResetData(v map[string]float64) (map[string]any
 	return data, line, sensitive
 }
 
-var afterKindLabels = map[string]string{"outbound": "他人に届く書き込み", "email_change": "メールの変更", "password_change": "パスワードの変更", "link_change": "連携の付け外し"}
+// afterKindLabels は after_reset の種類の、通知の言葉。
+var afterKindLabels = map[string]string{"outbound": "他人に届く書き込み", "email_change": "メールの変更", "password_change": "パスワードの変更", "link_change": "連携の付け外し"} // #nosec G101 -- 入口の種類の名前と表示の言葉で、秘密の値ではない
