@@ -11,7 +11,7 @@ import (
 type SignupWAF struct {
 	// Sources はクエリを流す wafv2 のソースの id。
 	Sources []string `yaml:"sources"`
-	// CreationPaths は作成のパス (前方一致・大小文字を問わない。ACFP の作成のパスと同じ値)。POST だけを数える。
+	// CreationPaths は作成のパス (glob の全体一致・大小文字を問わない。ほかのクエリの paths と同じ書き方)。POST だけを数える。
 	CreationPaths []string `yaml:"creation_paths"`
 }
 
@@ -29,7 +29,7 @@ const (
 
 // wafPathPattern は作成のパス・罠の入口のパスの形。クエリの正規表現 (/…/) と文字列 ('…'・"…") から抜け出せない文字だけ
 // (正規表現の特殊な文字のうち . と - は regexLiteral が逃がす)。
-var wafPathPattern = regexp.MustCompile(`^/[A-Za-z0-9/_.~%:@-]{0,200}$`)
+var wafPathPattern = regexp.MustCompile(`^/[A-Za-z0-9/_.~%:@*-]{0,200}$`)
 
 // ValidWAFPath は作成のパス・罠の入口のパスの形か。
 func ValidWAFPath(s string) bool { return wafPathPattern.MatchString(s) }

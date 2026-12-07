@@ -40,7 +40,7 @@ type TrapHit struct {
 	Sources []string `yaml:"sources"`
 	// Names は数える罠の名前。空なら形に合う全部。
 	Names []string `yaml:"names"`
-	// WAFPaths は罠の入口のパス (前方一致・大小文字を問わない。メソッドは問わない)。signup_waf のクエリで送り元の JA4 を引き、
+	// WAFPaths は罠の入口のパス (glob の全体一致・大小文字を問わない。メソッドは問わない)。signup_waf のクエリで送り元の JA4 を引き、
 	// 同じ JA4 の別の送り元の finding を related で指す (ADR 0106 の 1 節)。signup_waf.sources が要る。
 	WAFPaths []string `yaml:"waf_paths"`
 }

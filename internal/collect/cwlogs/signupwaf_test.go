@@ -3,6 +3,7 @@ package cwlogs
 import (
 	"context"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -41,8 +42,8 @@ func TestSignupWAFQuery(t *testing.T) {
 	}
 	col := signupWAFColumn(riskHigh)
 	for _, want := range []string{
-		`| parse path /(?i)^(?<sw_create>(?:\/users|\/api\/signup))/`,
-		`| parse path /(?i)^(?<sw_trap>(?:\/fake-admin))/`,
+		`| parse path /(?i)^(?<sw_create>(?:\/users|\/api\/signup))([?#].*)?$/`,
+		`| parse path /(?i)^(?<sw_trap>(?:\/fake-admin))([?#].*)?$/`,
 		`| filter (method = "POST" and ispresent(sw_create)) or ispresent(sw_trap)`,
 		`| fields ispresent(sw_create) as cp, ispresent(sw_trap) as tp, strcontains(@message, '"name":"` + riskHigh + `"') as ` + signupWAFField(col),
 		`| stats count(*) as n, sum(` + signupWAFField(col) + `) as ` + col + ` by bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp`,
@@ -69,6 +70,43 @@ func TestSignupWAFQuery(t *testing.T) {
 
 func swRow(at, ip, ja4, method, cp, tp string, n int) map[string]string {
 	return cwlogstest.Rows("t", at, "ip", ip, "ja4", ja4, "action", "ALLOW", "method", method, "cp", cp, "tp", tp, "n", strconv.Itoa(n))
+}
+
+// パスは glob の全体一致 (ほかのクエリの paths と同じ。問い合わせとフラグメントは見ない)。前方一致にしない:
+// /users を書いたとき /users/password (パスワードの再設定) の POST を作成に数えない。Insights の正規表現を Go の regexp で確かめる。
+func TestSignupWAFPathMatch(t *testing.T) {
+	c := signupWAFChecks()
+	c.SignupWAF.CreationPaths = []string{"/users", "/api/*/signup", "/d/:id/join"}
+	q, err := SignupWAFQuery(Profile{}, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := parseLineRegex(t, q.Query, "sw_create")
+	for path, want := range map[string]bool{
+		"/users": true, "/Users": true, "/users?ref=top": true, "/users#x": true, "/api/v2/signup": true, "/d/123/join": true,
+		"/users/password": false, "/users/sign_in": false, "/users2": false, "/x/users": false, "/api/v2/x/signup": false, "/d/abc/join": false,
+	} {
+		if got := re.MatchString(path); got != want {
+			t.Errorf("%s: %v, want %v", path, got, want)
+		}
+	}
+	trap := parseLineRegex(t, q.Query, "sw_trap")
+	if !trap.MatchString("/fake-admin") || trap.MatchString("/fake-admin/x") {
+		t.Fatalf("trap: %s", trap)
+	}
+}
+
+// parseLineRegex はクエリの `| parse path /…(?<name>…)…/` の行の正規表現を Go の regexp にする。
+func parseLineRegex(t *testing.T, q, name string) *regexp.Regexp {
+	t.Helper()
+	for _, line := range strings.Split(q, "\n") {
+		if strings.HasPrefix(line, "| parse path /") && strings.Contains(line, "(?<"+name+">") {
+			body := strings.TrimSuffix(strings.TrimPrefix(line, "| parse path /"), "/")
+			return regexp.MustCompile(strings.Replace(body, "(?<", "(?P<", -1))
+		}
+	}
+	t.Fatalf("no parse for %s in\n%s", name, q)
+	return nil
 }
 
 func TestSignupWAFDays(t *testing.T) {
@@ -176,6 +214,36 @@ func FuzzSignupWAFDays(f *testing.F) {
 					}
 				}
 			}
+		}
+	})
+}
+
+// 作成のパスは利用者の設定 (ADR 0041)。config.ValidWAFPath を通った任意のパスで、クエリの正規表現を確かめる。
+// 守る規則:
+//   - 正規表現は Go でも読める (Insights の /…/ から抜け出さない)
+//   - glob の文字 (`*`) と `:id` の無いパスは、そのパス自身と、問い合わせを付けたものに当たる
+//   - どのパスも、後ろに区間を足したもの (`<パス>/zz`) には当たらない (前方一致にしない)。`**` を含むものは除く
+func FuzzSignupWAFPathRegex(f *testing.F) {
+	for _, s := range []string{"/users", "/api/*/signup", "/d/:id/join", "/a/**", "/", "/users/", "/a.b", "/A~b%2F@c:d"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, p string) {
+		if !config.ValidWAFPath(p) {
+			return
+		}
+		c := signupWAFChecks()
+		c.SignupWAF.CreationPaths = []string{p}
+		q, err := SignupWAFQuery(Profile{}, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		re := parseLineRegex(t, q.Query, "sw_create")
+		literal := !strings.Contains(p, "*") && !strings.Contains(p+"/", "/:id/")
+		if literal && (!re.MatchString(p) || !re.MatchString(p+"?a=1")) {
+			t.Fatalf("%q does not match itself: %s", p, re)
+		}
+		if !strings.Contains(p, "**") && re.MatchString(p+"/zz") {
+			t.Fatalf("%q matches %q: %s", p, p+"/zz", re)
 		}
 	})
 }
