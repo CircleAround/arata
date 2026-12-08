@@ -69,9 +69,9 @@ const (
 	MetricDestWindowRequests   = "dest_window_requests"    // key = <ip>。その窓の要求の数
 	MetricDestWindowOp         = "dest_window_op"          // key = <ip>|<入口>。その窓の入口ごとの宛先の数
 	MetricDestWindowOpRequests = "dest_window_op_requests" // key = <ip>|<入口>。その窓の入口ごとの要求の数
-	MetricDestGroupWindowMax   = "dest_group_window_max"   // key = <group>。その日に始まる、IP が 2 つ以上の窓の最大の宛先の数 (destStoreMin 以上だけ)
-	MetricDestGroupWindowAt    = "dest_group_window_at"    // key = <group>。最大になった窓の始まり (UNIX 秒)
-	MetricDestGroupWindowIPs   = "dest_group_window_ips"   // key = <group>。その窓の送り元の IP の数
+	MetricDestGroupWindowMax   = "dest_group_window_max"   // #nosec G101 -- 日の値の名前で、秘密の値は含まない。key = <group>。その日に始まる、IP が 2 つ以上の窓の最大の宛先の数 (destStoreMin 以上だけ)
+	MetricDestGroupWindowAt    = "dest_group_window_at"    // #nosec G101 -- 日の値の名前で、秘密の値は含まない。key = <group>。最大になった窓の始まり (UNIX 秒)
+	MetricDestGroupWindowIPs   = "dest_group_window_ips"   // #nosec G101 -- 日の値の名前で、秘密の値は含まない。key = <group>。その窓の送り元の IP の数
 )
 
 // DestQuery は D。request_lines でない・送り元を取り出さない・request.dest の無い形式なら誤り (config check が先に止める)。
