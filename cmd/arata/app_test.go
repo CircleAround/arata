@@ -66,8 +66,9 @@ func TestDoctor(t *testing.T) {
 			t.Fatalf("exit %d\n%s%s", code, c.stdout, c.stderr)
 		}
 		compareGolden(t, "doctor.txt", c.stdout.Bytes())
-		// appConfig は daily だけなので hourly のチェックが入っていない。warn は終了コードを変えず、標準エラーに CHECK_UNUSED を出す
-		if strings.Join(c.codes(), ",") != "CHECK_UNUSED" {
+		// appConfig は daily だけなので hourly のチェックが入っていない。warn は終了コードを変えず、標準エラーに CHECK_UNUSED を出す。
+		// 設定を書いていないチェック (endpoint_abuse など) は CHECK_IDLE を 1 行 (ADR 0118)
+		if strings.Join(c.codes(), ",") != "CHECK_UNUSED,CHECK_IDLE" {
 			t.Fatalf("codes: %v", c.codes())
 		}
 		if strings.Contains(c.stdout.String(), "carol") {
@@ -190,8 +191,8 @@ func TestNewLogGroup(t *testing.T) {
 		t.Fatalf("run exit %d: %s", code, c.stderr)
 	}
 	// appConfig は daily だけなので CHECK_UNUSED (warn)。偽のログは集計の行を返さないので、2 つのソースが「窓に行が無い」(NO_LOG_LINES) を出す
-	// (この WARN は前からあり、code が付いた。ADR 0054)
-	if codes := strings.Join(c.codes(), ","); codes != "CHECK_UNUSED,NO_LOG_LINES,NO_LOG_LINES" {
+	// (この WARN は前からあり、code が付いた。ADR 0054)。appConfig の daily には設定を書いていないチェックがあるので CHECK_IDLE (ADR 0118)
+	if codes := strings.Join(c.codes(), ","); codes != "CHECK_UNUSED,NO_LOG_LINES,NO_LOG_LINES,CHECK_IDLE" {
 		t.Fatalf("codes: %v", codes)
 	}
 }

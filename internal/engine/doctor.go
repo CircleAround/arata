@@ -161,6 +161,14 @@ func Doctor(ctx context.Context, cfg *config.Config, deps Deps, window time.Dura
 			deps.Logger.Warn("doctor found unused checks", "code", row.Code, "item", row.Item, "detail", row.Detail)
 		}
 	}
+	// 決定 (ADR 0118): idle のチェックは run と同じく 1 行にまとめる (理由は表の行ごと)
+	if idle := IdleChecks(cfg, deps.Registry); len(idle) > 0 {
+		names := make([]string, 0, len(idle))
+		for _, ic := range idle {
+			names = append(names, ic.Check)
+		}
+		deps.Logger.Warn("doctor found checks in profiles that watch nothing because of the config", "code", CodeCheckIdle, "checks", names)
+	}
 	return d.res
 }
 
@@ -883,75 +891,19 @@ func (d *doctor) pathIDs(ctx context.Context, src config.Source, c *cwlogs.Colle
 	}
 }
 
-// checks は各プロファイルのチェックのうち、必要なレコードを出すソースが無いものを警告する。
+// checks は各プロファイルのチェックのうち、設定のせいで何も見ないもの (設定が空・必要なレコードを出すソースが無い) を警告する。
+// 決定 (ADR 0118): 判定は run・config check と同じ IdleChecks。行に CHECK_IDLE の code を付ける。
 func (d *doctor) checks() {
-	available := map[record.Kind]bool{}
-	for _, src := range d.cfg.Sources {
-		for _, k := range kindsOf(d.cfg, src) {
-			available[k] = true
-		}
-	}
-	missing := map[string]map[string]bool{} // check → profiles
-	reasons := map[string]string{}
-	profiles := make([]string, 0, len(d.cfg.Profiles))
-	for p := range d.cfg.Profiles {
-		profiles = append(profiles, p)
-	}
-	sort.Strings(profiles)
 	for _, u := range append(UnknownChecks(d.cfg, d.deps.Registry), MinSeverityStateChecks(d.cfg, d.deps.Registry)...) {
 		d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "check", Status: DoctorNG, Code: CodeConfigInvalid, Detail: u})
-	}
-	for _, pname := range profiles {
-		// 設定が空で何も見ないチェック (log_hygiene。ADR 0050) は、設定の値で組んだチェックに理由を聞く (deps.Registry は既定値)
-		configured := checks.NewRegistryFor(d.cfg.ChecksFor(pname))
-		configured.SetPathIDSources(d.cfg.PathIDSources())
-		for _, name := range d.cfg.Profiles[pname].ExpandChecks(d.deps.Registry.Defaults()) {
-			c, ok := d.deps.Registry.Get(name)
-			if !ok {
-				continue
-			}
-			if cc, ok := configured.Get(name); ok {
-				if dis, ok := cc.(checks.Disabler); ok && dis.Disabled() != "" {
-					if missing[name] == nil {
-						missing[name] = map[string]bool{}
-					}
-					missing[name][pname] = true
-					reasons[name] = dis.Disabled()
-					continue
-				}
-			}
-			needs := c.Needs()
-			if sn, ok := c.(checks.StoredNeeder); ok {
-				needs = append(append([]record.Kind{}, needs...), sn.StoredNeeds()...)
-			}
-			for _, k := range needs {
-				if !available[k] {
-					if missing[name] == nil {
-						missing[name] = map[string]bool{}
-					}
-					missing[name][pname] = true
-					reasons[name] = fmt.Sprintf("no %s source", k)
-				}
-			}
-		}
 	}
 	if unused := UnusedChecks(d.cfg, d.deps.Registry); len(unused) > 0 {
 		d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "check", Status: DoctorWarn, Code: CodeCheckUnused,
 			Detail: fmt.Sprintf("どのプロファイルにも入っていない (実行されない): %s", strings.Join(unused, ", "))})
 	}
-	names := make([]string, 0, len(missing))
-	for n := range missing {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		ps := make([]string, 0, len(missing[n]))
-		for p := range missing[n] {
-			ps = append(ps, p)
-		}
-		sort.Strings(ps)
-		d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "check", Status: DoctorWarn,
-			Detail: fmt.Sprintf("%s は skip される: %s (profile %s)", n, reasons[n], strings.Join(ps, ", ")), Hint: logsGuideHint(LogsGuideChecks)})
+	for _, ic := range IdleChecks(d.cfg, d.deps.Registry) {
+		d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "check", Status: DoctorWarn, Code: CodeCheckIdle,
+			Detail: fmt.Sprintf("%s は skip される: %s (profile %s)", ic.Check, ic.Reason, strings.Join(ic.Profiles, ", ")), Hint: logsGuideHint(LogsGuideChecks)})
 	}
 }
 

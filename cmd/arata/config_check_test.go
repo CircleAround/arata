@@ -158,8 +158,12 @@ func TestConfigCheckRules(t *testing.T) {
 func TestConfigCheckExamples(t *testing.T) {
 	c := newCLI(t)
 	c.offline()
-	if code := c.run("config", "check", "-c", filepath.Join("..", "..", "examples", "arata.yaml")); code != 0 || strings.Contains(c.stdout.String(), "warn") {
-		t.Fatalf("exit %d\n%s%s", code, c.stdout, c.stderr)
+	// 見本は default-* を使うので、設定を書くまで何も見ないチェック (CHECK_IDLE。ADR 0118) の warn だけは出る (雛形と同じ)。それ以外の warn は出さない
+	out := c.checkJSON(0, "-c", filepath.Join("..", "..", "examples", "arata.yaml"))
+	for _, r := range out.Rows {
+		if r.Status != "ok" && r.Code != "CHECK_IDLE" {
+			t.Fatalf("example: %+v", r)
+		}
 	}
 }
 
@@ -181,7 +185,13 @@ func TestConfigCheckShowsRelativePaths(t *testing.T) {
 		t.Fatalf("exit %d\n%s%s", code, c.stdout, c.stderr)
 	}
 	want := "ok    config.yaml: name acme, sources 1, profiles 3\nng    allowlist.yaml:2: principals[0]: expires \"2027/03/31\": want YYYY-MM-DD\n"
-	if c.stdout.String() != want {
+	var got strings.Builder
+	for _, l := range strings.SplitAfter(c.stdout.String(), "\n") {
+		if !strings.Contains(l, "watches nothing") { // CHECK_IDLE の行 (ADR 0118) は TestConfigCheckIdleChecks が見る
+			got.WriteString(l)
+		}
+	}
+	if got.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", c.stdout, want)
 	}
 }

@@ -11,6 +11,314 @@
     },
     {
       "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "access_analyzer watches nothing (reports 0 findings without looking): no access_analyzer source (profile weekly)",
+      "code": "CHECK_IDLE",
+      "check": "access_analyzer",
+      "profiles": [
+        "weekly"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "account_suspension watches nothing (reports 0 findings without looking): checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "account_suspension",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "account_suspension_open watches nothing (reports 0 findings without looking): checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "account_suspension_open",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "client_mismatch watches nothing (reports 0 findings without looking): checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "client_mismatch",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "cost_anomaly watches nothing (reports 0 findings without looking): no cost_anomaly source (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "cost_anomaly",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "credential_hygiene watches nothing (reports 0 findings without looking): no iam_credential_report source (profile weekly)",
+      "code": "CHECK_IDLE",
+      "check": "credential_hygiene",
+      "profiles": [
+        "weekly"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "endpoint_abuse watches nothing (reports 0 findings without looking): checks.endpoint_abuse.endpoints is empty (nothing to watch; see `arata help ai playbook endpoint_abuse`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "endpoint_abuse",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "endpoint_denied_spike watches nothing (reports 0 findings without looking): checks.endpoint_denied_spike.sources, statuses or groups is empty (nothing to count; see `arata help ai playbook endpoint_denied_spike`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "endpoint_denied_spike",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "guardduty_findings watches nothing (reports 0 findings without looking): no guardduty source (profile weekly)",
+      "code": "CHECK_IDLE",
+      "check": "guardduty_findings",
+      "profiles": [
+        "weekly"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "log_hygiene watches nothing (reports 0 findings without looking): checks.log_hygiene.sources is empty (nothing to read; see `arata help ai playbook log_hygiene`) (profile weekly)",
+      "code": "CHECK_IDLE",
+      "check": "log_hygiene",
+      "profiles": [
+        "weekly"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "login_bruteforce watches nothing (reports 0 findings without looking): no http_access source (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "login_bruteforce",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "posture watches nothing (reports 0 findings without looking): no posture_item source (profile weekly)",
+      "code": "CHECK_IDLE",
+      "check": "posture",
+      "profiles": [
+        "weekly"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "probe_paths watches nothing (reports 0 findings without looking): no http_access source (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "probe_paths",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "rate_limited_ip watches nothing (reports 0 findings without looking): no http_access source (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "rate_limited_ip",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "signin_session watches nothing (reports 0 findings without looking): checks.signin_session.session_lookback is not set (no default; set it to the longest sign-in session duration, e.g. 3d. See `arata help ai playbook signin_session`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "signin_session",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "signup_burst watches nothing (reports 0 findings without looking): checks.signup_burst.sources and path_sources are empty (nothing to read; see `arata help ai playbook signup_burst`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "signup_burst",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "signup_waf_risk watches nothing (reports 0 findings without looking): checks.signup_waf_risk.labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook signup_waf_risk`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "signup_waf_risk",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "source_volume_drop watches nothing (reports 0 findings without looking): checks.source_volume_drop.sources is empty (nothing to read; see `arata help ai playbook source_volume_drop`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "source_volume_drop",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "trap_hit watches nothing (reports 0 findings without looking): checks.trap_hit.sources is empty (nothing to read; see `arata help ai playbook trap_hit`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "trap_hit",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "unused_region_activity watches nothing (reports 0 findings without looking): no unused_region_event source (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "unused_region_activity",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "user_denied watches nothing (reports 0 findings without looking): checks.user_denied.sources is empty (nothing to read; see `arata help ai playbook user_denied`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "user_denied",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "user_id_enumeration watches nothing (reports 0 findings without looking): checks.user_id_enumeration.sources is empty (nothing to read; see `arata help ai playbook user_id_enumeration`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "user_id_enumeration",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "user_inactive_access watches nothing (reports 0 findings without looking): checks.user_inactive_access.sources is empty (nothing to read; see `arata help ai playbook user_inactive_access`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "user_inactive_access",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "user_multi_source watches nothing (reports 0 findings without looking): checks.user_multi_source.sources is empty (nothing to read; see `arata help ai playbook user_multi_source`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "user_multi_source",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "user_path_breadth watches nothing (reports 0 findings without looking): checks.user_path_breadth.sources is empty (nothing to read; see `arata help ai playbook user_path_breadth`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "user_path_breadth",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "waf_block_trend watches nothing (reports 0 findings without looking): no waf_action source (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "waf_block_trend",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "waf_label_spike watches nothing (reports 0 findings without looking): checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "waf_label_spike",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "waf_review watches nothing (reports 0 findings without looking): no waf_config source (profile weekly)",
+      "code": "CHECK_IDLE",
+      "check": "waf_review",
+      "profiles": [
+        "weekly"
+      ]
+    },
+    {
+      "status": "warn",
       "item": "allowlist",
       "path": "<dir>/allowlist.yaml",
       "line": 7,

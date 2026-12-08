@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/CircleAround/arata/internal/report/schema"
 )
@@ -203,15 +204,47 @@ func runCoverageLines(r *schema.Report, z Zone) []string {
 		out = append(out, "", "*形式の解釈率の警告*")
 		out = append(out, fmts...)
 	}
-	if len(r.Coverage.ChecksSkipped) > 0 {
-		var ss []string
-		for _, s := range r.Coverage.ChecksSkipped {
-			ss = append(ss, s.Check+" ("+s.Reason+")")
+	// 決定 (ADR 0118 の 3 節): 設定のせいで何も見ないチェック (cause: idle) は「スキップしたチェック」に出さない
+	// (今回取れなかったのではなく設定の状態で、hourly のたびに同じ行が出ると読み飛ばされる)。週次の報告にだけ 1 行で出す (idleLine)
+	var ss []string
+	for _, s := range r.Coverage.ChecksSkipped {
+		if s.Cause == "idle" {
+			continue
 		}
+		ss = append(ss, s.Check+" ("+s.Reason+")")
+	}
+	if len(ss) > 0 {
 		sort.Strings(ss)
 		out = append(out, "", "*スキップしたチェック*: "+Escape(strings.Join(ss, ", ")))
 	}
+	if l := idleLine(r); l != "" {
+		out = append(out, "", l)
+	}
 	return out
+}
+
+// idleWeeklyWindow は idle の行を出す報告の窓の下限 (weekly のプロファイル。窓の 7 日に、ずれの余裕を見た値)。
+const idleWeeklyWindow = 6 * 24 * time.Hour
+
+// idleLine は、窓が idleWeeklyWindow 以上の報告に、設定のせいで何も見ないチェック (cause: idle) の名前を 1 行で出す (ADR 0118 の 3 節)。
+// 規則で決め、LLM に任せない。窓が読めない報告と、idle が無い報告では "" (何も出さない)。理由はチェックごとに長いので出さず、doctor を案内する。
+func idleLine(r *schema.Report) string {
+	from, err1 := time.Parse(time.RFC3339, r.Window.From)
+	to, err2 := time.Parse(time.RFC3339, r.Window.To)
+	if err1 != nil || err2 != nil || to.Sub(from) < idleWeeklyWindow {
+		return ""
+	}
+	var names []string
+	for _, s := range r.Coverage.ChecksSkipped {
+		if s.Cause == "idle" {
+			names = append(names, s.Check)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("*設定上動いていないチェック* %d 個 (0 件は平常ではなく、何も見ていない。理由は `arata doctor`): %s", len(names), Escape(oneLine(strings.Join(names, ", "))))
 }
 
 var emptySection = regexp.MustCompile(`^## .* \(0\)$`)

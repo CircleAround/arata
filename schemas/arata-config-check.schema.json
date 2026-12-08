@@ -45,7 +45,7 @@
           ]
         },
         "item": {
-          "description": "検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧)。開いた語彙",
+          "description": "検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧、check = プロファイルのチェック)。開いた語彙",
           "type": "string"
         },
         "path": {
@@ -59,6 +59,21 @@
         "message": {
           "description": "人向けの文。文言は固定しない (機械で読まない)",
           "type": "string"
+        },
+        "code": {
+          "description": "機械が読む種類 (分かる行だけ。CHECK_IDLE = プロファイルに入っているが設定のせいで何も見ないチェック。ADR 0118)。開いた語彙",
+          "type": "string"
+        },
+        "check": {
+          "description": "item が check の行の、チェックの名前",
+          "type": "string"
+        },
+        "profiles": {
+          "description": "item が check の行の、そのチェックが入っているプロファイル (名前の順)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

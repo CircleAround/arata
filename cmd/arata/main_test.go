@@ -366,7 +366,7 @@ func TestExitCodes(t *testing.T) {
 		if sf := cov["sources_failed"].([]any)[0].(map[string]any); sf["source"] != "trail" || sf["code"] != "ACCESS_DENIED" {
 			t.Fatalf("sources_failed: %v", sf)
 		}
-		if strings.Join(c.codes(), ",") != "ACCESS_DENIED" {
+		if strings.Join(c.codes(), ",") != "ACCESS_DENIED,CHECK_IDLE" { // CHECK_IDLE: 設定を書いていないチェック (ADR 0118)
 			t.Fatalf("codes %v", c.codes())
 		}
 		var line map[string]any

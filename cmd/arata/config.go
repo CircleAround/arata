@@ -184,11 +184,14 @@ type configCheckOutput struct {
 }
 
 type configCheckRow struct {
-	Status  string `json:"status" jsonschema:"enum=ok|warn|ng|skip" desc:"ng が 1 つでもあれば終了コード 2"`
-	Item    string `json:"item" desc:"検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧)。開いた語彙"`
-	Path    string `json:"path,omitempty" desc:"その行が指すファイル (カレントディレクトリの下なら相対パス)。検査していない行 (skip) には無い"`
-	Line    int    `json:"line,omitempty" desc:"ファイルの中の行 (分かるときだけ)"`
-	Message string `json:"message" desc:"人向けの文。文言は固定しない (機械で読まない)"`
+	Status   string   `json:"status" jsonschema:"enum=ok|warn|ng|skip" desc:"ng が 1 つでもあれば終了コード 2"`
+	Item     string   `json:"item" desc:"検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧、check = プロファイルのチェック)。開いた語彙"`
+	Path     string   `json:"path,omitempty" desc:"その行が指すファイル (カレントディレクトリの下なら相対パス)。検査していない行 (skip) には無い"`
+	Line     int      `json:"line,omitempty" desc:"ファイルの中の行 (分かるときだけ)"`
+	Message  string   `json:"message" desc:"人向けの文。文言は固定しない (機械で読まない)"`
+	Code     string   `json:"code,omitempty" desc:"機械が読む種類 (分かる行だけ。CHECK_IDLE = プロファイルに入っているが設定のせいで何も見ないチェック。ADR 0118)。開いた語彙"`
+	Check    string   `json:"check,omitempty" desc:"item が check の行の、チェックの名前"`
+	Profiles []string `json:"profiles,omitempty" desc:"item が check の行の、そのチェックが入っているプロファイル (名前の順)"`
 }
 
 func newConfigCheckCmd(d *Deps, g *globalFlags) *subcmd.Command {
@@ -281,6 +284,12 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 				}
 			} else {
 				row("ok", "config", abs, 0, fmt.Sprintf("name %s, sources %d, profiles %d", cfg.Name, len(cfg.Sources), len(cfg.Profiles)))
+				// 決定 (ADR 0118): プロファイルに入っているが、設定のせいで何も見ないチェック (設定が空・要る記録を出すソースが無い) は warn。
+				// 動かないこと自体は誤りではない (雛形のまま置いている設定もある) ので ng にしない。判定は run・doctor と同じ
+				for _, ic := range engine.IdleChecks(cfg, reg) {
+					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "check", Path: abs, Code: engine.CodeCheckIdle, Check: ic.Check, Profiles: ic.Profiles,
+						Message: fmt.Sprintf("%s watches nothing (reports 0 findings without looking): %s (profile %s)", ic.Check, ic.Reason, strings.Join(ic.Profiles, ", "))})
+				}
 			}
 			// 決定 (ADR 0095 の 2 節): ip_ranges は書いたときだけ見る (書かなければ行も出さない。引かないのが既定)
 			var ranges *ipranges.Table

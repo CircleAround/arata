@@ -86,6 +86,10 @@ func QuietText(in *Input, d Decision, r Rules, warnings []string) string {
 	lines := head(d.Route, r, "", warnings)
 	lines = append(lines, fmt.Sprintf("*%s* %s 〜 %s: 新規なし (変化・再発なし、取得の失敗なし。未対応 %d 件)",
 		Escape(title(in)), Escape(in.Zone.Stamp(in.Run.Window.From)), Escape(in.Zone.Stamp(in.Run.Window.To)), in.Run.Summary.StillOpen))
+	// 決定 (ADR 0118 の 3 節): 静かな週次の通知にも idle の 1 行を添える (静かな週ほど「見ていない」に気づきにくい)。静かの判定は変えない
+	if l := idleLine(in.Run); l != "" {
+		lines = append(lines, l)
+	}
 	return clipLines(strings.Join(lines, "\n"), MaxTextRunes)
 }
 

@@ -39,7 +39,7 @@ func TestRateLimitedIPNeededKinds(t *testing.T) {
 		t.Fatal("http_user is not needed with user_sources")
 	}
 	c := checks.RateLimitedIP{Config: h.cfg.Checks.RateLimitedIP}
-	if r := skipReason(c, map[record.Kind]bool{record.KindHTTPAccess: true}, nil, map[record.Kind]string{record.KindHTTPUser: "web: no user ids"}); r != "" {
+	if r, _ := skipReason(c, map[record.Kind]bool{record.KindHTTPAccess: true}, nil, map[record.Kind]string{record.KindHTTPUser: "web: no user ids"}, nil); r != "" {
 		t.Fatalf("skipped: %s", r)
 	}
 }

@@ -53,6 +53,15 @@ const (
 // abuseSeries は metric → 日 → key → 値。
 type abuseSeries map[string]series
 
+// Disabled は endpoints が空 (既定) のときの理由 (Disabler。engine が skip にして coverage.checks_skipped に出す)。
+// 決定 (ADR 0118): 黙って 0 件を返すと「平常で 0」と区別できない (実際の監査で見つかった)。何を書けば動くかを理由にする。
+func (c EndpointAbuse) Disabled() string {
+	if len(c.Config.Endpoints) == 0 {
+		return "checks.endpoint_abuse.endpoints is empty (nothing to watch; see `arata help ai playbook endpoint_abuse`)"
+	}
+	return ""
+}
+
 func (c EndpointAbuse) Evaluate(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, error) {
 	ea := c.Config
 	if len(ea.Endpoints) == 0 {
