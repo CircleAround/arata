@@ -193,3 +193,16 @@ func TestEndpointAbuseKeepsExistingChecks(t *testing.T) {
 		t.Fatalf("existing checks changed:\n%s\n%s", a, b)
 	}
 }
+
+// endpoints が空 (既定) なら何も見ない。黙って 0 件にせず、何を書けば動くかを理由にして skip させる (ADR 0118)。
+func TestEndpointAbuseDisabledWithoutEndpoints(t *testing.T) {
+	var d Disabler = EndpointAbuse{Config: config.DefaultChecks().EndpointAbuse}
+	if r := d.Disabled(); !strings.Contains(r, "checks.endpoint_abuse.endpoints") {
+		t.Fatalf("reason: %q", r)
+	}
+	c := config.DefaultChecks().EndpointAbuse
+	c.Endpoints = []config.AbuseEndpoint{{Name: "signup", Paths: []string{"/signup"}}}
+	if r := (EndpointAbuse{Config: c}).Disabled(); r != "" {
+		t.Fatalf("configured: %q", r)
+	}
+}

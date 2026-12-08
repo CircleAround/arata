@@ -63,7 +63,7 @@
   - account_suspension_open: checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`)
   - client_mismatch: checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`)
   - cost_anomaly: no cost_anomaly source
-  - endpoint_abuse: no http_access source
+  - endpoint_abuse: checks.endpoint_abuse.endpoints is empty (nothing to watch; see `arata help ai playbook endpoint_abuse`)
   - endpoint_denied_spike: checks.endpoint_denied_spike.sources, statuses or groups is empty (nothing to count; see `arata help ai playbook endpoint_denied_spike`)
   - login_bruteforce: no http_access source
   - probe_paths: no http_access source

@@ -329,6 +329,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `GITHUB_API_FAILED` | 決定 (ADR 0060): `repo check --github` が GitHub の API を読めなかった (応答の本文は出さない) |
 | `LISTED_QUERY_FAILED` | 決定 (ADR 0069): 一覧の IP に絞った問い合わせ (count_rule_status の listed) が失敗した (警告)。ソースの失敗にはしない (失敗したソースは全部を引き直すので)。その日の印 (`waf_listed_ips_total`) を残さず、次の run で流し直す |
 | `CHECK_UNUSED` | 決定: どのプロファイルにも入っていないチェックがある (警告。run / evaluate / doctor が出す。3 章、ADR 0014) |
+| `CHECK_IDLE` | 決定 (ADR 0118): プロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。設定が空・要る記録を出すソースが無い。run / evaluate は `profile` と `checks` に名前、doctor と config check は行ごと。3 章) |
 
 決定 (ADR 0054): ログの行で機械が読んでよい (安定な) 項目は、`time`・`level` (`DEBUG` / `INFO` / `WARN` / `ERROR`。大文字)・`code`・`source`・`run_id` と、
 aratam の `slack_error`。スキーマは `arata schema log` (`schemas/log.schema.json`)。`msg` は人向けの文で、文言は固定しない。`error` などほかの属性は
@@ -1239,6 +1240,13 @@ profiles:
 - `arata profiles [--format table|json]` は、プロファイルごとに実際に走るチェック (省略記法は展開済み、`via` に explicit / default-<cadence>) と、
   そのチェックのパラメータの値と由来 (`overrides` / `checks:` / 既定値) を出す。どのプロファイルにも入っていないチェックも示す。
 - どのプロファイルにも入っていないチェックがあれば、`run` / `evaluate` は標準エラーに WARN (`code: CHECK_UNUSED`、`checks` に名前) を出し、`doctor` は表に warn 行を出す。終了コードは変えない。
+- 決定 (ADR 0118): プロファイルに入っているが、設定のせいで何も見ないチェック (idle) は、黙って 0 件にしない。idle は (a) 設定が空で何も見ない (`checks.Disabler`。
+  `endpoint_abuse` の `endpoints` が空、`log_hygiene` の `sources` が空など)、(b) 要る記録 (`Needs`、保存済みの集計だけを読むものは `StoredNeeds`) を出すソースが設定に 1 つも無い、のどちらか。
+  設定だけで決まり、判定は engine の `IdleChecks` の 1 か所 (要る記録は各チェックの `Needs` で、logs.md の表も同じ所から作る)。
+  `config check` は warn の行 (`item: check`・`code: CHECK_IDLE`・`check`・`profiles`) を、`doctor` は `CHECK_IDLE` の warn 行を出す。
+  `run` / `evaluate` は idle のチェックを skip し、`coverage.checks_skipped[]` に `cause: idle` を付け、WARN を 1 行 (`code: CHECK_IDLE`、`profile`、`checks` に名前) 出す。
+  終了コードはどれも変えない (雛形のまま置いている設定もある)。`checks_skipped[].cause` はほかに `failed` (要る記録を出すソースがこの回失敗)・
+  `unavailable` (collector が取れないと報告。GuardDuty が無効など)・`not_collected` (出すソースは設定にあるが、この回の run では読まなかった)
 - プロファイル内でチェックのパラメータを上書きできる (`profiles.<name>.overrides.<check>: {...}`)。書かなければ全体の `checks:` の値。
   **上書きできるのは判定のパラメータだけ** (baseline_days / factor / min_count / min_baseline_days / top_ip_min_count / top_n / new_rule_min_count)。
   集計条件 (paths / methods / failure_statuses / statuses / exclude_paths) は Logs Insights の集計クエリに使われ、metrics は (date, source, metric, key) で

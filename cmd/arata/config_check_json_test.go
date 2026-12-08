@@ -46,6 +46,14 @@ source_ips:
 `)
 	out := c.checkJSON(0)
 	compareGolden(t, "config_check.json", c.checkOut())
+	// チェックの行 (CHECK_IDLE。ADR 0118) は TestConfigCheckIdleChecks が見る。ここでは設定と allowlist の行だけを見る
+	var rows []configCheckRow
+	for _, r := range out.Rows {
+		if r.Item != "check" {
+			rows = append(rows, r)
+		}
+	}
+	out.Rows = rows
 	if !out.OK || len(out.Rows) != 3 || strings.Contains(c.stderr.String(), "CONFIG_INVALID") {
 		t.Fatalf("%+v\n%s", out, c.stderr)
 	}
@@ -121,5 +129,27 @@ func TestConfigCheckHelpSecretsAccess(t *testing.T) {
 		if !strings.Contains(c.stdout.String(), want) {
 			t.Errorf("config check help lacks %q:\n%s", want, c.stdout)
 		}
+	}
+}
+
+// プロファイルに入っているが設定のせいで何も見ないチェック (ADR 0118) は warn の行 (item check、code CHECK_IDLE、check に名前)。終了コードは 0。
+func TestConfigCheckIdleChecks(t *testing.T) {
+	c := newCLI(t)
+	c.offline()
+	out := c.checkJSON(0)
+	got := map[string]configCheckRow{}
+	for _, r := range out.Rows {
+		if r.Code == "CHECK_IDLE" {
+			got[r.Check] = r
+		}
+	}
+	if r := got["endpoint_abuse"]; r.Status != "warn" || r.Item != "check" || !strings.Contains(r.Message, "checks.endpoint_abuse.endpoints is empty") {
+		t.Fatalf("endpoint_abuse: %+v", r)
+	}
+	if r := got["login_bruteforce"]; r.Status != "warn" || !strings.Contains(r.Message, "no http_access source") || !strings.Contains(r.Message, "daily") {
+		t.Fatalf("login_bruteforce: %+v", r)
+	}
+	if _, ok := got["root_usage"]; ok || !out.OK {
+		t.Fatalf("rows: %+v", out.Rows)
 	}
 }

@@ -201,91 +201,113 @@
     "checks_skipped": [
       {
         "check": "account_suspension",
-        "reason": "checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension`)"
+        "reason": "checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension`)",
+        "cause": "idle"
       },
       {
         "check": "account_suspension_open",
-        "reason": "checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`)"
+        "reason": "checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`)",
+        "cause": "idle"
       },
       {
         "check": "client_mismatch",
-        "reason": "checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`)"
+        "reason": "checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`)",
+        "cause": "idle"
       },
       {
         "check": "cost_anomaly",
-        "reason": "no cost_anomaly source"
+        "reason": "no cost_anomaly source",
+        "cause": "idle"
       },
       {
         "check": "endpoint_abuse",
-        "reason": "no http_access source"
+        "reason": "checks.endpoint_abuse.endpoints is empty (nothing to watch; see `arata help ai playbook endpoint_abuse`)",
+        "cause": "idle"
       },
       {
         "check": "endpoint_denied_spike",
-        "reason": "checks.endpoint_denied_spike.sources, statuses or groups is empty (nothing to count; see `arata help ai playbook endpoint_denied_spike`)"
+        "reason": "checks.endpoint_denied_spike.sources, statuses or groups is empty (nothing to count; see `arata help ai playbook endpoint_denied_spike`)",
+        "cause": "idle"
       },
       {
         "check": "login_bruteforce",
-        "reason": "no http_access source"
+        "reason": "no http_access source",
+        "cause": "idle"
       },
       {
         "check": "probe_paths",
-        "reason": "no http_access source"
+        "reason": "no http_access source",
+        "cause": "idle"
       },
       {
         "check": "rate_limited_ip",
-        "reason": "no http_access source"
+        "reason": "no http_access source",
+        "cause": "idle"
       },
       {
         "check": "signin_session",
-        "reason": "checks.signin_session.session_lookback is not set (no default; set it to the longest sign-in session duration, e.g. 3d. See `arata help ai playbook signin_session`)"
+        "reason": "checks.signin_session.session_lookback is not set (no default; set it to the longest sign-in session duration, e.g. 3d. See `arata help ai playbook signin_session`)",
+        "cause": "idle"
       },
       {
         "check": "signup_burst",
-        "reason": "checks.signup_burst.sources and path_sources are empty (nothing to read; see `arata help ai playbook signup_burst`)"
+        "reason": "checks.signup_burst.sources and path_sources are empty (nothing to read; see `arata help ai playbook signup_burst`)",
+        "cause": "idle"
       },
       {
         "check": "signup_waf_risk",
-        "reason": "checks.signup_waf_risk.labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook signup_waf_risk`)"
+        "reason": "checks.signup_waf_risk.labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook signup_waf_risk`)",
+        "cause": "idle"
       },
       {
         "check": "source_volume_drop",
-        "reason": "checks.source_volume_drop.sources is empty (nothing to read; see `arata help ai playbook source_volume_drop`)"
+        "reason": "checks.source_volume_drop.sources is empty (nothing to read; see `arata help ai playbook source_volume_drop`)",
+        "cause": "idle"
       },
       {
         "check": "trap_hit",
-        "reason": "checks.trap_hit.sources is empty (nothing to read; see `arata help ai playbook trap_hit`)"
+        "reason": "checks.trap_hit.sources is empty (nothing to read; see `arata help ai playbook trap_hit`)",
+        "cause": "idle"
       },
       {
         "check": "unused_region_activity",
-        "reason": "no unused_region_event source"
+        "reason": "no unused_region_event source",
+        "cause": "idle"
       },
       {
         "check": "user_denied",
-        "reason": "checks.user_denied.sources is empty (nothing to read; see `arata help ai playbook user_denied`)"
+        "reason": "checks.user_denied.sources is empty (nothing to read; see `arata help ai playbook user_denied`)",
+        "cause": "idle"
       },
       {
         "check": "user_id_enumeration",
-        "reason": "checks.user_id_enumeration.sources is empty (nothing to read; see `arata help ai playbook user_id_enumeration`)"
+        "reason": "checks.user_id_enumeration.sources is empty (nothing to read; see `arata help ai playbook user_id_enumeration`)",
+        "cause": "idle"
       },
       {
         "check": "user_inactive_access",
-        "reason": "checks.user_inactive_access.sources is empty (nothing to read; see `arata help ai playbook user_inactive_access`)"
+        "reason": "checks.user_inactive_access.sources is empty (nothing to read; see `arata help ai playbook user_inactive_access`)",
+        "cause": "idle"
       },
       {
         "check": "user_multi_source",
-        "reason": "checks.user_multi_source.sources is empty (nothing to read; see `arata help ai playbook user_multi_source`)"
+        "reason": "checks.user_multi_source.sources is empty (nothing to read; see `arata help ai playbook user_multi_source`)",
+        "cause": "idle"
       },
       {
         "check": "user_path_breadth",
-        "reason": "checks.user_path_breadth.sources is empty (nothing to read; see `arata help ai playbook user_path_breadth`)"
+        "reason": "checks.user_path_breadth.sources is empty (nothing to read; see `arata help ai playbook user_path_breadth`)",
+        "cause": "idle"
       },
       {
         "check": "waf_block_trend",
-        "reason": "no waf_action source"
+        "reason": "no waf_action source",
+        "cause": "idle"
       },
       {
         "check": "waf_label_spike",
-        "reason": "checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`)"
+        "reason": "checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`)",
+        "cause": "idle"
       }
     ],
     "formats": []

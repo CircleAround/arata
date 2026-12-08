@@ -124,7 +124,7 @@ func TestRequestUserRun(t *testing.T) {
 	// ユーザー ID の要るチェックは、ID が取れているので skip しない
 	cr := e.Collect(ctx, collect.Window{From: h.now.Add(-24 * time.Hour), To: h.now}, CollectOptions{})
 	available, failed := e.availableKinds(&cr)
-	if reason := skipReason(userCheck{}, available, failed, unavailableOf(&cr)); reason != "" || !available[record.KindHTTPUser] {
+	if reason, _ := skipReason(userCheck{}, available, failed, unavailableOf(&cr), configuredKinds(e.cfg)); reason != "" || !available[record.KindHTTPUser] {
 		t.Fatalf("skip された: %q (%v)", reason, available)
 	}
 	// プロファイルのチェックが http_user だけを必要としていても、このソースを引く
@@ -160,7 +160,10 @@ func TestRequestUserNoneSkips(t *testing.T) {
 	}
 	cr := e.Collect(ctx, collect.Window{From: h.now.Add(-24 * time.Hour), To: h.now}, CollectOptions{})
 	available, failed := e.availableKinds(&cr)
-	reason := skipReason(userCheck{}, available, failed, unavailableOf(&cr))
+	reason, cause := skipReason(userCheck{}, available, failed, unavailableOf(&cr), configuredKinds(e.cfg))
+	if cause != CauseUnavailable {
+		t.Fatalf("cause: %q", cause)
+	}
 	if !strings.Contains(reason, "web: ユーザー ID の付いたリクエストがこの run に 0 件 (request.user_id.from: debug_sql)") {
 		t.Fatalf("skip の理由: %q", reason)
 	}
@@ -177,7 +180,7 @@ func TestRequestUserNoneSkips(t *testing.T) {
 	e2 := h2.open(t)
 	cr = e2.Collect(ctx, collect.Window{From: h2.now.Add(-24 * time.Hour), To: h2.now}, CollectOptions{})
 	available, failed = e2.availableKinds(&cr)
-	if reason := skipReason(userCheck{}, available, failed, unavailableOf(&cr)); reason != "no http_user source" {
+	if reason, cause := skipReason(userCheck{}, available, failed, unavailableOf(&cr), configuredKinds(e2.cfg)); reason != "no http_user source" || cause != CauseIdle {
 		t.Fatalf("設定の無いとき: %q", reason)
 	}
 	if rq := cr.Formats[0].Requests; rq.Users != nil || rq.Auth != nil {

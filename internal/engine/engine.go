@@ -69,6 +69,8 @@ const (
 	CodeConfigInvalid = codes.ConfigInvalid
 	// CodeCheckUnused はどのプロファイルにも入っていないチェックがある (警告。設定の雛形と照らして入れ忘れを疑う)。
 	CodeCheckUnused = codes.CheckUnused
+	// CodeCheckIdle はプロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。ADR 0118)。
+	CodeCheckIdle = codes.CheckIdle
 	// CodeReportNotFound は report で再表示するレポートが無い (そのプロファイルの run がまだ無い)。
 	CodeReportNotFound = codes.ReportNotFound
 )
@@ -1004,6 +1006,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		res.Results = append(res.Results, checks.Result{Class: checks.ClassResolved, Finding: f})
 	}
 	available, failedKinds := e.availableKinds(cr)
+	configured := configuredKinds(e.cfg)
 	reg := e.registry(profileName)
 	for _, name := range prof.ExpandChecks(reg.Defaults()) {
 		c, ok := reg.Get(name)
@@ -1012,19 +1015,19 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		}
 		// 設定が空で何も見ないチェック (log_hygiene。ADR 0050) は、何を書けば動くかを理由にして skip する
 		if d, ok := c.(checks.Disabler); ok && d.Disabled() != "" {
-			res.ChecksSkipped = append(res.ChecksSkipped, report.SkippedCheck{Check: name, Reason: d.Disabled()})
+			res.ChecksSkipped = append(res.ChecksSkipped, report.SkippedCheck{Check: name, Reason: d.Disabled(), Cause: CauseIdle})
 			continue
 		}
 		// 決定 (ADR 0082): 下限を書いたプロファイルには event 型だけを入れる。state 型は観測を捨てると既存の finding を解消してしまう
 		if prof.MinSeverity != "" && c.Mode() != checks.ModeEvent {
 			return EvalResult{}, e.configErr(fmt.Errorf("profile %q: min_severity: check %q is a state check (only event checks can be used with min_severity)", profileName, name))
 		}
-		if reason := skipReason(c, available, failedKinds, unavailableOf(cr)); reason != "" {
-			res.ChecksSkipped = append(res.ChecksSkipped, report.SkippedCheck{Check: name, Reason: reason})
+		if reason, cause := skipReason(c, available, failedKinds, unavailableOf(cr), configured); reason != "" {
+			res.ChecksSkipped = append(res.ChecksSkipped, report.SkippedCheck{Check: name, Reason: reason, Cause: cause})
 			continue
 		}
 		if reason := e.storedSkipReason(c); reason != "" {
-			res.ChecksSkipped = append(res.ChecksSkipped, report.SkippedCheck{Check: name, Reason: reason})
+			res.ChecksSkipped = append(res.ChecksSkipped, report.SkippedCheck{Check: name, Reason: reason, Cause: CauseIdle})
 			continue
 		}
 		var obs []checks.Observation
@@ -1069,7 +1072,25 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 			return EvalResult{}, err
 		}
 	}
+	e.warnIdleChecks(profileName, res.ChecksSkipped)
 	return res, nil
+}
+
+// warnIdleChecks は、この run で設定のせいで何も見なかったチェック (cause: idle) を、WARN の 1 行 (CHECK_IDLE) にまとめる (ADR 0118)。
+// 理由はチェックごとに report.json の coverage.checks_skipped に書くので、ログには名前だけを出す。終了コードは変えない。
+func (e *Engine) warnIdleChecks(profileName string, skipped []report.SkippedCheck) {
+	var names []string
+	for _, s := range skipped {
+		if s.Cause == CauseIdle {
+			names = append(names, s.Check)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	sort.Strings(names)
+	e.log.Warn("checks in the profile watch nothing because of the config; they report 0 findings without looking", "code", CodeCheckIdle, "profile", profileName, "checks", names,
+		"hint", "see coverage.checks_skipped in report.json or `arata doctor`; fill the setting, add a source, or remove them from the profile")
 }
 
 // belowMinSeverity は min (空なら下限なし) より下の観測を除いた観測と、除いた数を返す (ADR 0082)。
@@ -1288,20 +1309,25 @@ func unavailableOf(cr *CollectResult) map[record.Kind]string {
 	return cr.unavailable
 }
 
-func skipReason(c checks.Check, available map[record.Kind]bool, failed map[record.Kind]string, unavailable map[record.Kind]string) string {
+// skipReason は、要る記録が無いチェックの理由と cause (ADR 0118) を返す (動けるなら "")。
+// configured は設定のソースのどれかが出す種類。設定に出すソースが無い種類は idle、あるのにこの run で読まなかった種類は not_collected。
+func skipReason(c checks.Check, available map[record.Kind]bool, failed map[record.Kind]string, unavailable map[record.Kind]string, configured map[record.Kind]bool) (string, string) {
 	for _, k := range c.Needs() {
 		if reason, ok := unavailable[k]; ok {
-			return reason
+			return reason, CauseUnavailable
 		}
 		if available[k] {
 			continue
 		}
 		if src, ok := failed[k]; ok {
-			return fmt.Sprintf("source %s failed", src)
+			return fmt.Sprintf("source %s failed", src), CauseFailed
 		}
-		return fmt.Sprintf("no %s source", k)
+		if !configured[k] {
+			return fmt.Sprintf("no %s source", k), CauseIdle
+		}
+		return fmt.Sprintf("no %s source", k), CauseNotCollected
 	}
-	return ""
+	return "", ""
 }
 
 // storedSkipReason は保存済みのデータだけを読むチェック (checks.StoredNeeder) について、その種類を出すソースが設定に無ければ理由を返す。

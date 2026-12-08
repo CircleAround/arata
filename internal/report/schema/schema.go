@@ -479,6 +479,10 @@ func countsText(m map[string]int64) string {
 type SkippedCheck struct {
 	Check  string `json:"check"`
 	Reason string `json:"reason"`
+	// Cause は skip の種類 (ADR 0118)。idle = 設定のせいで動かない (設定が空、または要る記録を出すソースが設定に無い。設定を直すまで毎回同じ)、
+	// failed = 要る記録を出すソースがこの回の収集で失敗した、unavailable = collector が取れないと報告した (GuardDuty が無効など)、
+	// not_collected = 要る記録を出すソースは設定にあるが、この回の run では読まなかった。古い版が書いた報告には無い (区別なしとして読む)。
+	Cause string `json:"cause,omitempty" jsonschema:"enum=idle|failed|unavailable|not_collected"`
 }
 
 // JSON は整形済み JSON を返す。

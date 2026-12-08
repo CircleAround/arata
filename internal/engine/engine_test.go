@@ -139,7 +139,8 @@ func (h *harness) logCodes(t *testing.T) []string {
 		if err := json.Unmarshal([]byte(line), &m); err != nil {
 			t.Fatalf("stderr is not JSON lines: %q", line)
 		}
-		if c, ok := m["code"].(string); ok {
+		// CHECK_IDLE (ADR 0118) は、この harness の設定 (アクセスログのソースが無い) ではどの run にも出る。TestRunWarnsIdleChecks が確かめる
+		if c, ok := m["code"].(string); ok && c != CodeCheckIdle {
 			codes = append(codes, c)
 		}
 	}
@@ -305,7 +306,7 @@ func TestPartialFailureExit3(t *testing.T) {
 	if sf := r.Report.Coverage.SourcesFailed[0]; sf.Source != "trail" || sf.Code != "ACCESS_DENIED" || sf.CoveredFrom != "" {
 		t.Fatalf("sources_failed: %+v", sf)
 	}
-	if len(r.Report.Coverage.ChecksRun) != 0 || len(r.Report.Coverage.ChecksSkipped) != 34 || r.Report.Coverage.ChecksSkipped[0].Reason != "source trail failed" {
+	if len(r.Report.Coverage.ChecksRun) != 0 || len(r.Report.Coverage.ChecksSkipped) != 34 || r.Report.Coverage.ChecksSkipped[0].Reason != "source trail failed" || r.Report.Coverage.ChecksSkipped[0].Cause != CauseFailed {
 		t.Fatalf("coverage: %+v", r.Report.Coverage)
 	}
 	if codes := h.logCodes(t); strings.Join(codes, ",") != "ACCESS_DENIED" {

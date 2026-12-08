@@ -786,6 +786,9 @@ func QuietBlocks(in *Input, d Decision, r Rules, warnings []string) Message {
 	blocks = append(blocks,
 		headerBlock(fmt.Sprintf("✅ %s — %s", name, target)),
 		sectionBlock(fmt.Sprintf("%s: *新規なし* (変化・再発なし、取得の失敗なし。未対応 %d 件)", Escape(windowText(in)), in.Run.Summary.StillOpen)))
+	if l := idleLine(in.Run); l != "" { // ADR 0118 の 3 節 (QuietText と同じ)
+		blocks = append(blocks, contextBlock(l))
+	}
 	return Message{Text: clipRunes(Escape(title(in))+": 新規なし", maxNotifyRunes), Blocks: blocks}
 }
 

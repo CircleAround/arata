@@ -843,6 +843,15 @@
         },
         "reason": {
           "type": "string"
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "failed",
+            "unavailable",
+            "not_collected"
+          ]
         }
       },
       "required": [

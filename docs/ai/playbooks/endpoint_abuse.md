@@ -8,6 +8,8 @@
 **事実 (件数・異なり IP・同じ UA の広がり・ふだんの上限) の報告であり、遮断の提案ではない。**
 
 - Key は画面の名前 (`signup` など)、連鎖は `<from>><to>` (`signup>message` など)。重大度は medium まで
+- `endpoints` が空 (既定) なら何も見ない。黙って 0 件にせず skip し、`coverage.checks_skipped` に `cause: idle` で理由を出し、run は `CHECK_IDLE` を警告する (ADR 0118)。
+  そのときの 0 件は「平常」ではない
 - 理由 (`reasons`): `distributed_burst` 異なり IP 数が下限 (`min_distinct_ips`) 以上かつ平常帯 × factor 超え (medium) /
   `volume` 件数が下限 (`min_count`) 以上かつ平常帯 × factor 超え (low) / `same_user_agent` 同じ UA がふだんより多くの IP にまたがった (根拠に添えるだけ) /
   `follow_up` 連鎖した IP 数が下限 (`min_ips`) 以上かつ平常帯 × factor 超え (medium)
