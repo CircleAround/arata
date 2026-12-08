@@ -161,7 +161,7 @@ var All = []Code{
 	{RequestsUntagged, arataOnly, "request id の無い最初の行があり、リクエストに数えていない (警告)"},
 	{UserIDMissing, arataOnly, "ユーザー ID の付いたリクエストが無く、ユーザー ID の要るチェックを skip した (警告)"},
 	{UserIDInvalid, arataOnly, "形に合わないユーザー ID・ログインの結果を捨てた (警告)"},
-	{WAFResourcesUnknown, arataOnly, "WebACL に付いた資源の一覧を取れず、不明として扱った (警告)"},
+	{WAFResourcesUnknown, arataOnly, "WebACL に付いた資源の一覧を取れず、不明として扱った (予定どおりの不明は情報、予定外は警告)"},
 	{WAFLabelsUnknown, arataOnly, "マネージドのルールグループのラベルの名前空間を読めず、その中の COUNT のルールが目印のルールかを見分けられない (警告)"},
 	{MatchRateHistoryUnavailable, arataOnly, "直近の解釈率を読めず、急落 (FORMAT_DRIFT) の判定をしていない (警告)"},
 	{InitIncomplete, arataOnly, "init が途中で止まった・前の init が終わっていない (警告)"},
