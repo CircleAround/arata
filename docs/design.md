@@ -956,6 +956,29 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
   1 日 500 組まで (数の多い順)。trap_hit は、アプリの当たりの最初と最後の時刻の前後 1 分で送り元に引き当て、同じ日に同じ JA4 の別の送り元の finding を related で指す (`same_ja4_ips`。重大度は変えない)
 - 決定 (突き合わせはチェックの側): WAF と登録は別のソースで、続きから読む位置が別々に進む。収集の時にソースをまたいで結ぶと、片方だけ読み進んだ日を作り直せないので、両方を日の値にしてチェックで結ぶ
 
+### 2-18. 入口の束ごとの拒否 (`http_denied`。B。ADR 0112。実装の 2 段目)
+
+`endpoint_denied_spike` (ADR 0112) の材料。クエリ B (2-10) に、束の拒否の行を足して同じ時の部品で読む (読み取り量を増やさない)。例の値は架空。
+
+- 設定 `checks.endpoint_denied_spike` の `sources`・`statuses`・`groups` (集計の条件。既定は空。束が空なら何もしない)。`config check` は、404・429・4xx でないステータス、
+  束の名前の形 (`[a-z0-9_]{1,32}`)・数 (8 まで)・パスの数 (束ごとに 10 まで)、同じソースで signup_burst の成功のステータスと重なるステータスを誤りにする
+- **B** (束を書いたソースだけ形が変わる。束の無いソースは 2-10 のまま): `filter (<登録の成功の条件>) or (<ステータス> in [...] and (<束 1 の glob と methods> or …))` →
+  束ごとに `parse path /^(?<ed<N>>\/)(?:<束のパスの glob>|…)/` (パスの一覧が同じ束は印を共有) →
+  登録も数えるソースでは `fields concat(method, " ", status, " ", path) as s_line` と `parse s_line /^(?<s_m>…)/` (登録の条件と同じ意味の印) →
+  `stats count(*) as signup_hits[, count(s_m) as s_mark] by bin(1m) as t, ip, <ステータス>[, method], ed0, …` → `fields s_mark * 1000000000 + signup_hits as rk` → `sort rk desc` → `limit 10000`
+- 決定 (並べ替え): 登録の行を先に並べる 1 つのキー (`s_mark × 10^9 + 件数`)。上限に当たったとき落ちるのは束の拒否の行。2 つのキーの `sort` は Insights が受けたが、
+  行の無い sandbox で順を確かめられなかったので使わない。登録の行は `s_mark > 0` で見分け、`s_mark` の無い行は束の印も無ければ束を足す前の形の登録の行とみなす
+- 決定 (ステータス): alb_access はターゲットのステータス (`app_status`。parse に名前付きの捕獲を 1 つ足した。`-` はターゲットに届いていない) で数える。ほかの形式は `status`
+- 決定 (束への振り分け): Go で、設定の順で最初に印が付きメソッドも合う束に入れる (二重に数えない)。印の正規表現は glob の全体一致 (`MatchGlob` と同じ意味。`FuzzDeniedMarks`)
+- 決定 (送り元): netip で読める IP を正規の形で数え、allowlist の `source_ips` は数えず、`shared_sources` (期限内) はその範囲を 1 つの送り元にする。
+  日の値に IP を残さないので、engine が allowlist を収集に渡す (`DeniedSource`。client_mismatch の `ClientAllowed` と同じ形)
+- 日の値 (From は `http_denied`。読んだ日だけ。key の `<束>` は設定の名前、`<HH:MM>` は窓の始まり (UTC)): `endpoint_denied_hours`・`endpoint_denied_truncated` (行の上限に当たった部品の数。key なし)、
+  `endpoint_denied_day`・`endpoint_denied_sources_day`・`endpoint_denied_window_max`・`endpoint_denied_window_at` (key = `<束>`)、`endpoint_denied_status` (key = `<束>|<ステータス>`)、
+  `endpoint_denied_window`・`endpoint_denied_window_sources`・`endpoint_denied_window_per_source` (key = `<束>|<HH:MM>`。件数が 1 以上の窓だけ)
+- 決定 (窓): 60 分の窓を、部品の長さ (1 時間か 15 分) の格子の上で滑らせ、始まりの日に数える。正時の窓がその時の値 (平常帯の材料)。
+  時の値を `metrics_hourly` に置かない (ADR 0112 の追記 3 節): チェックが読む `Metrics` は時の行を日に足すので、時ごとの値を読めない。`signup_via_hour` と同じく日の値の key に時刻を入れる
+- 決定: IP は日の値・窓の値・finding に残さない。送り元の IP は部品の行 (既定 3 日で消える) にだけある
+
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
 **ここは提案。** (第 1 段の plain・既定の項目は実環境で確かめた。9 章の「記録の集め方」の決定) 案の比較 (S3 を直接読む、Athena、S3 Select)・費用の見積もり・出典は ADR 0046 (状態: 提案)。実際のログで確かめて採用を決めたら、この節を仕様に書き直す。

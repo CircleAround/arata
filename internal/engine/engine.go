@@ -901,6 +901,10 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			c.Suspensions = e.st
 			c.SuspensionRetentionDays = e.cfg.Retention.SuspensionOpenDays()
 		}
+		if e.cfg.Checks.EndpointDeniedSpike.Covers(src.ID) {
+			// 束の拒否の送り元の数え方 (ADR 0112 の 4 節)。日の値に IP を残さないので、allowlist を収集の側で当てる
+			c.DeniedSource = deniedSourceKey(e.al)
+		}
 		if e.cfg.Checks.ClientMismatch.Covers(src.ID) && e.al != nil {
 			// allowlist の client_fingerprints の組には、止める案の IP を引かない (ADR 0100 の 5 節)
 			c.ClientAllowed = e.al.ClientFingerprintAllowed
@@ -1775,6 +1779,7 @@ func contains(l []string, s string) bool {
 // partKindsOf は、ソースが時の部品 (B・A。ADR 0098 の 5 節) で続きから読んで出す種類。
 //   - signup_burst のパスで数えるソース (http_access): http_signup (B)
 //   - signup_burst の signup の行で数えるソース: http_signup (A)
+//   - endpoint_denied_spike の束を数えるソース (http_access): http_denied (B。ADR 0112)
 //   - user_inactive_access・user_multi_source・trap_hit のソース: http_user_activity (A)
 //   - client_mismatch の wafv2 のソース: waf_client (client_mix。ADR 0100)
 //   - signup_waf の wafv2 のソース: waf_signup (signup_waf。ADR 0106 の 3 節)
@@ -1787,6 +1792,9 @@ func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Yields == config.YieldsHTTPAccess && sb.CountsPaths(src.ID) || sb.CountsLines(src.ID) {
 		out = append(out, record.KindHTTPSignup)
 	}
+	if src.Yields == config.YieldsHTTPAccess && cfg.Checks.EndpointDeniedSpike.Covers(src.ID) {
+		out = append(out, record.KindHTTPDenied) // 同じ B の行から作る (ADR 0112 の 2 節)
+	}
 	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) || cfg.Checks.TrapHit.Covers(src.ID) {
 		out = append(out, record.KindHTTPUserActivity)
 	}
@@ -1797,4 +1805,21 @@ func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 		out = append(out, record.KindWAFSignup)
 	}
 	return out
+}
+
+// deniedSourceKey は束の拒否の送り元の数え方: allowlist の source_ips は数えず、shared_sources (期限内) はその範囲を 1 つの送り元にする。
+// allowlist が無ければ nil (IP そのもの)。
+func deniedSourceKey(al *allowlist.List) func(ip string, at time.Time) (string, bool) {
+	if al == nil {
+		return nil
+	}
+	return func(ip string, at time.Time) (string, bool) {
+		if al.SourceIPAllowed(ip) {
+			return "", false
+		}
+		if s, ok := al.SharedSource(ip, at); ok {
+			return s.CIDR, true
+		}
+		return ip, true
+	}
 }

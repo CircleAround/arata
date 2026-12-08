@@ -27,6 +27,9 @@ const (
 	// KindHTTPSignup は登録の成功の (1 分, 送り元) ごとの数 (signup_burst のパスで数える形。ADR 0098)。ストアに置くのは日の値 (metrics の From) だけ。
 	// http_access と分けるのは、日の頭から読み直すソースでも、この集計だけを時の単位で続きから読ませるため (hourly の run が形式の集計を読み直さない)。
 	KindHTTPSignup Kind = "http_signup"
+	// KindHTTPDenied は入口の束ごとの拒否の (1 分, 送り元) ごとの数 (endpoint_denied_spike。ADR 0112)。クエリ B の行から作り、ストアに置くのは日の値 (metrics の From) だけ。
+	// http_signup と分けるのは、束だけを書いたソースでも B を時の単位で続きから読ませ、登録の日の値と別に求められるようにするため。
+	KindHTTPDenied Kind = "http_denied"
 	// KindHTTPUserActivity は有効でない利用者 (state) の要求の、利用者ごとの数 (user_inactive_access。ADR 0098 の 2 節)。
 	// ストアに置くのは日の値 (metrics の From) だけ。http_signup と同じく、クエリ A を時の単位で続きから読むために分ける。
 	KindHTTPUserActivity Kind = "http_user_activity"

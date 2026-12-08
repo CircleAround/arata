@@ -105,6 +105,9 @@ type Collector struct {
 	clientTruncated bool
 	// ClientAllowed は allowlist の client_fingerprints に (JA4, 系統) があるか (止める案の IP を引かない組。client_ip.go)。nil なら無い。
 	ClientAllowed func(fp, family string, at time.Time) bool
+	// DeniedSource は束の拒否の送り元の数え方 (ADR 0112 の 4 節): allowlist の source_ips は ok = false (数えない)、shared_sources は
+	// その範囲を 1 つの送り元として返す。nil なら IP そのもの。日の値に IP を残さないので収集の側で当てる (denied.go)。
+	DeniedSource func(ip string, at time.Time) (key string, ok bool)
 }
 
 // 問い合わせ範囲が Insights に拒否される理由 (FormatStats.OutOfRange)。
@@ -161,6 +164,9 @@ func (c *Collector) Yields() []record.Kind {
 	}
 	if c.signupSelected() {
 		out = append(out, record.KindHTTPSignup)
+	}
+	if c.deniedSelected() {
+		out = append(out, record.KindHTTPDenied)
 	}
 	// A (ADR 0098 の 2 節・3 節) から出す種類
 	inactive, signup := c.activityKinds()
@@ -369,8 +375,8 @@ func (c *Collector) QueryCount() int {
 	if c.prof.Yields == record.KindWAFAction {
 		n++ // レート
 	}
-	if c.signupCovered() {
-		n++ // signup_burst の B (時の単位で続きから読むので、1 日に読む量は 1 日分。ADR 0098 の 5 節)
+	if c.signupCovered() || c.deniedCovered() {
+		n++ // signup_burst・endpoint_denied_spike の B (時の単位で続きから読むので、1 日に読む量は 1 日分。ADR 0098 の 5 節)
 	}
 	if c.activityCovered() {
 		n++ // A (同じく時の単位で続きから読む)
@@ -412,8 +418,9 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 			return err
 		}
 	}
-	// 決定 (ADR 0098 の 5 節): signup_burst の B は、ソースの読み方に依らず時の単位で続きから読む (signup.go)
-	if c.signupSelected() {
+	// 決定 (ADR 0098 の 5 節): signup_burst の B は、ソースの読み方に依らず時の単位で続きから読む (signup.go)。
+	// endpoint_denied_spike の束の拒否も同じ B の行から作る (ADR 0112 の 2 節。denied.go)
+	if c.signupSelected() || c.deniedSelected() {
 		if err := c.collectSignup(ctx, w, sink); err != nil {
 			return err
 		}

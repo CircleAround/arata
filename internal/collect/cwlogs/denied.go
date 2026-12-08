@@ -1,0 +1,461 @@
+package cwlogs
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"net/netip"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/CircleAround/arata/internal/collect"
+	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/record"
+)
+
+// 入口の束ごとの拒否 (endpoint_denied_spike の材料。ADR 0112 の 2 節・5 節)。クエリ B (signup_paths) に束の拒否の行を足して、
+// 同じ時の部品で続きから読む (読み取り量を増やさない)。
+//
+// 決定:
+//   - 束を書いていないソースの B は今までの形のまま (登録の部品の行と日の値を変えない)
+//   - 束の拒否の行は (1 分, 送り元, ステータス, [メソッド], 束の印) ごと。束の印は束のパスの glob のどれかに当たったら "/" を捕獲する parse で付け、
+//     どの束に入れるかは Go で決める (設定の順で最初に当たった束。メソッドを書いた束はメソッドも合うこと。二重に数えない)
+//   - 同じパスの一覧の束 (メソッドだけ違うなど) は印を 1 つにする (同じ正規表現の parse を 2 度当てる文は Insights が断る。shareMarks と同じ理由)
+//   - 登録と束の両方を数えるソースでは、登録の成功の行の印 s_mark を付け、s_mark × 10^9 + 件数 の 1 つのキーで並べる (上限に当たったとき
+//     落ちるのは束の拒否の行。signup_burst の材料を守る。A の a_mark と同じ考え)。登録の行は s_mark > 0 で見分ける
+//     (印の無い部品の行は、束を足す前の形の登録の行)。2 つのキーの sort は Insights が受けたが、行の無い sandbox で順を確かめられなかったので使わない
+//   - alb_access はターゲットのステータス (app_status) で数える (ADR 0112 の 3 節。"-" はターゲットに届いていない)
+//   - 送り元は netip の正規の形で数える。allowlist の source_ips は数えず、shared_sources は 1 つの送り元として数える (DeniedSource。
+//     日の値に IP を残さないので、収集の側で当てる。client_mismatch の ClientAllowed と同じ形)
+//   - 日の値・窓の値に IP を残さない (数だけ)。窓は 60 分で、部品の長さの格子の上を滑らせる (ADR 0101 の 2 節)。正時の窓がその時の値
+//   - 時の値は metrics_hourly でなく、日の値の key に始まりの時刻を入れて残す (<束>|<HH:MM>。signup_via_hour・client_mix_hour と同じ形。
+//     チェックが読む Metrics は時の行を日に足すので、時ごとの値を読めない)
+const (
+	// deniedWindow は束の値を数える窓の長さ (ADR 0112 の 4 節)。
+	deniedWindow = time.Hour
+	// deniedMarkPrefix は束の印の名前の頭 (ed0, ed1, …)。signupMark は登録の成功の印の集計の列。
+	deniedMarkPrefix = "ed"
+	signupMark       = "s_mark"
+	signupRank       = "rk"
+	// deniedTrunc は行の上限に当たった部品の行に書き添える印。
+	deniedTrunc = "b_trunc"
+)
+
+// endpoint_denied_spike の日の値 (From は http_denied)。key の <束> は設定の束の名前、<HH:MM> は窓の始まり (UTC)。
+const (
+	MetricDeniedHours           = "endpoint_denied_hours"             // key なし。その日のうち、B の部品を読んだ時の数
+	MetricDeniedDay             = "endpoint_denied_day"               // key = <束>。その日の件数
+	MetricDeniedSourcesDay      = "endpoint_denied_sources_day"       // key = <束>。その日の異なる送り元の数
+	MetricDeniedStatus          = "endpoint_denied_status"            // key = <束>|<ステータス>。ステータスごとの件数
+	MetricDeniedWindow          = "endpoint_denied_window"            // key = <束>|<HH:MM>。その時刻から 60 分の件数 (0 の窓は出さない)
+	MetricDeniedWindowSources   = "endpoint_denied_window_sources"    // key = <束>|<HH:MM>。その窓の異なる送り元の数
+	MetricDeniedWindowPerSource = "endpoint_denied_window_per_source" // key = <束>|<HH:MM>。その窓で 1 つの送り元からの最大の件数
+	MetricDeniedWindowMax       = "endpoint_denied_window_max"        // key = <束>。その日に始まる窓の最大の件数
+	MetricDeniedWindowAt        = "endpoint_denied_window_at"         // key = <束>。最大になった窓の始まり (UNIX 秒。同じ最大なら早い方)
+	MetricDeniedTruncated       = "endpoint_denied_truncated"         // key なし。その日の、行の上限に当たった部品の数 (件数と送り元の数は少なめ)
+)
+
+// deniedGroup は束 1 つと、その束の印の名前。
+type deniedGroup struct {
+	name    string
+	methods []string
+	mark    string
+}
+
+// deniedGroupsOf は束ごとの印を決める。同じパスの一覧の束は印を共有する。marks は parse を当てる印 (パスの一覧ごとに 1 つ)。
+func deniedGroupsOf(d config.EndpointDeniedSpike) []deniedGroup {
+	gs, _ := deniedMarks(d, "")
+	return gs
+}
+
+func deniedMarks(d config.EndpointDeniedSpike, prefix string) ([]deniedGroup, []mark) {
+	var gs []deniedGroup
+	var marks []mark
+	byPaths := map[string]string{}
+	for _, g := range d.Groups {
+		k := strings.Join(g.Paths, "\n")
+		name, ok := byPaths[k]
+		if !ok {
+			name = deniedMarkPrefix + strconv.Itoa(len(marks))
+			byPaths[k] = name
+			paths := g.Paths
+			marks = append(marks, mark{name, func(n string) string { return flagRegexAny(n, prefix, paths) }})
+		}
+		gs = append(gs, deniedGroup{name: g.Name, methods: g.Methods, mark: name})
+	}
+	return gs, marks
+}
+
+// deniedStatusField はステータスの列 (alb_access はターゲットのステータス)。
+func deniedStatusField(p Profile) string {
+	if p.Has("app_status") {
+		return "app_status"
+	}
+	return "status"
+}
+
+// BQuery はソース srcID のクエリ B。登録の成功 (signup_burst.path_sources) と束の拒否 (endpoint_denied_spike.sources) の、書いたほうの行を数える。
+// 束を書いていなければ SignupPathsQuery と同じ文。
+func BQuery(p Profile, srcID string, checks config.Checks) (MergedQuery, error) {
+	sb, ed := checks.SignupBurst, checks.EndpointDeniedSpike
+	signup := p.Yields == record.KindHTTPAccess && sb.CountsPaths(srcID)
+	denied := p.Yields == record.KindHTTPAccess && ed.Covers(srcID)
+	if !denied {
+		return SignupPathsQuery(p, sb)
+	}
+	for _, f := range []string{"ip", "path", "method", "status"} {
+		if !p.Has(f) {
+			return MergedQuery{}, fmt.Errorf("endpoint_denied_spike: the source does not extract %s", f)
+		}
+	}
+	statusField := deniedStatusField(p)
+	gs, marks := deniedMarks(ed, p.StripPrefix)
+	var conds []string
+	for _, g := range ed.Groups {
+		paths := make([]string, len(g.Paths))
+		for i, glob := range g.Paths {
+			paths[i] = "path like /" + EndpointPathRegex(p.StripPrefix, glob) + "/"
+		}
+		conds = append(conds, "("+and("("+strings.Join(paths, " or ")+")", inList("method", quoteAll(g.Methods)))+")")
+	}
+	cond := and(inList(statusField, intsToStrings(ed.Statuses)), "("+strings.Join(conds, " or ")+")")
+	var signupLine string
+	if signup {
+		paths := make([]string, len(sb.Paths))
+		alts := make([]string, len(sb.Paths))
+		for i, g := range sb.Paths {
+			re := EndpointPathRegex(p.StripPrefix, g)
+			paths[i] = "path like /" + re + "/"
+			alts[i] = strings.TrimPrefix(re, "^")
+		}
+		signupCond := and("("+strings.Join(paths, " or ")+")", inList("method", quoteAll(sb.Methods)), inList("status", intsToStrings(sb.SuccessStatuses)))
+		cond = "(" + signupCond + ") or (" + cond + ")"
+		// 登録の成功の印: メソッド・ステータス・パスを 1 つの列にして、登録の条件と同じ意味の正規表現で捕獲する
+		signupLine = "\n| fields concat(coalesce(method, \"\"), \" \", coalesce(status, \"\"), \" \", coalesce(path, \"\")) as s_line" +
+			"\n| parse s_line /^(?<s_m>(?:" + regexAlternation(sb.Methods) + ") (?:" + regexAlternation(intsToStrings(sb.SuccessStatuses)) + ") )" +
+			nameGroups("s_m", "(?:"+strings.Join(alts, "|")+")") + "/"
+	}
+	group := []string{"ip", statusField}
+	if ed.UsesMethods() {
+		group = append(group, "method")
+	}
+	seen := map[string]bool{}
+	for _, g := range gs {
+		if !seen[g.mark] {
+			seen[g.mark] = true
+			group = append(group, g.mark)
+		}
+	}
+	var b strings.Builder
+	b.WriteString(p.head("1m", "t", cond, marks, false, false, false, noPaths))
+	b.WriteString(signupLine)
+	aggs := p.count() + " as " + signupHits
+	if signup {
+		aggs += ", count(s_m) as " + signupMark
+	}
+	b.WriteString("\n| stats " + aggs + " by " + p.binBy("1m", "t") + ", " + strings.Join(group, ", "))
+	if signup {
+		b.WriteString("\n| fields " + signupMark + " * 1000000000 + " + signupHits + " as " + signupRank + "\n| sort " + signupRank + " desc")
+	} else {
+		b.WriteString("\n| sort " + signupHits + " desc")
+	}
+	b.WriteString("\n| limit " + strconv.Itoa(MaxRows))
+	return MergedQuery{Name: SignupPartsQuery, Query: b.String(), Metrics: []string{MetricSignupWindowMax, MetricDeniedDay}, Bin: p.binName("t")}, nil
+}
+
+// regexAlternation は文字どおりの値の選択 (a|b)。
+func regexAlternation(l []string) string {
+	out := make([]string, len(l))
+	for i, s := range l {
+		out[i] = regexLiteral(s)
+	}
+	return strings.Join(out, "|")
+}
+
+// deniedCovered はこのソースで束の拒否を数える設定か。
+func (c *Collector) deniedCovered() bool {
+	return c.prof.Yields == record.KindHTTPAccess && c.checks.EndpointDeniedSpike.Covers(c.src.ID)
+}
+
+// deniedSelected は束の拒否の日の値を出すか (プロファイルが http_denied を求めたときだけ)。
+func (c *Collector) deniedSelected() bool {
+	return c.selected[record.KindHTTPDenied] && c.deniedCovered()
+}
+
+// annotateDenied は、行の上限に当たった部品の行に印を書き添える (部分の行に置く前)。
+func annotateDenied(_ context.Context, _ time.Time, rows []map[string]string, truncated bool) error {
+	if truncated {
+		for _, r := range rows {
+			r[deniedTrunc] = "1"
+		}
+	}
+	return nil
+}
+
+// isSignupRow は B の行が登録の成功の行か。s_mark が 1 以上なら登録。s_mark の無い行は、束の印も無ければ束を足す前の形の登録の行で、
+// 束の印があれば束の拒否の行 (印の無い組の count(s_m) が 0 でなく項目ごと無くなる場合でも、取り違えない。行のある sandbox で確かめられていない)。
+func isSignupRow(r map[string]string) bool {
+	if v, ok := r[signupMark]; ok {
+		return num(v) > 0
+	}
+	for k := range r {
+		if isDeniedMark(k) {
+			return false
+		}
+	}
+	return true
+}
+
+// isDeniedMark は列の名前が束の印 (ed<数>) か。
+func isDeniedMark(k string) bool {
+	if !strings.HasPrefix(k, deniedMarkPrefix) || len(k) == len(deniedMarkPrefix) {
+		return false
+	}
+	_, err := strconv.Atoi(k[len(deniedMarkPrefix):])
+	return err == nil
+}
+
+// deniedHit は束の拒否の 1 行。
+type deniedHit struct {
+	t      time.Time // 分の頭
+	group  string
+	source string // 送り元 (netip の正規の形か、shared_sources の範囲)
+	status string
+	n      float64
+}
+
+// readDeniedRows は B の行から束の拒否の行を読む。Insights の結果は信用しない入力: 時刻・数・送り元の読めない行、数えるステータスでない行、
+// どの束にも入らない行、登録の成功の行は捨てる。sourceKey (nil なら IP そのもの) が ok = false を返す送り元は数えない。
+func readDeniedRows(rows []map[string]string, groups []deniedGroup, statusField string, statuses []int, sourceKey func(ip string, at time.Time) (string, bool)) []deniedHit {
+	var out []deniedHit
+	for _, r := range rows {
+		if v, ok := r[signupMark]; ok && num(v) > 0 {
+			continue
+		}
+		t, ok := parseTime(r["t"])
+		if !ok {
+			continue
+		}
+		n := math.Min(math.Floor(num(r[signupHits])), maxRequestCount)
+		if !(n >= 1) {
+			continue
+		}
+		st := strings.TrimSpace(r[statusField])
+		code, err := strconv.Atoi(st)
+		if err != nil || !containsInt(statuses, code) {
+			continue
+		}
+		ip, err := netip.ParseAddr(strings.TrimSpace(r["ip"]))
+		if err != nil || ip.Zone() != "" {
+			continue
+		}
+		src := ip.Unmap().String()
+		if sourceKey != nil {
+			k, ok := sourceKey(src, t)
+			if !ok {
+				continue
+			}
+			src = k
+		}
+		g, ok := deniedGroupOf(r, groups)
+		if !ok {
+			continue
+		}
+		out = append(out, deniedHit{t: t.Truncate(time.Minute), group: g, source: src, status: strconv.Itoa(code), n: n})
+	}
+	return out
+}
+
+func containsInt(l []int, v int) bool {
+	for _, x := range l {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// deniedGroupOf は行の入る束 (設定の順で最初に、印が付きメソッドも合う束)。
+func deniedGroupOf(r map[string]string, groups []deniedGroup) (string, bool) {
+	for _, g := range groups {
+		if r[g.mark] == "" {
+			continue
+		}
+		if len(g.methods) > 0 && !containsStr(g.methods, r["method"]) {
+			continue
+		}
+		return g.name, true
+	}
+	return "", false
+}
+
+// deniedWin は束 1 つの窓 1 つの値。
+type deniedWin struct {
+	count     float64
+	sources   int
+	perSource float64
+}
+
+// deniedDayVal は束 1 つの、ある日の値。
+type deniedDayVal struct {
+	count   float64
+	sources map[string]bool
+	status  map[string]float64
+	windows map[string]deniedWin // <HH:MM> → 窓の値
+}
+
+// deniedDays は束の拒否の行から、日 → 束 → その日の値を作る。窓は 60 分で、始まりは grid (部品の長さ) の格子。日をまたぐ窓は始まりの日に数える。
+func deniedDays(hits []deniedHit, grid time.Duration) map[string]map[string]*deniedDayVal {
+	out := map[string]map[string]*deniedDayVal{}
+	get := func(day, g string) *deniedDayVal {
+		if out[day] == nil {
+			out[day] = map[string]*deniedDayVal{}
+		}
+		v := out[day][g]
+		if v == nil {
+			v = &deniedDayVal{sources: map[string]bool{}, status: map[string]float64{}, windows: map[string]deniedWin{}}
+			out[day][g] = v
+		}
+		return v
+	}
+	type winKey struct {
+		group string
+		start time.Time
+	}
+	type winAcc struct {
+		count float64
+		bySrc map[string]float64
+	}
+	wins := map[winKey]*winAcc{}
+	for _, h := range hits {
+		v := get(h.t.Format(record.DateLayout), h.group)
+		v.count = math.Min(v.count+h.n, maxRequestCount)
+		v.sources[h.source] = true
+		v.status[h.status] = math.Min(v.status[h.status]+h.n, maxRequestCount)
+		for s := h.t.Truncate(grid); s.After(h.t.Add(-deniedWindow)); s = s.Add(-grid) {
+			k := winKey{h.group, s}
+			w := wins[k]
+			if w == nil {
+				w = &winAcc{bySrc: map[string]float64{}}
+				wins[k] = w
+			}
+			w.count = math.Min(w.count+h.n, maxRequestCount)
+			w.bySrc[h.source] = math.Min(w.bySrc[h.source]+h.n, maxRequestCount)
+		}
+	}
+	for k, w := range wins {
+		var per float64
+		for _, n := range w.bySrc {
+			per = math.Max(per, n)
+		}
+		v := get(k.start.Format(record.DateLayout), k.group)
+		v.windows[k.start.Format("15:04")] = deniedWin{count: w.count, sources: len(w.bySrc), perSource: per}
+	}
+	// 窓だけがある束 (前の日の終わりから始まる窓が、次の日の行だけを数えることは無いが、念のため件数 0 の束を残さない)
+	for day, m := range out {
+		for g, v := range m {
+			if v.count == 0 && len(v.windows) == 0 {
+				delete(m, g)
+			}
+		}
+		if len(m) == 0 {
+			delete(out, day)
+		}
+	}
+	return out
+}
+
+// emitDenied は [from, to) の部分の行から、部分の行のある日の束の値を作る。
+func (c *Collector) emitDenied(ctx context.Context, from, to time.Time, sink collect.RecordSink) error {
+	rows, _, err := c.Parts.Parts(ctx, c.src.ID, SignupPartsQuery, from, to)
+	if err != nil {
+		return err
+	}
+	ed := c.checks.EndpointDeniedSpike
+	grid := c.src.PartLength()
+	days := deniedDays(readDeniedRows(rows, deniedGroupsOf(ed), deniedStatusField(c.prof), ed.Statuses, c.DeniedSource), grid)
+	truncated := map[string]map[time.Time]bool{}
+	for _, r := range rows {
+		if r[deniedTrunc] == "" {
+			continue
+		}
+		if t, ok := parseTime(r["t"]); ok {
+			day := t.Format(record.DateLayout)
+			if truncated[day] == nil {
+				truncated[day] = map[time.Time]bool{}
+			}
+			truncated[day][t.Truncate(grid)] = true
+		}
+	}
+	emit := func(day, name, key string, v float64) error {
+		return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindHTTPDenied, Metric: name, Key: key, Value: v})
+	}
+	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
+		_, hours, err := c.Parts.Parts(ctx, c.src.ID, SignupPartsQuery, d, d.AddDate(0, 0, 1))
+		if err != nil {
+			return err
+		}
+		if hours == 0 {
+			continue // 読んでいない日は値を出さない (0 と取り違えない)
+		}
+		day := d.Format(record.DateLayout)
+		if err := emit(day, MetricDeniedHours, "", float64(hours)); err != nil {
+			return err
+		}
+		if err := emit(day, MetricDeniedTruncated, "", float64(len(truncated[day]))); err != nil {
+			return err
+		}
+		for _, g := range ed.Groups {
+			v := days[day][g.Name]
+			if v == nil {
+				continue
+			}
+			if v.count > 0 {
+				if err := emit(day, MetricDeniedDay, g.Name, v.count); err != nil {
+					return err
+				}
+				if err := emit(day, MetricDeniedSourcesDay, g.Name, float64(len(v.sources))); err != nil {
+					return err
+				}
+			}
+			for _, st := range sortedKeys(v.status) {
+				if err := emit(day, MetricDeniedStatus, g.Name+"|"+st, v.status[st]); err != nil {
+					return err
+				}
+			}
+			starts := make([]string, 0, len(v.windows))
+			for hm := range v.windows {
+				starts = append(starts, hm)
+			}
+			sort.Strings(starts)
+			var maxN float64
+			var maxAt string
+			for _, hm := range starts {
+				w := v.windows[hm]
+				for _, m := range []struct {
+					name string
+					v    float64
+				}{{MetricDeniedWindow, w.count}, {MetricDeniedWindowSources, float64(w.sources)}, {MetricDeniedWindowPerSource, w.perSource}} {
+					if err := emit(day, m.name, g.Name+"|"+hm, m.v); err != nil {
+						return err
+					}
+				}
+				if w.count > maxN {
+					maxN, maxAt = w.count, hm
+				}
+			}
+			if maxN > 0 {
+				at, _ := time.Parse(record.DateLayout+" 15:04", day+" "+maxAt)
+				if err := emit(day, MetricDeniedWindowMax, g.Name, maxN); err != nil {
+					return err
+				}
+				if err := emit(day, MetricDeniedWindowAt, g.Name, float64(at.Unix())); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}

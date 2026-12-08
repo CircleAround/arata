@@ -330,3 +330,24 @@ profiles:
 - 互換: 数える要求が増える向きの変更 (末尾の `/` の要求が入る)。日の値の意味は変えないので `schema_version` は変えない。Release の本文に「末尾の `/` の要求も数えるようになった」と書く
 - 入れ方: このチェックの実装より前に、小さな PR で glob の規則だけを直す (シミュレーターのゴールデンの確かめと、正規表現と Go の照合が同じになることのファズ)
 
+
+### 3. 実装の 2 段目で確かめたこと・決めたこと (2026-12-08)
+
+- **未確認の点の結果**:
+  - `sort s_mark desc, n desc` (2 つのキー): sandbox の Insights は受けた。ただ sandbox のロググループに行が無く、並ぶ順を確かめられなかった。
+    そこで 2 つのキーに頼らず、`fields s_mark * 1000000000 + signup_hits as rk | sort rk desc` の 1 つのキーにした (受理を確かめた。開発リードの判断)
+  - ALB の CloudWatch Logs への配信の行での `target_status_code` の位置: AWS の文書の並びどおり `elb_status_code` の次。6 節の Q5 (この位置で取る parse) が、
+    2 つの利用者の配信の行で、ELB とターゲットの組 (`422`/`422`、`403`/`-`) を返した。配信の行でもこの位置で読める
+  - 印の無い組の `count(s_m)` が `0` で返るか、項目ごと無くなるかは、行の無い sandbox では確かめられない。どちらでも取り違えないよう、`s_mark` の無い行は、束の印があれば束の拒否の行、
+    無ければ束を足す前の形の登録の行とみなす
+- **時の値の置き場所 (5 節の表を変える)**: `endpoint_denied_hourly`・`endpoint_denied_sources_hourly` を `metrics_hourly` に置かず、日の値の key に窓の始まりを入れる
+  (`endpoint_denied_window`・`endpoint_denied_window_sources`・`endpoint_denied_window_per_source`。key = `<束>|<HH:MM>`)。
+  - 理由: チェックが読む `Metrics` は時の行を日に足して返し、時ごとの値を読む口が無い。日の値の key に時刻を入れる形は `signup_via_hour`・`client_mix_hour` と同じ。
+    60 分の窓を部品の格子 (15 分か 1 時間) の上で滑らせた値をそのまま残すので、正時の窓がその時の値になり、fast の窓 (4 節) も同じ値で判定できる
+  - 日の値は 5 節に加えて `endpoint_denied_hours` (読んだ時の数) と `endpoint_denied_window_at` (最大の窓の始まり) を出す
+- **超えた印 (`endpoint_denied_over_hourly`) は 3 段目 (チェック) で決める**: 印は平常帯 (過去の日の印に依る) との比べで付くので、収集の側では付けられない。
+  チェックが窓の値から日の順に作り直すか、別の置き場所に残すかを、3 段目の PR で決める
+- **送り元の数え方 (4 節)**: allowlist の `source_ips` を外し `shared_sources` を 1 つにまとめるのは、収集の側で行う (日の値に IP を残さないため。engine が allowlist を渡す。
+  client_mismatch の `ClientAllowed` と同じ形)。allowlist を変えた日より前の日の値は、作り直すまで前の数え方のまま
+- **設定に束を足した時より前の部品**は束の拒否の行を持たない (読み直さない)。束を足した日の値は、足した後に読んだ時の分だけになる
+- **`MatchGlob` の計算量**: ファズが、`*` を多く並べた glob で指数時間になる入力を見つけた (1 件に 20 秒超)。(残りの glob, 残りのパス) の組ごとに答えを覚える形にした

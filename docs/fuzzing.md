@@ -71,6 +71,9 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzWAFLabelColumn` | 同じ名前を入れた waf_lines の列 (Sim で流す) | 文を Sim が読め、名前の項目 `"name":"<名前>"` のある要求だけを数え、要求の側の値 (JSON の中で `\"` になった同じ文字列) は数えない。件数は行の数を超えない |
 | | `FuzzSignupWAFPathRegex` | 作成のパス (`checks.signup_waf.creation_paths`。ADR 0106 の追記) | クエリの正規表現は Go でも読める。`*` と `:id` の無いパスはそれ自身と問い合わせ付きに当たり、`**` の無いパスは後ろに区間を足したもの (`<パス>/zz`) に当たらない (前方一致にしない) |
 | | `FuzzMatchGlob` | 設定の glob とログの要求のパス (endpoint_abuse・signup_burst・signup_waf・trap_hit・passed_exempt など。ADR 0112 の追記 2 節) | Go の照合 (`MatchGlob`) と、クエリに入れる 3 つの正規表現 (`EndpointPathRegex`・印の `flagRegex`・signup_waf の選択) が同じ答え。末尾の `**` を除いた最後の区間が空になれない glob では、`/` で始まるパスとその末尾に `/` を 1 つ足したものは同じ答えで、`/` を 2 つ足したものには当たらない |
+| | `FuzzDeniedGroup` | 入口の束の名前とパス (`checks.endpoint_denied_spike.groups`。ADR 0112 の 7 節) | 通った名前は `[a-z0-9_]{1,32}` だけ (key と印の名前に入る)。通ったパスは `/` で始まり、クエリの `/…/` と `'…'` から抜け出せない |
+| | `FuzzDeniedMarks` | クエリ B の束の印と登録の印の正規表現 (ADR 0112 の 2 節) | 束の印は、束のパスの glob のどれかに `MatchGlob` で当たるときだけ `/` を捕獲する。登録の印は、メソッド・ステータス・パスが登録の条件に合うときだけ捕獲する |
+| | `FuzzDeniedRows` | クエリ B の束の拒否の行 (ADR 0112 の 5 節) | 束の値の key は設定した束の名前 (と数えるステータス・`HH:MM` の窓) だけで、IP や任意の文字列を含まない。値は有限で負でなく、送り元の数 ≤ 件数、窓の 1 つの送り元の最大 ≤ 窓の件数 |
 | | `FuzzSignupWAFDays` | signup_waf の行 (時刻・送り元・JA4・メソッド・印・数。ADR 0106 の 4 節) | JA4 の key は JA4 の形だけで、束ねる JA4 の送り元はどれも IP の形で 2 つ以上。窓の最大は 1 以上でその日の数以下、窓の始まりはその日。合計は JA4 ごとの数の和以上 |
 | | `FuzzSignupWAFRiskMinutes` | signup_waf の行の危険のラベルの列 (ADR 0106 の 3 節の 3 段目) | key の送り元は IP の正規の形、分は分の頭でその日の中。危険な数は 1 以上でその分の作成の POST の数以下。ラベルは設定した名前だけで、どれも危険な数以下。JA4 は JA4 の形だけ |
 | | `FuzzSignupWAFTrapJA4` | signup_waf の行の罠の入口の印 (ADR 0106 の 1 節) | key は `<IP の正規の形>\|<分の頭でその日の中>\|<JA4 の形>`、値は 1 以上 |
