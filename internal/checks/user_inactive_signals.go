@@ -240,6 +240,10 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 	if err != nil {
 		return nil, nil, err
 	}
+	afterGroups, err := c.afterGroups(ctx, q, dates)
+	if err != nil {
+		return nil, nil, err
+	}
 	// source は送り元 1 つの X の理由・外した理由・強さ (at は送り元の時刻。shared_sources の期限を見る)
 	source := func(date, ip string, at float64, wide bool) xSource {
 		var x xSource
@@ -354,7 +358,7 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 			}
 			// 再設定の後の書き込みと、再設定の流れの形 (ADR 0107 の 3 節・4 節。R のときだけ)
 			var afterData, flowData map[string]any
-			afterLine, owner := "", ""
+			afterLine, owner, resetGroup := "", "", ""
 			rMarks := marks
 			if flags["R"] {
 				rMarks = map[string]string{}
@@ -380,6 +384,7 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 						marks[k] = st
 					}
 					owner = ownerShape(r, maxU, marks)
+					resetGroup = r.group
 					if r.known {
 						flowData = map[string]any{"window": c.Config.Flow.Window, "group": r.group, "request": r.request, "link": r.link, "update": r.update}
 						if r.shared {
@@ -394,7 +399,11 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 					rMarks[k] = st
 				}
 				if owner == ownerShapeYes {
-					discountX(rMarks) // 本人の形は送り元の疑いだけを 1 段下げる (D・状態・書き込みは下げない)
+					discountX(rMarks) // 本人の形は送り元の疑いだけを 1 段下げる (D・状態は下げない)
+					// 本人の形の危ない書き込みは弱い。別のまとまりからのアカウントの変更は強いまま (ADR 0115)
+					if rMarks[markSensitiveAfter] != "" && !changeElsewhere(c.Config.AfterReset.AccountChangeKinds(), afters[date][user], afterGroups[date][user], resetGroup, sortedMapKeys(v.ips["use"]), c.Ranges) {
+						rMarks[markSensitiveAfter] = strengthWeak
+					}
 				}
 				if combos[v.source] == nil {
 					combos[v.source] = map[string]float64{}

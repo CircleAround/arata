@@ -80,6 +80,10 @@ const (
 	// MetricSignalAfter は key = <kind>:<id>|<writes か after_reset の種類>。R の候補の、再設定の後 reset_window の中の通った書き込みの数と、入口の種類ごとの数 (ADR 0107 の 4 節)。
 	// after_reset を書いたときだけ、書いた種類と writes を (0 も) 出す。行の最初と最後の分で窓と重ねた概数
 	MetricSignalAfter = "inactive_signal_after"
+	// MetricSignalAfterGroup は key = <kind>:<id>|<アカウントの変更の種類>|<送り元のまとまり>。R の候補の、再設定の後 reset_window の中の
+	// アカウントの変更 (email_change・password_change・link_change。after_reset に書いた種類だけ) の、送り元のまとまりごとの通った要求の数 (1 以上のときだけ。ADR 0115)。
+	// まとまりは IPv4 の /24、IPv6 の /64、中継の出口は "relay:<事業者>" (ipranges.SourceGroup)。日の値は長く残るので IP は書かない
+	MetricSignalAfterGroup = "inactive_signal_after_group"
 )
 
 // 時を読んだときに部分の行に書き添える列 (ADR 0098 の 4 節)。

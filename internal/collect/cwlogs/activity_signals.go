@@ -3,6 +3,7 @@ package cwlogs
 import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/ipranges"
 	"net/netip"
 	"sort"
 	"strings"
@@ -127,6 +128,30 @@ func (in *signalInput) afterReset(user string, at time.Time, w time.Duration) (f
 		}
 	}
 	return writes, kinds
+}
+
+// afterResetGroups は user の、再設定 (分 at) の後 w の中の、種類 kinds の通った要求の数を、送り元のまとまりごとに返す (種類 → まとまり → 数。ADR 0115)。
+// 行の重ね方は afterReset と同じ (見落とさない向き)。まとまりの読めない送り元は数えない (チェックは種類の数との差を「材料が欠けた」として安全側に倒す)。
+func (in *signalInput) afterResetGroups(user string, at time.Time, w time.Duration, kinds []string, group func(netip.Addr) string) map[string]map[string]float64 {
+	out := map[string]map[string]float64{}
+	for _, s := range in.uses[user] {
+		if s.to.Before(at) || s.from.After(at.Add(w)) {
+			continue
+		}
+		g := group(s.ip)
+		if g == "" {
+			continue
+		}
+		for _, k := range kinds {
+			if v := s.after[k]; v > 0 {
+				if out[k] == nil {
+					out[k] = map[string]float64{}
+				}
+				out[k][g] += v
+			}
+		}
+	}
+	return out
 }
 
 // signalR は R (再設定の後 w の中の利用)。その日 [day, day+1) に利用の始まったもののうち、いちばん早い利用。
@@ -380,6 +405,19 @@ func (c *Collector) emitSignals(day string, a *activityDay, in *signalInput, emi
 			for _, k := range after.Kinds() {
 				if err := emit(day, MetricSignalAfter, cd.user+"|"+k, kinds[k]); err != nil {
 					return err
+				}
+			}
+			// アカウントの変更の送り元のまとまり (ADR 0115。本人の形の再設定で、別のまとまりからの変更を強いまま残す材料)
+			group := c.SourceGroup
+			if group == nil {
+				group = (*ipranges.Table)(nil).SourceGroup
+			}
+			gs := in.afterResetGroups(cd.user, cd.at, w, after.AccountChangeKinds(), group)
+			for _, k := range sortedKeys(gs) {
+				for _, g := range sortedKeys(gs[k]) {
+					if err := emit(day, MetricSignalAfterGroup, cd.user+"|"+k+"|"+g, gs[k][g]); err != nil {
+						return err
+					}
 				}
 			}
 		}

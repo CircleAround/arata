@@ -11,6 +11,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/store"
 )
 
@@ -37,6 +38,11 @@ func putAfter(m metricSeed, date, user string, kv map[string]float64) {
 	for k, v := range kv {
 		m.put(date, "app", cwlogs.MetricSignalAfter, user+"|"+k, v)
 	}
+}
+
+// putAfterGroup は再設定の後のアカウントの変更の、まとまりごとの数を置く (ADR 0115)。
+func putAfterGroup(m metricSeed, date, user, kind, group string, n float64) {
+	m.put(date, "app", cwlogs.MetricSignalAfterGroup, user+"|"+kind+"|"+group, n)
 }
 
 func flowCheck(t *testing.T, st *store.Dir, d string) UserInactiveAccess {
@@ -133,15 +139,16 @@ func TestResetFlowMarks(t *testing.T) {
 		marks, owner string
 	}
 	cases := []tc{
-		// 本人の形でも、再設定の後の危ない書き込みは下げない (強い印)
+		// 本人の形なら、再設定の後の危ない書き込みは弱い印 (ADR 0115。0107 では強いまま本人の形を no にしていた)
 		{"user:1", "192.0.2.221", 1, func() {
 			owner("192.0.2.221", 1)
 			putAfter(m, d, "user:1", map[string]float64{"writes": 3, "outbound": 2})
-		}, High, "sensitive_after=strong", "no"},
+		}, Medium, "sensitive_after=weak", "yes"},
+		// まとまりごとの日の値が無い (古いストア): 利用の送り元が再設定と同じまとまりなので弱い
 		{"user:2", "192.0.2.222", 2, func() {
 			owner("192.0.2.222", 2)
 			putAfter(m, d, "user:2", map[string]float64{"writes": 1, "email_change": 1})
-		}, High, "sensitive_after=strong", "no"},
+		}, Medium, "sensitive_after=weak", "yes"},
 		// 申し込みが別の送り元 (リンクはある) と弱い X: 弱い印 2 つで high
 		{"user:3", "192.0.2.151", 3, func() {
 			putStep(m, "link", "192.0.2.151", at(3, 2), 1)
@@ -209,7 +216,7 @@ func TestResetFlowMarks(t *testing.T) {
 	if o := got["user:10|"+d2]; o.Severity != Medium || marksOf(o) != "x=weak" || o.Data["owner_shape"] != "unknown" {
 		t.Errorf("読んでいない日: %v %s %v", o.Severity, marksOf(o), o.Data["owner_shape"])
 	}
-	if !containsNote(notes, "再設定 (R) の流れの形") || !containsNote(notes, "流れを見ていない 1 人") || !containsNote(notes, "本人の形 6 人") {
+	if !containsNote(notes, "再設定 (R) の流れの形") || !containsNote(notes, "流れを見ていない 1 人") || !containsNote(notes, "本人の形 8 人") {
 		t.Errorf("notes: %v", notes)
 	}
 }
@@ -270,6 +277,137 @@ func FuzzParseFlowKey(f *testing.F) {
 		// 規則: まとまりは /24・/64 か中継の事業者の名前 (送り元の任意の文字列にならない)
 		if g := flowGroup(h.ip, nil); !strings.Contains(g, "/") {
 			t.Fatalf("group %q", g)
+		}
+	})
+}
+
+// 本人の形の再設定の後の危ない書き込み (ADR 0115)。本人の形 (sensitive_after を除いて決める) なら sensitive_after は弱い印。
+// ただし、アカウントの変更 (email_change・password_change・link_change) が再設定と別のまとまりから来ていれば強いまま。
+// まとまりごとの日の値が無ければ、利用の送り元がすべて再設定と同じまとまりのときだけ弱い。本人の形でない・分からないなら強いまま。
+func TestResetFlowSensitiveAfterOwner(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	at := func(h, mi int) time.Time { return time.Date(2026, 10, 21, h, mi, 0, 0, time.UTC) }
+	m.put("2026-10-20", "app", cwlogs.MetricResetFlowHours, "", 24)
+	m.put(d, "app", cwlogs.MetricResetFlowHours, "", 24)
+	owner := func(ip string, h int) {
+		putStep(m, "request", ip, at(h, 0), 1)
+		putStep(m, "link", ip, at(h, 2), 1)
+		putStep(m, "update", ip, at(h, 3), 1)
+	}
+	type tc struct {
+		user, ip, useIP string
+		h               int
+		setup           func(user string)
+		sev             Severity
+		marks, owner    string
+	}
+	cases := []tc{
+		// 本人の形 + 他人に届く書き込みだけ: medium
+		{"user:21", "192.0.2.231", "192.0.2.231", 1, func(u string) {
+			putAfter(m, d, u, map[string]float64{"writes": 2, "outbound": 2, "email_change": 0})
+		}, Medium, "sensitive_after=weak", "yes"},
+		// 本人の形 + 同じまとまりからのメールの変更: medium
+		{"user:22", "192.0.2.232", "192.0.2.250", 2, func(u string) {
+			putAfter(m, d, u, map[string]float64{"writes": 1, "outbound": 0, "email_change": 1})
+			putAfterGroup(m, d, u, "email_change", "192.0.2.0/24", 1)
+		}, Medium, "sensitive_after=weak", "yes"},
+		// 本人の形 + 別のまとまりからのメールの変更: high
+		{"user:23", "192.0.2.233", "192.0.2.233", 3, func(u string) {
+			putAfter(m, d, u, map[string]float64{"writes": 2, "outbound": 0, "email_change": 2})
+			putAfterGroup(m, d, u, "email_change", "192.0.2.0/24", 1)
+			putAfterGroup(m, d, u, "email_change", "203.0.113.0/24", 1)
+		}, High, "sensitive_after=strong", "yes"},
+		// まとまりごとの数が種類の数に足りない (材料が欠けた): 安全側。利用の送り元が別のまとまりなので強い
+		{"user:24", "192.0.2.234", "198.51.100.24", 4, func(u string) {
+			putAfter(m, d, u, map[string]float64{"writes": 2, "outbound": 0, "email_change": 2})
+			putAfterGroup(m, d, u, "email_change", "192.0.2.0/24", 1)
+		}, High, "sensitive_after=strong", "yes"},
+		// まとまりごとの日の値が無い (古いストア) + 利用の送り元が別のまとまり: 強いまま
+		{"user:25", "192.0.2.235", "198.51.100.25", 5, func(u string) {
+			putAfter(m, d, u, map[string]float64{"writes": 1, "outbound": 0, "email_change": 1})
+		}, High, "sensitive_after=strong", "yes"},
+		// 他人に届く書き込みだけなら、利用の送り元が別のまとまりでも弱い (まとまりで見るのはアカウントの変更だけ)
+		{"user:26", "192.0.2.236", "198.51.100.26", 6, func(u string) {
+			putAfter(m, d, u, map[string]float64{"writes": 1, "outbound": 1, "email_change": 0})
+		}, Medium, "sensitive_after=weak", "yes"},
+		// 中継の出口の再設定: 同じ事業者のまとまりからのメールの変更は同じまとまり
+		{"user:27", "10.50.0.27", "10.50.0.27", 7, func(u string) {
+			putAfter(m, d, u, map[string]float64{"writes": 1, "outbound": 0, "email_change": 1})
+			putAfterGroup(m, d, u, "email_change", "relay:icloud_relay", 1)
+		}, Medium, "sensitive_after=weak", "yes"},
+		// 形の合わないまとまりの key (ログ由来の値) は材料にしない: 足りないので安全側。利用の送り元が同じまとまりなので弱い
+		{"user:28", "192.0.2.238", "192.0.2.238", 8, func(u string) {
+			putAfter(m, d, u, map[string]float64{"writes": 1, "outbound": 0, "email_change": 1})
+			putAfterGroup(m, d, u, "email_change", "192.0.2.28/32", 1)
+		}, Medium, "sensitive_after=weak", "yes"},
+		// 本人の形でない (申し込みが別の送り元) + 危ない書き込み: high (強いまま)
+		{"user:29", "192.0.2.239", "192.0.2.239", 9, func(u string) {
+			putStep(m, "link", "192.0.2.239", at(9, 2), 1)
+			putStep(m, "update", "192.0.2.239", at(9, 3), 1)
+			putAfter(m, d, u, map[string]float64{"writes": 1, "outbound": 1, "email_change": 0})
+		}, High, "request_elsewhere=weak,sensitive_after=strong", "no"},
+		// no_link は今のまま high
+		{"user:30", "192.0.2.240", "192.0.2.240", 10, func(u string) {
+			putStep(m, "request", "192.0.2.240", at(10, 0), 1)
+			putStep(m, "update", "192.0.2.240", at(10, 3), 1)
+			putAfter(m, d, u, map[string]float64{"writes": 1, "outbound": 1, "email_change": 0})
+		}, High, "no_link=strong,sensitive_after=strong", "no"},
+		// update_repeat は今のまま high
+		{"user:31", "192.0.2.241", "192.0.2.241", 11, func(u string) {
+			owner("192.0.2.241", 11)
+			putStep(m, "update", "192.0.2.241", at(11, 1), 4)
+			putAfter(m, d, u, map[string]float64{"writes": 1, "outbound": 1, "email_change": 0})
+		}, High, "sensitive_after=strong,update_repeat=strong", "no"},
+	}
+	for _, c := range cases {
+		putCand(m, d, c.user, "R", at(c.h, 3), "", "reset", c.ip, "use", c.useIP)
+		if c.user != "user:29" && c.user != "user:30" && c.user != "user:31" {
+			owner(c.ip, c.h)
+		}
+		c.setup(c.user)
+	}
+	ck := flowCheck(t, st, d)
+	got := evaluate(t, ck, st, strengthAllowlist(t))
+	for _, c := range cases {
+		o, ok := got[c.user+"|"+d]
+		if !ok || o.Severity != c.sev || marksOf(o) != c.marks || o.Data["owner_shape"] != c.owner || o.Data["r_severity"] != string(c.sev) {
+			t.Errorf("%s: %v %s %v (r_severity %v), want %v %s %s\n%s", c.user, o.Severity, marksOf(o), o.Data["owner_shape"], o.Data["r_severity"], c.sev, c.marks, c.owner, o.Summary)
+		}
+	}
+	// flow を書いていない (本人の形が分からない): 今のまま強い
+	ck.Config.Flow = config.ResetFlow{}
+	got = evaluate(t, ck, st, strengthAllowlist(t))
+	if o := got["user:21|"+d]; o.Severity != High || marksOf(o) != "sensitive_after=strong" || o.Data["owner_shape"] != "unknown" {
+		t.Errorf("flow なし: %v %s %v", o.Severity, marksOf(o), o.Data["owner_shape"])
+	}
+}
+
+// inactive_signal_after_group の key (ログ由来の日の値) の読み方 (ADR 0115・0041)。
+func FuzzParseAfterGroupKey(f *testing.F) {
+	f.Add("user:1|email_change|192.0.2.0/24", 1.0)
+	f.Add("user:1|email_change|relay:icloud_relay", 2.5)
+	f.Add("user:1|outbound|192.0.2.0/24", 1.0)
+	f.Add("user:1|password_change|192.0.2.7/24", 1.0)
+	f.Add("user:1|link_change|2001:db8::/64|x", 1e308)
+	f.Add("|email_change|192.0.2.0/24", math.Inf(1))
+	kinds := config.AccountChangeKinds
+	f.Fuzz(func(t *testing.T, key string, v float64) {
+		user, kind, group, n, ok := parseAfterGroupKey(key, v, kinds)
+		if !ok {
+			return
+		}
+		// 規則: 利用者は空でなく区切りを含まない、種類はアカウントの変更のどれか、まとまりは SourceGroup の返す形、数は 1 以上の有限の整数
+		if user == "" || strings.Contains(user, "|") || !slices.Contains(kinds, kind) || !ipranges.ValidSourceGroup(group) {
+			t.Fatalf("%q %q %q", user, kind, group)
+		}
+		if !(n >= 1) || math.IsInf(n, 0) || n != math.Floor(n) {
+			t.Fatalf("n %v", n)
+		}
+		// 規則: 他人に届く書き込み (outbound) は、まとまりで見る種類に入らない
+		if kind == "outbound" {
+			t.Fatalf("outbound")
 		}
 	})
 }

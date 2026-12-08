@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -162,6 +163,21 @@ var AfterResetKinds = []string{"outbound", "email_change", "password_change", "l
 
 func (a AfterReset) all() [][]Endpoint {
 	return [][]Endpoint{a.Outbound, a.EmailChange, a.PasswordChange, a.LinkChange}
+}
+
+// AccountChangeKinds は after_reset の種類のうち、アカウントの変更 (乗っ取った後にアカウントを奪い切る書き込み)。
+// 本人の形の再設定でも、再設定と別の送り元のまとまりから来たら強い印のまま残す (ADR 0115)。
+var AccountChangeKinds = []string{"email_change", "password_change", "link_change"}
+
+// AccountChangeKinds は書いた種類のうち、アカウントの変更 (AfterResetKinds の順)。
+func (a AfterReset) AccountChangeKinds() []string {
+	var out []string
+	for _, k := range a.Kinds() {
+		if slices.Contains(AccountChangeKinds, k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // IsZero は after_reset を書いていないか。

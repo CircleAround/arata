@@ -2,6 +2,7 @@ package cwlogs
 
 import (
 	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/record"
 )
 
@@ -161,5 +163,78 @@ func TestAfterResetCoverage(t *testing.T) {
 	}
 	if got := *st.AfterReset; got.Users != 2 || got.Writes != 2 || fmt.Sprint(got.Kinds) != "map[email_change:1 outbound:1]" {
 		t.Fatalf("after_reset = %+v", got)
+	}
+}
+
+// 再設定の後のアカウントの変更 (email_change・password_change・link_change) を、送り元のまとまりごとに出す (ADR 0115)。
+// key は IP でなくまとまり (IPv4 は /24、IPv6 は /64、中継の出口は事業者)。他人に届く書き込み (outbound) は出さない。
+func TestCollectAfterResetGroups(t *testing.T) {
+	var ev []cwlogstest.Event
+	n := 0
+	add := func(at time.Time, method, uri, ip string, status int, extra ...string) {
+		n++
+		ev = append(ev, userReq(at, rid(n), method, uri, ip, status, extra...)...)
+	}
+	add(day21(2, 10, 0), "PUT", "/password/reset", "198.51.100.30", 302, "auth result=success kind=user id=82 via=reset")
+	add(day21(2, 12, 0), "PATCH", "/account/email", "198.51.100.31", 200, "actor kind=user id=82")
+	add(day21(2, 13, 0), "PATCH", "/account/email", "203.0.113.40", 200, "actor kind=user id=82")
+	add(day21(2, 14, 0), "POST", "/messages", "192.0.2.50", 201, "actor kind=user id=82")
+	add(day21(2, 15, 0), "PATCH", "/account/email", "2001:db8:1:2::5", 200, "actor kind=user id=82")
+	run := func(group func(netip.Addr) string) map[string]float64 {
+		sim := &cwlogstest.Sim{Events: ev}
+		f := &cwlogstest.Fake{}
+		f.On("as "+activityHits, sim.Response(nil))
+		col, err := New(signalSource(), afterChecks(), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		col.Now = func() time.Time { return activityNow }
+		col.Parts = &memParts{}
+		col.LastSeenRetentionDays = 400
+		col.SourceGroup = group
+		col.Select(map[record.Kind]bool{record.KindHTTPUserActivity: true})
+		col.LastSeen = &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{"user:82": "2026-10-20"}}
+		sink := &sinkRecorder{}
+		if err := col.Collect(t.Context(), collect.Window{From: activityNow.Add(-time.Hour), To: activityNow}, sink); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]float64{}
+		for k, v := range sink.metrics() {
+			if strings.Contains(k, "|"+MetricSignalAfterGroup+"|") {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	day := "2026-10-21|" + MetricSignalAfterGroup + "|user:82|"
+	want := map[string]float64{
+		day + "email_change|198.51.100.0/24":   1,
+		day + "email_change|203.0.113.0/24":    1,
+		day + "email_change|2001:db8:1:2::/64": 1,
+	}
+	if got := run(nil); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("まとまり (範囲の表なし) = %v, want %v", got, want)
+	}
+	// 中継の出口は事業者 (engine が ip_ranges の表から渡す)
+	relay := func(ip netip.Addr) string {
+		if strings.HasPrefix(ip.String(), "203.0.113.") {
+			return "relay:icloud_relay"
+		}
+		return (*ipranges.Table)(nil).SourceGroup(ip)
+	}
+	want = map[string]float64{
+		day + "email_change|198.51.100.0/24":    1,
+		day + "email_change|relay:icloud_relay": 1,
+		day + "email_change|2001:db8:1:2::/64":  1,
+	}
+	if got := run(relay); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("まとまり (中継) = %v, want %v", got, want)
+	}
+	for k := range run(nil) {
+		for _, ip := range []string{"198.51.100.31", "203.0.113.40", "2001:db8:1:2::5"} {
+			if strings.Contains(k, ip) {
+				t.Errorf("key に IP をそのまま入れた: %s", k)
+			}
+		}
 	}
 }
