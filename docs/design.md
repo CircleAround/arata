@@ -985,6 +985,37 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
 - 決定: IP は日の値・窓の値・finding に残さない。送り元の IP は部品の行 (既定 3 日で消える) にだけある
 - doctor: `endpoint_denied_cost` の行に、B を新しく読むか (signup_burst の `path_sources` に無いソース。読むプロファイルと「1 日に読むのは 1 日分」)、B に行を足すだけか (クエリは増えない) を出す
 
+### 2-19. 送り元ごとの宛先の数 (`http_dest`。D。ADR 0117。実装の 1 段目)
+
+`dest_fanout` (ADR 0117。チェックは 2 段目) の材料。アプリが足す dest の行を、クエリ **D** (`dest_rows`) で時の部品ごとに数え、日の値を作る。例の値は架空。
+
+- アプリの行: `dest op=<入口> h=<鍵付きのハッシュの先頭 16 ビット (16 進の小文字 4 桁)>`。再設定の申し込み・確認メールの再送・ログインの失敗で、宛先の登録の有無に依らず 1 回。
+  鍵はアプリだけが持ち、arata はメールアドレスも鍵も持たない (ADR 0117 の 1〜3 節。出し方は `arata help ai dest`)
+- 設定: ソースの `request.dest.regex` (名前付きキャプチャ `dest_op`・`dest_h` が必須。`$` で終える。`request.user_id` は要らない) と、
+  `checks.dest_fanout` の `sources` (request.dest を書いた request_lines のソースで ip を取り出すもの。`config check` が確かめる)・`ops` (数える入口。sources を書いたら要る。16 まで、`[a-z_]{1,32}`)。
+  どちらも既定を持たない (ADR 0014)。決定: 窓は 60 分に固定し、設定に書かせない (窓の始まりは部品の長さの格子で、格子と窓の長さの組み合わせを誤らせないため。0112 と同じ)
+- **D**: dest の行の印と 2 つの値の組を前処理に置き (`parse @message /(?<rl_kd>…)$/` → `fields concat(rl_dest_op, " ", rl_dest_h) as rl_dp` → `parse rl_dp /^(?<rl_v_dest><入口> <16 進 4 桁>)$/`)、
+  1 段目で要求にまとめ (`count(rl_kd) as rl_dest_lines, count(rl_v_dest) as rl_dests, latest(rl_v_dest) as rl_dest`) →
+  `filter rl_dest_lines > 0` → `parse rl_dest /^(?<dest_op>…) (?<dest_h>…)$/` → `stats sum(rl_starts) as d_n by t, ip, dest_op, dest_h, rl_dest_lines, rl_dests` → `sort d_n desc` → `limit 10000`
+  - 決定: D は利用者を読まない (actor・auth の行を parse しない)。dest の行の parse は D の前処理にだけ置き、ほかのクエリ (解釈率・A など) の文を変えない
+  - 決定: クエリ A に混ぜない (列挙の時に宛先の数だけ行が増え、A の行の上限を取り合う。ADR 0117 の 4 節)
+- 決定 (行の分け方。Insights の結果は信用しない入力): 1 つの要求に dest の行が 2 つ以上なら宛先を数えず `dest_multi`。値の形 (入口は `[a-z_]{1,32}`、宛先は 16 進の小文字 4 桁) に
+  合わなければ `dest_invalid`。形に合うが `ops` に無い入口は `dest_other_op`。送り元は netip で読める値を正規の形にし、ゾーン付きは捨てる (`FuzzDestRows`)
+- 決定 (時の部品): B・C と同じく時の単位で続きから読み、`metric_parts` に (source, `dest_rows`, 部品) で置く。読んだ日と前の日を、部品の行から作り直す。
+  **宛先の値は部品の行にだけあり**、`retention.metric_parts` (雛形 3 日) で消える (raw にも日の値にも書かない)
+- 決定 (窓): 60 分の窓を部品の長さ (1 時間か 15 分) の格子の上で滑らせ、窓の中の宛先の値の和集合の大きさを数える (正確。部品をまたいで足せる)。入口はまたいで 1 つに数える
+  (同じ宛先への申し込みと再送は 1)。日をまたぐ窓は始まりの日に数え、同じ最大なら早い窓
+- 決定 (まとまり): IPv4 の /24・IPv6 の /64 を 2 つ目の系列にし、窓の中の IP が 2 つ以上の窓だけを見る。allowlist の `source_ips`・`shared_sources` (期限内)・中継の出口 (`ip_ranges` の表) の IP は
+  まとまりに入れない (IP ごとには数える)。中継の出口を事業者で 1 つにまとめると、正規の利用者の申し込みが 1 つに集まるため (user_multi_source とは逆の向き)。engine が `DestGroup` で渡す
+- 日の値 (From は `http_dest`。読んだ日だけ。宛先の値は入れない):
+  `dest_hours`・`dest_truncated` (行の上限に当たった部品の数)・`dest_other_op`・`dest_invalid`・`dest_multi`・`dest_dropped` (key なし)、`dest_requests` (key = `<入口>`。`ops` の全部を 0 も出す。行を出し忘れた入口に気づくため)、
+  `dest_window_max`・`dest_window_at`・`dest_window_requests` (key = `<ip>`)、`dest_window_op`・`dest_window_op_requests` (key = `<ip>|<入口>`。最大の窓の入口ごとの宛先と要求の数)、
+  `dest_group_window_max`・`dest_group_window_at`・`dest_group_window_ips` (key = `<まとまり>`)
+  - 決定 (残す送り元): 窓の最大の宛先の数が 2 以上の送り元とまとまりだけを、日ごとに多い順に 200 まで (ふだんの送り元の 1 は残さない。ADR 0117 の 9 節)。
+    下限はチェックの閾値 (`min_dests`。2 段目) の 1 つ下の案に合わせた値で、2 段目で閾値を設定にするとき、閾値が 3 より下にならないことと合わせて見直す
+- doctor: 構文の検査 (queries の行) と `QueryCount` に D が入る。`dest_cost` の行に、読むプロファイルと「1 日に読むのは 1 日分」を出す (D を要るチェックは 2 段目なので、それまでは「読まれない」)
+- 未確認 (実データで確かめる): Insights が D (前処理の `concat`・`parse`、2 段目の 6 つの軸) を受理するか、1 時間の部品の行の数、アプリが 3 つの入口で行を出せるか (ADR 0117 の「未確認の点」)
+
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
 **ここは提案。** (第 1 段の plain・既定の項目は実環境で確かめた。9 章の「記録の集め方」の決定) 案の比較 (S3 を直接読む、Athena、S3 Select)・費用の見積もり・出典は ADR 0046 (状態: 提案)。実際のログで確かめて採用を決めたら、この節を仕様に書き直す。

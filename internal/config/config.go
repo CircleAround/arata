@@ -523,6 +523,9 @@ func (c *Config) Validate() error {
 	if err := c.validateInactiveSources(); err != nil {
 		return err
 	}
+	if err := c.validateDestSources(); err != nil {
+		return err
+	}
 	if err := c.validateVolumeSources(); err != nil {
 		return err
 	}

@@ -1,0 +1,16 @@
+parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| parse @message /(?<rl_kd> -- : \[[A-Za-z0-9_@-]{1,255}\] dest op=(?<rl_dest_op>\w+) h=(?<rl_dest_h>\w+))$/
+| fields concat(coalesce(rl_dest_op, ""), " ", coalesce(rl_dest_h, "")) as rl_dp
+| parse rl_dp /^(?<rl_v_dest>[a-z_]{1,32} [0-9a-f]{4})$/
+| fields bin(1m) as rl_bin
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as t, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, count(rl_kd) as rl_dest_lines, count(rl_v_dest) as rl_dests, latest(rl_v_dest) as rl_dest by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter rl_dest_lines > 0
+| parse rl_dest /^(?<dest_op>[a-z_]{1,32}) (?<dest_h>[0-9a-f]{4})$/
+| stats sum(rl_starts) as d_n by t, ip, dest_op, dest_h, rl_dest_lines, rl_dests
+| sort d_n desc
+| limit 10000

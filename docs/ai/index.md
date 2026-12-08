@@ -46,7 +46,7 @@ LLM の役割は「危険の判定を代行する」ことではなく「人が�
 | `arata repo check … [--github] [--format json]` | 監査を回すリポジトリ (`arata repo init` の一式) が揃っているか。`--github` で environment と秘密の名前も読む (GET だけ。値は読まない)。足りない秘密の登録のコマンドを出す | よい (読むだけ)。出たコマンド (`gh secret set`) は人が打つ |
 | `arata help ai onboarding` | 導入の流れ (init の後、最初の run の指摘を通知の前に片付ける手順。ack / snooze / resolve の使い分け。チェックやソースを後から足すときの順番、設定の値の決め方) | よい (読み取りのみ) |
 | `arata help ai logs` | 記録の集め方 (どの記録があればどのチェックが動くか、ログの出し方、doctor の読み方) | よい (読み取りのみ) |
-| `arata help ai request_lines` / `arata help ai user_id` | 1 リクエストが複数行のアプリのログ (Rails の既定のログなど) を `format: request_lines` で読む設定の書き方と確かめ方 / ユーザー ID の要るチェックのために、アプリへ足す 2 種類の行 (actor / auth) の形・出し方と、`request.user_id` / `request.auth` の書き方 | よい (読み取りのみ) |
+| `arata help ai request_lines` / `arata help ai user_id` / `arata help ai dest` | 1 リクエストが複数行のアプリのログ (Rails の既定のログなど) を `format: request_lines` で読む設定の書き方と確かめ方 / ユーザー ID の要るチェックのために、アプリへ足す 2 種類の行 (actor / auth) の形・出し方と、`request.user_id` / `request.auth` の書き方 / 送り元ごとの宛先の数 (ADR 0117) のために足す宛先の行 (メールアドレスは出さず、鍵付きのハッシュの先頭 16 ビットだけ) と `request.dest`・`checks.dest_fanout` の書き方 | よい (読み取りのみ) |
 | `arata ipranges build --aws F --gcp F --azure F --oci F --out FILE` / `arata help ai ip_ranges` | 手元に取ったクラウドの事業者の公開の一覧を、設定の `ip_ranges` が読む 1 つのファイルにまとめる (取りには行かない) / 一覧の取り方・置き方・読み方 | よい (ファイルを書くだけ。PR は人) |
 | `arata help ai playbook [<check>]` / `arata help ai threats [<id>]` | チェックごとの対処手順 / 公開された攻撃の事例と、arata で見えるもの・見えないものの対応表 | よい (読み取りのみ) |
 | `arata help ai runtime` | GitHub Actions で動かす環境 (リポジトリの設定・OIDC の信頼・secrets) のチェックリストと、`context_file` の下書きの手順。リポジトリの一式を書き出す `arata repo init` と、この版の一式と比べる `arata repo init … --diff --format json` (読み取りのみ。スキーマは `arata schema repo-diff`) の使い方もここ | よい (読み取りのみ) |

@@ -100,6 +100,8 @@ type Collector struct {
 	signupTruncated bool
 	// resetFlowTruncated は C (再設定の流れの段。resetflow.go) が行数の上限に当たった時があったか。
 	resetFlowTruncated bool
+	// destTruncated は D (送り元ごとの宛先の数。dest.go) が行数の上限に当たった時があったか。
+	destTruncated bool
 	// activityTruncated は A (user_activity。activity.go) が行数の上限に当たった時があったか。
 	activityTruncated bool
 	// clientTruncated は client_mix (client.go) が行数の上限に当たった時があったか。
@@ -112,6 +114,9 @@ type Collector struct {
 	// DeniedSource は束の拒否の送り元の数え方 (ADR 0112 の 4 節): allowlist の source_ips は ok = false (数えない)、shared_sources は
 	// その範囲を 1 つの送り元として返す。nil なら IP そのもの。日の値に IP を残さないので収集の側で当てる (denied.go)。
 	DeniedSource func(ip string, at time.Time) (key string, ok bool)
+	// DestGroup は dest_fanout の送り元のまとまり (ADR 0117 の 5 節): allowlist の source_ips・shared_sources・中継の出口は ok = false
+	// (まとまりにしない。IP ごとには数える)。nil なら IPv4 の /24・IPv6 の /64 (dest.go の defaultDestGroup)。
+	DestGroup func(ip netip.Addr, at time.Time) (group string, ok bool)
 }
 
 // 問い合わせ範囲が Insights に拒否される理由 (FormatStats.OutOfRange)。
@@ -186,6 +191,9 @@ func (c *Collector) Yields() []record.Kind {
 	if c.signupWAFSelected() {
 		out = append(out, record.KindWAFSignup)
 	}
+	if c.destSelected() {
+		out = append(out, record.KindHTTPDest)
+	}
 	return out
 }
 
@@ -242,6 +250,11 @@ func (c *Collector) Queries() map[string]string {
 	}
 	if c.signupWAFCovered() {
 		if q, err := SignupWAFQuery(c.prof, c.checks); err == nil {
+			out[q.Name] = q.Query
+		}
+	}
+	if c.destCovered() {
+		if q, err := DestQuery(c.prof, c.src.Request); err == nil {
 			out[q.Name] = q.Query
 		}
 	}
@@ -394,6 +407,9 @@ func (c *Collector) QueryCount() int {
 	if c.signupWAFCovered() {
 		n++ // signup_waf (同じく時の単位で続きから読む。ADR 0106 の 3 節)
 	}
+	if c.destCovered() {
+		n++ // D (送り元ごとの宛先の数。同じく時の単位で続きから読む。ADR 0117 の 4 節)
+	}
 	return n
 }
 
@@ -450,6 +466,12 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 	// signup_waf (ADR 0106 の 3 節) も時の単位で続きから読む (signupwaf.go)
 	if c.signupWAFSelected() {
 		if err := c.collectSignupWAF(ctx, w, sink); err != nil {
+			return err
+		}
+	}
+	// D (ADR 0117) も時の単位で続きから読む (dest.go)
+	if c.destSelected() {
+		if err := c.collectDest(ctx, w, sink); err != nil {
 			return err
 		}
 	}

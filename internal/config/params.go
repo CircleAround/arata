@@ -56,7 +56,9 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	// signup_waf の作成のパスと罠の入口のパスも、クエリ signup_waf の形を決める (ADR 0106 の 3 節。sources・labels は上にある)
 	"creation_paths": true, "waf_paths": true,
 	// endpoint_denied_spike の束もクエリ B の形と日の値・時の値の key を決める (ADR 0112 の 2 節。sources・statuses は上にある)
-	"groups": true}
+	"groups": true,
+	// dest_fanout の数える入口も、クエリ D の行と日の値の形を決める (ADR 0117。sources は上にある)
+	"ops": true}
 
 // JudgmentParams は、CollectionParams と同じ名前でも判定にだけ使うパラメータ (<チェック>.<キー>)。overrides で変えられる。
 // 利用者ごとのチェックの window は日の値を足し上げる日数で、日の値の形を変えない (endpoint_abuse の window は集計の時間幅)。

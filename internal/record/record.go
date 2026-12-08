@@ -38,7 +38,10 @@ const (
 	KindWAFClient Kind = "waf_client"
 	// KindWAFSignup は WAF のログの、作成のパスの POST と罠の入口の要求の (1 分, 送り元, JA4) ごとの数 (signup_waf。ADR 0106 の 3 節の 3 段目)。
 	// ストアに置くのは日の値 (metrics の From) だけ。このクエリだけを時の単位で続きから読むために分ける。
-	KindWAFSignup   Kind = "waf_signup"
+	KindWAFSignup Kind = "waf_signup"
+	// KindHTTPDest はアプリの dest の行の (1 分, 送り元, 入口, 宛先の 16 ビットの値) ごとの数 (dest_fanout。ADR 0117)。
+	// ストアに置くのは日の値 (metrics の From) だけで、宛先の値は日の値に入れない。クエリ D だけを時の単位で続きから読むために分ける。
+	KindHTTPDest    Kind = "http_dest"
 	KindMetric      Kind = "metric"
 	KindPostureItem Kind = "posture_item"
 	KindGuardDuty   Kind = "guardduty"
