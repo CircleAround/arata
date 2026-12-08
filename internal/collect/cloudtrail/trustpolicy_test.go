@@ -42,6 +42,12 @@ func TestParseTrustPolicy(t *testing.T) {
 			trustSummary{OK: true, Wildcard: true}},
 		{"オブジェクトのまま", map[string]any{"Statement": []any{map[string]any{"Effect": "Allow", "Principal": map[string]any{"AWS": "*"}}}},
 			trustSummary{OK: true, Wildcard: true}},
+		// IAM が受ける大きさの文書は読む (信頼ポリシーは 8192 文字まで引き上げられ、値は Latin-1 の範囲の文字を持てる。
+		// URL エンコードすると 1 文字が最大 6 バイトになる。CloudTrail は requestParameters を 100 KB まで残す)
+		{"URL エンコードで膨らんだ文書の *", url.QueryEscape(`{"Statement":[{"Effect":"Allow","Principal":{"AWS":"*"},"Action":"sts:AssumeRole","Condition":{"StringEquals":{"aws:PrincipalTag/team":"` + strings.Repeat("é", 7000) + `"}}}]}`),
+			trustSummary{OK: true, Wildcard: true, HasCondition: true}},
+		{"requestParameters の上限に近い文書の *", `{"Statement":[{"Effect":"Allow","Principal":{"AWS":"*"},"Action":"sts:AssumeRole"}]}` + strings.Repeat(" ", 100<<10-200),
+			trustSummary{OK: true, Wildcard: true}},
 		// 読めない
 		{"無い", nil, trustSummary{}},
 		{"空", ``, trustSummary{}},
@@ -111,7 +117,8 @@ func TestNormalizeTrustPolicy(t *testing.T) {
 //   - パニックしない。同じ入力で同じ結果
 //   - 取り出すアカウントは 12 桁の数字だけ、Federated の名前は決まった形だけ、どちらも上限まで・昇順・重複なし
 //   - 読めない文書 (OK が false) は、`*` 以外の値を持たない
-//   - Allow の Statement の AWS の主体に `*` を足した文書を、「読めて `*` なし」と読まない (extra がどんな値でも)
+//   - Allow の Statement の AWS の主体に `*` を足した文書を、「読めて `*` なし」と読まない (extra がどんな値でも)。
+//     ただし上限 (maxTrustPolicyBytes) を超える文書は中身を見ずに「読めない」とする決まりなので、そのときは OK が false であることを確かめる
 func FuzzParseTrustPolicy(f *testing.F) {
 	for _, s := range []string{
 		`{"Statement":[{"Effect":"Allow","Principal":{"AWS":"*"}}]}`,
@@ -135,6 +142,12 @@ func FuzzParseTrustPolicy(f *testing.F) {
 		for _, d := range []string{string(b), url.QueryEscape(string(b))} {
 			s := parseTrustPolicy(d)
 			checkTrustSummary(t, s)
+			if len(d) > maxTrustPolicyBytes {
+				if s.OK {
+					t.Fatalf("上限を超える文書を読めたとした: %d バイト → %+v", len(d), s)
+				}
+				continue
+			}
 			if !s.Wildcard {
 				t.Fatalf("`*` を落とした: %q → %+v", d, s)
 			}

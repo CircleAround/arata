@@ -29,8 +29,12 @@ type trustSummary struct {
 	HasCondition bool     // Allow の Statement に Condition がある
 }
 
-// maxTrustPolicyBytes は読む文書の大きさの上限 (IAM の信頼ポリシーの上限は 4096 文字まで引き上げられる。URL エンコードの分の余裕を見る)。
-const maxTrustPolicyBytes = 32 << 10
+// maxTrustPolicyBytes は読む文書の大きさの上限。決定: CloudTrail が記録に残せる大きさは全部読む。
+// IAM の API は信頼ポリシーを 131072 文字まで受け、信頼ポリシーの文字数の上限は 8192 文字まで引き上げられる。
+// 値は Latin-1 の範囲の文字を持てるので、URL エンコードした形は 1 文字が最大 6 バイトになり、32 KiB を超えうる。
+// CloudTrail は requestParameters が 100 KB を超えると中身を残さないので、それより大きい文書は記録に来ない。
+// 上限を超える文書は「読めない」(medium)。以前の 32 KiB では、IAM が受ける大きさの `*` を「読めない」と読み、high を medium に下げていた。
+const maxTrustPolicyBytes = 128 << 10
 
 var (
 	trustAccountRe   = regexp.MustCompile(`^[0-9]{12}\z`)
