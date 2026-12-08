@@ -32,7 +32,7 @@ func TestLogHygieneConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := cfg.Checks.LogHygiene; len(h.Sources) != 0 || len(h.Kinds) != 0 || len(h.ParamFields) != 0 || h.Covers("app_prod") {
+	if h := cfg.Checks.LogHygiene; len(h.Sources) != 0 || len(h.Kinds) != 0 || len(h.ParamFields) != 0 || len(h.URLParamFields) != 0 || h.Covers("app_prod") {
 		t.Fatalf("defaults must be empty: %+v", h)
 	}
 	// format: text は行を解釈しない (正規化レコードを出さない)
@@ -43,15 +43,17 @@ func TestLogHygieneConfig(t *testing.T) {
 	body := hygieneBase + `checks:
   log_hygiene:
     sources: [app_prod, web]
-    kinds: [secret_aws_access_key, secret_slack_token, secret_private_key, presigned_url_long_term_key, presigned_url, unfiltered_param, debug_sql]
+    kinds: [secret_aws_access_key, secret_slack_token, secret_private_key, presigned_url_long_term_key, presigned_url, unfiltered_param, url_param, debug_sql]
     param_fields: [name, address, tel, user-name_2]
+    url_param_fields: [reset_password_token, confirmation_token]
 `
 	cfg, err = Load(write(t, body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := cfg.Checks.LogHygiene
-	if !h.Covers("app_prod") || !h.Covers("web") || h.Covers("trail") || len(h.Kinds) != 7 || strings.Join(h.ParamFields, ",") != "name,address,tel,user-name_2" {
+	if !h.Covers("app_prod") || !h.Covers("web") || h.Covers("trail") || len(h.Kinds) != 8 || strings.Join(h.ParamFields, ",") != "name,address,tel,user-name_2" ||
+		strings.Join(h.URLParamFields, ",") != "reset_password_token,confirmation_token" || !h.HasKind(HygieneURLParam) {
 		t.Fatalf("log_hygiene: %+v", h)
 	}
 	if strings.Join(LogHygieneKinds(), ",") != strings.Join(h.Kinds, ",") {
@@ -88,6 +90,16 @@ func TestLogHygieneConfigInvalid(t *testing.T) {
 		"duplicate field":      {"sources: [app_prod]\n    kinds: [unfiltered_param]\n    param_fields: [name, name]", "duplicate"},
 		"param without fields": {"sources: [app_prod]\n    kinds: [unfiltered_param]", "param_fields"},
 		"fields without param": {"sources: [app_prod]\n    kinds: [debug_sql]\n    param_fields: [name]", "unfiltered_param"},
+		// url_param も同じ規則 (ADR 0114)。項目名の形と数は param_fields と同じ
+		"url field with eq":        {"sources: [app_prod]\n    kinds: [url_param]\n    url_param_fields: ['a=b']", "url_param_fields"},
+		"url field with amp":       {"sources: [app_prod]\n    kinds: [url_param]\n    url_param_fields: ['a&b']", "url_param_fields"},
+		"url field with bracket":   {"sources: [app_prod]\n    kinds: [url_param]\n    url_param_fields: ['user[token]']", "url_param_fields"},
+		"url field empty":          {"sources: [app_prod]\n    kinds: [url_param]\n    url_param_fields: ['']", "url_param_fields"},
+		"url field long":           {"sources: [app_prod]\n    kinds: [url_param]\n    url_param_fields: [" + long + "]", "url_param_fields"},
+		"too many url fields":      {"sources: [app_prod]\n    kinds: [url_param]\n    url_param_fields: [" + strings.Join(many, ", ") + "]", "32"},
+		"duplicate url field":      {"sources: [app_prod]\n    kinds: [url_param]\n    url_param_fields: [token, token]", "duplicate"},
+		"url param without fields": {"sources: [app_prod]\n    kinds: [url_param]", "url_param_fields"},
+		"url fields without kind":  {"sources: [app_prod]\n    kinds: [unfiltered_param]\n    param_fields: [name]\n    url_param_fields: [token]", "url_param"},
 	} {
 		_, err := Load(write(t, hygieneBase+"checks:\n  log_hygiene:\n    "+tc.checks+"\n"))
 		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "log_hygiene") {
@@ -117,6 +129,11 @@ func FuzzLogHygieneParamField(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		h := LogHygiene{Kinds: []string{HygieneUnfilteredParam}, ParamFields: []string{s}}
+		u := LogHygiene{Kinds: []string{HygieneURLParam}, URLParamFields: []string{s}}
+		// param_fields と url_param_fields は同じ規則で受け入れる (ADR 0114)
+		if (h.validate() == nil) != (u.validate() == nil) {
+			t.Fatalf("param_fields と url_param_fields で受け入れが違う: %q", s)
+		}
 		if err := h.validate(); err != nil {
 			return
 		}

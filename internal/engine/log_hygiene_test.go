@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -391,5 +392,46 @@ func TestDoctorStartQueryDeniedOnOneLogGroup(t *testing.T) {
 	}
 	if !res.Problems() {
 		t.Error("ng のはず")
+	}
+}
+
+// url_param (ADR 0114): URL のクエリに残った項目を、設定の名前と行数だけで報告する。値は finding にもストアにも入らない。
+func TestLogHygieneURLParam(t *testing.T) {
+	const checks = `checks:
+  log_hygiene:
+    sources: [app_prod]
+    kinds: [url_param]
+    url_param_fields: [reset_password_token, token]
+`
+	const value = "abc-value-in-log" // 偽の API が結果に紛れ込ませる文字列 (どこにも残ってはいけない)
+	h := newHarnessWith(t, hygieneSources, checks)
+	h.logs.Groups = map[string]cwlogstest.Group{"prod-app": {Created: h.now.AddDate(0, -6, 0), RetentionDays: 30}}
+	h.logs.Now = func() time.Time { return h.now }
+	h.logs.On("as f_url_param", cwlogstest.Response{Rows: []map[string]string{{"n_lines": "5000", "n_url_param": "3", "n_urlp_0": "3", "n_urlp_1": "0", "@message": value}}, BytesScanned: 1e9})
+	e := h.open(t)
+	ctx := context.Background()
+	r, err := e.Run(ctx, "weekly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := strings.Join(h.logs.Queries(), "\n")
+	if len(h.logs.Started) != 1 || !strings.Contains(q, `(@message like /[?&](reset_password_token|token)=[^&#\s"\[]/) as f_url_param`) || strings.Contains(q, "f_param") {
+		t.Fatalf("queries: %v", h.logs.Queries())
+	}
+	if got := hygieneClasses(r.Report); len(got) != 1 || got["app_prod|url_param"] != "new" {
+		t.Fatalf("classes: %v (skipped %+v, failed %v)", got, r.Report.Coverage.ChecksSkipped, r.Report.Coverage.SourcesFailed)
+	}
+	f := r.Report.Findings.New[0]
+	if f.Severity != "medium" || f.Summary != "ロググループ prod-app のログに、URL のクエリに残った項目 (reset_password_token) が 3 行 (直近 7 日。保持期間は 30 日)" {
+		t.Fatalf("finding: %+v", f)
+	}
+	if fields, _ := f.Data["fields"].(map[string]any); len(fields) != 1 || fields["reset_password_token"] == nil {
+		t.Fatalf("fields: %+v", f.Data)
+	}
+	items, _ := e.Store().Snapshot(ctx, record.KindLogHygiene)
+	b, _ := json.Marshal(items)
+	rb, _ := json.Marshal(r.Report)
+	if len(items) != 1 || strings.Contains(string(b), value) || strings.Contains(string(rb), value) {
+		t.Fatalf("the value must not be stored or reported: %s", b)
 	}
 }

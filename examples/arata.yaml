@@ -178,10 +178,11 @@ checks:
     min_baseline_days: 7                       # 足りない間は high を medium に下げる
     min_failures: 3                            # 主体 × 日の失敗した出し直しがこれ以上なら low
     min_sessions: 3                            # 主体の 1 日のセッションの数が平常帯の最大より多く、これ以上なら low
-  log_hygiene:                                 # アプリのログに残った「載せるべきでない値」の行数 (ADR 0050)。既定は 3 つとも空 (書いたものだけを見る)
+  log_hygiene:                                 # アプリのログに残った「載せるべきでない値」の行数 (ADR 0050・0114)。既定は 4 つとも空 (書いたものだけを見る)
     sources: [app_prod]                        # 見る cloudwatch-logs のソース
-    kinds: [secret_aws_access_key, secret_slack_token, secret_private_key, presigned_url_long_term_key, presigned_url, unfiltered_param, debug_sql]
+    kinds: [secret_aws_access_key, secret_slack_token, secret_private_key, presigned_url_long_term_key, presigned_url, unfiltered_param, url_param, debug_sql]
     param_fields: [name, address, tel]         # unfiltered_param が見る送信項目の名前 (filter_parameters に入っているはずのもの)
+    url_param_fields: [reset_password_token]   # url_param が見る URL のクエリの名前 (アクセスログに残るトークン。値は読まない)
 
 # 保持期間 (省略時の既定値)。prune は後続 Step。
 retention:

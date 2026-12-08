@@ -272,3 +272,4 @@ profile weekly (window 7d, max_catchup 7d)
   log_hygiene.sources                    既定値  []
   log_hygiene.kinds                      既定値  []
   log_hygiene.param_fields               既定値  []
+  log_hygiene.url_param_fields           既定値  []

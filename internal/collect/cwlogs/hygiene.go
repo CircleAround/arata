@@ -61,6 +61,10 @@ const (
 	// 送信項目の、鍵の後ろ: `=>` か `:` (前後の空白は任意) と、空でも `[` 始まりでもない文字列の値の先頭。
 	// `[` 始まりを除くのは、[FILTERED] でないことを先読みなしで書くため。
 	reParamTail = `"\s*(=>|:)\s*"[^"\[]`
+	// URL のクエリの項目 (ADR 0114): 名前の前は `?` か `&`、後ろは `=` と、空でない値の先頭。値の先頭が項目の終わり
+	// (`&`・`#`・`"`・空白) か `[` (Rails が隠した [FILTERED]) なら数えない。値の残りは見ない (取り出さない)。
+	reURLParamHead = `[?&]`
+	reURLParamTail = `=[^&#\s"\[]`
 )
 
 // credentialParam は署名付き URL の、キー ID の直前の文字列。この直後のキー ID は secret_aws_access_key に数えない。
@@ -160,25 +164,43 @@ func hygieneConds(h config.LogHygiene) ([]HygieneCond, error) {
 		case config.HygieneDebugSQL:
 			out = append(out, kind(k, reDebugSQL, ""))
 		case config.HygieneUnfilteredParam:
-			if len(h.ParamFields) == 0 || len(h.ParamFields) > config.MaxHygieneParamFields {
-				return nil, fmt.Errorf("log_hygiene: param_fields must have 1-%d names", config.MaxHygieneParamFields)
-			}
-			lits := make([]string, len(h.ParamFields))
-			seen := map[string]bool{}
-			for i, f := range h.ParamFields {
-				if !config.ValidHygieneParamField(f) || seen[f] {
-					return nil, fmt.Errorf("log_hygiene: param_fields[%d] is not a valid name", i)
-				}
-				seen[f] = true
-				lits[i] = regexLiteral(f)
-			}
 			// 鍵は前後の `"` まで含めて完全に一致させる (name は file_name に当たらない)
-			out = append(out, kind(k, `"(`+strings.Join(lits, "|")+`)`+reParamTail, ""))
-			for i, f := range h.ParamFields {
-				n := strconv.Itoa(i)
-				out = append(out, HygieneCond{Field: "f_param_" + n, Sum: "n_param_" + n, Kind: k, Param: f, Like: `"` + lits[i] + reParamTail})
+			conds, err := fieldConds(k, "param", "param_fields", h.ParamFields, func(lit string) string { return `"` + lit + reParamTail })
+			if err != nil {
+				return nil, err
 			}
+			out = append(out, conds...)
+		case config.HygieneURLParam:
+			// 名前は前の `?` / `&` と後ろの `=` で完全に一致させる (token は my_token・tokens に当たらない)
+			conds, err := fieldConds(k, "urlp", "url_param_fields", h.URLParamFields, func(lit string) string { return reURLParamHead + lit + reURLParamTail })
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, conds...)
 		}
+	}
+	return out, nil
+}
+
+// fieldConds は項目名で数える種類 (unfiltered_param・url_param) の条件: 種類の条件 1 つ (どれかの項目) と、項目ごとの条件。
+// 一時フィールドの名前は `f_<prefix>_<番号>` (設定の値を識別子に入れない)。like は正規表現のリテラルにした項目名 (選択肢の並びのときは `(a|b)`) から作る。
+func fieldConds(kind, prefix, key string, names []string, like func(lit string) string) ([]HygieneCond, error) {
+	if len(names) == 0 || len(names) > config.MaxHygieneParamFields {
+		return nil, fmt.Errorf("log_hygiene: %s must have 1-%d names", key, config.MaxHygieneParamFields)
+	}
+	lits := make([]string, len(names))
+	seen := map[string]bool{}
+	for i, f := range names {
+		if !config.ValidHygieneParamField(f) || seen[f] {
+			return nil, fmt.Errorf("log_hygiene: %s[%d] is not a valid name", key, i)
+		}
+		seen[f] = true
+		lits[i] = regexLiteral(f)
+	}
+	out := []HygieneCond{{Field: "f_" + kind, Sum: "n_" + kind, Kind: kind, Like: like("(" + strings.Join(lits, "|") + ")")}}
+	for i, f := range names {
+		n := strconv.Itoa(i)
+		out = append(out, HygieneCond{Field: "f_" + prefix + "_" + n, Sum: "n_" + prefix + "_" + n, Kind: kind, Param: f, Like: like(lits[i])})
 	}
 	return out, nil
 }
@@ -319,10 +341,10 @@ func (c *Collector) collectHygiene(ctx context.Context, w collect.Window, sink c
 		if retention == RetentionSet {
 			data["retention_days"] = days
 		}
-		if cond.Kind == config.HygieneUnfilteredParam {
+		if cond.Kind == config.HygieneUnfilteredParam || cond.Kind == config.HygieneURLParam {
 			fields := map[string]any{}
 			for _, pc := range conds {
-				if pc.Param != "" && counts[pc.Sum] > 0 {
+				if pc.Kind == cond.Kind && pc.Param != "" && counts[pc.Sum] > 0 {
 					fields[pc.Param] = counts[pc.Sum]
 				}
 			}

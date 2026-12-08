@@ -33,7 +33,8 @@ func textSource() config.Source {
 }
 
 func hygieneCfg() config.LogHygiene {
-	return config.LogHygiene{Sources: []string{"app_prod"}, Kinds: config.LogHygieneKinds(), ParamFields: []string{"name", "address", "tel"}}
+	return config.LogHygiene{Sources: []string{"app_prod"}, Kinds: config.LogHygieneKinds(), ParamFields: []string{"name", "address", "tel"},
+		URLParamFields: []string{"reset_password_token", "token"}}
 }
 
 func hygieneChecks() config.Checks {
@@ -78,6 +79,7 @@ func TestHygieneConditions(t *testing.T) {
 		longT  = "f_presigned_url_long_term_key"
 		signed = "f_presigned_url"
 		param  = "f_unfiltered_param"
+		urlp   = "f_url_param"
 		sql    = "f_debug_sql"
 	)
 	url := "https://example-bucket.s3.ap-northeast-1.amazonaws.com/a.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential="
@@ -144,6 +146,26 @@ func TestHygieneConditions(t *testing.T) {
 		{`  Parameters: {"name"=>{"first"=>"x"}}`, ""},
 		{`name=alice`, ""},
 
+		// URL のクエリに残った項目 (ADR 0114): `?` か `&` の直後の名前と `=`、空でも `[` 始まりでもない値。値の例は架空
+		{`203.0.113.7 - - [21/Oct/2026:09:00:00 +0000] "GET /users/password/edit?reset_password_token=abc HTTP/1.1" 200 512 "-" "Mozilla/5.0"`, urlp + ",f_urlp_0"},
+		{`"GET /verify?a=1&token=abc HTTP/1.1"`, urlp + ",f_urlp_1"},
+		{`"GET /x?token=abc&reset_password_token=def HTTP/1.1"`, urlp + ",f_urlp_0,f_urlp_1"},
+		{`{"uri":"/users/password/edit?reset_password_token=abc","status":200}`, urlp + ",f_urlp_0"},
+		{`"https://www.example.com/users/password/edit?reset_password_token=abc" "Mozilla/5.0"`, urlp + ",f_urlp_0"}, // Referer
+		{`"GET /users/password/edit?reset_password_token=%41bc HTTP/1.1"`, urlp + ",f_urlp_0"},                       // 値が % で始まる
+		// 空・隠されている・別の名前・クエリでない
+		{`"GET /users/password/edit?reset_password_token= HTTP/1.1"`, ""},
+		{`"GET /users/password/edit?reset_password_token=&a=1 HTTP/1.1"`, ""},
+		{`{"uri":"/users/password/edit?reset_password_token="}`, ""},
+		{`"GET /users/password/edit?reset_password_token=#top HTTP/1.1"`, ""},
+		{`Started GET "/users/password/edit?reset_password_token=[FILTERED]" for 203.0.113.7`, ""},
+		{`"GET /x?my_token=abc&tokens=abc&token_type=abc HTTP/1.1"`, ""},
+		{`"GET /x?TOKEN=abc HTTP/1.1"`, ""},
+		{`"GET /token=abc HTTP/1.1"`, ""},
+		{`reset_password_token=abc`, ""},
+		{`"GET /x#reset_password_token=abc HTTP/1.1"`, ""},
+		{`  Parameters: {"reset_password_token"=>"abc"}`, ""}, // Parameters の行は unfiltered_param の側 (param_fields に書いたときだけ)
+
 		// debug の SQL: 色付きでも色なしでも
 		{`  User Load (0.5ms)  SELECT "users".* FROM "users" WHERE "users"."id" = 1 LIMIT 1`, sql},
 		{"  " + esc + "[1m" + esc + "[36mUser Load (0.5ms)" + esc + "[0m  " + esc + "[1m" + esc + "[34mSELECT \"users\".* FROM \"users\"" + esc + "[0m", sql},
@@ -185,11 +207,14 @@ func TestHygieneQuery(t *testing.T) {
 	for _, c := range conds {
 		fields = append(fields, c.Field)
 	}
-	if got := strings.Join(fields, ","); got != "f_secret_aws_access_key,f_secret_slack_token,f_secret_private_key,f_presigned_url_long_term_key,f_presigned_url,f_unfiltered_param,f_param_0,f_param_1,f_param_2,f_debug_sql" {
+	if got := strings.Join(fields, ","); got != "f_secret_aws_access_key,f_secret_slack_token,f_secret_private_key,f_presigned_url_long_term_key,f_presigned_url,f_unfiltered_param,f_param_0,f_param_1,f_param_2,f_url_param,f_urlp_0,f_urlp_1,f_debug_sql" {
 		t.Fatalf("fields: %s", got)
 	}
 	if !strings.Contains(q, `(@message like /"name"\s*(=>|:)\s*"[^"\[]/) as f_param_0`) || !strings.Contains(q, `(@message like /"(name|address|tel)"\s*(=>|:)\s*"[^"\[]/) as f_unfiltered_param`) {
 		t.Fatalf("param conditions:\n%s", q)
+	}
+	if !strings.Contains(q, `(@message like /[?&](reset_password_token|token)=[^&#\s"\[]/) as f_url_param`) || !strings.Contains(q, `(@message like /[?&]token=[^&#\s"\[]/) as f_urlp_1`) {
+		t.Fatalf("url_param conditions:\n%s", q)
 	}
 	if !strings.Contains(q, `(@message like /X-Amz-Signature=/ and @message not like /X-Amz-Credential=AKIA/) as f_presigned_url,`) {
 		t.Fatalf("presigned_url must exclude long-term keys:\n%s", q)
@@ -197,7 +222,7 @@ func TestHygieneQuery(t *testing.T) {
 
 	// 書いた種類だけ。unfiltered_param が無ければ項目の条件も無い
 	q, conds, err = HygieneQuery(textSource(), config.LogHygiene{Sources: []string{"app_prod"}, Kinds: []string{config.HygieneDebugSQL, config.HygieneSecretPrivateKey}})
-	if err != nil || len(conds) != 2 || conds[0].Kind != config.HygieneSecretPrivateKey || strings.Contains(q, "f_param") || strings.Contains(q, "AKIA") {
+	if err != nil || len(conds) != 2 || conds[0].Kind != config.HygieneSecretPrivateKey || strings.Contains(q, "f_param") || strings.Contains(q, "f_url") || strings.Contains(q, "AKIA") {
 		t.Fatalf("kinds subset: %v %+v\n%s", err, conds, q)
 	}
 
@@ -218,6 +243,11 @@ func TestHygieneQuery(t *testing.T) {
 		h.ParamFields = []string{"name", bad}
 		if _, _, err := HygieneQuery(textSource(), h); err == nil {
 			t.Fatalf("field %q must be rejected", bad)
+		}
+		h = hygieneCfg()
+		h.URLParamFields = []string{"token", bad}
+		if _, _, err := HygieneQuery(textSource(), h); err == nil {
+			t.Fatalf("url field %q must be rejected", bad)
 		}
 	}
 }
@@ -265,7 +295,8 @@ func snapshotItems(recs []record.Record) map[string]record.SnapshotItem {
 
 func TestCollectHygiene(t *testing.T) {
 	fake := &cwlogstest.Fake{Groups: map[string]cwlogstest.Group{"prod-app": {Created: now.AddDate(0, -6, 0)}}, Now: func() time.Time { return now }}
-	fake.On("as f_secret_aws_access_key", hygieneRow("n_unfiltered_param", "12", "n_param_0", "9", "n_param_2", "5.0", "n_debug_sql", "1.2E3"))
+	fake.On("as f_secret_aws_access_key", hygieneRow("n_unfiltered_param", "12", "n_param_0", "9", "n_param_2", "5.0", "n_debug_sql", "1.2E3",
+		"n_url_param", "3", "n_urlp_0", "3"))
 	c := newHygiene(t, textSource(), fake)
 	if got := c.Yields(); len(got) != 1 || got[0] != record.KindLogHygiene {
 		t.Fatalf("yields: %v", got)
@@ -283,7 +314,7 @@ func TestCollectHygiene(t *testing.T) {
 		t.Fatalf("a text source has no match rate: %+v", c.FormatStats())
 	}
 	items := snapshotItems(sink.recs)
-	if len(items) != 7 || len(sink.recs) != 7 {
+	if len(items) != 8 || len(sink.recs) != 8 {
 		t.Fatalf("one item per kind: %+v", sink.recs)
 	}
 	up := items[config.HygieneUnfilteredParam]
@@ -292,6 +323,12 @@ func TestCollectHygiene(t *testing.T) {
 		up.String("retention") != RetentionNever || up.Data["retention_days"] != nil || up.Number("window_hours") != 168 ||
 		len(fields) != 2 || fields["name"] != int64(9) || fields["tel"] != int64(5) {
 		t.Fatalf("unfiltered_param: %+v", up)
+	}
+	// url_param の fields は url_param_fields の名前だけ (unfiltered_param の項目と混ざらない)。値は持たない
+	urlp := items[config.HygieneURLParam]
+	ufields, _ := urlp.Data["fields"].(map[string]any)
+	if urlp.Number("count") != 3 || len(ufields) != 1 || ufields["reset_password_token"] != int64(3) || len(urlp.Data) != len(up.Data) {
+		t.Fatalf("url_param: %+v", urlp)
 	}
 	if it := items[config.HygieneDebugSQL]; it.Number("count") != 1200 || it.Data["fields"] != nil {
 		t.Fatalf("debug_sql: %+v", it)
@@ -335,7 +372,7 @@ func TestCollectHygieneNoData(t *testing.T) {
 			t.Fatalf("%s: %+v", k, it)
 		}
 	}
-	if len(sink.recs) != 7 {
+	if len(sink.recs) != 8 {
 		t.Fatalf("items: %d", len(sink.recs))
 	}
 	// 範囲がロググループの作成前: 問い合わせず「データなし」(0 件)
@@ -344,7 +381,7 @@ func TestCollectHygieneNoData(t *testing.T) {
 	if err := newHygiene(t, textSource(), fake).Collect(context.Background(), w, sink); err != nil {
 		t.Fatal(err)
 	}
-	if len(fake.Started) != 0 || len(sink.recs) != 7 {
+	if len(fake.Started) != 0 || len(sink.recs) != 8 {
 		t.Fatalf("out of range: %d queries, %d items", len(fake.Started), len(sink.recs))
 	}
 }
@@ -435,7 +472,7 @@ func TestSelectKinds(t *testing.T) {
 	if err := c.Collect(context.Background(), w, sink); err != nil {
 		t.Fatal(err)
 	}
-	if kindsOf(c) != "log_hygiene" || len(fake.Started) != 1 || len(sink.recs) != 7 || c.FormatStats() != nil {
+	if kindsOf(c) != "log_hygiene" || len(fake.Started) != 1 || len(sink.recs) != 8 || c.FormatStats() != nil {
 		t.Fatalf("weekly: yields %s, %d queries, %d records", kindsOf(c), len(fake.Started), len(sink.recs))
 	}
 	// 両方を必要とするプロファイル: 両方
@@ -444,7 +481,7 @@ func TestSelectKinds(t *testing.T) {
 	if err := c.Collect(context.Background(), w, sink); err != nil {
 		t.Fatal(err)
 	}
-	if kindsOf(c) != "http_access,log_hygiene" || len(snapshotItems(sink.recs)) != 7 || c.FormatStats() == nil || c.FormatStats().BytesScanned != c.Scanned() {
+	if kindsOf(c) != "http_access,log_hygiene" || len(snapshotItems(sink.recs)) != 8 || c.FormatStats() == nil || c.FormatStats().BytesScanned != c.Scanned() {
 		t.Fatalf("both: yields %s, %d queries", kindsOf(c), len(fake.Started))
 	}
 	// sources に無いソースは、必要とされても衛生のクエリを流さない
@@ -490,7 +527,7 @@ func FuzzHygieneQuery(f *testing.F) {
 	f.Fuzz(func(t *testing.T, field, prefix string) {
 		src := textSource()
 		src.StreamPrefix = prefix
-		h := config.LogHygiene{Sources: []string{"app_prod"}, Kinds: config.LogHygieneKinds(), ParamFields: []string{"name", field, "tel"}}
+		h := config.LogHygiene{Sources: []string{"app_prod"}, Kinds: config.LogHygieneKinds(), ParamFields: []string{"name", field, "tel"}, URLParamFields: []string{"token"}}
 		q, conds, err := HygieneQuery(src, h)
 		valid := config.ValidHygieneParamField(field) && field != "name" && field != "tel"
 		if err != nil {
@@ -584,6 +621,7 @@ func FuzzHygieneRows(f *testing.F) {
 			row[c.Sum] = "0"
 		}
 		row["n_unfiltered_param"], row["n_param_0"], row["n_secret_slack_token"] = v1, v1, v2
+		row["n_url_param"], row["n_urlp_1"] = v2, v2
 		fake := &cwlogstest.Fake{}
 		fake.On("as f_secret_aws_access_key", cwlogstest.Response{Rows: []map[string]string{row}})
 		c := newHygiene(t, textSource(), fake)
@@ -619,6 +657,12 @@ func FuzzHygieneRows(f *testing.F) {
 		fields, _ := up.Data["fields"].(map[string]any)
 		if up.Data["count"] != n1 || items[config.HygieneSecretSlackToken].Data["count"] != n2 || (n1 > 0) != (fields["name"] == n1) {
 			t.Fatalf("件数が結果と違う: (%q, %q) → %+v / %+v", v1, v2, up, items[config.HygieneSecretSlackToken])
+		}
+		// url_param の fields は url_param_fields の名前と行数だけ (値を写す場所が無い。ADR 0114)
+		urlp := items[config.HygieneURLParam]
+		ufields, _ := urlp.Data["fields"].(map[string]any)
+		if urlp.Data["count"] != n2 || (n2 > 0) != (ufields["token"] == n2) || len(ufields) > 1 || len(fields) > 1 {
+			t.Fatalf("url_param の件数が結果と違う: %q → %+v / %+v", v2, urlp, up)
 		}
 		for _, it := range items {
 			b, err := json.Marshal(it)
@@ -675,6 +719,67 @@ func FuzzNotPrecededBy(f *testing.F) {
 		}
 		if got := re.MatchString(line); got != want {
 			t.Fatalf("notPrecededBy(%q) が %q に %v (正しくは %v)", lit, line, got, want)
+		}
+	})
+}
+
+// URL のクエリの項目の条件 (ADR 0114)。項目名と、ログに残った値が何であっても:
+//   - 検査を通らない項目名はクエリに入らない。通った名前の条件は Go の regexp で読め、`/` を抜け出さない
+//   - `?<項目>=<値>` と `&<項目>=<値>` に、値が空でも終わり (`&` `#` `"` 空白) でも `[` 始まりでもなければ一致する
+//   - 値が空・[FILTERED]・別の名前 (前後に字が付いたもの)・`?` も `&` も前に無い形には一致しない
+//   - 一致の有無は値の 1 字目だけで決まる (値の長さや中身で数えたり数えなかったりしない)
+//
+// 値を返さないこと (record・エラーの文に結果の文字列が残らない) は FuzzHygieneRows が url_param の列も含めて確かめる。
+func FuzzHygieneURLParam(f *testing.F) {
+	for _, s := range [][2]string{{"reset_password_token", "abc"}, {"token", "%41"}, {"t", "x y"}, {"a-b_c", "&"}, {"x", ""}, {"x", "[FILTERED]"}, {"x", "#"}, {"x", `"`}, {"x", " "},
+		{`a"b`, "v"}, {"a/b", "v"}, {"a=b", "v"}, {"a&b", "v"}, {"(a|b)", "v"}, {"", "v"}, {strings.Repeat("a", 65), "v"}, {"x", "\t"}, {"x", "?x=1"}, {"x", "山"}} {
+		f.Add(s[0], s[1])
+	}
+	f.Fuzz(func(t *testing.T, field, value string) {
+		h := config.LogHygiene{Sources: []string{"app_prod"}, Kinds: []string{config.HygieneURLParam}, URLParamFields: []string{"token", field}}
+		q, conds, err := HygieneQuery(textSource(), h)
+		valid := config.ValidHygieneParamField(field) && field != "token"
+		if err != nil {
+			if valid {
+				t.Fatalf("正しい項目名 %q を拒否した: %v", field, err)
+			}
+			return
+		}
+		if !valid {
+			t.Fatalf("検査を通らない項目名 %q がクエリに入った:\n%s", field, q)
+		}
+		if len(conds) != 3 || conds[0].Field != "f_url_param" || conds[2].Param != field || conds[2].Field != "f_urlp_1" {
+			t.Fatalf("条件の並び: %+v", conds)
+		}
+		for _, c := range conds {
+			if unescapedSlash(c.Like) || !hygieneFieldName.MatchString(c.Field) || !hygieneSumName.MatchString(c.Sum) {
+				t.Fatalf("条件の形: %+v", c)
+			}
+			if _, err := regexp.Compile(c.Like); err != nil {
+				t.Fatalf("Go の regexp で読めない: %q: %v", c.Like, err)
+			}
+		}
+		if strings.Contains(value, "\n") || strings.Contains(value, field) || strings.Contains(value, "token") {
+			return // 値の中に別の出現があると、下の「一致しない」の例が成り立たない
+		}
+		pc := conds[2]
+		ends := value == "" || strings.ContainsRune("&#\"[ \t\r\f", rune(value[0]))
+		for _, line := range []string{`"GET /p?` + field + "=" + value + ` HTTP/1.1"`, `"GET /p?x.y=1&` + field + "=" + value + ` HTTP/1.1"`, `{"uri":"/p?` + field + "=" + value + `"}`} {
+			if got := goMatch(t, pc, line); got == ends || got != goMatch(t, conds[0], line) {
+				t.Fatalf("%q: 一致 %v (値の 1 字目で決まるはず。%s)", line, got, pc.Like)
+			}
+			if !ends && !strings.Contains(matched(t, conds, line), "f_url_param") {
+				t.Fatalf("%q が種類の条件に当たらない", line)
+			}
+		}
+		if strings.ContainsAny(value, "?&") {
+			return
+		}
+		for _, line := range []string{`"GET /p?x` + field + "=" + value + ` HTTP/1.1"`, `"GET /p?` + field + "x=" + value + ` HTTP/1.1"`, `"GET /p/` + field + "=" + value + ` HTTP/1.1"`,
+			`"GET /p?` + field + `=[FILTERED] HTTP/1.1"`, `"GET /p?` + field + `= HTTP/1.1"`, `"GET /p?` + field + `=&x.y=1 HTTP/1.1"`} {
+			if goMatch(t, pc, line) {
+				t.Fatalf("%q に一致した (%s)", line, pc.Like)
+			}
 		}
 	})
 }

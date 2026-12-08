@@ -13,12 +13,13 @@ const (
 	HygienePresignedLongTerm  = "presigned_url_long_term_key"
 	HygienePresignedURL       = "presigned_url"
 	HygieneUnfilteredParam    = "unfiltered_param"
+	HygieneURLParam           = "url_param" // URL のクエリに残った項目 (ADR 0114)
 	HygieneDebugSQL           = "debug_sql"
 )
 
 // hygieneKinds は種類の決まった順 (クエリの条件と finding の並び)。
 var hygieneKinds = []string{HygieneSecretAWSAccessKey, HygieneSecretSlackToken, HygieneSecretPrivateKey, HygienePresignedLongTerm, HygienePresignedURL,
-	HygieneUnfilteredParam, HygieneDebugSQL}
+	HygieneUnfilteredParam, HygieneURLParam, HygieneDebugSQL}
 
 // LogHygieneKinds は log_hygiene の種類の名前 (決まった順)。
 func LogHygieneKinds() []string { return append([]string(nil), hygieneKinds...) }
@@ -31,8 +32,8 @@ const (
 
 // LogHygiene は log_hygiene の設定 (ADR 0050)。
 //
-// 決定 (ADR 0014): 既定は 3 つとも空。見るロググループ・種類・項目名は利用者が書いたものだけで、空なら何も読まない。
-// 3 つとも収集の条件 (スナップショットは全プロファイルで共有) なので、overrides では変えられない (CollectionParams)。
+// 決定 (ADR 0014): 既定は 4 つとも空。見るロググループ・種類・項目名は利用者が書いたものだけで、空なら何も読まない。
+// 4 つとも収集の条件 (スナップショットは全プロファイルで共有) なので、overrides では変えられない (CollectionParams)。
 type LogHygiene struct {
 	// Sources は見る cloudwatch-logs のソースの id。
 	Sources []string `yaml:"sources"`
@@ -40,6 +41,8 @@ type LogHygiene struct {
 	Kinds []string `yaml:"kinds"`
 	// ParamFields は unfiltered_param が見る送信項目の名前 (1〜64 字の英数字・`_`・`-`、32 個まで)。
 	ParamFields []string `yaml:"param_fields"`
+	// URLParamFields は url_param が見る URL のクエリの項目の名前 (形と数の規則は ParamFields と同じ。ADR 0114)。
+	URLParamFields []string `yaml:"url_param_fields"`
 }
 
 // Covers はソース id を log_hygiene が読むか (sources にあり、kinds が空でない)。
@@ -78,22 +81,45 @@ func (h LogHygiene) validate() error {
 			return fmt.Errorf("kinds: unknown kind %q (want %s)", k, strings.Join(hygieneKinds, ", "))
 		}
 	}
-	if len(h.ParamFields) > MaxHygieneParamFields {
-		return fmt.Errorf("param_fields: %d names; at most %d", len(h.ParamFields), MaxHygieneParamFields)
+	if err := validateFieldNames("param_fields", h.ParamFields); err != nil {
+		return err
 	}
-	for _, f := range h.ParamFields {
+	if err := validateFieldNames("url_param_fields", h.URLParamFields); err != nil {
+		return err
+	}
+	if err := pairedFields(HygieneUnfilteredParam, "param_fields", h.HasKind(HygieneUnfilteredParam), len(h.ParamFields)); err != nil {
+		return err
+	}
+	// 決定 (ADR 0114): url_param も同じ。種類と url_param_fields は両方書くか、両方書かないか
+	if err := pairedFields(HygieneURLParam, "url_param_fields", h.HasKind(HygieneURLParam), len(h.URLParamFields)); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateFieldNames は項目名の並び (param_fields・url_param_fields) の数・形・重複を確かめる。
+func validateFieldNames(key string, names []string) error {
+	if len(names) > MaxHygieneParamFields {
+		return fmt.Errorf("%s: %d names; at most %d", key, len(names), MaxHygieneParamFields)
+	}
+	for _, f := range names {
 		if !ValidHygieneParamField(f) {
-			return fmt.Errorf("param_fields: %q must be 1-%d characters of letters, digits, _ and -", f, MaxHygieneParamFieldLen)
+			return fmt.Errorf("%s: %q must be 1-%d characters of letters, digits, _ and -", key, f, MaxHygieneParamFieldLen)
 		}
 	}
-	if d := duplicate(h.ParamFields); d != "" {
-		return fmt.Errorf("param_fields: duplicate %q", d)
+	if d := duplicate(names); d != "" {
+		return fmt.Errorf("%s: duplicate %q", key, d)
 	}
-	switch has := h.HasKind(HygieneUnfilteredParam); {
-	case has && len(h.ParamFields) == 0:
-		return fmt.Errorf("kinds has %s but param_fields is empty (it would count nothing)", HygieneUnfilteredParam)
-	case !has && len(h.ParamFields) > 0:
-		return fmt.Errorf("param_fields is set but kinds does not have %s (the names would not be looked at)", HygieneUnfilteredParam)
+	return nil
+}
+
+// pairedFields は、種類 kind と項目名の並び key の片方だけが書かれていればエラーにする。
+func pairedFields(kind, key string, has bool, n int) error {
+	switch {
+	case has && n == 0:
+		return fmt.Errorf("kinds has %s but %s is empty (it would count nothing)", kind, key)
+	case !has && n > 0:
+		return fmt.Errorf("%s is set but kinds does not have %s (the names would not be looked at)", key, kind)
 	}
 	return nil
 }

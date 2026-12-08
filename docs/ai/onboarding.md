@@ -145,6 +145,6 @@ CloudTrail は記録まで最大 15 分ほど遅れるので、最初の run に
 - **`login_bruteforce` の `failure_statuses`**: ログインの失敗を 1 回起こし、その request_id の行を Logs Insights で全部見て、ブラウザや ALB のログに出る実際のステータスと見比べる。
   Rails / Devise では、ログの `Completed 401` と実際の応答が違うことがあり、書く値は場合によって変わる。場合分けは `arata help ai request_lines` (ステータスの行が複数あるリクエスト) と `arata help ai logs` (よく詰まる点)
 - **`request_lines` の `request.id` の正規表現**: `arata doctor` の `requests` の行 (鍵の取り違えの検査) を必ず見る。ng のまま先へ進まない
-- **`log_hygiene` の `param_fields`**: アプリの `filter_parameters` の設定と見比べ、隠しているはずの送信項目の名前を書く
+- **`log_hygiene` の `param_fields`・`url_param_fields`**: 前者はアプリの `filter_parameters` と見比べ、隠しているはずの送信項目の名前を書く。後者は URL のクエリで受けるトークンの名前 (再設定・メールの確認のリンク) をアプリのコードで確かめて書き、アクセスログのソースも `sources` に足す (アクセスログに `filter_parameters` は効かない)
 - ログの行の意味が分からないときは、アプリのコードを読んで確かめる (使っているライブラリの版も含む。版によって既定の動きが違う)
 - 決めた値は、試しの実行で、起こした 1 件が数えられるところまで確かめる
