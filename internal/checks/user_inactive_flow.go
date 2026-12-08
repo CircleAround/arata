@@ -23,13 +23,20 @@ import (
 //     (IPv4 は /24、IPv6 は /64、中継の出口は同じ事業者) からの要求を数える。窓は [再設定の分 − window, 再設定の分] (両端を含む。分の単位)
 //   - 再設定の送り元は A の材料 (reset の送り元のうち早いもの)。段の要求は actor の行が無いので、利用者でなく送り元と時刻で結ぶ
 //   - 窓の日 (始まりと終わりの日) のどちらかで C を読んでいなければ「分からない」(owner_shape は unknown)。印にせず、X も下げない
-//   - 本人の形の条件 4 (強い形に当たらない) は、X を除く強い印 (no_link・update_repeat・inactive_state・sensitive_after) で見る。
+//   - 本人の形の条件 4 (強い形に当たらない) は、X と sensitive_after を除く強い印 (no_link・update_repeat・inactive_state) で見る (ADR 0115。0107 では sensitive_after も含めていた)。
 //     強い X は本人の形で弱い X に下がるので、強い X があっても本人の形になりうる (3 節の「強い X は弱い X として数え」と合わせた)
 //   - 本人の形で下げるのは R の重さの X だけ。N+D の重さは下げない (本人の形は再設定の流れの根拠)
 //   - client_mismatch との重なり (3 節の強い形) は、この段では入れない (追記。A の finding の IP を読む材料が無い)
 //   - まとまりが中継の出口 (事業者で 1 つ) か、再設定の送り元が shared_sources なら、update_repeat を印にせず、本人の形の条件 3 (更新の数) も見ない。
 //     窓の update は出口を共有する他人の更新の和で、本人の再設定でも上限を超えうる (誤報の向き)。他人の要求と取り違える数は、弱い X と同じく中継・共有では使わない (追記)。
 //     no_link が他人のリンクで消えるのは見落とす向きなので、そのまま数える (ADR の「引き受けるコスト」)
+//
+// 決定 (ADR 0115):
+//   - 本人の形 (owner_shape=yes) なら sensitive_after は弱い印。ただし、アカウントの変更 (email_change・password_change・link_change) が
+//     再設定の送り元と別のまとまりから来ていれば強いまま (再設定の後、別の場所からアカウントを奪い切る形)
+//   - 別のまとまりかは、収集の inactive_signal_after_group (利用者 × 種類 × まとまり) で見る。まとまりごとの数が種類の数に足りない
+//     (古いストア・まとまりの読めない送り元・形の合わない key) ときは、利用の送り元がすべて再設定と同じまとまりのときだけ弱くする (安全側)
+//   - owner_shape が no・unknown (flow を書いていない場合を含む) なら、今のまま強い
 const (
 	markNoLink           = "no_link"
 	markUpdateRepeat     = "update_repeat"
@@ -122,23 +129,7 @@ func validFlowStep(s string) bool {
 }
 
 // flowGroup は送り元のまとまり (中継の出口は事業者、IPv4 は /24、IPv6 は /64)。読めない送り元は空。
-func flowGroup(ip netip.Addr, ranges *ipranges.Table) string {
-	if !ip.IsValid() {
-		return ""
-	}
-	if e, ok := ranges.LookupRelay(ip); ok {
-		return "relay:" + e.Provider
-	}
-	bits := 64
-	if ip.Is4() {
-		bits = 24
-	}
-	p, err := ip.Prefix(bits)
-	if err != nil {
-		return ""
-	}
-	return p.String()
-}
+func flowGroup(ip netip.Addr, ranges *ipranges.Table) string { return ranges.SourceGroup(ip) }
 
 // flowResult は再設定 1 つの流れの形。
 type flowResult struct {
@@ -204,7 +195,7 @@ func flowMarks(r flowResult, maxUpdates int) map[string]string {
 	return out
 }
 
-// ownerShape は本人の形か (ADR 0107 の 3 節)。marks は X を除く印 (流れの印・inactive_state・sensitive_after・D を含む)。
+// ownerShape は本人の形か (ADR 0107 の 3 節)。marks は印 (流れの印・inactive_state・sensitive_after・D・X を含む)。X と sensitive_after は見ない (ADR 0115)。
 func ownerShape(r flowResult, maxUpdates int, marks map[string]string) string {
 	if !r.known {
 		return ownerShapeUnknown
@@ -213,7 +204,7 @@ func ownerShape(r flowResult, maxUpdates int, marks map[string]string) string {
 		return ownerShapeNo
 	}
 	for name, st := range marks {
-		if name != markX && st == strengthStrong {
+		if name != markX && name != markSensitiveAfter && st == strengthStrong {
 			return ownerShapeNo
 		}
 	}
@@ -281,3 +272,76 @@ func (c UserInactiveAccess) afterResetData(v map[string]float64) (map[string]any
 
 // afterKindLabels は after_reset の種類の、通知の言葉。
 var afterKindLabels = map[string]string{"outbound": "他人に届く書き込み", "email_change": "メールの変更", "password_change": "パスワードの変更", "link_change": "連携の付け外し"} // #nosec G101 -- 入口の種類の名前と表示の言葉で、秘密の値ではない
+
+// afterGroups は再設定の後のアカウントの変更の、まとまりごとの日の値 (inactive_signal_after_group) を、日 → 利用者 → 種類 → まとまり → 数で返す (ADR 0115)。
+func (c UserInactiveAccess) afterGroups(ctx context.Context, q store.Query, dates []string) (map[string]map[string]map[string]map[string]float64, error) {
+	out := map[string]map[string]map[string]map[string]float64{}
+	kinds := c.Config.AfterReset.AccountChangeKinds()
+	if len(kinds) == 0 {
+		return out, nil
+	}
+	ms, err := q.Metrics(ctx, store.MetricFilter{Metric: cwlogs.MetricSignalAfterGroup, From: dates[0], To: dates[len(dates)-1]})
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range ms {
+		if !c.Config.Covers(m.Source) {
+			continue
+		}
+		user, kind, group, n, ok := parseAfterGroupKey(m.Key, m.Value, kinds)
+		if !ok {
+			continue
+		}
+		if out[m.Date] == nil {
+			out[m.Date] = map[string]map[string]map[string]float64{}
+		}
+		if out[m.Date][user] == nil {
+			out[m.Date][user] = map[string]map[string]float64{}
+		}
+		if out[m.Date][user][kind] == nil {
+			out[m.Date][user][kind] = map[string]float64{}
+		}
+		out[m.Date][user][kind][group] += n
+	}
+	return out, nil
+}
+
+// parseAfterGroupKey は inactive_signal_after_group の key (<kind>:<id>|<種類>|<まとまり>) と値を読む。
+// 日の値はストアの値でもログ由来なので、種類は kinds のどれか、まとまりは ipranges.SourceGroup の返す形、数は 1 以上の有限の値 (切り捨て) だけを受ける。
+func parseAfterGroupKey(key string, v float64, kinds []string) (user, kind, group string, n float64, ok bool) {
+	ks := strings.Split(key, "|")
+	if len(ks) != 3 || ks[0] == "" || !slices.Contains(kinds, ks[1]) || !ipranges.ValidSourceGroup(ks[2]) || !(v >= 1) || math.IsInf(v, 0) {
+		return "", "", "", 0, false
+	}
+	return ks[0], ks[1], ks[2], math.Floor(v), true
+}
+
+// changeElsewhere は、再設定の後のアカウントの変更が、再設定のまとまり resetGroup と別のまとまりから来たか (ADR 0115)。
+// kinds は種類ごとの数 (afterResets)、groups はまとまりごとの数 (afterGroups)、useIPs は利用の送り元。
+// まとまりごとの数が種類の数に足りなければ、利用の送り元のどれかが別のまとまりなら別とみなす (安全側)。
+func changeElsewhere(accountKinds []string, kinds map[string]float64, groups map[string]map[string]float64, resetGroup string, useIPs []string, ranges *ipranges.Table) bool {
+	if resetGroup == "" {
+		return true
+	}
+	for _, k := range accountKinds {
+		if kinds[k] <= 0 {
+			continue
+		}
+		sum := 0.0
+		for g, n := range groups[k] {
+			if g != resetGroup {
+				return true
+			}
+			sum += n
+		}
+		if sum < kinds[k] {
+			for _, ip := range useIPs {
+				addr, err := netip.ParseAddr(ip)
+				if err != nil || flowGroup(addr.Unmap(), ranges) != resetGroup {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

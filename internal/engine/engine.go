@@ -890,6 +890,8 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			// 利用者の最後の活動の日 (ADR 0098 の 4 節)。A を読んだ時ごとに進める
 			c.LastSeen = e.st
 			c.LastSeenRetentionDays = int(e.cfg.Retention.UserLastSeen / (24 * time.Hour))
+			// 再設定の後のアカウントの変更の送り元のまとまり (ADR 0115)。チェックが再設定の送り元に使うのと同じ表で中継を引く
+			c.SourceGroup = e.ranges.SourceGroup
 		}
 		if e.cfg.Checks.UserMultiSource.Covers(src.ID) {
 			// IP ごとの利用者の数 (ADR 0099 の 7 節)。user_multi_source の止める案の巻き添えの根拠
