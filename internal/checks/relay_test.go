@@ -195,7 +195,9 @@ func TestUserInactiveAccessRelay(t *testing.T) {
 
 // FuzzRelayWideCount: 送り元の IP は日の値の key (ログ由来。信用できない入力。ADR 0041)。守る規則:
 //   - まとめた数は、まとめる前の数を超えない
-//   - 残した IP が全部なら、まとめた数 = min(中継でない広い送り元の数 + 中継の事業者の数, まとめる前の数)
+//   - 残した IP が全部なら、まとめた数 = min(中継でない広い送り元の数 + 中継の事業者の数, 残した IP の広い送り元の数)
+//     (全部を残したときは本体が IP から数え直すので、まとめる前の数も残した IP から数える。収集の値 (v.wide) は使わない。
+//     収集は同じ IP の組から広い送り元を数えるので、実際の入力では 2 つは等しい。ファズは extraWide で食い違わせる)
 //   - 全部は残していなければ、残した IP から数え直した数 (と、まとめる前の数の小さい方) を下回らない
 //   - relay_sources の ips の和は、残した IP のうち中継の出口の数
 func FuzzRelayWideCount(f *testing.F) {
@@ -250,8 +252,8 @@ func FuzzRelayWideCount(f *testing.F) {
 		}
 		want := min(len(nonRelay)+len(providers), int(v.wide))
 		if extraIPs == 0 && len(v.first) > 0 {
-			if n != want {
-				t.Fatalf("all kept: %d, want %d", n, want)
+			if all := min(len(nonRelay)+len(providers), len(raw)); n != all {
+				t.Fatalf("all kept: %d, want %d", n, all)
 			}
 		} else if n < want {
 			t.Fatalf("partial: %d < %d", n, want)
