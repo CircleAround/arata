@@ -111,7 +111,7 @@ func TestLabelRuleObservation(t *testing.T) {
 		wafRule("prod-waf", "bot", account.WAFRuleManagedGroup, "NONE", "priority", 1.0, "managed", "AWS/AWSManagedRulesBotControlRuleSet",
 			"count_overrides", "CategoryHttpLibrary", "label_namespace", botNS),
 		wafRule("prod-waf", "sqli", account.WAFRuleManagedGroup, "NONE", "priority", 2.0, "managed", "AWS/AWSManagedRulesSQLiRuleSet",
-			"count_overrides", "SQLi_BODY", "label_namespace_unknown", true),
+			"count_overrides", "SQLi_BODY", "label_namespace_unknown", true, "label_namespace_unknown_reason", "empty"),
 		wafRule("prod-waf", "block-libs", account.WAFRuleRegular, "BLOCK", "priority", 3.0, "label_matches", "LABEL:"+botNS+"bot:category:http_library"),
 	)
 	m := metricSeed{st: st, t: t}
@@ -136,7 +136,8 @@ func TestLabelRuleObservation(t *testing.T) {
 		t.Fatal("a label rule must not also be listed as count_rule_status")
 	}
 	un := got[AboutCountRuleStatus+"|sqli/SQLi_BODY"]
-	if un.Evidence["label_rule"] != "undetermined" || !strings.HasSuffix(un.Summary, "。目印のルールかどうかは見分けられなかった") {
+	// 読めなかった理由 (収集した側が残したもの) を根拠に添える。ログの属性が落ちる環境でも report で読める
+	if un.Evidence["label_rule"] != "undetermined" || un.Evidence["label_namespace_unknown_reason"] != "empty" || !strings.HasSuffix(un.Summary, "。目印のルールかどうかは見分けられなかった") {
 		t.Fatalf("undetermined: %+v", un)
 	}
 }

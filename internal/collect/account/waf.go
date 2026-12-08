@@ -2,12 +2,14 @@ package account
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/wafv2"
 	waftypes "github.com/aws/aws-sdk-go-v2/service/wafv2/types"
+	"github.com/aws/smithy-go"
 
 	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/collect"
@@ -276,13 +278,37 @@ func (c *WAFConfig) labelNamespace(ctx context.Context, sc wafScope, acl string,
 		}
 		return
 	}
+	reason := labelNamespaceUnknownReason(err)
 	rd["label_namespace_unknown"] = true
+	rd["label_namespace_unknown_reason"] = reason
 	attrs := []any{"code", codes.WAFLabelsUnknown, "source", c.id, "web_acl", acl, "region", sc.region,
-		"rule_group", aws.ToString(m.VendorName) + "/" + aws.ToString(m.Name), "action", ActionDescribeManagedRuleGroup}
+		"rule_group", aws.ToString(m.VendorName) + "/" + aws.ToString(m.Name), "action", ActionDescribeManagedRuleGroup, "reason", reason}
 	if err != nil {
 		attrs = append(attrs, "error", err.Error())
 	}
 	c.Logger.Warn("cannot read the label namespace of a managed rule group; its COUNT rules are not told apart as label rules", attrs...)
+}
+
+// labelNamespaceUnknownReason は、ラベルの名前空間を読めなかった理由 (スナップショットの label_namespace_unknown_reason と WARN の reason)。
+// 決定: ログの属性 (error) が落ちる環境でも原因が report で読めるように、短い語にしてスナップショットに残す。
+//   - empty: 呼べたが LabelNamespace が空で返った
+//   - deserialize: AWS は応答を返したが、SDK が読めなかった (クライアントの中の失敗なので CloudTrail には成功として残る)
+//   - API の code (拒否は ACCESS_DENIED)。code の無い失敗 (通信など) は error
+func labelNamespaceUnknownReason(err error) string {
+	if err == nil {
+		return "empty"
+	}
+	var de *smithy.DeserializationError
+	if errors.As(err, &de) {
+		return "deserialize"
+	}
+	if ce := collect.Classify("", ActionDescribeManagedRuleGroup, err); ce.Code == collect.CodeAccessDenied {
+		return ce.Code
+	}
+	if code := collect.APICode(err); code != "" {
+		return code
+	}
+	return "error"
 }
 
 // labelMatches は文の中の LabelMatchStatement を "<LABEL|NAMESPACE>:<key>" の並びにする (And・Or・Not と、レートベース・マネージドの

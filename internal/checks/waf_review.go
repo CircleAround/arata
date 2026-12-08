@@ -703,6 +703,10 @@ func (r *reviewer) countRuleStatus(ctx context.Context) error {
 			if !known {
 				// マネージドのグループのラベルの名前空間を読めなかった・自分のルールグループ (中のラベルを読んでいない)
 				o.Evidence["label_rule"] = "undetermined"
+				// 読めなかった理由 (収集した側が残したもの。empty・deserialize・API の code)。ログの属性が落ちる環境でも report で読める
+				if r := a.rules[cr.rule].String("label_namespace_unknown_reason"); r != "" {
+					o.Evidence["label_namespace_unknown_reason"] = r
+				}
 				o.Summary += "。目印のルールかどうかは見分けられなかった"
 			}
 			notes = append(notes, o)

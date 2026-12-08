@@ -2086,7 +2086,7 @@ arata は LLM を使わず候補だけを作り、aratam の LLM は候補を文
 | `observation` (提案なし) | none | 下の「不審な事実は必ず伝える」。`about` (関わる候補) と `reason` (提案しなかった理由) を持つ |
 | `observation` / about `challenge_impact` (Challenge / CAPTCHA の状況。ADR 0028) | none | 毎回、出した数の多い `challenge_top_rules` (10) 個のルール (`reason: informational`)。出した数・解かれた割合・GET 以外の件数・主なパス。事実だけを書く |
 | `observation` / about `count_rule_status` (COUNT のルールの状況) | none | COUNT で動いているルール (グループ全体の COUNT、グループの中の COUNT の上書きを含む) ごとに毎回 1 件 (`reason: informational`)。直近 `days` 日の一致件数・怪しい通信の割合・一致した日数。一致 0 も載せる |
-| `observation` / about `label_rule` (目印のルール。ADR 0070) | none | COUNT のルールのうち、付けるラベルを後ろのルールの LabelMatchStatement が使っているもの。`count_rule_status` の代わりに 1 件 (`reason: informational`)。ラベル (`labels`)・件数・使っているルール (`consumers`)。決定: 見分け方は ADR 0070 (WebACL のラベルは名前空間の規則で照合、マネージドのグループはラベルの名前空間の下をルール名と突き合わせる)。見分けられなかったものは `count_rule_status` のまま `label_rule: undetermined` |
+| `observation` / about `label_rule` (目印のルール。ADR 0070) | none | COUNT のルールのうち、付けるラベルを後ろのルールの LabelMatchStatement が使っているもの。`count_rule_status` の代わりに 1 件 (`reason: informational`)。ラベル (`labels`)・件数・使っているルール (`consumers`)。決定: 見分け方は ADR 0070 (WebACL のラベルは名前空間の規則で照合、マネージドのグループはラベルの名前空間の下をルール名と突き合わせる)。見分けられなかったものは `count_rule_status` のまま `label_rule: undetermined`。決定: マネージドのグループの名前空間を読めなかった理由を、収集した側がスナップショットの `label_namespace_unknown_reason` (`empty` = 呼べたが空、`deserialize` = AWS は返したが SDK が読めなかった (CloudTrail には成功として残る)、拒否は `ACCESS_DENIED`、ほかは API の code、code の無い失敗は `error`) に残し、evidence に同じ名前で添える (ログの属性が落ちる環境でも report で読める。`WAF_LABELS_UNKNOWN` の WARN の `reason` も同じ値) |
 
 - 決定: COUNT → BLOCK の切り替えは提案しない (当初の `count_to_block` は廃止)。切り替えは運用で計画して行う作業 (COUNT で入れるときに期間を決めて様子を見る) で、
   アプリの事情も絡むので、ログの数字だけで勧めると正規の利用者を止める危険がある。代わりに COUNT のルールの状況を計画の材料として毎回載せ、Summary は事実だけを書く

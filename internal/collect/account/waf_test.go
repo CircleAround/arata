@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	waftypes "github.com/aws/aws-sdk-go-v2/service/wafv2/types"
+	"github.com/aws/smithy-go"
 
 	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/collect"
@@ -327,6 +329,51 @@ func TestWAFConfigLabels(t *testing.T) {
 		}
 		if denied && (!bot.Bool("label_namespace_unknown") || !strings.Contains(logs.String(), codes.WAFLabelsUnknown)) {
 			t.Fatalf("denied: %+v %s", bot.Data, logs.String())
+		}
+	}
+}
+
+// ラベルの名前空間を読めなかった理由を、スナップショット (label_namespace_unknown_reason) と WARN の reason に残す
+// (ログの属性が落ちる環境でも report で読めるように)。empty = 成功したが名前空間が空、deserialize = AWS は返したが SDK が応答を読めなかった、
+// ほかは API の code (拒否は ACCESS_DENIED)。
+func TestWAFConfigLabelNamespaceUnknownReason(t *testing.T) {
+	rules := []waftypes.Rule{{Name: aws.String("bot"), Priority: 1, OverrideAction: &waftypes.OverrideAction{None: &waftypes.NoneAction{}},
+		Statement: &waftypes.Statement{ManagedRuleGroupStatement: &waftypes.ManagedRuleGroupStatement{VendorName: aws.String("AWS"), Name: aws.String("AWSManagedRulesBotControlRuleSet")}}}}
+	acl := accounttest.WebACL(waftypes.ScopeRegional, "ap-northeast-1", "prod-waf", rules...)
+	for _, tc := range []struct {
+		name string
+		ns   map[string]string
+		err  error
+		want string
+	}{
+		{"ok", map[string]string{"AWS/AWSManagedRulesBotControlRuleSet": "awswaf:managed:aws:bot-control:"}, nil, ""},
+		{"empty", map[string]string{"AWS/AWSManagedRulesBotControlRuleSet": ""}, nil, "empty"},
+		{"denied", nil, accounttest.APIError{Code: "AccessDeniedException"}, "ACCESS_DENIED"},
+		{"deserialize", nil, &smithy.DeserializationError{Err: errors.New("invalid int")}, "deserialize"},
+		{"api", nil, accounttest.APIError{Code: "WAFInternalErrorException"}, "WAFInternalErrorException"},
+		{"other", nil, errors.New("connection reset"), "error"},
+	} {
+		w := &accounttest.WAF{WebACLs: map[string][]waftypes.WebACL{"REGIONAL|ap-northeast-1": {acl}}, LabelNamespaces: tc.ns, DescribeErr: tc.err}
+		var logs bytes.Buffer
+		c := account.NewWAFConfig("waf_config", account.Clients{}, (&accounttest.Fake{WAF: w}).Clients("ap-northeast-1"))
+		c.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+		s, err := collectWith(t, c)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		bot := s.byKey()["rule|REGIONAL|ap-northeast-1|prod-waf|bot"]
+		if got := bot.String("label_namespace_unknown_reason"); got != tc.want || bot.Bool("label_namespace_unknown") != (tc.want != "") {
+			t.Fatalf("%s: %+v", tc.name, bot.Data)
+		}
+		lines := logLines(t, logs.Bytes())
+		if tc.want == "" {
+			if len(lines) != 0 {
+				t.Fatalf("%s: logs %v", tc.name, lines)
+			}
+			continue
+		}
+		if len(lines) != 1 || lines[0]["code"] != codes.WAFLabelsUnknown || lines[0]["reason"] != tc.want {
+			t.Fatalf("%s: logs %v", tc.name, lines)
 		}
 	}
 }
