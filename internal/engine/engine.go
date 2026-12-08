@@ -72,6 +72,8 @@ const (
 	CodeCheckUnused = codes.CheckUnused
 	// CodeCheckIdle はプロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。ADR 0118)。
 	CodeCheckIdle = codes.CheckIdle
+	// CodeCheckNoInput は走ったチェックの材料が、収集した日の 7 日続けて 0 (警告。ADR 0118 の 2 節)。
+	CodeCheckNoInput = codes.CheckNoInput
 	// CodeReportNotFound は report で再表示するレポートが無い (そのプロファイルの run がまだ無い)。
 	CodeReportNotFound = codes.ReportNotFound
 )
@@ -983,6 +985,8 @@ type EvalResult struct {
 	CoverageNotes []string
 	ChecksRun     []string
 	ChecksSkipped []report.SkippedCheck
+	// Inputs は走ったチェックのうち材料を数えられるものの材料の数 (ADR 0118 の 2 節。report.json の coverage.inputs)。
+	Inputs []report.CheckInput
 	// Deferred はプロファイルの重大度の下限 (min_severity) より下で、差分判定に渡さずに捨てた観測の数 (ADR 0082)。
 	Deferred int
 }
@@ -1066,6 +1070,13 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		}
 		res.Results = append(res.Results, diff...)
 		res.ChecksRun = append(res.ChecksRun, name)
+		if ic, ok := c.(checks.InputCounter); ok {
+			in, err := checkInput(ctx, q, name, ic, w)
+			if err != nil {
+				return EvalResult{}, fmt.Errorf("check %s: inputs: %w", name, err)
+			}
+			res.Inputs = append(res.Inputs, in)
+		}
 		var evs []store.FindingEvent
 		for _, r := range diff {
 			switch r.Class {
@@ -1078,6 +1089,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		}
 	}
 	e.warnIdleChecks(profileName, res.ChecksSkipped)
+	e.warnNoInput(profileName, res.Inputs)
 	return res, nil
 }
 
@@ -1725,7 +1737,7 @@ func (e *Engine) buildReport(profileName, runID string, w collect.Window, now ti
 	rep := report.Build(report.Input{
 		Profile: profileName, Name: e.cfg.Name, RunID: runID, Window: w, Now: now, DiffFrom: e.diffFrom,
 		Results: ev.Results, CollectErrors: cr.Errors, SourcesOK: cr.SourcesOK, Formats: cr.Formats,
-		ChecksRun: ev.ChecksRun, ChecksSkipped: ev.ChecksSkipped, Proposals: ev.Proposals,
+		ChecksRun: ev.ChecksRun, ChecksSkipped: ev.ChecksSkipped, Inputs: ev.Inputs, Proposals: ev.Proposals,
 		Triage:      triageOf, // review と同じ許す操作 (ADR 0068 の 4 節)
 		MinSeverity: e.cfg.Profiles[profileName].MinSeverity, Deferred: ev.Deferred,
 	})

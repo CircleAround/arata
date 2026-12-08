@@ -329,6 +329,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `GITHUB_API_FAILED` | 決定 (ADR 0060): `repo check --github` が GitHub の API を読めなかった (応答の本文は出さない) |
 | `LISTED_QUERY_FAILED` | 決定 (ADR 0069): 一覧の IP に絞った問い合わせ (count_rule_status の listed) が失敗した (警告)。ソースの失敗にはしない (失敗したソースは全部を引き直すので)。その日の印 (`waf_listed_ips_total`) を残さず、次の run で流し直す |
 | `CHECK_UNUSED` | 決定: どのプロファイルにも入っていないチェックがある (警告。run / evaluate / doctor が出す。3 章、ADR 0014) |
+| `CHECK_NO_INPUT` | 決定 (ADR 0118 の 2 節): 走ったチェックの材料 (判定に使う行) が、収集した日の 7 日続けて 0 (警告。run / evaluate が `profile` と `checks` に名前。3 章) |
 | `CHECK_IDLE` | 決定 (ADR 0118): プロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。設定が空・要る記録を出すソースが無い。run / evaluate は `profile` と `checks` に名前、doctor と config check は行ごと。3 章) |
 
 決定 (ADR 0054): ログの行で機械が読んでよい (安定な) 項目は、`time`・`level` (`DEBUG` / `INFO` / `WARN` / `ERROR`。大文字)・`code`・`source`・`run_id` と、
@@ -1278,6 +1279,13 @@ profiles:
   `run` / `evaluate` は idle のチェックを skip し、`coverage.checks_skipped[]` に `cause: idle` を付け、WARN を 1 行 (`code: CHECK_IDLE`、`profile`、`checks` に名前) 出す。
   終了コードはどれも変えない (雛形のまま置いている設定もある)。`checks_skipped[].cause` はほかに `failed` (要る記録を出すソースがこの回失敗)・
   `unavailable` (collector が取れないと報告。GuardDuty が無効など)・`not_collected` (出すソースは設定にあるが、この回の run では読まなかった)
+- 決定 (ADR 0118 の 2 節): 材料が 0 (何も見ていない) を、指摘が 0 (平常) と区別する。材料を数えられるチェック (`checks.InputCounter`) は、
+  http_access のソースを収集した UTC の日 (`lines_total` のある日) ごとに、材料の日次集計の和を返す (IP ごとの値で、下限で間引かないので和は行数)。
+  材料は `login_bruteforce` = `sign_in_failures`、`probe_paths` = `probe_hits`、`rate_limited_ip` = `rate_limited`、`endpoint_abuse` = `endpoint_abuse_count`。
+  走ったチェックについて report.json の `coverage.inputs[]` (`check`・`metric`・`count` = 窓に重なる日の和・`collected_days`・`zero_days`) を出す。
+  `zero_days` は窓の終わりの日から遡って、収集した日で材料が 0 の日が続いた数 (7 で止め、収集していない日で途切れる)。7 なら WARN を 1 行
+  (`code: CHECK_NO_INPUT`、`profile`、`checks`)。日数は規則で固定 (設定にしない)。導入の直後 (収集した日が 7 日に満たない) は出ない。
+  CloudTrail のチェックのように 0 が平常そのものの材料は数えない。終了コードは変えない
 - プロファイル内でチェックのパラメータを上書きできる (`profiles.<name>.overrides.<check>: {...}`)。書かなければ全体の `checks:` の値。
   **上書きできるのは判定のパラメータだけ** (baseline_days / factor / min_count / min_baseline_days / top_ip_min_count / top_n / new_rule_min_count)。
   集計条件 (paths / methods / failure_statuses / statuses / exclude_paths) は Logs Insights の集計クエリに使われ、metrics は (date, source, metric, key) で
