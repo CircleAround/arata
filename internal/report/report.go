@@ -30,6 +30,7 @@ type (
 	WAFLabelCoverage   = schema.WAFLabelCoverage
 	SuspensionCoverage = schema.SuspensionCoverage
 	SkippedCheck       = schema.SkippedCheck
+	CheckInput         = schema.CheckInput
 )
 
 // Input は Build への入力。
@@ -44,8 +45,10 @@ type Input struct {
 	SourcesOK     []string
 	ChecksRun     []string
 	ChecksSkipped []SkippedCheck
-	Formats       []FormatCoverage
-	Proposals     []schema.Proposal
+	// Inputs はチェックごとの材料の数 (ADR 0118 の 2 節)。空なら出さない。
+	Inputs    []CheckInput
+	Formats   []FormatCoverage
+	Proposals []schema.Proposal
 	// Silenced は「黙らせているもの」の節 (ADR 0068)。nil なら出さない。
 	Silenced *schema.Silenced
 	// Triage は finding の許す操作を返す (engine が片付けの表から作る。report は engine に依存しない)。nil なら triage を載せない。
@@ -85,6 +88,7 @@ func Build(in Input) *Report {
 			ChecksRun:     nonNil(in.ChecksRun),
 			ChecksSkipped: nonNil(in.ChecksSkipped),
 			Formats:       nonNil(in.Formats),
+			Inputs:        in.Inputs,
 		},
 		Proposals:   in.Proposals,
 		Silenced:    in.Silenced,

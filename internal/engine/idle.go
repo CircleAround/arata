@@ -1,12 +1,17 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/CircleAround/arata/internal/checks"
+	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/report"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // checks_skipped の cause (report.json。ADR 0118)。
@@ -104,4 +109,61 @@ func IdleChecks(cfg *config.Config, reg *checks.Registry) []IdleCheck {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Check < out[j].Check })
 	return out
+}
+
+// InputZeroDays は、材料が続けて 0 なら CHECK_NO_INPUT を警告する日数 (ADR 0118 の 2 節)。
+// 決定: 規則で固定する (設定にしない)。1 日の 0 は平常でありうる (429 は出ない日もある) ので、週をまたいで続いたときだけ。
+const InputZeroDays = 7
+
+// checkInput は走ったチェック c の材料の数 (ADR 0118 の 2 節)。窓に重なる UTC の日の和と、窓の終わりの日から遡った 0 の続き。
+func checkInput(ctx context.Context, q store.Query, name string, c checks.InputCounter, w collect.Window) (report.CheckInput, error) {
+	first := w.From.UTC().Format(record.DateLayout)
+	lastT := w.To.Add(-time.Nanosecond).UTC()
+	last := lastT.Format(record.DateLayout)
+	from := min(first, lastT.AddDate(0, 0, -(InputZeroDays-1)).Format(record.DateLayout))
+	days, err := c.Inputs(ctx, q, from, last)
+	if err != nil {
+		return report.CheckInput{}, err
+	}
+	out := report.CheckInput{Check: name, Metric: c.InputMetric(), ZeroDays: zeroDays(days, last)}
+	for d, v := range days {
+		if d >= first && d <= last {
+			out.Count += v
+			out.CollectedDays++
+		}
+	}
+	return out, nil
+}
+
+// zeroDays は last から遡って、収集した日 (days にある日) で材料が 0 の日が続いた数 (InputZeroDays で止める。収集していない日で途切れる)。
+func zeroDays(days map[string]float64, last string) int {
+	t, err := time.Parse(record.DateLayout, last)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for n < InputZeroDays {
+		v, ok := days[t.AddDate(0, 0, -n).Format(record.DateLayout)]
+		if !ok || v != 0 {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// warnNoInput は、材料が InputZeroDays 続けて 0 のチェックを、WARN の 1 行 (CHECK_NO_INPUT) にまとめる (ADR 0118 の 2 節)。終了コードは変えない。
+func (e *Engine) warnNoInput(profileName string, inputs []report.CheckInput) {
+	var names []string
+	for _, in := range inputs {
+		if in.ZeroDays >= InputZeroDays {
+			names = append(names, in.Check)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	sort.Strings(names)
+	e.log.Warn("checks found no input lines on any collected day for a week; they report 0 findings without anything to judge", "code", CodeCheckNoInput, "profile", profileName, "checks", names,
+		"days", InputZeroDays, "hint", "see coverage.inputs in report.json; check the paths and statuses in the check's settings against the access log")
 }

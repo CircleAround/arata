@@ -46,6 +46,7 @@
             "COLLECT_FAILED",
             "CONFIG_INVALID",
             "CHECK_UNUSED",
+            "CHECK_NO_INPUT",
             "CHECK_IDLE",
             "REPORT_NOT_FOUND",
             "SOURCE_CATCHUP",

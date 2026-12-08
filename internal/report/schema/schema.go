@@ -203,6 +203,23 @@ type Coverage struct {
 	// 設定に書いていなければ出さない (omitempty)。項目があるのに finding の data に cloud が無い IP は「この版の一覧に無い」。
 	// 項目が無い報告では引いていない (cloud が無いことは「クラウドではない」を意味しない)。
 	IPRanges []IPRangesSource `json:"ip_ranges,omitempty"`
+	// Inputs は、走ったチェックのうち材料 (判定に使う行) を数えられるものの、材料の数 (ADR 0118 の 2 節)。指摘が 0 なのは普通で、
+	// 材料が 0 なのは「何も見ていない」。数えるチェックが走らなかった報告と、古い版の報告には無い (omitempty)。
+	Inputs []CheckInput `json:"inputs,omitempty"`
+}
+
+// CheckInput はチェック 1 つの材料の数 (ADR 0118 の 2 節)。
+type CheckInput struct {
+	Check string `json:"check"`
+	// Metric は材料の日次集計の名前 (例 rate_limited = rate_limited_ip の statuses の行、sign_in_failures = login_bruteforce の失敗)。
+	Metric string `json:"metric"`
+	// Count は窓に重なる UTC の日のうち、材料のソースを収集した日の材料の数の和。
+	Count float64 `json:"count"`
+	// CollectedDays は Count に数えた日 (窓に重なる UTC の日のうち、材料のソースを収集した日) の数。0 なら Count は意味を持たない。
+	CollectedDays int `json:"collected_days"`
+	// ZeroDays は窓の終わりの日から遡って、材料のソースを収集し、材料が 0 だった日が続いた数 (7 で止める。収集していない日で途切れる)。
+	// 7 なら CHECK_NO_INPUT を警告する。
+	ZeroDays int `json:"zero_days"`
 }
 
 // IPRangesSource は、まとめた範囲の一覧の、事業者 1 つの元の版 (`arata ipranges build` がファイルの頭に書いたもの)。

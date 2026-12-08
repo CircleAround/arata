@@ -135,6 +135,13 @@ func (r *Report) Markdown() string {
 			fmt.Fprintf(&b, "  - %s: %s\n", s.Check, s.Reason)
 		}
 	}
+	// 材料の数 (ADR 0118 の 2 節)。指摘が 0 でも、材料が 0 なら何も見ていない
+	if len(r.Coverage.Inputs) > 0 {
+		b.WriteString("- 材料の数 (窓の日の和。収集した日の数。続けて 0 の日):\n")
+		for _, in := range r.Coverage.Inputs {
+			fmt.Fprintf(&b, "  - %s: %s %.0f (%d 日。続けて 0 が %d 日)\n", in.Check, in.Metric, in.Count, in.CollectedDays, in.ZeroDays)
+		}
+	}
 	return b.String()
 }
 

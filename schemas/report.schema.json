@@ -166,6 +166,33 @@
         "invalid"
       ]
     },
+    "CheckInput": {
+      "type": "object",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "count": {
+          "type": "number"
+        },
+        "collected_days": {
+          "type": "integer"
+        },
+        "zero_days": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "check",
+        "metric",
+        "count",
+        "collected_days",
+        "zero_days"
+      ]
+    },
     "CollectError": {
       "type": "object",
       "properties": {
@@ -243,6 +270,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/IPRangesSource"
+          }
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CheckInput"
           }
         }
       },
