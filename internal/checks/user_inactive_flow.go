@@ -19,8 +19,10 @@ import (
 // 再設定の流れの形 (ADR 0107 の 3 節) と、再設定の後の書き込み (4 節)。
 //
 // 決定 (ADR 0107 の 3 節・追記):
-//   - 段の数は C の日の値 (reset_flow_steps。分, 送り元, 段) から、再設定の成功ごとに、その前の flow.window の中の、再設定の送り元と同じまとまり
-//     (IPv4 は /24、IPv6 は /64、中継の出口は同じ事業者) からの要求を数える。窓は [再設定の分 − window, 再設定の分] (両端を含む。分の単位)
+//   - 段の数は C の日の値 (reset_flow_steps。分, 送り元, 段) から、再設定の成功ごとに、その前の窓の中の、再設定の送り元と同じまとまり
+//     (IPv4 は /24、IPv6 は /64、中継の出口は同じ事業者) からの要求を数える。窓は [再設定の分 − 窓, 再設定の分] (両端を含む。分の単位)
+//   - 窓は段で分ける (ADR 0113): 更新 (update。update_repeat と本人の形の条件 3) は flow.window、申し込みとリンクは flow.link_window
+//     (書かなければ window と同じ)。リンクから更新まで時間のかかる本人を no_link にせず、同じまとまりの他人の更新を数え増やさない
 //   - 再設定の送り元は A の材料 (reset の送り元のうち早いもの)。段の要求は actor の行が無いので、利用者でなく送り元と時刻で結ぶ
 //   - 窓の日 (始まりと終わりの日) のどちらかで C を読んでいなければ「分からない」(owner_shape は unknown)。印にせず、X も下げない
 //   - 本人の形の条件 4 (強い形に当たらない) は、X と sensitive_after を除く強い印 (no_link・update_repeat・inactive_state) で見る (ADR 0115。0107 では sensitive_after も含めていた)。
@@ -141,19 +143,23 @@ type flowResult struct {
 	linkLag               float64 // 最後の link の分から再設定の分までの秒 (link が無ければ -1)
 }
 
-// evalFlow は再設定 (分 at、送り元 ip) の前の window の中の、同じまとまりからの段の数を数える。
-func (in *flowInput) evalFlow(ip netip.Addr, at time.Time, window time.Duration, ranges *ipranges.Table) flowResult {
+// evalFlow は再設定 (分 at、送り元 ip) の前の、同じまとまりからの段の数を数える。
+// 更新 (update) は window の中、申し込み (request) とリンク (link) は linkWindow の中を数える (ADR 0113。linkWindow は window 以上)。
+func (in *flowInput) evalFlow(ip netip.Addr, at time.Time, window, linkWindow time.Duration, ranges *ipranges.Table) flowResult {
 	at = at.UTC().Truncate(time.Minute)
-	from := at.Add(-window)
+	from, linkFrom := at.Add(-window), at.Add(-max(window, linkWindow))
 	r := flowResult{linkLag: -1, group: flowGroup(ip, ranges)}
 	r.shared = strings.HasPrefix(r.group, "relay:")
-	r.known = r.group != "" && in.known[at.Format(record.DateLayout)] && in.known[from.Format(record.DateLayout)]
+	r.known = r.group != "" && in.known[at.Format(record.DateLayout)] && in.known[linkFrom.Format(record.DateLayout)]
 	if !r.known {
 		return r
 	}
 	var lastLink, firstReq time.Time
 	for _, h := range in.hits {
-		if h.t.Before(from) || h.t.After(at) || flowGroup(h.ip, ranges) != r.group {
+		if h.t.Before(linkFrom) || h.t.After(at) || flowGroup(h.ip, ranges) != r.group {
+			continue
+		}
+		if h.step == "update" && h.t.Before(from) {
 			continue
 		}
 		switch h.step {

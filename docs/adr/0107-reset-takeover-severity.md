@@ -343,3 +343,4 @@ checks:
 - 2026-12-07 (`flow.sources` の追補。決定の形は変わらないので新しい ADR は作らない): `flow.sources` は、http_access のソースのほか、`request_lines` のソースのアプリの request の行 (`yields: http_user` も) を受け、C をその行 (1 段目で request_id ごとにまとめた method・path・ip・status) から組む。
   Rails のフォームは更新を `_method=put` の POST で送るので、入口の nginx の行では更新が POST に見え、同じパスの申し込みと見分けられない (`update` が数えられず、`request` が増える)。アプリの行には PUT と出る
 - 2026-12-08: 3 節の本人の形の条件 4 と、4 節の `sensitive_after` の強さは、ADR 0115 で置き換えた (本人の形なら弱い印。別のまとまりからのアカウントの変更は強いまま)
+- 2026-12-09: 3 節の窓は、ADR 0113 で段ごとに分けた (申し込みとリンクは `flow.link_window`、更新の数は `flow.window` のまま。`link_window` を書かなければ `window` と同じ)

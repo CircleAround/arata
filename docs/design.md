@@ -762,8 +762,10 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   そうでなく送り元が中継の出口か `shared_sources` なら弱い、そうでなければ `strong_ip_reasons` の理由・`reset_many`・`signup_burst`・`multi_source` が強い、ほかは弱い。弱い X は 1 つ。
   同じ利用者・同じ日の S にはまとめる。X を足した組の数と、報告した組の印ごとの数は coverage.notes に出す。
 - 決定 (再設定の流れと書き込み。ADR 0107 の 3 節・4 節・追記): `flow` を書いたソースでは、クエリ **C** (`reset_flow`。(1 分, 送り元) ごとの段 request・link・update の数) を A・B と同じく時の単位で続きから読み、
-  日の値 `reset_flow_steps` (key = `<段>|<送り元>|<分>`)・`reset_flow_hours` を作る。チェックが R の再設定の送り元と同じまとまり (/24・/64・中継の事業者) の、再設定の前の `flow.window` の段を数え、
-  `no_link`・`update_repeat` (強い)・`request_elsewhere` (弱い)・本人の形 (X を 1 段下げる) を決める。`after_reset` を書くと A に通った書き込みと入口の種類ごとの数の列が増え、
+  日の値 `reset_flow_steps` (key = `<段>|<送り元>|<分>`)・`reset_flow_hours` を作る。チェックが R の再設定の送り元と同じまとまり (/24・/64・中継の事業者) の、再設定の前の窓 (更新は `flow.window`、申し込みとリンクは `flow.link_window`) の段を数え、
+  `no_link`・`update_repeat` (強い)・`request_elsewhere` (弱い)・本人の形 (X を 1 段下げる) を決める。
+  決定 (ADR 0113): 窓は段で分ける。更新 (`update_repeat`・本人の形の条件 3) は `flow.window` (1m〜1h)、申し込みとリンク (`no_link`・`request_elsewhere`・本人の形の条件 1・2) は `flow.link_window`
+  (`window` 以上 24h 以下。書かなければ `window` と同じ)。値はアプリの再設定トークンの有効時間に合わせる (それより前のリンクは同じトークンではあり得ない)。評価だけの値で、C のクエリの範囲は変わらない。`after_reset` を書くと A に通った書き込みと入口の種類ごとの数の列が増え、
   R の候補の再設定の後 `reset_window` の数を日の値 `inactive_signal_after` に出す (種類ごとの数が 1 以上なら印 `sensitive_after`)。
   決定 (ADR 0115): 本人の形は `sensitive_after` を除いて決め、本人の形なら `sensitive_after` は弱い印。アカウントの変更 (`email_change`・`password_change`・`link_change`) が再設定と別のまとまりから来たら強いまま。
   本人の形でない・分からないなら強い。そのため収集は、R の候補のアカウントの変更を送り元のまとまりごとに日の値 `inactive_signal_after_group` (key = `<kind>:<id>|<種類>|<まとまり>`。

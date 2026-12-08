@@ -93,15 +93,18 @@ type ResetFlow struct {
 	Request []Endpoint `yaml:"request,omitempty"`
 	Link    []Endpoint `yaml:"link,omitempty"`
 	Update  []Endpoint `yaml:"update,omitempty"`
-	// Window は再設定の成功の前に、段を数える窓 (分の単位で 1m〜1h。雛形の案は 15m)。
+	// Window は再設定の成功の前に、更新 (update) を数える窓 (分の単位で 1m〜1h。雛形の案は 15m)。update_repeat はこの窓で数える。
 	Window string `yaml:"window,omitempty"`
+	// LinkWindow は再設定の成功の前に、申し込み (request) とリンク (link) を遡って探す窓 (ADR 0113。分の単位で window〜24h)。
+	// 書かなければ window と同じ (ADR 0113 の 2 節。今の動きのまま)。アプリの再設定トークンの有効時間に合わせる (それより前のリンクは同じトークンではあり得ない)
+	LinkWindow string `yaml:"link_window,omitempty"`
 	// MaxUpdateAttempts は、窓の中の update がこの数以上なら update_repeat (本人の入力の誤りは数回)。
 	MaxUpdateAttempts int `yaml:"max_update_attempts,omitempty"`
 }
 
 // IsZero は flow を書いていないか。
 func (f ResetFlow) IsZero() bool {
-	return len(f.Sources) == 0 && len(f.Request) == 0 && len(f.Link) == 0 && len(f.Update) == 0 && f.Window == "" && f.MaxUpdateAttempts == 0
+	return len(f.Sources) == 0 && len(f.Request) == 0 && len(f.Link) == 0 && len(f.Update) == 0 && f.Window == "" && f.LinkWindow == "" && f.MaxUpdateAttempts == 0
 }
 
 // Enabled は flow を書いたか (検証済みなら、書いたときは sources がある)。
@@ -116,8 +119,30 @@ func (f ResetFlow) WindowDuration() time.Duration {
 	return d
 }
 
+// LinkWindowDuration は link_window の期間。書かなければ window と同じ (検証済みの前提。解釈できなければ 0)。
+func (f ResetFlow) LinkWindowDuration() time.Duration {
+	if f.LinkWindow == "" {
+		return f.WindowDuration()
+	}
+	d, _ := ParseDuration(f.LinkWindow)
+	return d
+}
+
+// LinkWindowString は link_window の書いた値。書かなければ window (data に使った窓を残すため)。
+func (f ResetFlow) LinkWindowString() string {
+	if f.LinkWindow == "" {
+		return f.Window
+	}
+	return f.LinkWindow
+}
+
 // MaxFlowWindow は flow.window の上限。
 const MaxFlowWindow = time.Hour
+
+// MaxFlowLinkWindow は flow.link_window の上限 (ADR 0113 の 3 節)。
+// 決定: 再設定トークンの有効時間より前のリンクは、同じトークンのリンクではあり得ないので、窓をトークンの有効時間より長くしても意味が無い。
+// 広く使われる仕組みの有効時間 (数十分〜数時間) を覆い、評価が読む C の日の値 (評価の日とその前の日) で足りる 24h を上限にする
+const MaxFlowLinkWindow = 24 * time.Hour
 
 // FlowSteps は段の名前 (クエリの step の値。この順)。
 var FlowSteps = []string{"request", "link", "update"}
@@ -141,6 +166,15 @@ func (f ResetFlow) validate() error {
 	}
 	if w, err := ParseDuration(f.Window); err != nil || w < time.Minute || w > MaxFlowWindow || w%time.Minute != 0 {
 		return fmt.Errorf("flow: window %q must be whole minutes between 1m and 1h (e.g. 15m)", f.Window)
+	}
+	if f.LinkWindow != "" {
+		lw, err := ParseDuration(f.LinkWindow)
+		if err != nil || lw%time.Minute != 0 || lw > MaxFlowLinkWindow {
+			return fmt.Errorf("flow: link_window %q must be whole minutes up to 24h (e.g. 1h; match the app's reset token lifetime)", f.LinkWindow)
+		}
+		if lw < f.WindowDuration() {
+			return fmt.Errorf("flow: link_window %q must not be shorter than window %q (leave it out to use window)", f.LinkWindow, f.Window)
+		}
 	}
 	if f.MaxUpdateAttempts < 1 || f.MaxUpdateAttempts > 100 {
 		return fmt.Errorf("flow: max_update_attempts must be 1 to 100 (got %d)", f.MaxUpdateAttempts)

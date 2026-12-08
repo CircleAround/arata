@@ -29,7 +29,7 @@
       `relay_ranges` の値によらない。`relay_ranges: true` (雛形の値。ADR 0104) なら、中継の出口の `ip_list`・`cloud` は `x_reasons` に入れず `relay` の `not_x` に残す (弱い X に数える)
     - 弱い X は、理由と送り元がいくつあっても 1 つ (中継の出口はクラウドの範囲にも一覧にも同時に当たりやすい)
   - coverage.notes に、報告しない組 (R だけ・N+D など) の数、「X を足した組」、報告した組の印ごとの数 (`x=strong` など)、再設定の流れの形ごとの数が出る (強弱を実データで見直す材料)
-  - **再設定の流れ** (`flow`): 再設定の前の `flow.window` の中の、再設定の送り元と同じまとまり (/24・/64・中継の同じ事業者) からの段 (`request` 申し込み・`link` メールのリンク・`update` 更新。失敗も数える) の数。
+  - **再設定の流れ** (`flow`): 再設定の前の窓の中の、再設定の送り元と同じまとまり (/24・/64・中継の同じ事業者) からの段 (`request` 申し込み・`link` メールのリンク・`update` 更新。失敗も数える) の数。更新は `flow.window` の中、申し込みとリンクは `flow.link_window` の中を数える (書かなければ `window` と同じ。ADR 0113)。
     申し込みとリンクは actor の行が無いので送り元と時刻で結ぶ。本人の形は「リンクがあり、その前に申し込みがあり、更新が `max_update_attempts` 未満で、X と `sensitive_after` を除く強い印が無い」。
     **本人の形では送り元の疑い (X) を 1 段下げ**(強い X は弱い X に、弱い X は無しに)、`sensitive_after` を弱くする (上の例外を除く)。D・状態・流れの印は下げない。
     窓の日に段のクエリ (`reset_flow`) を読んでいない時があれば `owner_shape: unknown` (流れの印にせず X も下げない)
@@ -44,7 +44,7 @@
   `first_ip` (その送り元。読めなければ無い)、`signals` (印の組。`S`・`R`・`N`・`D`・`X` の順)。`unknown_state` は `state`・`date`・`requests`・`unknown_state: true`。
   印の組 (high・medium) は `marks` (印の並び。`[{"name": "x", "strength": "strong" | "weak"}, …]`、名前の順)、
   `r_severity` (R の組の重大度。S と重なって critical になっても読める)、`owner_shape` (本人の形か。`yes`・`no`・`unknown`)、
-  `flow` (`flow` を書いて読めたとき。`window`・`group` (送り元のまとまり)・`shared` (中継・共有のまとまり)・`request`・`link`・`update` (段ごとの数)・`link_lag_seconds` (最後のリンクから再設定までの秒))、
+  `flow` (`flow` を書いて読めたとき。`window` (更新を数えた窓)・`link_window` (申し込みとリンクを遡った窓)・`group` (送り元のまとまり)・`shared` (中継・共有のまとまり)・`request`・`link`・`update` (段ごとの数)・`link_lag_seconds` (最後のリンクから再設定までの秒))、
   `after_reset` (書いたとき。`window`・`writes` (通った書き込みの数)・`kinds` (種類ごとの数)・`approx: true`。中身・宛先は出さない。再設定の前の書き込みを含みうる概数)、`reset_at`・`reset_ip` (R の再設定の時刻と送り元)、`use_at`・`use_ip` (利用の最初の時刻と送り元)、`prev_date` (D のとき。前回の活動の日。記録なしは `none`)、
   `x_reasons` (X のとき。送り元 → 理由: `anonymous`・`ip_list`・`cloud`・`reset_many`・`signup_burst`・`multi_source`)、`anonymous` (匿名のネットワークの出口の送り元 → `{provider}`)、
   `relay` (再設定と利用の送り元のうち中継の出口のもの。送り元 → `{provider, region, not_x}`。`not_x` は中継の出口のために X にしなかった理由で、外さなければ無い)。
@@ -91,7 +91,7 @@
 4. **片付け**: 片付けは下の「片付け」の節
 5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states`、通す作りの入口は `passed_exempt` (全体の checks: でだけ変えられる。overrides では変えられない。
    変えた後に読んだ時から効く)。再設定の流れと書き込みの入口 (`flow`・`after_reset`。既定なし) は、アプリのルーティングから**画面と API の両方**の入口
-   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、自分の再設定が当たるかを 2. のクエリで確かめる。フォームが `_method=put` で更新を送るアプリ (Rails など) は、nginx の行では更新が POST に見えて申し込みと見分けられないので、`flow.sources` にアプリの request の行のソース (`request_lines`。`yields: http_user` でもよい) を書く
+   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、自分の再設定が当たるかを 2. のクエリで確かめる。フォームが `_method=put` で更新を送るアプリ (Rails など) は、nginx の行では更新が POST に見えて申し込みと見分けられないので、`flow.sources` にアプリの request の行のソース (`request_lines`。`yields: http_user` でもよい) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする (それより前のリンクは同じトークンではあり得ず、他人のリンクと取り違えるだけ)。リンクから更新まで時間のかかる本人の `no_link` は `link_window` で直し、`window` は広げない (他人の更新まで `update_repeat` に数える)。リンクの直後にまとまりが変わる本人は直らない (ADR 0113)
 
 ## 片付け
 

@@ -374,7 +374,7 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 					rip, rat := earliestIP(v.ips["reset"])
 					addr, _ := netip.ParseAddr(rip)
 					maxU := c.Config.Flow.MaxUpdateAttempts
-					r := flowIn.evalFlow(addr, time.Unix(int64(rat), 0), c.Config.Flow.WindowDuration(), c.Ranges)
+					r := flowIn.evalFlow(addr, time.Unix(int64(rat), 0), c.Config.Flow.WindowDuration(), c.Config.Flow.LinkWindowDuration(), c.Ranges)
 					if al != nil {
 						if _, ok := al.SharedSource(rip, time.Unix(int64(rat), 0).UTC()); ok {
 							r.shared = true
@@ -386,7 +386,7 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 					owner = ownerShape(r, maxU, marks)
 					resetGroup = r.group
 					if r.known {
-						flowData = map[string]any{"window": c.Config.Flow.Window, "group": r.group, "request": r.request, "link": r.link, "update": r.update}
+						flowData = map[string]any{"window": c.Config.Flow.Window, "link_window": c.Config.Flow.LinkWindowString(), "group": r.group, "request": r.request, "link": r.link, "update": r.update}
 						if r.shared {
 							flowData["shared"] = true // 中継・共有のまとまり: update_repeat を見ない
 						}
