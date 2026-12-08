@@ -22,13 +22,14 @@ import (
 //   - secret_aws_access_key / secret_slack_token / secret_private_key: 秘密の値の形 — high
 //   - presigned_url_long_term_key / presigned_url: S3 の署名付き URL (長期のキーで署名したものは分けて数える) — medium
 //   - unfiltered_param: 設定に書いた送信項目が、隠されずに残っている — medium
+//   - url_param: 設定に書いた項目が、URL のクエリ (`?` / `&` の後ろ) に値付きで残っている — medium (ADR 0114)
 //   - debug_sql: 本番での debug の SQL の出力 — low
 //
 // 決定 (ADR 0050):
 //   - arata が持つのは行数だけ。値もサンプルの行も引かない (collector のクエリが返さない)。どの行かは分からない
 //   - 解消は「直近 7 日のログに無い」という意味で、古い行が消えたという意味ではない。見出しに範囲と保持期間を書く
 //   - 保持期間は重大度に加えない (重大度は「何が漏れたか」で決める)。行数の下限は置かない (秘密の値は 1 行で足りる)
-//   - Fingerprint は重大度 + 種類 (+ unfiltered_param では当たった項目名の集合)。行数と保持期間は入れない (毎週 changed にしない)
+//   - Fingerprint は重大度 + 種類 (+ unfiltered_param・url_param では当たった項目名の集合)。行数と保持期間は入れない (毎週 changed にしない)
 //   - 収集に失敗したソースのスナップショットは置き換わらない (engine)。前回の項目を読み直すので finding は維持される
 //
 // 決定: 設定から外したソース・種類・項目名は、前のスナップショットに残っていても報告しない (設定に書いたものだけを見る。ADR 0014)。
@@ -68,6 +69,7 @@ var hygieneSeverity = map[string]Severity{ // #nosec G101 -- 種類の名前と�
 	config.HygienePresignedLongTerm:  Medium,
 	config.HygienePresignedURL:       Medium,
 	config.HygieneUnfilteredParam:    Medium,
+	config.HygieneURLParam:           Medium,
 	config.HygieneDebugSQL:           Low,
 }
 
@@ -79,6 +81,7 @@ var hygieneLabel = map[string]string{ // #nosec G101 -- 種類の名前と呼び
 	config.HygienePresignedLongTerm:  "長期のアクセスキーで署名した署名付き URL",
 	config.HygienePresignedURL:       "署名付き URL",
 	config.HygieneUnfilteredParam:    "隠されていない送信項目",
+	config.HygieneURLParam:           "URL のクエリに残った項目",
 	config.HygieneDebugSQL:           "debug の SQL の出力",
 }
 
@@ -121,10 +124,10 @@ func (c LogHygiene) Evaluate(ctx context.Context, q store.Query, _ collect.Windo
 			}
 			what := hygieneLabel[kind]
 			var names []string
-			if kind == config.HygieneUnfilteredParam {
+			if allowed, ok := c.fieldNames(kind); ok {
 				fields := map[string]any{} // 値は int64 (JSON から戻した finding と同じ map[string]any の形にする)
 				raw, _ := it.Data["fields"].(map[string]any)
-				for _, name := range c.Config.ParamFields {
+				for _, name := range allowed {
 					if n, ok := wholeNumber(raw[name]); ok && n >= 1 {
 						fields[name] = n
 						names = append(names, name)
@@ -158,6 +161,18 @@ func (c LogHygiene) Evaluate(ctx context.Context, q store.Query, _ collect.Windo
 		}
 	}
 	return obs, nil
+}
+
+// fieldNames は、項目名で数える種類の、設定に書いた項目名 (それ以外の種類は ok = false)。
+// 決定: fields から読むのは、その種類の設定の名前だけ (unfiltered_param は param_fields、url_param は url_param_fields)。
+func (c LogHygiene) fieldNames(kind string) ([]string, bool) {
+	switch kind {
+	case config.HygieneUnfilteredParam:
+		return c.Config.ParamFields, true
+	case config.HygieneURLParam:
+		return c.Config.URLParamFields, true
+	}
+	return nil, false
 }
 
 // subject は「<呼び名>が 」。呼び名が ASCII の字 (`)` や英字) で終わるときだけ、「が」の前に空白を置く (「… (name, tel) が」「署名付き URL が」「…の出力が」)。

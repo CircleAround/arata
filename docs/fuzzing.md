@@ -91,7 +91,8 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzUserRows` | 解釈率のクエリの結果の、ユーザー ID・auth・state・signup の列 | 形に合わない値は集計の key にも結果にも現れず、捨てた数に入る。ID の付いた数 ≤ 数えたリクエストの数、by の数 ≤ ID の付いた数、種類・手段・理由・経路ごとの和が合計と合う。state の key は state として数える値だけ。知らない手段の数 ≤ `other` の数。key は 32 個 + `other` まで |
 | | `FuzzUserCollect` | ログの行 (種類・ID・auth の結果が任意の文字列。設定の正規表現は緩い。偽の Insights) | 形に合った種類と ID のリクエストだけが ID つきに、合わないものは捨てた数に、ちょうど入る。合わない値は record に残らない。段 0 の数は変わらない。ID が 0 件なら `http_user` は「取れない」になる |
 | | `FuzzHygieneQuery` `FuzzNotPrecededBy` | 設定の項目名・`stream_prefix` (log_hygiene。ADR 0050) | どんな値でもクエリの段の数と並び (`fields` と `stats`) が変わらない。`/.../` を抜け出さない。一時フィールドの名前は全部異なり決まった字だけ。正規表現は Go の regexp でも読め、`=>` と `:`・空白の有無の 4 つの書き方に一致し、`[FILTERED]`・空の値・別の鍵に一致しない。検査を通らない項目名はクエリに入らない。「直前が〜でない」の表現が素直な判定と同じ意味 |
-| | `FuzzHygieneRows` | Insights の結果の行 (偽の API。log_hygiene) | 受け取るのは有限で負でない整数だけ (別の方法で読んだ値と一致)。それ以外は収集の失敗で、0 件にしない・何も出さない。record とエラーの文に結果の文字列が残らない |
+| | `FuzzHygieneURLParam` | 設定の `url_param_fields` の名前と、ログに残った値 (log_hygiene の `url_param`。ADR 0114) | 検査を通らない名前はクエリに入らない。`?<名前>=<値>`・`&<名前>=<値>` への一致は値の 1 字目だけで決まり (空・`&`・`#`・`"`・空白・`[` 始まりは数えない)、別の名前 (前後に字が付いたもの)・`?` も `&` も前に無い形・`[FILTERED]` に一致しない |
+| | `FuzzHygieneRows` | Insights の結果の行 (偽の API。log_hygiene) | 受け取るのは有限で負でない整数だけ (別の方法で読んだ値と一致)。それ以外は収集の失敗で、0 件にしない・何も出さない。record とエラーの文に結果の文字列が残らない。`url_param` の `fields` は名前と行数だけ |
 | `internal/pathids` | `FuzzQueryMatchesNormalize` `FuzzTemplateAny` | ログ由来のパス (path_ids。ADR 0071・0087) | Insights の中の組み立て (偽の Insights) と Go の正規化が同じ型・同じ対象 ID になる。型は印・伏せた区間・置いてよい区間だけで、`:id` の数と対象 ID の数が同じ。`:any` の位置の値は型にも対象 ID にも現れない。拡張子は一覧のものだけを最後の区間の末尾から外し、`/` を足さない・消さない |
 | | `FuzzSanitize` | Insights の結果の型 | 置いてよい形 (印・`:x`・32 バイト以下で個人に結び付かない区間) にしかならない。区間の数は `max_segments` まで。`/` で始まらない値は空 |
 | | `FuzzCompile` | 設定の `segments`・`templates`・`formats` | 検証を通れば、組み立てた文の段の数は規則の数だけで決まり (`/.../` と `"..."` を抜け出さない)、Go の正規化と同じ結果になる |
@@ -109,8 +110,8 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzOriginTrace` | 保存済みの発行 (AssumeRole*) の種類・キーのハッシュ・時刻の任意の組 | 必ず止まる。たどれたら段数は 1〜4、根は AssumeRoleWithWebIdentity で、1 段目までの時刻の差は寿命の和 (12 時間 + 1 時間 × 段数 - 1) を超えない。たどれなければ 1 段目の値を返さない (ADR 0081) |
 | | `FuzzSessionMatch` | 秘匿値の読み取りのキーのハッシュ・ECS の発行の時刻とロールの任意の組 | 外せるのは同じキー・同じロールの発行の 5 秒前から `bulk_exempt_within` 後までだけ。`no_issuance` は読み取りの 12 時間前より新しい発行が無いときだけ。それより古い発行・別のロール・別のキーの発行を足しても結果が変わらない (ADR 0076 の追記) |
 | | `FuzzALBsWithoutWAF` | posture_item の `without_waf` (ストアから戻した JSON。ALB の名前は利用者が決める) | 返す名前は空でなく、finding の key の区切り (`\|`) を含まない |
-| | `FuzzLogHygieneSnapshot` | log_hygiene のスナップショットの項目 (ストアから戻した値) | key は設定のソース id と種類、重大度は種類で決まる。行数は 1 以上の整数、`retention` は決まった 3 つ、`fields` は設定の項目名だけ。項目の中の文字列が finding に残らない |
-| `internal/config` | `FuzzLogHygieneParamField` | `checks.log_hygiene.param_fields` の項目名 | 検査を通った名前は 1〜64 字の英数字・`_`・`-` だけ |
+| | `FuzzLogHygieneSnapshot` | log_hygiene のスナップショットの項目 (ストアから戻した値) | key は設定のソース id と種類、重大度は種類で決まる。行数は 1 以上の整数、`retention` は決まった 3 つ、`fields` は設定の項目名だけ (`unfiltered_param` は `param_fields`、`url_param` は `url_param_fields`)。項目の中の文字列が finding に残らない |
+| `internal/config` | `FuzzLogHygieneParamField` | `checks.log_hygiene.param_fields`・`url_param_fields` の項目名 | 検査を通った名前は 1〜64 字の英数字・`_`・`-` だけ。2 つの設定で受け入れが同じ |
 | `internal/engine` | `FuzzBuildRoleParams` | 設定の `log_group` の並び | 出す `AllowedLogGroupNames` は読み取り専用ロールの AllowedPattern に合い (空・`*` にならない)、4,096 バイト以内。カンマで分けると重複を除いた設定の順に戻る。受け付けない名前があれば値を出さない (ADR 0062) |
 | `internal/engine` | `FuzzValidateTriageInput` | 片付けの `--by` と `--reason` (ワークフローの入力・実行した人を含む) | 受け付けた `--by` は空でなく 64 バイト以内の ASCII で、`@`・空白・改行を含まない。受け付けた `--reason` は正しい UTF-8・300 文字以内で、制御文字 (Cc)・書式の文字 (Cf)・行と段落の区切りを含まない (ADR 0068) |
 | `internal/engine` | `FuzzParseFindingIDs` | ack / snooze / resolve の ID の並び (ワークフローの入力をそのまま渡すこともある) | 受け付けた並びは 1〜100 件で、どれも 12 桁の小文字の 16 進・重複なし・入力に現れた順。書き直して読み直しても同じ。止めたときの文は 1 行で、上限の長さ以内 (ADR 0080) |

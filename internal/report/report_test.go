@@ -121,6 +121,10 @@ func TestGoldenLogHygiene(t *testing.T) {
 			finding("f-002", "app_prod|debug_sql", "low", "ロググループ prod-app のログに、debug の SQL の出力が 403,003 行 (直近 7 日。保持期間は 30 日)",
 				map[string]any{"kind": "debug_sql", "count": int64(403003), "log_group": "prod-app", "retention": "set", "retention_days": 30, "window_hours": int64(168)}),
 			finding("f-003", "web|unfiltered_param", "medium", "summary", map[string]any{"kind": "unfiltered_param", "count": int64(1), "fields": map[string]any{"tel": int64(1)}}),
+			// url_param (ADR 0114) も同じ形: 名前と行数だけ
+			finding("f-004", "web|url_param", "medium", "ロググループ prod-nginx-access のログに、URL のクエリに残った項目 (reset_password_token) が 3 行 (直近 7 日。保持期間は 30 日)",
+				map[string]any{"kind": "url_param", "count": 3.0, "log_group": "prod-nginx-access", "retention": "set", "retention_days": 30.0, "window_hours": 168.0,
+					"fields": map[string]any{"reset_password_token": 3.0}}),
 		}})
 	md := r.Markdown()
 	if strings.Contains(md, "map[") {

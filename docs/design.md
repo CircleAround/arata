@@ -1785,7 +1785,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | access_analyzer | weekly | access_analyzer | ACTIVE な finding の増減 | medium (公開は high) |
 | posture (決定: posture_* ではなく 1 チェックで項目ごとに finding) | weekly | posture_item | CloudTrail 有効・検証 ON、GuardDuty 有効、ルート MFA、S3 Public Access Block、パスワードポリシー、インターネット向けの ALB の WebACL | high (検証・パスワードポリシー・ALB の WebACL は medium) |
 | waf_review | weekly | waf_config (+ 保存済みの waf_action の日次集計) | WAF の修正提案の候補を report.json の `proposals` に (finding ではない)。決定: ADR 0023 | 正規の画面での多数の IP の BLOCK だけ low |
-| log_hygiene | weekly | log_hygiene (設定に書いた cloudwatch-logs のソース) | ログに残った秘密の値・署名付き URL・隠されていない送信項目・本番の debug の、種類ごとの行数 (値は取り出さない)。決定: ADR 0050 | 秘密の値は high、署名付き URL と送信項目は medium、debug は low |
+| log_hygiene | weekly | log_hygiene (設定に書いた cloudwatch-logs のソース) | ログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。決定: ADR 0050・0114 | 秘密の値は high、署名付き URL と送信項目と URL のクエリの項目は medium、debug は low |
 | source_volume_drop | daily | (ログを引かない。ほかのチェックの収集が残した `lines_total`・`lines_hours` を読む。設定の `sources` に書いた cloudwatch-logs のソース) | 読み終えた日の行の数が、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 5% 以下 (止まった) か 30% 以下 (大きく減った)。state 型で Key はソースの ID。判定できない日は開いている finding を保つ (ADR 0109) | high (止まった) / medium |
 | allowlist_stale | quarterly (report) | principals | 90 日未観測の approved 主体 | info |
 
@@ -2022,7 +2022,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | guardduty_findings | state | finding ID | 重大度 + count | アーカイブされていない finding。GuardDuty の重大度 7 以上 → high、4 以上 → medium、他は low。count の増加は changed |
 | posture | state | `cloudtrail_logging` / `cloudtrail_log_validation` / `guardduty_enabled\|<region>` / `root_mfa` / `s3_public_access_block` / `password_policy` / `alb_waf\|<region>\|<ALB の名前>` | 重大度 + 問題の中身 (無効な項目・最小文字数など) | 記録中のマルチリージョン証跡が無い (high)、ログファイル検証が無効な証跡 (medium)、GuardDuty 無効 (high)、ルート MFA 無し (high)、PAB 未設定 / 無効な項目 (high)、パスワードポリシー未設定 / 最小文字数 < `checks.posture.min_password_length` (既定 14) (medium)、インターネット向けの ALB に WAFv2 の WebACL が付いていない (medium。ALB ごと。Data は region・name・arn。決定 (ADR 0048): 最低限の防御として推奨するが、無くても直ちに侵害の兆候ではないので medium)。取れなかった項目は前回の finding を維持 (ALB はリージョン単位) |
 | access_analyzer | state | finding ID | 重大度 + リソース + 許可先 + action | ACTIVE な外部アクセスのアナライザーの ACTIVE な finding。公開は high、他は medium |
-| log_hygiene | state | `<ソースの id>\|<種類>` | 重大度 + 種類 (+ unfiltered_param では当たった項目名の集合) | 窓 (7 日) の行数が 1 以上 (下の「log_hygiene」。ADR 0050) |
+| log_hygiene | state | `<ソースの id>\|<種類>` | 重大度 + 種類 (+ unfiltered_param・url_param では当たった項目名の集合) | 窓 (7 日) の行数が 1 以上 (下の「log_hygiene」。ADR 0050) |
 | ai_path_usage | event | `<ARN>\|<ip>` | info + IP | allowlist の `tags: [ai]` を持つ承認済みの主体で、principal_ips.last_seen が窓内の組を毎回 info に 1 行 (件数は累計) |
 
 決定 (waf_review。ADR 0023): 週次に、daily が貯めた wafv2 の日次集計 (2 章) と `waf-config` の設定から、決まった規則で WAF の修正提案の候補を作る。
@@ -2092,7 +2092,11 @@ arata は LLM を使わず候補だけを作り、aratam の LLM は候補を文
   (理由は `checks.log_hygiene.sources is empty` のように、何を書けば動くかを書く。doctor の「skip される」の行も同じ)。
   3 つとも収集の条件なので `overrides` では変えられない (スナップショットは全プロファイルで共有)
 - 決定: `kinds` に `unfiltered_param` があって `param_fields` が空、またはその逆は `CONFIG_INVALID`。前者は何も数えないのに「0 件」に見え、
-  後者は書いた項目名が見られていないのに見ているように読める
+  後者は書いた項目名が見られていないのに見ているように読める。`url_param` と `url_param_fields` も同じ (ADR 0114)
+- 決定 (url_param。ADR 0114): `url_param_fields` (既定は空) に書いた名前が、URL のクエリ (`?` / `&` の後ろ) に値付きで残っている行を数える (medium)。
+  名前の形と数は `param_fields` と同じ。値・値を伏せた例の行・パスは引かない (`unfiltered_param` とそろえる)。どの画面かは名前で分かり、場所は playbook の手順で探す。
+  条件は既存のクエリ 1 本に足すだけで、Insights の料金は読んだ量で決まるので、同じソースなら費用は増えない。
+  ログから消す直し (nginx の `log_format`、トークンを URL に載せない設計) は利用者の判断で、playbook に書く
 - `format: text` は行を解釈しない形式 (正規化レコードを出さない。`yields`・`regex`・`fields` は書けない)。log_hygiene だけが読む。
   `sources` に無い text のソースはどのチェックにも読まれない (doctor が warn にする)
 - 決定 (必要な種類だけを流す): 1 つのソースが形式の集計 (http_access / waf_action) と log_hygiene の両方を出せる。run はプロファイルのチェックが必要とする種類だけを流す
@@ -2105,8 +2109,8 @@ arata は LLM を使わず候補だけを作り、aratam の LLM は候補を文
 - クエリの形 (1 ソース 1 本):
 
   ```
-  fields (@message like /<種類の正規表現>/) as f_<種類>, …, (@message like /"<項目>"…/) as f_param_<番号>, …
-  | stats count(*) as n_lines, sum(f_<種類>) as n_<種類>, …, sum(f_param_<番号>) as n_param_<番号>, …
+  fields (@message like /<種類の正規表現>/) as f_<種類>, …, (@message like /"<項目>"…/) as f_param_<番号>, …, (@message like /[?&]<名前>…/) as f_urlp_<番号>, …
+  | stats count(*) as n_lines, sum(f_<種類>) as n_<種類>, …, sum(f_param_<番号>) as n_param_<番号>, …, sum(f_urlp_<番号>) as n_urlp_<番号>, …
   ```
 
   - 一時フィールドの名前は種類の名前と番号から作る (設定の値を識別子に入れない。同じ名前を 2 度定義しない)
@@ -2124,6 +2128,7 @@ arata は LLM を使わず候補だけを作り、aratam の LLM は候補を文
   presigned_url_long_term_key  X-Amz-Credential=AKIA
   presigned_url                X-Amz-Signature=        (かつ X-Amz-Credential=AKIA に当たらない行)
   unfiltered_param             "(<項目>|<項目>|…)"\s*(=>|:)\s*"[^"\[]     (項目ごとの行数は "<項目>"\s*(=>|:)\s*"[^"\[] )
+  url_param                    [?&](<名前>|<名前>|…)=[^&#\s"\[]           (名前ごとの行数は [?&]<名前>=[^&#\s"\[] 。ADR 0114)
   debug_sql                    \(\d+(\.\d+)?m?s\)(\s|.\[[0-9;]*m)*(SELECT|INSERT|UPDATE|DELETE)\s
   ```
 
@@ -2134,7 +2139,9 @@ arata は LLM を使わず候補だけを作り、aratam の LLM は候補を文
   - 決定 (debug_sql): 実行時間 (`(0.5ms)`・`(0.000435s)`) の後ろに、空白と色付けのエスケープを任意で挟んで文が続く形。エスケープは ESC の字を書かず
     「任意の 1 字 + `[`・数字と `;`・`m`」で表す (`\x1b` の書き方が Insights で通るかに依らない)。文は値を持ち得る SELECT / INSERT / UPDATE / DELETE だけ (BEGIN・COMMIT は数えない)
   - 限界 (ADR の限界に加えて): URL エンコードされた署名付き URL (`X-Amz-Credential%3DAKIA…`) は署名付き URL に数えず、キー ID は `secret_aws_access_key` (high) に数える。
-    JSON の中の文字列として入った JSON (`\"name\":\"x\"`) と、シンボルの鍵 (`:name=>`・`name:`) は `unfiltered_param` に数えない
+    JSON の中の文字列として入った JSON (`\"name\":\"x\"`) と、シンボルの鍵 (`:name=>`・`name:`) は `unfiltered_param` に数えない。
+    `url_param` は、値の 1 字目が `&`・`#`・`"`・空白・`[` か、値が無いものを数えない。`&amp;`・`\u0026`・`%26` の後ろの名前、入れ子の名前 (`user[token]`)、パスに入ったトークンも数えない
+    (`TestHygieneConditions` と `FuzzHygieneURLParam` が固定する)
 - 結果の読み方: 行は 1 つ。各列を「10 進の数字、任意で小数部と指数」の書き方の、負でない整数 (2^53 − 1 以下) として、浮動小数を経ずに桁で読む
   (`12`・`12.0`・`1.2E3` は受け取る。符号・空白・16 進・小数・NaN・無限大は受け取らない)。列が無い・読めない・行が 2 つ以上なら `COLLECT_FAILED` で、
   エラーの文には列の名前だけを書く (結果の値を写さない)。行が 0 (ログが 1 行も無い) と、範囲がロググループの作成前・保持期間の外は、全部 0

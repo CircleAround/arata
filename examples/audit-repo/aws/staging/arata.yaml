@@ -142,7 +142,7 @@ sources:
 #   posture                  weekly  state  posture_item    CloudTrail 証跡と検証・GuardDuty 有効・ルート MFA・S3 Public Access Block・パスワードポリシー・インターネット向けの ALB の WAF (high / medium)
 #   access_analyzer          weekly  state  access_analyzer  IAM Access Analyzer の外部アクセス findings (公開は high、他は medium)
 #   waf_review               weekly  state  waf_config      WAF の修正提案の候補を report.json の proposals に (正規の画面での大量 BLOCK は low の finding にも)
-#   log_hygiene              weekly  state  log_hygiene     アプリのログに残った秘密の値・署名付き URL・隠されていない送信項目・本番の debug の、種類ごとの行数 (値は取り出さない)。sources と kinds が空なら何も読まない (high / medium / low)
+#   log_hygiene              weekly  state  log_hygiene     アプリのログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。sources と kinds が空なら何も読まない (high / medium / low)
 #   user_denied              daily   event  http_user       ログインした利用者 1 人への拒否 (401・403) の急増。本人とアプリの平常帯の両方を超えたもの。sources が空なら何もしない (medium)
 #   user_id_enumeration      daily   event  http_user       ログインした利用者 1 人が、ID を含むパスの型で開いた異なる ID の多さ。拒否に混ざる成功は high。sources と path_ids が要る (high / medium)
 #   user_path_breadth        daily   event  http_user       ログインした利用者 1 人が触ったパスの型の多さ。sources と path_ids が要る (low)
@@ -247,7 +247,7 @@ profiles:
       - posture                  # CloudTrail 証跡と検証・GuardDuty 有効・ルート MFA・S3 Public Access Block・パスワードポリシー・インターネット向けの ALB の WAF (high / medium)
       - access_analyzer          # IAM Access Analyzer の外部アクセス findings (公開は high、他は medium)
       - waf_review               # WAF の修正提案の候補を report.json の proposals に (正規の画面での大量 BLOCK は low の finding にも)
-      - log_hygiene              # アプリのログに残った秘密の値・署名付き URL・隠されていない送信項目・本番の debug の、種類ごとの行数 (値は取り出さない)。sources と kinds が空なら何も読まない (high / medium / low)
+      - log_hygiene              # アプリのログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。sources と kinds が空なら何も読まない (high / medium / low)
 
 # チェックのパラメータ (すべてのプロファイルに効く)。下の値はこの版の既定値。
 checks:
@@ -494,8 +494,9 @@ checks:
     min_password_length: 14                      # IAM パスワードポリシーの最小文字数の下限
   log_hygiene:
     sources: []                                  # 見る cloudwatch-logs のソースの id (例 [app_prod])。空なら何も読まない。weekly の run ごとに 1 本、種類ごとの行数だけを数える。集計条件
-    kinds: []                                    # 数える種類: secret_aws_access_key / secret_slack_token / secret_private_key / presigned_url_long_term_key / presigned_url / unfiltered_param / debug_sql。集計条件
+    kinds: []                                    # 数える種類: secret_aws_access_key / secret_slack_token / secret_private_key / presigned_url_long_term_key / presigned_url / unfiltered_param / url_param / debug_sql。集計条件
     param_fields: []                             # unfiltered_param が見る送信項目の名前 (例 [name, address, tel]。1〜64 字の英数字・_・-、32 個まで)。集計条件
+    url_param_fields: []                         # url_param が見る URL のクエリの項目の名前 (例 [reset_password_token]。?名前=値 の値が空でない行を数える。値は読まない。形と数は param_fields と同じ)。集計条件
   source_volume_drop:
     sources: []                                  # 量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。空なら何も見ない。ほかのチェックが読むソースだけが判定できる (どれも読まなければ coverage.notes に出る)。集計条件
     baseline_days: 14                            # 平常帯 (中央値) に使う直近の日数 (7〜60)。読み終えた日だけを数える

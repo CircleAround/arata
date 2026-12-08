@@ -55,7 +55,7 @@ arata のチェックは、設定の `sources` に書いた記録からしか動
     アプリを変えないなら、標準のログのまま `format: request_lines` で読む (書き方は `arata help ai request_lines`)。ユーザー ID の要るチェックのためにアプリへ足す行 (種類と内部の ID だけ。メールアドレス・氏名は出さない) の形と出し方は `arata help ai user_id`
   - Go の slog (`slog.NewJSONHandler`)、Node の pino なども同じ。リクエストごとに 1 行、IP・メソッド・パス・ステータスを項目にする
   - 行の全体が JSON であること (時刻やタグを JSON の前に付けると、Logs Insights が項目として読めない)。パスにクエリ文字列を入れない。個人を特定できる値 (メールアドレス、氏名) を項目に入れない
-- **アプリのログの中身 (log_hygiene)**: 形を問わない。ロググループを `format: text` のソースにして、`checks.log_hygiene` に `sources`・`kinds`・`param_fields` を書く
+- **アプリのログの中身 (log_hygiene)**: 形を問わない。ロググループを `format: text` のソースにして、`checks.log_hygiene` に `sources`・`kinds`・`param_fields`・`url_param_fields` を書く
   (`arata help ai playbook log_hygiene`)。weekly の run ごとに Insights のクエリを 1 本流し、種類ごとの**行数だけ**を受け取る (値もサンプルの行も引かない)。
   `max_scan_gb` を書く (1 回に読むのは窓 = 7 日分)
 - **ECS / Fargate**: タスク定義の `logConfiguration` を awslogs ドライバにして標準出力を送る。コンテナごとにストリームの接頭辞 (`awslogs-stream-prefix`) を分けておくと、

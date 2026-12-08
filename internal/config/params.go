@@ -26,7 +26,7 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	// cost_anomaly の GetAnomalies の範囲と下限も問い合わせの条件 (スナップショットは全プロファイル共有。ADR 0032)
 	"lookback_days": true, "min_impact_usd": true,
 	// log_hygiene の見るソース・種類・項目名も問い合わせの条件 (スナップショットは全プロファイル共有。ADR 0050)
-	"sources": true, "kinds": true, "param_fields": true,
+	"sources": true, "kinds": true, "param_fields": true, "url_param_fields": true,
 	// 利用者ごとのチェックの U1・U2 の条件と、日の値の残し方も日の値の形を決める (ADR 0071・0087)
 	"success_statuses": true, "denied_statuses": true, "store_min": true, "store_top": true,
 	// rate_limited_ip の U3 を流すソースと、ip_users の日の値の残し方も日の値の形を決める (ADR 0094。statuses・paths は上にある)
