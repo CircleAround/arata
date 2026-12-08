@@ -2,6 +2,7 @@ package checks
 
 import (
 	"math"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -408,6 +409,95 @@ func FuzzParseAfterGroupKey(f *testing.F) {
 		// 規則: 他人に届く書き込み (outbound) は、まとまりで見る種類に入らない
 		if kind == "outbound" {
 			t.Fatalf("outbound")
+		}
+	})
+}
+
+// flow.link_window (ADR 0113): 申し込みとリンクは link_window で遡り、update_repeat の更新の数は window のまま。
+// 書かなければ window と同じ (今の動き)。値は架空。
+func TestResetFlowLinkWindow(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	at := func(h, mi int) time.Time { return time.Date(2026, 10, 21, h, mi, 0, 0, time.UTC) }
+	m.put("2026-10-20", "app", cwlogs.MetricResetFlowHours, "", 24)
+	m.put(d, "app", cwlogs.MetricResetFlowHours, "", 24)
+
+	// リンクから 18 分後に更新した本人の再設定 (背景の誤報の形)
+	putCand(m, d, "user:31", "R", at(3, 20), "", "reset", "192.0.2.241", "use", "192.0.2.241")
+	putStep(m, "request", "192.0.2.241", at(3, 0), 1)
+	putStep(m, "link", "192.0.2.241", at(3, 2), 1)
+	putStep(m, "update", "192.0.2.241", at(3, 20), 1)
+	// 窓の前の更新 4 回は、link_window の中でも update_repeat に数えない (更新は window で数える)
+	putCand(m, d, "user:32", "R", at(5, 20), "", "reset", "192.0.2.242", "use", "192.0.2.242")
+	putStep(m, "request", "192.0.2.242", at(5, 0), 1)
+	putStep(m, "link", "192.0.2.242", at(5, 1), 1)
+	putStep(m, "update", "192.0.2.242", at(5, 2), 4)
+	putStep(m, "update", "192.0.2.242", at(5, 20), 1)
+	// link_window (1h) より前のリンクは数えない
+	putCand(m, d, "user:33", "R", at(7, 10), "", "reset", "192.0.2.243", "use", "192.0.2.243")
+	putStep(m, "request", "192.0.2.243", at(6, 0), 1)
+	putStep(m, "link", "192.0.2.243", at(6, 5), 1)
+	putStep(m, "update", "192.0.2.243", at(7, 10), 1)
+	// 日をまたぐ: 前の日のリンクから 40 分後の再設定
+	putCand(m, d, "user:34", "R", at(0, 30), "", "reset", "192.0.2.244", "use", "192.0.2.244")
+	putStep(m, "request", "192.0.2.244", time.Date(2026, 10, 20, 23, 48, 0, 0, time.UTC), 1)
+	putStep(m, "link", "192.0.2.244", time.Date(2026, 10, 20, 23, 50, 0, 0, time.UTC), 1)
+	putStep(m, "update", "192.0.2.244", at(0, 30), 1)
+
+	c := flowCheck(t, st, d)
+	// link_window を書かない: window (15m) で探すので、どれもリンクが見えず no_link
+	got := evaluate(t, c, st, strengthAllowlist(t))
+	for _, u := range []string{"user:31", "user:32", "user:33", "user:34"} {
+		if o := got[u+"|"+d]; o.Severity != High || marksOf(o) != "no_link=strong" || o.Data["owner_shape"] != "no" {
+			t.Errorf("link_window なし %s: %v %s %v", u, o.Severity, marksOf(o), o.Data["owner_shape"])
+		}
+	}
+	if f, _ := got["user:31|"+d].Data["flow"].(map[string]any); f["window"] != "15m" || f["link_window"] != "15m" {
+		t.Errorf("data の flow に、使った窓 (書かなければ window と同じ): %#v", f)
+	}
+
+	c.Config.Flow.LinkWindow = "1h"
+	got = evaluate(t, c, st, strengthAllowlist(t))
+	for _, u := range []string{"user:31", "user:32", "user:34"} {
+		if o, ok := got[u+"|"+d]; ok {
+			t.Errorf("link_window 1h %s: 本人の形で報告しない: %v %s %v %#v", u, o.Severity, marksOf(o), o.Data["owner_shape"], o.Data["flow"])
+		}
+	}
+	if o := got["user:33|"+d]; o.Severity != High || marksOf(o) != "no_link=strong" {
+		t.Errorf("link_window の外のリンク: %v %s", o.Severity, marksOf(o))
+	}
+	if f, _ := got["user:33|"+d].Data["flow"].(map[string]any); f["window"] != "15m" || f["link_window"] != "1h" || f["request"] != 0.0 || f["update"] != 1.0 {
+		t.Errorf("data の flow: %#v", f)
+	}
+}
+
+// evalFlow の窓の規則 (ADR 0113)。hits はストアの値 (ログ由来) から作る。
+// 規則: 更新の数は link_window によらない。申し込み・リンクの数は link_window を広げても減らない。
+// link_window が window と同じなら、今の数え方 (どれも window) と同じ。
+func FuzzEvalFlowLinkWindow(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 10, 20, 30, 1, 2, 3}, uint8(15), uint8(45))
+	f.Add([]byte{1, 255, 0, 2, 17, 4}, uint8(1), uint8(0))
+	f.Fuzz(func(t *testing.T, raw []byte, win, extra uint8) {
+		window := time.Duration(win%60+1) * time.Minute
+		link := window + time.Duration(extra)*time.Minute
+		at := time.Date(2026, 10, 21, 3, 0, 0, 0, time.UTC)
+		in := &flowInput{known: map[string]bool{"2026-10-20": true, "2026-10-21": true}}
+		ip := netip.MustParseAddr("192.0.2.1")
+		for i := 0; i+2 < len(raw); i += 3 {
+			h := flowHit{t: at.Add(-time.Duration(raw[i]) * time.Minute), ip: netip.AddrFrom4([4]byte{192, 0, 2, raw[i+1]}), step: config.FlowSteps[int(raw[i+2])%3], n: 1}
+			in.hits = append(in.hits, h)
+		}
+		base := in.evalFlow(ip, at, window, window, nil)
+		wide := in.evalFlow(ip, at, window, link, nil)
+		if base.update != wide.update {
+			t.Fatalf("更新の数が link_window で変わった: %v %v", base.update, wide.update)
+		}
+		if wide.link < base.link || wide.request < base.request || !wide.known || !base.known {
+			t.Fatalf("広げて減った: %+v %+v", base, wide)
+		}
+		if base.link > 0 && wide.linkLag < base.linkLag {
+			t.Fatalf("最後のリンクが早まった: %+v %+v", base, wide)
 		}
 	})
 }
