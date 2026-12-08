@@ -162,7 +162,7 @@ func (c *WAFConfig) aclData(ctx context.Context, sc wafScope, acl *waftypes.WebA
 		return nil, c.fail(ActionGetLoggingConfiguration, err)
 	}
 	if sc.scope == waftypes.ScopeRegional {
-		var res, unknown []string
+		var res, unknown, expected []string
 		for _, rt := range resourceTypes() {
 			out, err := sc.api.ListResourcesForWebACL(ctx, &wafv2.ListResourcesForWebACLInput{WebACLArn: acl.ARN, ResourceType: rt})
 			if err != nil {
@@ -171,14 +171,27 @@ func (c *WAFConfig) aclData(ctx context.Context, sc wafScope, acl *waftypes.WebA
 					return nil, c.fail(ActionListResourcesForWebACL, err)
 				}
 				unknown = append(unknown, string(rt)+": "+code)
+				// 決定: 予定どおりの不明 (サービス側の権限が無い拒否・リージョンで使えない種類。ADR 0023) は WARN にしない。
+				// 毎週種類の数だけ WARN が出て、利用者が「読み取りロールの権限が足りない」と読み違えたため。WebACL ごとに INFO を 1 行にまとめる。
+				// 予定外の失敗 (内部エラーなど) は種類ごとに WARN。どちらも code は WAF_RESOURCES_UNKNOWN の 1 つで、API の code は reason に入れる
+				// (同じ code の属性を 2 つ書くと、JSON を読む側には後の ACCESS_DENIED が残っていた)
+				if expectedResourceTypeProblem(code) {
+					expected = append(expected, string(rt)+": "+code)
+					continue
+				}
 				c.Logger.Warn("cannot list resources of this type for the web ACL; treating them as unknown", "code", codes.WAFResourcesUnknown, "source", c.id, "web_acl", aws.ToString(acl.Name),
-					"region", sc.region, "resource_type", string(rt), "code", code, "error", err.Error())
+					"region", sc.region, "resource_type", string(rt), "reason", code, "error", err.Error())
 				continue
 			}
 			res = append(res, out.ResourceArns...)
 		}
 		sort.Strings(res)
 		sort.Strings(unknown)
+		if len(expected) > 0 {
+			sort.Strings(expected)
+			c.Logger.Info("resource types that need permissions of their own services are treated as unknown (expected; the read-only role does not have them)", "code", codes.WAFResourcesUnknown,
+				"source", c.id, "web_acl", aws.ToString(acl.Name), "region", sc.region, "reasons", expected)
+		}
 		d["resources"], d["resources_unknown"] = strings.Join(res, ","), strings.Join(unknown, ",")
 	}
 	return d, nil
@@ -221,6 +234,12 @@ func resourceTypeProblem(rt waftypes.ResourceType, err error) (string, bool) {
 		return code, true
 	}
 	return ce.Code, true
+}
+
+// expectedResourceTypeProblem は、資源の種類 1 つの不明が予定どおり (resourceTypeProblem が返した code が、その種類のサービス側の権限が無い拒否か、
+// その種類がリージョンで使えないパラメータエラー) かを返す。
+func expectedResourceTypeProblem(code string) bool {
+	return code == collect.CodeAccessDenied || code == "WAFInvalidParameterException"
 }
 
 // destinationName はログの送り先の ARN を短くする (CloudWatch Logs ならロググループ名)。

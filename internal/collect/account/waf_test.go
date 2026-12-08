@@ -3,6 +3,7 @@ package account_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -167,7 +168,11 @@ func TestWAFConfigResourceTypeDenied(t *testing.T) {
 		a.String("resources_unknown") != "AGENTCORE_GATEWAY: ACCESS_DENIED,AMPLIFY: WAFInvalidParameterException,APP_RUNNER_SERVICE: ACCESS_DENIED,COGNITO_USER_POOL: ACCESS_DENIED,VERIFIED_ACCESS_INSTANCE: ACCESS_DENIED" {
 		t.Fatalf("acl: %+v", a.Data)
 	}
-	if !strings.Contains(logs.String(), `"level":"WARN"`) || !strings.Contains(logs.String(), "COGNITO_USER_POOL") {
+	// 決定: ALB が通った後の種類ごとの拒否と、リージョンで使えない種類は予定どおり (ADR 0023)。WARN にせず、WebACL ごとに INFO を 1 行。
+	// code は WAF_RESOURCES_UNKNOWN の 1 つだけ (拒否の code は reasons に入れ、ACCESS_DENIED の code で読み違えさせない)
+	lines := logLines(t, logs.Bytes())
+	if len(lines) != 1 || lines[0]["level"] != "INFO" || lines[0]["code"] != "WAF_RESOURCES_UNKNOWN" ||
+		!strings.Contains(logs.String(), "COGNITO_USER_POOL: ACCESS_DENIED") || strings.Count(logs.String(), `"code"`) != 1 {
 		t.Fatalf("logs: %s", logs.String())
 	}
 	// doctor: 実際に呼ぶ種類ごとに試し、呼べない種類は warn (権限を足さない前提なので ng にしない)
@@ -190,6 +195,58 @@ func TestWAFConfigResourceTypeDenied(t *testing.T) {
 		got["prod-waf AGENTCORE_GATEWAY"] != "warn" || got["prod-waf AMPLIFY"] != "warn" || got["prod-waf APPLICATION_LOAD_BALANCER"] != "ok" || len(got) != len(waftypes.ResourceType("").Values()) {
 		t.Fatalf("probe: %v", got)
 	}
+}
+
+// 予定外の失敗 (拒否でも、その種類が使えないのでもないもの) は、その種類だけ不明にして続けるが、WARN で知らせる。
+func TestWAFConfigResourceTypeUnexpectedWarns(t *testing.T) {
+	acl := accounttest.WebACL(waftypes.ScopeRegional, "ap-northeast-1", "prod-waf")
+	f := &accounttest.Fake{WAF: &accounttest.WAF{
+		WebACLs: map[string][]waftypes.WebACL{"REGIONAL|ap-northeast-1": {acl}},
+		ResourceTypeErrs: map[waftypes.ResourceType]error{
+			waftypes.ResourceTypeCognitioUserPool: accounttest.DeniedCognito,
+			waftypes.ResourceTypeApiGateway:       accounttest.APIError{Code: "WAFInternalErrorException", Message: "internal error"},
+		},
+	}}
+	var logs bytes.Buffer
+	c := account.NewWAFConfig("waf_config", f.Clients("us-east-1"), f.Clients("ap-northeast-1"))
+	c.SetLogger(slog.New(slog.NewJSONHandler(&logs, nil)))
+	if _, err := collectWith(t, c); err != nil {
+		t.Fatalf("an unknown resource type must not fail the source: %v", err)
+	}
+	var warn, info int
+	for _, l := range logLines(t, logs.Bytes()) {
+		if l["code"] != "WAF_RESOURCES_UNKNOWN" {
+			t.Fatalf("code: %v", l)
+		}
+		switch l["level"] {
+		case "WARN":
+			warn++
+			if l["resource_type"] != "API_GATEWAY" || l["reason"] != "WAFInternalErrorException" {
+				t.Fatalf("warn: %v", l)
+			}
+		case "INFO":
+			info++
+		}
+	}
+	if warn != 1 || info != 1 || strings.Count(logs.String(), `"code"`) != 2 {
+		t.Fatalf("logs: %s", logs.String())
+	}
+}
+
+func logLines(t *testing.T, b []byte) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, l := range bytes.Split(bytes.TrimSpace(b), []byte("\n")) {
+		if len(l) == 0 {
+			continue
+		}
+		m := map[string]any{}
+		if err := json.Unmarshal(l, &m); err != nil {
+			t.Fatalf("log line %s: %v", l, err)
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // wafv2 の権限だけで呼べる APPLICATION_LOAD_BALANCER が拒否されたら、wafv2:ListResourcesForWebACL 自体の拒否 (読み取りロールの更新漏れ) として
