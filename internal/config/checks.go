@@ -48,6 +48,8 @@ type Checks struct {
 	UserMultiSource UserMultiSource `yaml:"user_multi_source"`
 	// TrapHit はアプリの罠に当たった送り元を見る hourly のチェック (ADR 0106 の 1 節。trap.go)。
 	TrapHit TrapHit `yaml:"trap_hit"`
+	// DestFanout は送り元ごとの宛先の数を数える条件 (ADR 0117。dest.go)。D の行と日の値の形を決める。
+	DestFanout DestFanout `yaml:"dest_fanout"`
 	// AccountSuspension はアプリの凍結の行を見る (ADR 0106 の 2 節。suspension.go)。account_suspension (急増・API の鍵) と
 	// account_suspension_open (解除されないまま残る凍結。state 型) の 2 つのチェックが読む。
 	AccountSuspension AccountSuspension `yaml:"account_suspension"`
@@ -767,6 +769,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.TrapHit.validate(); err != nil {
 		return fmt.Errorf("trap_hit: %w", err)
+	}
+	if err := c.DestFanout.validate(); err != nil {
+		return fmt.Errorf("dest_fanout: %w", err)
 	}
 	if err := c.AccountSuspension.validate(); err != nil {
 		return fmt.Errorf("account_suspension: %w", err)

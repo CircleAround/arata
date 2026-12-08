@@ -58,6 +58,8 @@ type Request struct {
 	Trap *RequestTrap `yaml:"trap"`
 	// Suspension は凍結の行 (suspension) の読み方 (ADR 0106 の 2 節)。書かなければ読まない。
 	Suspension *RequestSuspension `yaml:"suspension"`
+	// Dest は宛先の行 (dest) の読み方 (ADR 0117 の 2 節)。書かなければ読まない。
+	Dest *RequestDest `yaml:"dest"`
 }
 
 // request.user_id.from の値。
@@ -166,6 +168,9 @@ func (s *Source) validateRequest() error {
 		return err
 	}
 	if _, err := s.Request.SuspensionGroups(); err != nil {
+		return err
+	}
+	if _, err := s.Request.DestGroups(); err != nil {
 		return err
 	}
 	// 決定 (ADR 0098 の 1 節): 登録の数は http_user の日の値なので、ユーザー ID の取り方が要る (無ければ数えても出さないソースになる)

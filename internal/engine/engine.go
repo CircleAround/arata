@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -907,6 +908,10 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			// 束の拒否の送り元の数え方 (ADR 0112 の 4 節)。日の値に IP を残さないので、allowlist を収集の側で当てる
 			c.DeniedSource = deniedSourceKey(e.al)
 		}
+		if e.cfg.Checks.DestFanout.Covers(src.ID) {
+			// 宛先の数の送り元のまとまり (ADR 0117 の 5 節)。source_ips・shared_sources・中継の出口はまとまりにしない
+			c.DestGroup = destGroupKey(e.al, e.ranges)
+		}
 		if e.cfg.Checks.ClientMismatch.Covers(src.ID) && e.al != nil {
 			// allowlist の client_fingerprints の組には、止める案の IP を引かない (ADR 0100 の 5 節)
 			c.ClientAllowed = e.al.ClientFingerprintAllowed
@@ -1785,6 +1790,7 @@ func contains(l []string, s string) bool {
 //   - user_inactive_access・user_multi_source・trap_hit のソース: http_user_activity (A)
 //   - client_mismatch の wafv2 のソース: waf_client (client_mix。ADR 0100)
 //   - signup_waf の wafv2 のソース: waf_signup (signup_waf。ADR 0106 の 3 節)
+//   - dest_fanout の request_lines のソース: http_dest (D。ADR 0117)
 func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Kind != config.KindCloudWatchLogs {
 		return nil
@@ -1806,7 +1812,35 @@ func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Format == config.FormatWAFv2 && cfg.Checks.SignupWAF.Enabled(src.ID) {
 		out = append(out, record.KindWAFSignup)
 	}
+	if cfg.Checks.DestFanout.Covers(src.ID) {
+		out = append(out, record.KindHTTPDest)
+	}
 	return out
+}
+
+// destGroupKey は dest_fanout の送り元のまとまり (IPv4 の /24・IPv6 の /64。ADR 0117 の 5 節)。
+// allowlist の source_ips・shared_sources (期限内)・中継の出口 (ip_ranges の表) は、まとまりにしない (IP ごとにだけ数える)。
+// 中継の出口を事業者で 1 つにまとめると、多くの利用者の正規の申し込みが 1 つの送り元に集まるため (user_multi_source とは逆の向き)。
+func destGroupKey(al *allowlist.List, ranges *ipranges.Table) func(netip.Addr, time.Time) (string, bool) {
+	return func(ip netip.Addr, at time.Time) (string, bool) {
+		if !ip.IsValid() || ip.Zone() != "" {
+			return "", false
+		}
+		ip = ip.Unmap()
+		if al != nil {
+			if al.SourceIPAllowed(ip.String()) {
+				return "", false
+			}
+			if _, ok := al.SharedSource(ip.String(), at); ok {
+				return "", false
+			}
+		}
+		if _, ok := ranges.LookupRelay(ip); ok {
+			return "", false
+		}
+		g := (*ipranges.Table)(nil).SourceGroup(ip)
+		return g, g != ""
+	}
 }
 
 // deniedSourceKey は束の拒否の送り元の数え方: allowlist の source_ips は数えず、shared_sources (期限内) はその範囲を 1 つの送り元にする。

@@ -452,6 +452,9 @@ checks:
     sources: []                                  # 罠の当たりの行 (request.trap) を読むソースの id (request_lines で request.user_id と request.trap を書いたもの)。空なら読まない。集計条件
     names: []                                    # 数える罠の名前 (小文字・数字・_・- の 64 文字まで。50 個まで)。空なら形に合う全部
     waf_paths: []                                # 罠の入口のパス (glob の全体一致・大小文字を問わない。メソッドは問わない)。signup_waf で送り元の JA4 を引く。signup_waf.sources が要る
+  dest_fanout:
+    sources: []                                  # 送り元ごとの宛先の数を数えるソースの id (request_lines で request.dest を書き、ip を取り出すもの)。空なら読まない。宛先の値は部品の行にだけ残す。集計条件 (ADR 0117。arata help ai dest)
+    ops: []                                      # 数える入口 (アプリの dest の行の op。例 [reset_request, confirm_resend, login_failure]。小文字と _ の 32 文字まで、16 まで)。sources を書いたら要る。集計条件
   account_suspension:
     sources: []                                  # 凍結を判定するソースの id (request_lines で request.suspension を書いたもの)。空なら判定しない (行の読み取りは request.suspension で決まる)
     baseline_days: 14                            # 平常帯に使う過去の日数 (凍結の行を読んだ日だけ。同じ時の値の中央値)
