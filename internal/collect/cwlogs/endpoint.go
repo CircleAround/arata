@@ -89,17 +89,33 @@ func MatchGlob(prefix, glob, path string) bool {
 }
 
 // matchGlobSegs は glob の区間の並びが、残りのパス r ("/" で始まる区間の連なり) の全体に当たるか (globParts と同じ意味)。
+// 決定: (残りの glob の区間, 残りのパス) の組ごとに答えを覚える。覚えないと "**" の並び (`/**/**/…`) で指数時間になる (ファズで見つけた)。
 func matchGlobSegs(g []string, r string) bool {
+	memo := map[[2]int]bool{}
+	var rec func(g []string, r string) bool
+	rec = func(g []string, r string) bool {
+		k := [2]int{len(g), len(r)}
+		if v, ok := memo[k]; ok {
+			return v
+		}
+		v := matchGlobStep(g, r, rec)
+		memo[k] = v
+		return v
+	}
+	return rec(g, r)
+}
+
+func matchGlobStep(g []string, r string, rec func(g []string, r string) bool) bool {
 	if len(g) == 0 {
 		return r == ""
 	}
 	if g[0] == "**" {
 		// 0 個以上の "/<空でない区間>"
-		if matchGlobSegs(g[1:], r) {
+		if rec(g[1:], r) {
 			return true
 		}
 		seg, rest, ok := nextSegment(r)
-		return ok && seg != "" && plainSegment(seg) && matchGlobSegs(g, rest)
+		return ok && seg != "" && plainSegment(seg) && rec(g, rest)
 	}
 	seg, rest, ok := nextSegment(r)
 	if !ok {
@@ -119,7 +135,7 @@ func matchGlobSegs(g []string, r string) bool {
 			return false
 		}
 	}
-	return matchGlobSegs(g[1:], rest)
+	return rec(g[1:], rest)
 }
 
 // nextSegment は "/" で始まる r の最初の区間と残り。r が "/" で始まらなければ ok = false。
@@ -137,23 +153,36 @@ func nextSegment(r string) (seg, rest string, ok bool) {
 func plainSegment(seg string) bool { return !strings.ContainsAny(seg, "?#") }
 
 // matchWild は "*" で分けた文字どおりの部品の並びが区間の全体に当たるか ("*" は [^\/?#]*)。
+// (残りの部品, 残りの区間) の組ごとに答えを覚える (多くの "*" を並べた glob で指数時間にしない)。
 func matchWild(pieces []string, seg string) bool {
-	if !strings.HasPrefix(seg, pieces[0]) {
-		return false
-	}
-	seg = seg[len(pieces[0]):]
-	if len(pieces) == 1 {
-		return seg == ""
-	}
-	for i := 0; i <= len(seg); i++ {
-		if i > 0 && !plainSegment(seg[i-1:i]) {
-			return false
+	memo := map[[2]int]bool{}
+	var rec func(pieces []string, seg string) bool
+	rec = func(pieces []string, seg string) bool {
+		k := [2]int{len(pieces), len(seg)}
+		if v, ok := memo[k]; ok {
+			return v
 		}
-		if matchWild(pieces[1:], seg[i:]) {
-			return true
+		v := false
+		if strings.HasPrefix(seg, pieces[0]) {
+			rest := seg[len(pieces[0]):]
+			if len(pieces) == 1 {
+				v = rest == ""
+			} else {
+				for i := 0; i <= len(rest); i++ {
+					if i > 0 && !plainSegment(rest[i-1:i]) {
+						break
+					}
+					if rec(pieces[1:], rest[i:]) {
+						v = true
+						break
+					}
+				}
+			}
 		}
+		memo[k] = v
+		return v
 	}
-	return false
+	return rec(pieces, seg)
 }
 
 // globParts は glob の区間ごとの正規表現。`**` 以外は必ず `\/` で始まる。
@@ -220,6 +249,23 @@ func endpointSpecs(p Profile, srcID string, ea config.EndpointAbuse) []endpointS
 // 名前の無いグループを parse に入れたときの扱いに頼らない)。
 // 先頭の "/" を捕獲に回すため、先頭の `**` (`(\/s)*\/next`) は同じ意味の `\/(s\/)*next` に書き換える (空のパスには一致しない)。
 func flagRegex(flag, prefix, glob string) string {
+	return "^(?<" + flag + `>\/)` + nameGroups(flag, flagBody(prefix, glob))
+}
+
+// flagRegexAny は globs のどれかに一致したときだけ flag に先頭の "/" を捕獲する (入口の束の印。denied.go)。
+func flagRegexAny(flag, prefix string, globs []string) string {
+	if len(globs) == 1 {
+		return flagRegex(flag, prefix, globs[0])
+	}
+	bodies := make([]string, len(globs))
+	for i, g := range globs {
+		bodies[i] = flagBody(prefix, g)
+	}
+	return "^(?<" + flag + `>\/)` + nameGroups(flag, "(?:"+strings.Join(bodies, "|")+")")
+}
+
+// flagBody は flagRegex の、先頭の "/" の後ろ (末尾の問い合わせまで)。
+func flagBody(prefix, glob string) string {
 	parts := globParts(glob)
 	var body string
 	switch {
@@ -237,9 +283,13 @@ func flagRegex(flag, prefix, glob string) string {
 			body = strings.Repeat(`([^\/?#]+\/)*`, k) + strings.TrimPrefix(parts[k], `\/`) + strings.Join(parts[k+1:], "") + globTrailing(glob)
 		}
 	}
-	body += endpointSuffix
+	return body + endpointSuffix
+}
+
+// nameGroups は body の名前の無いグループを <flag>_g<N> の名前付きにする (parse は名前付きの捕獲をフィールドにする。
+// 名前の無いグループを parse に入れたときの扱いに頼らない)。(?: … ) と (?<name> … ) はそのまま。
+func nameGroups(flag, body string) string {
 	var b strings.Builder
-	b.WriteString("^(?<" + flag + `>\/)`)
 	g := 0
 	for i := 0; i < len(body); i++ {
 		switch {

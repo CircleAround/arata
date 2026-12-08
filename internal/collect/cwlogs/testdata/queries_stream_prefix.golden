@@ -51,26 +51,26 @@ parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]
 
 # alb doctor:lines
 filter @logStream like /^web\//
-| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day
 
 # alb doctor:rows
 filter @logStream like /^web\//
-| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | fields @timestamp, @message, ispresent(path) as arata_matched
 | sort @timestamp desc
 | limit 100
 
 # alb doctor:sample
 filter @logStream like /^web\//
-| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | filter not ispresent(path)
 | fields @message
 | limit 3
 
 # alb endpoint_abuse
 filter @logStream like /^web\//
-| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
 | parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
 | parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
@@ -82,7 +82,7 @@ filter @logStream like /^web\//
 
 # alb http_hits
 filter @logStream like /^web\//
-| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
 | parse path /^(?<sign_in>\/users\/sign_in)$/
 | parse path /^(?<probe>\/\.env|\/wp-login\.php)/
@@ -93,7 +93,7 @@ filter @logStream like /^web\//
 | limit 10000
 
 # alb http_lines_stream
-parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | parse @logStream /^(?<arata_stream>web\/)/
 | parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
 | stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day, status, probe_path, arata_stream
@@ -636,26 +636,26 @@ parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]
 
 # alb-hourly doctor:lines
 filter @logStream like /^web\//
-| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | stats count(*) as lines_total, count(path) as lines_matched by bin(1d) as day
 
 # alb-hourly doctor:rows
 filter @logStream like /^web\//
-| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | fields @timestamp, @message, ispresent(path) as arata_matched
 | sort @timestamp desc
 | limit 100
 
 # alb-hourly doctor:sample
 filter @logStream like /^web\//
-| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | filter not ispresent(path)
 | fields @message
 | limit 3
 
 # alb-hourly endpoint_abuse
 filter @logStream like /^web\//
-| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"]) or ((path like /^\/messages\/?([?#].*)?$/ or path like /^\/messages\/[^\/?#]+\/?([?#].*)?$/ or path like /^(\/[^\/?#]+)*\/messages\/?([?#].*)?$/) and method in ["POST"] and status in [200, 302])) and path not like /^\/messages\/preview\/?([?#].*)?$/
 | parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
 | parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
@@ -667,7 +667,7 @@ filter @logStream like /^web\//
 
 # alb-hourly http_hits
 filter @logStream like /^web\//
-| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+| parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | filter (method in ["POST"] and path in ["/users/sign_in"] and status in [401, 422]) or (status in [403, 404] and path like /^(\/\.env|\/wp-login\.php)/ and path not like /^(\/\.env\.example)/) or (status in [429] and path like /^(\/users\/|\/api\/)/)
 | parse path /^(?<sign_in>\/users\/sign_in)$/
 | parse path /^(?<probe>\/\.env|\/wp-login\.php)/
@@ -678,7 +678,7 @@ filter @logStream like /^web\//
 | limit 10000
 
 # alb-hourly http_lines_stream
-parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) \S+ \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
+parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | parse @logStream /^(?<arata_stream>web\/)/
 | parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
 | stats count(*) as lines_total, count(path) as lines_matched by bin(1h) as day, status, probe_path, arata_stream

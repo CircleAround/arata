@@ -345,3 +345,14 @@ func TestMatchGlob(t *testing.T) {
 		}
 	}
 }
+
+// 多くの "*" や "**" を並べた glob でも、照合は多項式時間 (ファズで見つけた: 覚えずに試すと 1 件に 20 秒を超えた)。
+func TestMatchGlobManyStars(t *testing.T) {
+	start := time.Now()
+	MatchGlob("", "/***************0**********", "/ce-\x9d!\xf3m\x80@\xc75C\f\x19\xb9\xe9c?\xd3\xfd0")
+	MatchGlob("", "/"+strings.Repeat("**/", 60)+"x", "/"+strings.Repeat("a/", 60)+"y")
+	MatchGlob("", "/"+strings.Repeat("*a", 50), "/"+strings.Repeat("a", 150)+"b")
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("遅すぎる: %s", d)
+	}
+}

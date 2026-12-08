@@ -40,6 +40,8 @@ type Checks struct {
 	RateLimitedIP RateLimitedIP `yaml:"rate_limited_ip"`
 	// SignupBurst は同じ送り元からの短い時間の登録の集中を見る hourly のチェック (ADR 0098 の 3 節。signup.go)。
 	SignupBurst SignupBurst `yaml:"signup_burst"`
+	// EndpointDeniedSpike は入口の束ごとの拒否の急増を見る (ADR 0112。denied.go)。集計の条件はクエリ B (signup_paths) の束の拒否の行を決める。
+	EndpointDeniedSpike EndpointDeniedSpike `yaml:"endpoint_denied_spike"`
 	// UserInactiveAccess は有効でない利用者の身元で来た要求を見る hourly のチェック (ADR 0098 の 2 節。inactive.go)。
 	UserInactiveAccess UserInactiveAccess `yaml:"user_inactive_access"`
 	// UserMultiSource は同じ利用者が 1 時間に多数の広い送り元から使われたことを見る hourly のチェック (ADR 0099。multisource.go)。
@@ -749,6 +751,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.SignupBurst.validate(); err != nil {
 		return fmt.Errorf("signup_burst: %w", err)
+	}
+	if err := c.EndpointDeniedSpike.validate(); err != nil {
+		return fmt.Errorf("endpoint_denied_spike: %w", err)
 	}
 	if err := c.UserInactiveAccess.validate(); err != nil {
 		return fmt.Errorf("user_inactive_access: %w", err)

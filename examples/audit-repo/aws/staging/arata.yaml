@@ -411,6 +411,10 @@ checks:
     ja4_common_share: 0.05                       # 束ねない JA4 の、平常の作成の POST に占める割合 (これ以上はふつうのブラウザとみなす)
     ja4_baseline_days: 14                        # JA4 の平常の割合に使う過去の日数 (signup_waf を読んだ日だけ)
     ja4_min_baseline_days: 7                     # JA4 の束ねの判定に要る、signup_waf を読んだ過去の日数
+  endpoint_denied_spike:
+    sources: []                                  # 入口の束ごとの拒否を数えるソースの id (http_access で ip・path・method・status を取り出すもの。束ごとに 1 つのソースを勧める)。空なら読まない。集計条件
+    statuses: []                                 # 数える拒否のステータス (400〜499。404 と 429 は書けない。alb_access はターゲットのステータスで数える)。集計条件
+    groups: []                                   # 入口の束 (name・paths (glob の全体一致)・methods)。8 つまで、パスは束ごとに 10 個まで。重なるパスは先に書いた束に入れる。空なら読まない。集計条件
   user_inactive_access:
     sources: []                                  # 有効でない利用者の要求を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件
     states: [withdrawn, suspended, deleted]      # 有効でない状態 (アプリが state= に出す値)。通った要求は critical、すべて拒まれたら medium。案の値。アプリの値に合わせる。集計条件

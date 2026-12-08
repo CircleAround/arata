@@ -112,15 +112,28 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: errors.New("signup_burst: no store for the hourly parts")}
 	}
 	sb := c.checks.SignupBurst
-	q, err := SignupPathsQuery(c.prof, sb)
+	q, err := BQuery(c.prof, c.src.ID, c.checks)
 	if err != nil {
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 	}
-	first, to, err := c.readPartHours(ctx, w, q, &c.signupTruncated, nil)
+	var annotate func(context.Context, time.Time, []map[string]string, bool) error
+	if c.deniedCovered() {
+		annotate = annotateDenied
+	}
+	first, to, err := c.readPartHours(ctx, w, q, &c.signupTruncated, annotate)
 	if err != nil || first.IsZero() {
 		return err
 	}
-	return c.emitSignup(ctx, DayStart(first).AddDate(0, 0, -1), to, sb.WindowDuration(), sink)
+	from := DayStart(first).AddDate(0, 0, -1)
+	if c.signupSelected() {
+		if err := c.emitSignup(ctx, from, to, sb.WindowDuration(), sink); err != nil {
+			return err
+		}
+	}
+	if c.deniedSelected() {
+		return c.emitDenied(ctx, from, to, sink)
+	}
+	return nil
 }
 
 // readPartHours は、時の部品で続きから読むクエリ q (B・A・client_mix) の、部分の行の無い部品を読んで部分の行に残す。
@@ -229,9 +242,16 @@ func (c *Collector) partDays(from, h time.Time) int {
 
 // emitSignup は [from, to) の部分の行から、部分の行のある日の値を作る。
 func (c *Collector) emitSignup(ctx context.Context, from, to time.Time, window time.Duration, sink collect.RecordSink) error {
-	rows, _, err := c.Parts.Parts(ctx, c.src.ID, SignupPartsQuery, from, to)
+	all, _, err := c.Parts.Parts(ctx, c.src.ID, SignupPartsQuery, from, to)
 	if err != nil {
 		return err
+	}
+	// 束の拒否の行 (ADR 0112) は登録に数えない
+	rows := all[:0:0]
+	for _, r := range all {
+		if isSignupRow(r) {
+			rows = append(rows, r)
+		}
 	}
 	return c.emitSignupDays(ctx, from, to, window, rows, SignupPartsQuery, nil, sink)
 }

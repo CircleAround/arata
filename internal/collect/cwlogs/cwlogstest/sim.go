@@ -159,7 +159,7 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 				if !ok {
 					continue
 				}
-				if !strings.Contains(a, "(") && !strings.Contains(a, " + ") {
+				if !strings.Contains(a, "(") && !strings.Contains(a, " + ") && !strings.Contains(a, " * ") {
 					a, b := a, b
 					define(b)
 					ops = append(ops, each(func(r simRow) {

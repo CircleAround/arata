@@ -12,6 +12,7 @@ import (
 //   - concat に無い項目を渡さない (本物の null の扱いを確かめていない)。coalesce か if を通す
 //   - coalesce は最初の「ある」値 (空の文字列もある値)
 //   - `<項目> + <項目>` は数の和 (U1 の sort の順。片方が無ければ値なし)
+//   - `<項目> * <整数>` は数の積 (B の sort の順 `s_mark * 1000000000 + signup_hits`。ADR 0112 の 2 節。`+` より強く結ぶ)
 //   - strcontains(<項目>, '<文字列>') は、含めば "1"、含まなければ "0" (Insights の関数の説明どおり。ADR 0106 の 3 節のラベルの列)。
 //     文字列は一重引用符で包み、中に ' と \ を置かない (二重引用符は置ける。'"name":"<ラベル>"' の形)
 //   - concat の引数は MaxConcatArgs 個まで (本物は項目・式の引数が 11 個で「Too Many Arguments」の MalformedQueryException。
@@ -45,6 +46,12 @@ func parseExpr(s string) *simExpr {
 	}
 	if a, b, ok := strings.Cut(s, " + "); ok && !strings.Contains(s, "(") {
 		return &simExpr{fn: "+", args: []*simExpr{parseExpr(a), parseExpr(b)}}
+	}
+	if a, b, ok := strings.Cut(s, " * "); ok && !strings.Contains(s, "(") {
+		return &simExpr{fn: "*", args: []*simExpr{parseExpr(a), parseExpr(b)}}
+	}
+	if _, err := strconv.ParseUint(s, 10, 64); err == nil {
+		return &simExpr{lit: &s}
 	}
 	open := strings.IndexByte(s, '(')
 	if open < 0 {
@@ -120,6 +127,15 @@ func (e *simExpr) eval(f map[string]string) (string, bool) {
 		x, _ := strconv.ParseFloat(a, 64)
 		y, _ := strconv.ParseFloat(b, 64)
 		return strconv.FormatFloat(x+y, 'f', -1, 64), true
+	case "*":
+		a, okA := e.args[0].eval(f)
+		b, okB := e.args[1].eval(f)
+		if !okA || !okB {
+			return "", false
+		}
+		x, _ := strconv.ParseFloat(a, 64)
+		y, _ := strconv.ParseFloat(b, 64)
+		return strconv.FormatFloat(x*y, 'f', -1, 64), true
 	case "concat":
 		var b strings.Builder
 		for _, a := range e.args {
