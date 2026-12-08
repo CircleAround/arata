@@ -287,3 +287,52 @@ func TestUserInactiveAccessFlow(t *testing.T) {
 		t.Errorf("種類をまたいだ合計の上限: %v", err)
 	}
 }
+
+// flow.link_window (ADR 0113): 申し込みとリンクを遡って探す窓。update_repeat を数える窓 (window) とは別。
+func TestUserInactiveAccessFlowLinkWindow(t *testing.T) {
+	src := railsRequest + actorStateBlock
+	flow := "    flow:\n      sources: [web]\n" +
+		"      request: [{ method: POST, path: /password/reset }]\n" +
+		"      link: [{ method: GET, path: /password/reset/edit }]\n" +
+		"      update: [{ method: PUT, path: /password/reset }]\n" +
+		"      window: 15m\n      max_update_attempts: 5\n"
+	load := func(extra string) (ResetFlow, error) {
+		cfg, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+flow+extra))
+		if err != nil {
+			return ResetFlow{}, err
+		}
+		return cfg.Checks.UserInactiveAccess.Flow, nil
+	}
+	// 決定 (ADR 0113 の 2 節): 書かなければ window と同じ (今の動きのまま。互換)
+	f, err := load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.LinkWindowDuration() != 15*time.Minute {
+		t.Fatalf("link_window を書かなければ window と同じ: %v", f.LinkWindowDuration())
+	}
+	f, err = load("      link_window: 1h\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.LinkWindowDuration() != time.Hour || f.WindowDuration() != 15*time.Minute {
+		t.Fatalf("link_window と window は別: %v %v", f.LinkWindowDuration(), f.WindowDuration())
+	}
+	if f, err := load("      link_window: 24h\n"); err != nil || f.LinkWindowDuration() != MaxFlowLinkWindow {
+		t.Fatalf("上限 (24h) は書ける: %v %v", f.LinkWindowDuration(), err)
+	}
+	for _, c := range []struct{ name, extra string }{
+		{"上限を超える", "      link_window: 25h\n"},
+		{"分の単位でない", "      link_window: 90s\n"},
+		{"window より短い", "      link_window: 10m\n"},
+		{"解釈できない", "      link_window: soon\n"},
+	} {
+		if _, err := load(c.extra); err == nil || !strings.Contains(err.Error(), "flow: link_window") {
+			t.Errorf("%s: got %v, want error containing flow: link_window", c.name, err)
+		}
+	}
+	// link_window だけを書いても flow を書いたことになる (sources が要る)
+	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+"    flow:\n      link_window: 1h\n")); err == nil || !strings.Contains(err.Error(), "flow: sources is required") {
+		t.Errorf("link_window だけ: %v", err)
+	}
+}
