@@ -64,6 +64,7 @@
   - client_mismatch: checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`)
   - cost_anomaly: no cost_anomaly source
   - endpoint_abuse: no http_access source
+  - endpoint_denied_spike: checks.endpoint_denied_spike.sources, statuses or groups is empty (nothing to count; see `arata help ai playbook endpoint_denied_spike`)
   - login_bruteforce: no http_access source
   - probe_paths: no http_access source
   - rate_limited_ip: no http_access source

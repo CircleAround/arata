@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"time"
 )
 
 // EndpointDeniedSpike は endpoint_denied_spike (入口の束ごとの拒否の急増。ADR 0112) の設定。
@@ -20,7 +21,38 @@ type EndpointDeniedSpike struct {
 	Statuses []int `yaml:"statuses"`
 	// Groups は入口の束。
 	Groups []DeniedGroup `yaml:"groups"`
+
+	// 以下は判定の閾値 (overrides で変えられる。既定は ADR 0112 の追記 1 節で実データから決めた値)。
+	// BaselineDays は平常帯 (同じ UTC の時の最大) に使う過去の日数。MinBaselineDays は判定に要る、B を読んだ過去の日数。
+	BaselineDays    int `yaml:"baseline_days"`
+	MinBaselineDays int `yaml:"min_baseline_days"`
+	// MinCount・BandFactor: 60 分の窓の件数が min_count 以上かつ平常帯の band_factor 倍以上で medium。
+	MinCount   float64 `yaml:"min_count"`
+	BandFactor float64 `yaml:"band_factor"`
+	// MinSources・SourcesFactor: medium に加え、窓の異なる送り元の数が min_sources 以上かつ平常帯の sources_factor 倍以上で high。
+	MinSources    float64 `yaml:"min_sources"`
+	SourcesFactor float64 `yaml:"sources_factor"`
+	// MinDayCount・DayFactor: 日の件数が min_day_count 以上かつ、直近 baseline_days の日の件数の中央値の day_factor 倍を超えたら medium (daily の日の判定)。
+	MinDayCount float64 `yaml:"min_day_count"`
+	DayFactor   float64 `yaml:"day_factor"`
 }
+
+// MaxDeniedBaselineDays は baseline_days の上限 (超えた印を作り直すのに、2 倍の日数の窓の値を読む)。
+const MaxDeniedBaselineDays = 60
+
+func (d *EndpointDeniedSpike) applyDefaults() {
+	setInt(&d.BaselineDays, 14)
+	setInt(&d.MinBaselineDays, 7)
+	setFloat(&d.MinCount, 30)
+	setFloat(&d.BandFactor, 3)
+	setFloat(&d.MinSources, 20)
+	setFloat(&d.SourcesFactor, 3)
+	setFloat(&d.MinDayCount, 100)
+	setFloat(&d.DayFactor, 2)
+}
+
+// RebuildDays は超えた印を作り直すのに読む過去の日数 (平常帯の 2 倍。ADR 0112 の追記 3 節)。
+func (d EndpointDeniedSpike) RebuildDays() int { return 2 * d.BaselineDays }
 
 // DeniedGroup は入口の束 1 つ。
 type DeniedGroup struct {
@@ -56,6 +88,24 @@ func (d EndpointDeniedSpike) UsesMethods() bool {
 }
 
 func (d EndpointDeniedSpike) validate() error {
+	switch {
+	case d.BaselineDays < 1 || d.BaselineDays > MaxDeniedBaselineDays:
+		return fmt.Errorf("baseline_days must be between 1 and %d", MaxDeniedBaselineDays)
+	case d.MinBaselineDays < 0 || d.MinBaselineDays > d.BaselineDays:
+		return fmt.Errorf("0 <= min_baseline_days <= baseline_days")
+	case d.MinCount < 1:
+		return fmt.Errorf("min_count >= 1")
+	case d.BandFactor <= 0:
+		return fmt.Errorf("band_factor > 0")
+	case d.MinSources < 1:
+		return fmt.Errorf("min_sources >= 1")
+	case d.SourcesFactor <= 0:
+		return fmt.Errorf("sources_factor > 0")
+	case d.MinDayCount < 1:
+		return fmt.Errorf("min_day_count >= 1")
+	case d.DayFactor <= 0:
+		return fmt.Errorf("day_factor > 0")
+	}
 	if len(d.Statuses) > 0 {
 		for _, s := range d.Statuses {
 			switch s {
@@ -111,6 +161,13 @@ func (c *Config) validateDeniedSources() error {
 	byID := map[string]Source{}
 	for _, s := range c.Sources {
 		byID[s.ID] = s
+	}
+	// 超えた印を作り直す日数の窓の値が、日の値の保持の中に残ること (ADR 0112 の追記 3 節)
+	if len(d.Sources) > 0 && len(d.Groups) > 0 && len(d.Statuses) > 0 {
+		need := time.Duration(d.RebuildDays()+2) * 24 * time.Hour
+		if c.Retention.Metrics > 0 && c.Retention.Metrics < need {
+			return fmt.Errorf("endpoint_denied_spike: retention.metrics must be at least %dd (2 x baseline_days + 2) to rebuild the over-band marks (got %s)", d.RebuildDays()+2, c.Retention.MetricsRaw)
+		}
 	}
 	seen := map[string]bool{}
 	for _, id := range d.Sources {

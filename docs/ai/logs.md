@@ -27,6 +27,7 @@ arata のチェックは、設定の `sources` に書いた記録からしか動
 | cloudwatch-logs (text) | log_hygiene | log_hygiene (weekly) |
 | cloudwatch-logs (request_lines) | http_user, http_user_activity | user_denied (daily), user_id_enumeration (daily), user_path_breadth (daily), user_inactive_access (hourly), user_multi_source (hourly), trap_hit (hourly), account_suspension (hourly), account_suspension_open (daily) |
 | cloudwatch-logs (alb_access / nginx_access / request_lines) | http_signup | signup_burst (hourly) |
+| cloudwatch-logs (alb_access / nginx_access) | http_denied | endpoint_denied_spike (hourly) |
 | cloudwatch-logs (どの形式も。ほかのチェックが読んだソース) | (日の値 lines_total・lines_hours を読むだけ) | source_volume_drop (daily) |
 | cloudwatch-logs (wafv2) + cloudwatch-logs (alb_access / nginx_access / request_lines) | waf_signup, http_signup | signup_waf_risk (hourly) |
 
@@ -134,8 +135,7 @@ sources:
 - **ALB の配信先のロググループ名**: CloudWatch Logs への配信は、名前が `/aws/vendedlogs/` で始まるロググループになりがち。`log_group` には配信の設定に出ている名前をそのまま書く
 - **Rails の標準ログをそのまま標準出力に出している** (ECS、AWS Copilot の既定の構成など): 1 リクエストが複数行で、1 行ずつの形式 (`regex`) ではステータスが別の行なのでログイン失敗を数えられない。
   ALB のログを使うか、lograge にするか、`format: request_lines` でリクエスト単位にまとめる (`arata help ai request_lines`。`requests` が `FORMAT_MISMATCH` のときの直し方もそこ)
-- **nginx が ALB の後ろにある**: `$remote_addr` が ALB の IP になり、全リクエストが同じ送信元に見える。realip モジュールで X-Forwarded-For から戻すか、ALB のログを使う。
-  アプリの JSON ログも同じで、プロキシを信頼する設定をしたうえでの送信元 IP (Rails なら `request.remote_ip`) を出す
+- **nginx が ALB の後ろにある**: `$remote_addr` が ALB の IP になり、全リクエストが同じ送信元に見える。realip モジュールで X-Forwarded-For から戻すか、ALB のログを使う。アプリの JSON ログも同じで、プロキシを信頼する設定をしたうえでの送信元 IP (Rails なら `request.remote_ip`) を出す
 - **ヘルスチェックの行が多い**: 解釈率は変わらないが、スキャン量と取り込みの費用が増える。出さない設定にできるなら出さない
 - **CloudTrail が多い** (LookupEvents は 1 ページ 50 件・毎秒 2 回までで、20 万件 / 日で 30 分ほど): 証跡の S3 への配信を `cloudtrail-s3` で読む。`bucket`・`account_id` (監査されるアカウント)・`regions` が必須で、`cloudtrail-lookup` とは並べず入れ替える (例 `examples/arata-trail-s3.yaml`)。読み取り専用ロールに `arata config role-params` の `CloudTrailBucketName` などを渡し、組織の証跡でバケットやキーが別のアカウントにあれば、そのバケットポリシーとキーポリシーでもロールを許す。証跡が管理イベントの読み取り・書き込みを全部記録しているかは doctor が確かめる (data event は読み飛ばす)。記録が少なければ、証跡を作っても `cloudtrail-lookup` のままでよい
 

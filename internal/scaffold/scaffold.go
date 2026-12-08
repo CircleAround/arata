@@ -52,6 +52,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"account_suspension":      "アプリの凍結の急増 (by の種類ごとに時間帯の平常帯と比べる。medium) と、API の鍵による凍結 (鍵ごとの平常帯。平常の無い鍵は api_key_min_count。high)。sources が要る。クエリを足さない (ADR 0106)",
 	"account_suspension_open": "解除されないまま open_days を過ぎた凍結が、種類ごとの max_open を超えた (state 型。low、罠の凍結 system は medium)。設定は account_suspension を読む (ADR 0106)",
 	"waf_label_spike":         "WAF のマネージドのラベル (ATP・ACFP) の時の数が、時間帯の平常帯を超えた (medium)。labels と、waf_managed_labels の collect: hourly のソースが要る。クエリを足さない (ADR 0106)",
+	"endpoint_denied_spike":   "入口の束 (ログイン・登録・再設定・API など) への拒否の 60 分の件数が、時間帯の平常帯を超えた (medium)。異なる送り元の数も超えれば high (IP を替える詰め込み・総当たり)。sources・statuses・groups が要る。signup_burst と同じクエリ B に行を足す (ADR 0112)",
 	"signup_waf_risk":         "危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)",
 	"user_multi_source":       "同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)",
 	"client_mismatch":         "TLS の指紋 (JA4) と User-Agent の名乗りの食い違い (アプリ・ブラウザのふりをした道具)。sources と families が要る。WAF のログのクエリが 1 本増える (high / medium。ADR 0100)",
@@ -229,6 +230,14 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"endpoint_denied_spike.sources":               "入口の束ごとの拒否を数えるソースの id (http_access で ip・path・method・status を取り出すもの。束ごとに 1 つのソースを勧める)。空なら読まない。集計条件",
 	"endpoint_denied_spike.statuses":              "数える拒否のステータス (400〜499。404 と 429 は書けない。alb_access はターゲットのステータスで数える)。集計条件",
 	"endpoint_denied_spike.groups":                "入口の束 (name・paths (glob の全体一致)・methods)。8 つまで、パスは束ごとに 10 個まで。重なるパスは先に書いた束に入れる。空なら読まない。集計条件",
+	"endpoint_denied_spike.baseline_days":         "平常帯 (同じ UTC の時の最大) に使う過去の日数。超えた印を作り直すのに 2 倍の日を読む (retention.metrics は 2 × baseline_days + 2 日以上)",
+	"endpoint_denied_spike.min_baseline_days":     "判定に要る、クエリ B を読んだ過去の日数",
+	"endpoint_denied_spike.min_count":             "60 分の窓の件数の下限 (これと平常帯の band_factor 倍の両方以上で medium)",
+	"endpoint_denied_spike.band_factor":           "平常帯の件数 (1 で下支え) に掛ける倍率",
+	"endpoint_denied_spike.min_sources":           "窓の異なる送り元の数の下限 (medium に加え、これと平常帯の sources_factor 倍の両方以上で high)",
+	"endpoint_denied_spike.sources_factor":        "平常帯の送り元の数 (1 で下支え) に掛ける倍率",
+	"endpoint_denied_spike.min_day_count":         "日の件数の下限 (これ以上かつ平常の日の中央値の day_factor 倍を超えたら medium)",
+	"endpoint_denied_spike.day_factor":            "平常の日の件数の中央値に掛ける倍率",
 	"rate_limited_ip.suggest_min_users":           "ip_users がこれ以上なら suggest_shared (shared_sources の IP には付けない)、未満なら few_users (仮の値)",
 	"oidc_assume_role.baseline_days":              "既知の入り口の回数の平常帯 = その組 (プロバイダ・sub・ロール) 自身の直近 baseline_days 日の日次の回数の中央値 × factor",
 	"oidc_assume_role.factor":                     "平常帯の倍率",
@@ -288,7 +297,7 @@ var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "u
 	"user_inactive_access.suspect_ip_reasons": []string{"waf_block", "probe", "sign_in_failure"}, "user_inactive_access.cloud_ranges": true,
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true,
 	"user_inactive_access.strong_ip_reasons": []string{"waf_block", "probe"}, "user_inactive_access.anonymous": true,
-	"waf_managed_labels.labels": RecommendedWAFLabels}
+	"waf_managed_labels.labels": RecommendedWAFLabels, "endpoint_denied_spike.statuses": []int{400, 401, 403, 422}}
 
 // RecommendedWAFLabels は雛形が書く、ATP と ACFP の推奨のラベル (ADR 0106 の 3 節)。応答の検査のラベルは CloudFront の WebACL だけで付くので書かない。
 // 決定 (ADR 0106 の 3 節): 既定は空 (ADR 0014)。雛形にだけ書く (sources を書くまで数えない)。
@@ -345,7 +354,7 @@ const silencedComment = "報告に「黙らせているもの」(ack・snooze �
 // Profiles は雛形のプロファイル。決定: daily には hourly のチェックも入れる (hourly を回さず daily だけ運用しても拾えるように。
 // 両方回しても hourly で報告済みの事象は daily の already_reported に回り、二重には鳴らない)。
 var Profiles = []Profile{
-	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
+	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension・endpoint_denied_spike は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
 	// 決定 (ADR 0101 の 3 節。15 分の取得の実装で時間を測って決めた): fast は hourly と同じチェック (アプリの 4 つに、CloudTrail の 4 つと trap_hit・account_suspension も)。
 	// 15 分の取得の一式は fast だけを判定する (hourly と 2 回の run にすると、1 回のジョブが 1 分を超えて課金が倍になる。設計書の決定)
 	{Name: "fast", Window: "1h", Comment: "15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する",

@@ -86,7 +86,7 @@ func TestConfigInitThenRun(t *testing.T) {
 	if err := json.Unmarshal(c.stdout.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(rep.Coverage.ChecksRun, ",") != "access_denied,ai_path_usage,defense_evasion,ecs_exec,iam_changes,new_principal,oidc_assume_role,principal_new_source,public_exposure,root_usage,secret_access,signin_session,unknown_assume_role,unused_region_activity" || len(rep.Coverage.ChecksSkipped) != 19 { // 利用者ごとの 3 つ・signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension・account_suspension_open・source_volume_drop は sources が空で、waf_label_spike と signup_waf_risk は labels が空で skip
+	if strings.Join(rep.Coverage.ChecksRun, ",") != "access_denied,ai_path_usage,defense_evasion,ecs_exec,iam_changes,new_principal,oidc_assume_role,principal_new_source,public_exposure,root_usage,secret_access,signin_session,unknown_assume_role,unused_region_activity" || len(rep.Coverage.ChecksSkipped) != 20 { // 利用者ごとの 3 つ・signup_burst・endpoint_denied_spike・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension・account_suspension_open・source_volume_drop は sources が空で、waf_label_spike と signup_waf_risk は labels が空で skip
 		t.Fatalf("coverage: %+v", rep.Coverage)
 	}
 	if code := c.run("config", "init", "--diff", "-c", c.cfg); code != 0 || c.stdout.String() != "この版の雛形との差分はありません。\n" {
@@ -109,7 +109,7 @@ func TestConfigInitDiff(t *testing.T) {
 	}
 	schematest.Conforms(t, scaffold.DiffSchema, c.stdout.Bytes(), &[]scaffold.DiffItem{})
 	var items []struct{ Kind, Path string }
-	if err := json.Unmarshal(c.stdout.Bytes(), &items); err != nil || len(items) != 21 || !hasDiffPath(items, "profiles.fast") || !hasDiffPath(items, "checks.user_multi_source.relay_ranges") || !hasDiffPath(items, "checks.user_inactive_access.strong_ip_reasons") || !hasDiffPath(items, "checks.signin_session.session_lookback") || !hasDiffPath(items, "checks.user_inactive_access.states") || !hasDiffPath(items, "profiles.weekly.silenced") || !hasDiffPath(items, "profiles.hourly.min_severity") || !hasDiffPath(items, "checks.probe_paths.statuses") || !hasDiffPath(items, "ip_list") {
+	if err := json.Unmarshal(c.stdout.Bytes(), &items); err != nil || len(items) != 22 || !hasDiffPath(items, "profiles.fast") || !hasDiffPath(items, "checks.user_multi_source.relay_ranges") || !hasDiffPath(items, "checks.user_inactive_access.strong_ip_reasons") || !hasDiffPath(items, "checks.signin_session.session_lookback") || !hasDiffPath(items, "checks.user_inactive_access.states") || !hasDiffPath(items, "profiles.weekly.silenced") || !hasDiffPath(items, "profiles.hourly.min_severity") || !hasDiffPath(items, "checks.probe_paths.statuses") || !hasDiffPath(items, "ip_list") {
 		t.Fatalf("json: %v %s", err, c.stdout)
 	}
 	t.Chdir(t.TempDir()) // ./arata.yaml も無い
@@ -121,8 +121,8 @@ func TestConfigInitDiff(t *testing.T) {
 func TestProfilesCmd(t *testing.T) {
 	c := newCLI(t)
 	b, _ := os.ReadFile(c.cfg)
-	body := strings.Replace(string(b), "    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk]\n",
-		"    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk]\n    overrides:\n      login_bruteforce: { factor: 5 }\n", 1)
+	body := strings.Replace(string(b), "    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk]\n",
+		"    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk]\n    overrides:\n      login_bruteforce: { factor: 5 }\n", 1)
 	// 重大度の下限 (ADR 0082) も表示に出る
 	body = strings.Replace(body, "    checks: [root_usage, ecs_exec, unknown_assume_role, oidc_assume_role]\n", "    min_severity: high\n    checks: [root_usage, ecs_exec, unknown_assume_role, oidc_assume_role]\n", 1)
 	c.writeConfig(body + "checks:\n  login_bruteforce:\n    min_count: 30\n")

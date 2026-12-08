@@ -114,6 +114,8 @@ var triageTable = map[string][]TriageRow{
 	"account_suspension": {row(false, noAck, High, Medium)},
 	// 急増は medium のまま上がらない (ADR 0106 の 3 節。重さを上げる重なりは段 6 の signup_waf_risk が受け持つ)
 	"waf_label_spike": {row(false, noAck, Medium)},
+	// endpoint_denied_spike (ADR 0112 の 4 節): high (送り元の数も増えた) は ack を止める。medium は同じ Key のまま high に上がりうるので ack できる
+	"endpoint_denied_spike": {row(false, noAck, High), row(true, withAck, Medium)},
 	// account_suspension_open (state 型): 種類で重大度が決まり、上がらない。片付けは解除か max_open・open_days の見直し (数が戻れば resolved)
 	"account_suspension_open": {row(false, noAck, Medium, Low)},
 }

@@ -104,6 +104,7 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	want.UserInactiveAccess.RelayRanges, want.UserMultiSource.RelayRanges = true, true                                // ADR 0104
 	want.UserInactiveAccess.StrongIPReasons, want.UserInactiveAccess.Anonymous = []string{"waf_block", "probe"}, true // ADR 0107
 	want.WAFManagedLabels.Labels = RecommendedWAFLabels                                                               // ADR 0106 の 3 節
+	want.EndpointDeniedSpike.Statuses = []int{400, 401, 403, 422}                                                     // ADR 0112 の 7 節
 	if !reflect.DeepEqual(normalize(got), normalize(want)) {
 		t.Fatalf("template checks differ from DefaultChecks:\n got %+v\nwant %+v", got, want)
 	}
@@ -186,6 +187,7 @@ checks:
 		"unused_check waf_review |weekly",
 		"unused_check log_hygiene |weekly",
 		"unused_check signup_burst |hourly, fast, daily",
+		"unused_check endpoint_denied_spike |hourly, fast, daily",
 		"unused_check user_inactive_access |hourly, fast, daily",
 		"unused_check user_multi_source |hourly, fast, daily",
 		"unused_check client_mismatch |hourly, fast, daily",
@@ -193,8 +195,8 @@ checks:
 		"unused_check account_suspension |hourly, fast, daily",
 		"unused_check waf_label_spike |hourly, fast, daily",
 		"unused_check signup_waf_risk |hourly, fast, daily",
-		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk",
-		"missing_profile profiles.fast |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk",
+		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk",
+		"missing_profile profiles.fast |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk",
 		"missing_profile profiles.weekly |credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene",
 		"param_changed checks.login_bruteforce.min_count 30|20",
 		// 節のあるチェックで、書いていないパラメータ (missing_param)。節の無いチェック (secret_access など) は出さない

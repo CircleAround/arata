@@ -46,6 +46,7 @@ const logsGuideChecks = `checks:
   client_mismatch: { sources: [waf], families: [{ name: browser, kind: browser, claim: 'Mozilla' }] }
   signup_waf: { sources: [waf], creation_paths: [/users] }
   signup_waf_risk: { labels: [awswaf:managed:aws:acfp:risk_score:high] }
+  endpoint_denied_spike: { sources: [nginx, alb], statuses: [401], groups: [{ name: login, paths: [/users/sign_in] }] }
 `
 
 // logsGuideTable は「チェックと記録の対応」の表を、Registry (チェックの Needs / StoredNeeds) とソースの種類 (kindsOf) から作る。

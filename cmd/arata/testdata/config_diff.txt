@@ -1,5 +1,5 @@
-この版の雛形との差分: 21 件
-  [missing_profile] profiles.fast (雛形では root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk) — 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
+この版の雛形との差分: 22 件
+  [missing_profile] profiles.fast (雛形では root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk) — 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
   [missing_key] profiles.weekly.silenced (雛形では true) — 雛形は silenced: true を書く。報告に「黙らせているもの」(ack・snooze 中の finding、7 日以内に期日の snooze、30 日以内に期限の allowlist の項目) の節を出す。aratam の通知にも件数の 1 行が出る (ADR 0068)。出したくなければ silenced: false を書く
   [missing_key] profiles.hourly.min_severity (雛形では high) — 雛形は min_severity: high を書く。この重大度より下の観測は、この run では記録も報告もしない (次の daily が新規として報告する。ADR 0082)。event 型のチェックだけを入れられる。書かなければ下限なし (medium 以下もこの run で記録・報告し、daily では本日報告済みに回る)
   [param_changed] checks.probe_paths.min_count: 設定 3 / 雛形 10 — この版の既定値と違う
@@ -11,6 +11,7 @@
   [missing_param] checks.probe_paths.min_baseline_days (雛形では 7) — 設定のこのチェックの節に無い (雛形の値が、この版の既定値として黙って効いている)。値を確かめて書く。「初出」判定に要る過去日数
   [missing_param] checks.probe_paths.top_ip_min_count (雛形では 5) — 設定のこのチェックの節に無い (雛形の値が、この版の既定値として黙って効いている)。値を確かめて書く。その日の最多 IP が初出なら、この件数以上で報告
   [missing_param] checks.signin_session.session_lookback (雛形では 3d) — 既定が無いので、書くまでこのチェックは skip される (run の coverage に理由が出る)。そのセッションの過去の出し直しを遡って見る長さ。既定は無い (書かなければ skip)。そのアカウントの IAM ユーザーのサインインの長さの上限に合わせる (上限 90d)
+  [missing_param] checks.endpoint_denied_spike.statuses (雛形では [400, 401, 403, 422]) — 既定が無いので、書くまでこのチェックは skip される (run の coverage に理由が出る)。数える拒否のステータス (400〜499。404 と 429 は書けない。alb_access はターゲットのステータスで数える)。集計条件
   [missing_param] checks.user_inactive_access.states (雛形では [withdrawn, suspended, deleted]) — 既定が無いので、書くまでこのチェックは skip される (run の coverage に理由が出る)。有効でない状態 (アプリが state= に出す値)。通った要求は critical、すべて拒まれたら medium。案の値。アプリの値に合わせる。集計条件
   [missing_param] checks.user_inactive_access.suspect_ip_reasons (雛形では [waf_block, probe, sign_in_failure]) — 既定が無いので、書くまで使わない (チェックは動く)。怪しい送り元 (印 X) に使う、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない
   [missing_param] checks.user_inactive_access.cloud_ranges (雛形では true) — 既定が無いので、書くまで使わない (チェックは動く)。怪しい送り元 (印 X) にクラウドの事業者の範囲 (ip_ranges) を使う。ip_ranges が無ければ使わない (coverage に出す)
