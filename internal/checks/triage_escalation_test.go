@@ -155,6 +155,15 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 		},
 	},
 	// 危険な作成の要求に結べた登録 (medium) は、その利用者の罠の当たりで同じ Key のまま high
+	// 件数だけの増加 (medium) が、同じ日に送り元の数も増えれば同じ Key のまま high (ADR 0112 の 4 節)
+	"endpoint_denied_spike": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			const key = "web:login|2026-10-21"
+			light := spikeEscalationObs(t, 3)
+			heavy := spikeEscalationObs(t, 25)
+			return key, light[key], heavy[key]
+		},
+	},
 	"signup_waf_risk": {
 		Medium: func(t *testing.T) (string, Observation, Observation) {
 			return "user:1|2026-10-21", wafRiskObs(t, false), wafRiskObs(t, true)
@@ -294,4 +303,13 @@ func enumObs(t *testing.T, ok float64) map[string]Observation {
 	m.put(d, "app", cwlogs.MetricUserIDsDenied, "user:42|/orders/:id", 150)
 	obs, _ := evalProbe(t, "user_id_enumeration", probeConfig(), st)
 	return obs
+}
+
+// spikeEscalationObs は endpoint_denied_spike の login の 02 時の窓 (40 件・送り元 sources) を置いて判定する。
+func spikeEscalationObs(t *testing.T, sources float64) map[string]Observation {
+	m := spikeSeed{metricSeed{newStore(t), t}}
+	m.read(1, 21)
+	m.win("2026-10-21", "login", "02:00", 40, sources, 3)
+	got, _ := spikeObs(t, deniedSpikeCheck(), m)
+	return got
 }

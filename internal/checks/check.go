@@ -119,6 +119,7 @@ func NewRegistryFor(c config.Checks) *Registry {
 		LogHygiene{Config: c.LogHygiene},
 		UserDenied{userProbeBase{All: c}}, UserIDEnumeration{userProbeBase{All: c}}, UserPathBreadth{userProbeBase{All: c}},
 		RateLimitedIP{Config: c.RateLimitedIP}, SignupBurst{Config: c.SignupBurst, Inactive: c.UserInactiveAccess, Trap: c.TrapHit, WAF: c.SignupWAF},
+		EndpointDeniedSpike{Config: c.EndpointDeniedSpike},
 		UserInactiveAccess{Config: c.UserInactiveAccess, Signup: c.SignupBurst, Multi: c.UserMultiSource}, UserMultiSource{Config: c.UserMultiSource}, ClientMismatch{Config: c.ClientMismatch},
 		TrapHit{Config: c.TrapHit, WAF: c.SignupWAF}, AccountSuspension{Config: c.AccountSuspension}, AccountSuspensionOpen{Config: c.AccountSuspension}, SourceVolumeDrop{Config: c.SourceVolumeDrop},
 		WAFLabelSpike{Config: c.WAFLabelSpike, Managed: c.WAFManagedLabels, Signup: c.SignupBurst},

@@ -220,6 +220,10 @@
         "reason": "no http_access source"
       },
       {
+        "check": "endpoint_denied_spike",
+        "reason": "checks.endpoint_denied_spike.sources, statuses or groups is empty (nothing to count; see `arata help ai playbook endpoint_denied_spike`)"
+      },
+      {
         "check": "login_bruteforce",
         "reason": "no http_access source"
       },

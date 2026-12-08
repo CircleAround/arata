@@ -231,6 +231,11 @@ var evidenceSpecs = map[string]evidenceSpec{
 	"waf_label_spike": {names: []string{"hours"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)
 	}},
+	// 入口の拒否の急増は平常帯を超えた窓の始まりと理由 (ADR 0112 の 4 節)。件数と送り元の数は data にだけ置く
+	"endpoint_denied_spike": {names: []string{"hours", "reasons"}, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "hours", evStrings(d["hours"])...)
+		addSet(e, "reasons", evStrings(d["reasons"])...)
+	}},
 	"account_suspension": {names: []string{"hours", "count"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...) // 急増は超えた時、API の鍵は凍結のあった時
 		if n, ok := evNum(d["count_steps"]); ok {

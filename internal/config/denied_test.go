@@ -26,6 +26,47 @@ func TestEndpointDeniedSpikeDefaults(t *testing.T) {
 	if d.Covers("web") {
 		t.Fatal("何も書かなければ数えない")
 	}
+	// 判定の既定値 (ADR 0112 の追記 1 節で実データから決めた値)
+	if d.BaselineDays != 14 || d.MinBaselineDays != 7 || d.MinCount != 30 || d.BandFactor != 3 || d.MinSources != 20 || d.SourcesFactor != 3 ||
+		d.MinDayCount != 100 || d.DayFactor != 2 {
+		t.Fatalf("既定: %+v", d)
+	}
+}
+
+func TestEndpointDeniedSpikeJudgmentInvalid(t *testing.T) {
+	for _, c := range []struct{ add, want string }{
+		{"    baseline_days: 0\n    min_baseline_days: -1\n", "min_baseline_days"},
+		{"    min_baseline_days: 20\n", "min_baseline_days"},
+		{"    min_count: -1\n", "min_count"},
+		{"    band_factor: -1\n", "band_factor"},
+		{"    min_sources: -1\n", "min_sources"},
+		{"    sources_factor: -2\n", "sources_factor"},
+		{"    min_day_count: -1\n", "min_day_count"},
+		{"    day_factor: -1\n", "day_factor"},
+		{"    baseline_days: 400\n", "baseline_days"},
+	} {
+		_, err := Load(write(t, logsSource("    format: nginx_access\n")+"checks:\n"+deniedSpike+c.add))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: want %q, got %v", c.add, c.want, err)
+		}
+	}
+}
+
+// 超えた印を作り直すのに、平常帯の 2 倍の日数の窓の値が要る (ADR 0112 の追記 3 節)。保持がそれより短ければ誤り。
+func TestEndpointDeniedSpikeRetention(t *testing.T) {
+	body := logsSource("    format: nginx_access\n") + "checks:\n" + deniedSpike + "retention:\n  metrics: 20d\n"
+	if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), "retention") {
+		t.Fatalf("got %v", err)
+	}
+	body = logsSource("    format: nginx_access\n") + "checks:\n" + deniedSpike + "retention:\n  metrics: 30d\n"
+	if _, err := Load(write(t, body)); err != nil {
+		t.Fatal(err)
+	}
+	// 束を数えないなら確かめない
+	body = logsSource("    format: nginx_access\n") + "retention:\n  metrics: 20d\n"
+	if _, err := Load(write(t, body)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestEndpointDeniedSpikeLoad(t *testing.T) {
@@ -131,8 +172,14 @@ func FuzzDeniedGroup(f *testing.F) {
 	for _, s := range [][2]string{{"login", "/users/sign_in"}, {"app_api", "/api/v1/**"}, {"a|b", "/a"}, {"Login", "/a"}, {"", "/"}, {"a:b", "/a'b"}, {strings.Repeat("a", 33), `/a"b`}} {
 		f.Add(s[0], s[1])
 	}
+	ok := EndpointDeniedSpike{Statuses: []int{401}, Groups: []DeniedGroup{{Name: "login", Paths: []string{"/users/sign_in"}}}}
+	ok.applyDefaults()
+	if err := ok.validate(); err != nil {
+		f.Fatalf("正しい束が通らない (性質を確かめられない): %v", err)
+	}
 	f.Fuzz(func(t *testing.T, name, path string) {
 		d := EndpointDeniedSpike{Statuses: []int{401}, Groups: []DeniedGroup{{Name: name, Paths: []string{path}}}}
+		d.applyDefaults()
 		if d.validate() != nil {
 			return
 		}

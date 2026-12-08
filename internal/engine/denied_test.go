@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/CircleAround/arata/internal/allowlist"
+	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
 )
@@ -48,5 +51,54 @@ func TestDeniedSourceKey(t *testing.T) {
 	}
 	if deniedSourceKey(nil) != nil {
 		t.Fatal("allowlist が無ければ IP そのもの (nil)")
+	}
+}
+
+const deniedProfiles = `  fast:
+    window: 1h
+    min_severity: high
+    checks: [endpoint_denied_spike]
+  sdaily:
+    window: 24h
+    checks: [default-daily]
+checks:
+  endpoint_denied_spike:
+    sources: [web]
+    statuses: [401, 422]
+    groups: [{ name: login, paths: [/users/sign_in], methods: [POST] }]
+`
+
+// doctor: endpoint_denied_spike だけのソースは B を新しく読む (endpoint_denied_cost に読むプロファイルと 1 日分を出す)。
+// signup_burst の path_sources にもあるソースは、B に行が足されるだけでクエリは増えない (ADR 0112 の 3 節)。
+func TestDoctorEndpointDeniedCost(t *testing.T) {
+	doctorRows := func(profiles string) map[string]DoctorRow {
+		h := newHarnessWith(t, nginxSource, profiles)
+		h.logs.LogGroups = []string{"/app/nginx"}
+		h.logs.On("ispresent", cwlogstest.Response{Rows: []map[string]string{cwlogstest.Rows("@message", "x", "arata_matched", "1")}})
+		res := Doctor(context.Background(), h.cfg, h.deps, time.Hour)
+		rows := map[string]DoctorRow{}
+		for _, r := range res.Rows {
+			rows[r.Source+"/"+r.Item] = r
+		}
+		return rows
+	}
+	rows := doctorRows(deniedProfiles)
+	r := rows["web/endpoint_denied_cost"]
+	for _, want := range []string{"endpoint_denied_spike", "fast", "1 時間ずつ", "1 日分", "max_scan_gb が未設定"} {
+		if !strings.Contains(r.Detail, want) {
+			t.Errorf("endpoint_denied_cost lacks %q: %+v", want, r)
+		}
+	}
+	if r.Status != DoctorWarn || strings.Contains(r.Detail, "sdaily") {
+		t.Fatalf("endpoint_denied_cost: %+v", r) // sdaily は endpoint_denied_spike を入れていない
+	}
+	if _, ok := rows["web/signup_cost"]; ok {
+		t.Fatal("signup_burst を使わないソースに signup_cost は出さない")
+	}
+
+	rows = doctorRows(deniedProfiles + "  signup_burst: { path_sources: [web], paths: [/users], methods: [POST], success_statuses: [201] }\n")
+	r = rows["web/endpoint_denied_cost"]
+	if r.Status != DoctorOK || !strings.Contains(r.Detail, "signup_burst と同じクエリ") || !strings.Contains(r.Detail, "増えない") {
+		t.Fatalf("endpoint_denied_cost with signup_burst: %+v", r)
 	}
 }

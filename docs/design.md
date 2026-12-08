@@ -978,6 +978,7 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
 - 決定 (窓): 60 分の窓を、部品の長さ (1 時間か 15 分) の格子の上で滑らせ、始まりの日に数える。正時の窓がその時の値 (平常帯の材料)。
   時の値を `metrics_hourly` に置かない (ADR 0112 の追記 3 節): チェックが読む `Metrics` は時の行を日に足すので、時ごとの値を読めない。`signup_via_hour` と同じく日の値の key に時刻を入れる
 - 決定: IP は日の値・窓の値・finding に残さない。送り元の IP は部品の行 (既定 3 日で消える) にだけある
+- doctor: `endpoint_denied_cost` の行に、B を新しく読むか (signup_burst の `path_sources` に無いソース。読むプロファイルと「1 日に読むのは 1 日分」)、B に行を足すだけか (クエリは増えない) を出す
 
 ### 2-3. ALB のアクセスログから http_access を取る (提案。未実装・未確認)
 
@@ -1762,6 +1763,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | user_path_breadth | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が触った型の異なりの数が、本人とアプリの平常帯を超え。決定: ADR 0071 | low |
 | rate_limited_ip | daily | http_access (+ `user_sources` を書けば http_user) | アプリの回数の制限 (既定 429) が 1 日に `min_count` (既定 20) 以上返った IP。同じ IP からログインできた利用者の数 (`ip_users`) を添える。平常帯は持たない。決定: ADR 0094 の 2 節 | low |
 | signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。同じ /24・/48 の束の集中 (`prefix_min_count`。2 つ以上の送り元) は medium、同じ日に方法の偏り・罠の当たりが重なれば high。方法 (`via`) ごとの時の数の平常帯超えは medium。`signup_waf` を書けば、平常で珍しい JA4 の作成の POST の集中も medium (束に重なれば束を high)。hourly と daily の両方に入る。決定: ADR 0098 の 3 節・0106 の 4 節 | high |
+| endpoint_denied_spike | hourly | http_denied (`sources` の http_access のソースで、`groups`・`statuses` を書いたとき。日の値 `endpoint_denied_window` など) | 束ごとの 60 分の窓の件数が `min_count` 以上かつ同じ UTC の時の平常帯 (直近 `baseline_days` の読んだ日の最大。超えた印のある日は外す。半分以上なら入れる) の `band_factor` 倍以上で medium、異なる送り元の数も `min_sources` 以上かつ平常帯の `sources_factor` 倍以上で high。読み終えた日の件数が `min_day_count` 以上かつ中央値の `day_factor` 倍を超えたら medium。hourly と daily の両方に入る。決定: ADR 0112 | high |
 | user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105 | critical |
 | user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。hourly と daily の両方に入る。決定: ADR 0099 | critical |
 | trap_hit | hourly | http_user_activity (`sources` のソース) | アプリの罠に当たった送り元。`lock` があれば high、`record` か知らない結果があれば medium。`skip` は報告しない。`names` で数える罠を絞れる。hourly と daily の両方に入る。決定: ADR 0106 の 1 節 | high |
@@ -1817,6 +1819,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 |---|---|---|---|---|
 | user_denied / user_id_enumeration / user_path_breadth | event | `<kind>:<id>` | 重大度 + 理由 (user_id_enumeration は型ごとの理由) | 材料は 2-7 の日の値。1 日の値が下限以上で、本人の平常帯 (`baseline_days` 日の中央値 × `factor`) とアプリの平常帯 (記録のある日の、その日いちばん多かった利用者の値の中央値 × `app_factor`) を超える。user_denied と user_id_enumeration は窓 (`window` 日の和) でも判定する |
 | signup_burst | event | `<ip>\|<日>`、`prefix\|<束>\|<日>`、`via=<方法>\|<日>`、`ja4=<JA4>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
+| endpoint_denied_spike | event | `<ソース>:<束>\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | 材料は 2-18 の日の値。日をまたぐ一続きは最初の窓の日の Key。超えた印は日の値から日の順に作り直す (finding・片付けに依らない。`retention.metrics` は 2 × `baseline_days` + 2 日以上を config check が確かめる)。件数だけの medium は同じ Key のまま high に上がる |
 | user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
 | user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば同じ Key のまま critical に上がる |
 | trap_hit | event | `ip\|<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-14 の日の値。複数のソースは足す。`source_ips` は対象外、`shared_sources` は数えて印を付ける。同じ /24・/48 の別の送り元の当たりを `related`・`same_prefix_ips` で指す。record の後に lock が来れば同じ Key のまま high に上がる。証拠の集合 (`names`・`kinds`・`results`・`ids`) を data に置く (ADR 0106 の 6 節) |
