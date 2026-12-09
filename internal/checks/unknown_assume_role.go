@@ -18,6 +18,8 @@ import (
 // 報告しなかった分は、行き先のアカウントごとに info で 1 行残す (Key は known-destination:<アカウント>)。
 // 決定 (ADR 0120): 内部の向きで、呼び出し元とロールが既知リストの assume_pairs の期限内の項目に当たる引き受けは報告しない
 // (require_mfa の項目は MFA ありだけ)。報告しなかった分は、呼び出し元ごとに info で 1 行残す (Key は known-pair:<呼び出し元>)。
+// 決定 (ADR 0121): 内向きで、外部アカウントとロールが assume_pairs の caller_account の期限内の項目に当たる引き受けも報告しない
+// (require_mfa の項目は MFA ありだけ)。報告しなかった分は、外部アカウントごとに info で 1 行残す (Key は known-inbound-pair:<外部アカウント>)。
 // 決定: AWS サービス主体 (EC2 / Lambda などがインスタンスロールを引き受けるもの) は対象外。
 // 決定 (ADR 0055): OIDC での引き受け (AssumeRoleWithWebIdentity) も対象外 (oidc_assume_role が扱う)。
 // 決定 (設計書 6 章): 引き受けの向き (外向き / 内向き / 内部) と MFA の有無を規則で決め、見出しと data に出す。
@@ -186,32 +188,43 @@ func IsKnownDestinationLine(key string, data map[string]any) (account string, ok
 // KnownPairKeyPrefix は、組に当たって報告しなかった引き受けをまとめた info の行の Key の先頭 (後ろに呼び出し元の ARN)。
 const KnownPairKeyPrefix = "known-pair:"
 
+// KnownInboundPairKeyPrefix は、内向きの組に当たって報告しなかった引き受けをまとめた info の行の Key の先頭 (後ろに外部アカウント。ADR 0121)。
+const KnownInboundPairKeyPrefix = "known-inbound-pair:"
+
 // pairOf は、引き受け p (呼び出し元 caller) が既知リストの assume_pairs の組に当たるかを返す。mfa は MFA ありと確かめられたか。
-// 決定 (ADR 0120): 組は内部の向き (呼び出し元とロールが同じアカウント) にだけ効く。外向きは assume_destinations が扱い、内向き・向きが決まらない
-// 引き受けには効かせない。root の呼び出し元 (アカウントしか分からない記録を含む) は当てない。
+// 決定 (ADR 0120): caller / caller_pattern の組は内部の向き (呼び出し元とロールが同じアカウント) にだけ効く。root の呼び出し元 (アカウントしか分からない記録を含む) は当てない。
+// 決定 (ADR 0121): caller_account の組は内向き (呼び出し元が別のアカウント、ロールが監査対象のアカウント) にだけ効き、呼び出し元のアカウントで当てる
+// (ロール側の記録に呼び出した主体は残らない)。外向きは assume_destinations が扱い、向きが決まらない引き受けにはどちらも効かせない。
 func pairOf(al *allowlist.List, p assumeParties, caller string, mfa bool, at time.Time) (*allowlist.PairEntry, allowlist.PairStatus) {
-	if al == nil || p.direction != dirInternal || p.callerAccount != p.roleAccount || p.callerLabel == "root" {
-		return nil, allowlist.PairUnknown
+	switch {
+	case al == nil:
+	case p.direction == dirInternal && p.callerAccount == p.roleAccount && p.callerLabel != "root":
+		return al.AssumePair(caller, p.roleLabel, mfa, at)
+	case p.direction == dirInbound && p.callerAccount != p.roleAccount && p.callerAccount != "":
+		return al.AssumeInboundPair(p.callerAccount, p.roleLabel, mfa, at)
 	}
-	return al.AssumePair(caller, p.roleLabel, mfa, at)
+	return nil, allowlist.PairUnknown
 }
 
 // KnownPairOf は、unknown_assume_role の finding の data が、組に当たる条件 (ADR 0120) を at 時点で満たすかを返す。
 // 満たすのは、direction が internal・caller と role_arn が同じアカウントの ARN として読め、caller_account・role_account と一致し、
 // 期限内の項目に当たる (require_mfa の項目なら mfa が true) とき。人が既知リストを直した後の解消 (engine) が使う。
+// 決定 (ADR 0121): direction が inbound なら、caller と role_arn が別のアカウントの ARN として読め、caller_account・role_account と一致し、
+// caller_account の期限内の項目に当たるとき。
 // data はストアから読み戻した値 (元はログ由来) なので、決まった形のときだけ当てる。
 func KnownPairOf(al *allowlist.List, data map[string]any, at time.Time) (*allowlist.PairEntry, bool) {
-	if dataStr(data, "direction") != dirInternal {
+	dir := dataStr(data, "direction")
+	if dir != dirInternal && dir != dirInbound {
 		return nil, false
 	}
 	caller := dataStr(data, "caller")
 	c := assumeCallerRe.FindStringSubmatch(caller)
 	r := assumeRoleRe.FindStringSubmatch(dataStr(data, "role_arn"))
-	if c == nil || r == nil || len(c[2]) > maxAssumeLabel || len(r[2]) > maxAssumeLabel || c[1] != r[1] ||
+	if c == nil || r == nil || len(c[2]) > maxAssumeLabel || len(r[2]) > maxAssumeLabel || (c[1] == r[1]) != (dir == dirInternal) ||
 		c[1] != dataStr(data, "caller_account") || r[1] != dataStr(data, "role_account") {
 		return nil, false
 	}
-	p := assumeParties{direction: dirInternal, callerAccount: c[1], roleAccount: r[1], callerLabel: c[2], roleLabel: r[2]}
+	p := assumeParties{direction: dir, callerAccount: c[1], roleAccount: r[1], callerLabel: c[2], roleLabel: r[2]}
 	e, st := pairOf(al, p, caller, AssumedWithMFA(data), at)
 	return e, st == allowlist.PairApproved
 }
@@ -224,6 +237,14 @@ func IsKnownPairLine(key string, data map[string]any) (caller string, ok bool) {
 	return strings.TrimPrefix(key, KnownPairKeyPrefix), true
 }
 
+// IsKnownInboundPairLine は、finding が「内向きの組に当たって報告しなかった引き受けをまとめた info の行」(ADR 0121) か。外部アカウントも返す。
+func IsKnownInboundPairLine(key string, data map[string]any) (account string, ok bool) {
+	if v, _ := data["known_pair"].(bool); !v || dataStr(data, "direction") != dirInbound || !strings.HasPrefix(key, KnownInboundPairKeyPrefix) {
+		return "", false
+	}
+	return strings.TrimPrefix(key, KnownInboundPairKeyPrefix), true
+}
+
 // pairNotes は、組が既知リストにあるのに報告するときに、見出しの括弧の中へ足す理由。
 var pairNotes = map[allowlist.PairStatus]string{
 	allowlist.PairMFARequired: "。呼び出し元とロールの組は既知だが、MFA ありと確かめられないので報告",
@@ -233,8 +254,8 @@ var pairNotes = map[allowlist.PairStatus]string{
 // knownPairAgg は、組に当たって報告しなかった引き受けの、呼び出し元ごとの集計。
 type knownPairAgg struct {
 	*eventAgg
-	label, account      string
-	roles, subjects, mf map[string]bool
+	label, account               string
+	callers, roles, subjects, mf map[string]bool
 }
 
 // destinationNotes は、行き先が既知リストにあるのに報告するときに、見出しの括弧の中へ足す理由。
@@ -429,15 +450,21 @@ func (c UnknownAssumeRole) Evaluate(ctx context.Context, q store.Query, w collec
 			a.extra["destination_status"] = string(destStatus)
 		}
 		// 決定 (ADR 0120): 内部の向きで組に当たる引き受けは報告しない。MFA の判定は上と同じ (不明・混在は「MFA ありと確かめられない」)
+		// 決定 (ADR 0121): 内向きは caller_account の組に当て、外部アカウントごとにまとめる (Key は known-inbound-pair:<アカウント>)
 		pair, pairStatus := pairOf(al, p, a.caller, mfa == mfaYes, w.To)
 		if pairStatus == allowlist.PairApproved {
-			kp, ok := pairs[a.caller]
+			k := KnownPairKeyPrefix + a.caller
+			if pair.Inbound() {
+				k = KnownInboundPairKeyPrefix + p.callerAccount
+			}
+			kp, ok := pairs[k]
 			if !ok {
-				kp = &knownPairAgg{eventAgg: newEventAgg(), label: p.callerLabel, account: p.callerAccount, roles: map[string]bool{}, subjects: map[string]bool{}, mf: map[string]bool{}}
-				pairs[a.caller] = kp
+				kp = &knownPairAgg{eventAgg: newEventAgg(), label: p.callerLabel, account: p.callerAccount,
+					callers: map[string]bool{}, roles: map[string]bool{}, subjects: map[string]bool{}, mf: map[string]bool{}}
+				pairs[k] = kp
 			}
 			kp.merge(a.eventAgg)
-			kp.roles[a.role], kp.subjects[pair.Subject()], kp.mf[mfa] = true, true, true
+			kp.callers[a.caller], kp.roles[a.role], kp.subjects[pair.Subject()], kp.mf[mfa] = true, true, true, true
 			if a.extra["has_errors"] == true {
 				kp.extra["has_errors"] = true
 			}
@@ -501,7 +528,8 @@ func (c UnknownAssumeRole) Evaluate(ctx context.Context, q store.Query, w collec
 	}
 	// 決定 (ADR 0120): 組に当たって報告しなかった分も黙って消さない。呼び出し元ごとに info で 1 行出す (Fingerprint は固定。理由は上と同じ)。
 	// caller / role_arn は持たせない (approve が主体として読む項目。この行を主体の承認の対象にしない)。呼び出し元は pair_caller
-	for caller, kp := range pairs {
+	// 決定 (ADR 0121): 内向きの行は外部アカウントごと。呼び出し元は主体ではないので pair_caller を持たせず、記録の呼び出し元の ARN を callers に出す
+	for k, kp := range pairs {
 		mfa := mfaMixed
 		if len(kp.mf) == 1 {
 			for v := range kp.mf {
@@ -509,20 +537,29 @@ func (c UnknownAssumeRole) Evaluate(ctx context.Context, q store.Query, w collec
 			}
 		}
 		kp.extra["known_pair"] = true
-		kp.extra["pair_caller"] = caller
 		kp.extra["caller_account"] = kp.account
-		kp.extra["direction"] = dirInternal
 		kp.extra["mfa"] = mfa
 		kp.extra["roles"] = capList(sortedKeys(kp.roles), maxKnownDestinationList)
 		kp.extra["roles_total"] = len(kp.roles)
 		kp.extra["allowlist_subjects"] = sortedKeys(kp.subjects)
-		k := KnownPairKeyPrefix + caller
+		summary := fmt.Sprintf("既知の組 (assume_pairs) に当たる、自アカウントの %s の引き受け %d 回は報告していない (ロール %d)", kp.label, kp.count, len(kp.roles))
+		fp := "known-pair"
+		if strings.HasPrefix(k, KnownInboundPairKeyPrefix) {
+			kp.extra["direction"] = dirInbound
+			kp.extra["callers"] = capList(sortedKeys(kp.callers), maxKnownDestinationList)
+			kp.extra["callers_total"] = len(kp.callers)
+			summary = fmt.Sprintf("既知の組 (assume_pairs) に当たる、外部アカウント %s からの引き受け %d 回は報告していない (ロール %d)", kp.account, kp.count, len(kp.roles))
+			fp = "known-inbound-pair"
+		} else {
+			kp.extra["direction"] = dirInternal
+			kp.extra["pair_caller"] = strings.TrimPrefix(k, KnownPairKeyPrefix)
+		}
 		obs[k] = Observation{
 			Check:       c.Name(),
 			Key:         k,
 			Severity:    Info,
-			Summary:     fmt.Sprintf("既知の組 (assume_pairs) に当たる、自アカウントの %s の引き受け %d 回は報告していない (ロール %d)", kp.label, kp.count, len(kp.roles)),
-			Fingerprint: fingerprint(Info, nil, "known-pair"),
+			Summary:     summary,
+			Fingerprint: fingerprint(Info, nil, fp),
 			Data:        kp.data(),
 		}
 	}

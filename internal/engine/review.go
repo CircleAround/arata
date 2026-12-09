@@ -192,6 +192,9 @@ func subjectPrincipal(f store.Finding) (string, record.PrincipalKind, error) {
 		if _, ok := checks.IsKnownPairLine(f.Key, f.Data); ok {
 			return "", "", fmt.Errorf("%w: this line only records assumptions that were not reported (known caller and role pair in assume_pairs); there is nothing to approve", errNotApprovable)
 		}
+		if _, ok := checks.IsKnownInboundPairLine(f.Key, f.Data); ok {
+			return "", "", fmt.Errorf("%w: this line only records assumptions that were not reported (known external account and role pair in assume_pairs); there is nothing to approve", errNotApprovable)
+		}
 		arn, kind = str(f.Data["caller"]), str(f.Data["caller_kind"])
 	case "iam_changes":
 		arn, kind = str(f.Data["principal"]), str(f.Data["principal_kind"])
@@ -251,6 +254,7 @@ const (
 //
 // 決定 (ADR 0120): unknown_assume_role は、内部の引き受けの組が assume_pairs で既知になったときも解消する (条件はチェックが報告しない条件と同じ。
 // require_mfa の項目なら finding の mfa が true)。組に当たって報告しなかった分の info の行は、呼び出し元の期限内の項目が無くなったら解消する。
+// 決定 (ADR 0121): 内向きの組 (caller_account) も同じ。理由の名前も同じ (known_pair・pair_removed)。info の行は外部アカウントの期限内の項目が無くなったら解消する。
 func allowlistResolution(al *allowlist.List, f store.Finding, at time.Time) (reason, subject string) {
 	if f.Check == "oidc_assume_role" {
 		if role, ok := checks.IsKnownOIDCLine(f.Key, f.Data); ok {
@@ -273,6 +277,12 @@ func allowlistResolution(al *allowlist.List, f store.Finding, at time.Time) (rea
 		}
 		if caller, ok := checks.IsKnownPairLine(f.Key, f.Data); ok {
 			if al.HasAssumePair(caller, at) {
+				return "", ""
+			}
+			return ReasonPairRemoved, ""
+		}
+		if account, ok := checks.IsKnownInboundPairLine(f.Key, f.Data); ok {
+			if al.HasInboundPair(account, at) {
 				return "", ""
 			}
 			return ReasonPairRemoved, ""

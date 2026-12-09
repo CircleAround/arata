@@ -52,7 +52,7 @@ assume_destinations:
     # roles: ["ReadOnly", "ops-*"]   # 書けばこのロールだけ (ロール名の glob。ARN の role/ より後ろ)
 # 自アカウントの中の引き受けで、既知の「呼び出し元 × ロール」の組 (ADR 0120)。unknown_assume_role は、内部の向きで、ここの期限内の項目に当たる
 # (require_mfa: true なら MFA あり) 引き受けだけを報告しない (呼び出し元ごとに info の 1 行に件数を残す)。呼び出し元は主体として承認されない
-# (その人のほかのロールへの引き受けと、new_principal・iam_changes などは今までどおり)。外向きは assume_destinations。arata approve はここを書かない (人が書く)
+# (その人のほかのロールへの引き受けと、new_principal・iam_changes などは今までどおり)。外向きは assume_destinations。内向きは caller_account の項目 (下)。arata approve はここを書かない (人が書く)
 assume_pairs:
   - caller: arn:aws:iam::123456789012:user/alice   # caller (完全一致) か caller_pattern (glob。例 arn:aws:iam::123456789012:role/ops-*) のどちらか 1 つ。root は書けない
     roles:                                          # 必須。ロール名の glob (ARN の role/ より後ろ)。* だけは書けない
@@ -64,6 +64,17 @@ assume_pairs:
     approved_by: alice
     approved_at: 2026-12-09
     # expires: 2027-03-31        # 任意。過ぎたら再び報告される (config check が warn にする)
+  # 内向き (ADR 0121): 外部アカウント (取引先など) の社員が、自アカウントの決まったロールへスイッチロールする。caller の代わりに caller_account を書く。
+  # ロール側の記録には呼び出した主体が残らないので、外部アカウントで当てる (アカウントは主体として承認されない。そのアカウントのほかのロールへの引き受けは high のまま)。
+  # コンソールのスイッチロールはロール側の記録に MFA が残らない (MFA 不明) ので require_mfa: false で書き、MFA はロールの信頼ポリシーの Condition で求める。
+  # この例のアカウントは上の principals の account: で承認済みで、組が効かない (config check が warn にする) ので、コメントにしている
+  # - caller_account: "111122223333"   # 12 桁を文字列で書く
+  #   roles: [partner-developers]
+  #   require_mfa: false
+  #   note: 取引先の開発会社の社員がコンソールからスイッチロールする。信頼ポリシーで MFA を求めている
+  #   approved_by: alice
+  #   approved_at: 2026-12-09
+  #   expires: 2027-03-31
 # OIDC でのロールの引き受け (GitHub Actions など) の、既知の入り口 (ADR 0055)。oidc_assume_role は (プロバイダ, sub, ロール) の組をここと比べる。
 # ロールがここに無ければ medium、ロールはあるが入り口 (リポジトリ・ブランチ・environment) が無ければ high。principals (主体の承認) とは別で、
 # ロールを principals で承認しても入り口は既知にならない。arata approve はここを書かない (人が書く)

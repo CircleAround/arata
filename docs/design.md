@@ -1542,6 +1542,10 @@ assume_pairs:                    # 自アカウントの中の引き受けで、
     roles: ["cdk-hnb659fds-deploy-role-123456789012-*", "cdk-hnb659fds-lookup-role-123456789012-*"]
     require_mfa: false
     note: cdk deploy のたびに bootstrap のロールを引き受ける
+  - caller_account: "111122223333"   # 内向き (ADR 0121): 外部アカウント × 自アカウントのロール。アカウントは承認しない
+    roles: [partner-developers]
+    require_mfa: false             # コンソールのスイッチロールはロール側の記録に MFA が残らない。MFA は信頼ポリシーで求める
+    note: 取引先の社員がコンソールからスイッチロールする
 oidc_subjects:                   # OIDC でのロールの引き受けの、既知の入り口 (ADR 0055)。principals (主体の承認) とは別
   - provider: token.actions.githubusercontent.com
     role: arn:aws:iam::123456789012:role/gha-deploy
@@ -1723,6 +1727,14 @@ client_fingerprints:             # ブラウザ・アプリの UA を名乗る�
   - 呼び出し元は `caller` (完全一致) か `caller_pattern` (glob) のどちらか 1 つ。自アカウントの主体の形 (12 桁を固定し、`user/`・`role/`・`assumed-role/`・`federated-user/` で始まる) で、
     root は書けず当たらない。`caller_pattern` は種類の後ろに固定の文字が要る。`roles` (必須) は `assume_destinations` の `roles` と同じ形で、`*` `?` `/` だけの glob は書けない。
     `require_mfa` (true / false) と `note` は必須。`expires` は principals と同じ
+- 決定 (ADR 0121): `assume_pairs` の項目は、`caller` / `caller_pattern` の代わりに `caller_account` (外部アカウントの 12 桁) を書ける。`caller_account` の項目は内向き
+  (外部アカウントが自アカウントのロールを引き受ける) にだけ効き、**内向き・呼び出し元のアカウントとロールの名前が期限内の項目に当たる・`require_mfa: true` なら MFA あり** の全部を満たす引き受けを報告しない。
+  `caller` / `caller_pattern` の項目は内向きに効かず、`caller_account` の項目は内部に効かない (外向き・内部・内向きは向きで分かれ、1 つの引き受けに 2 つの節は効かない)。
+  - ロール側の記録には呼び出した主体が残らない (呼び出し元は `arn:aws:iam::<外部>:root`) ので、アカウントで当てる。記録が外部の主体の ARN を持つ内向きも、そのアカウントの項目に当てる。外部アカウントを主体として承認しない
+  - MFA は記録から決める (内部と同じ規則)。コンソールのスイッチロールのロール側の記録は「不明」なので `require_mfa: true` の項目に当たらず、`pair_status: mfa_required` で high のまま。
+    信頼ポリシーの `aws:MultiFactorAuthPresent` では確かめない (arata は今の信頼ポリシーを持たない。CloudTrail の CreateRole・UpdateAssumeRolePolicy の要約だけで、Condition の中身は残さない。ADR 0121 の検討した選択肢)
+  - 報告しなかった分は外部アカウントごとに info の 1 行 (Key `known-inbound-pair:<アカウント>`。data は `known_pair`・`caller_account`・`direction: inbound`・`mfa`・`callers`・`roles`・`allowlist_subjects` など)。Fingerprint は固定
+  - `config check` は、`principals` の `account:` で承認済みのアカウントを書いた項目を warn にする (組が効かない)
   - 報告しなかった分は、呼び出し元ごとに info で 1 行出す (Key は `known-pair:<呼び出し元の ARN>`。data に `known_pair`・`pair_caller`・`roles`・`count`・`mfa`・`allowlist_subjects`)。
     Fingerprint は固定。`caller` / `role_arn` は持たせない (approve の対象にしない)
   - 組があるのに報告するときは、data に `pair_status` (`mfa_required` / `expired`) を出し、見出しの括弧に理由を足す。Key・重大度・Fingerprint は変えない
@@ -1798,6 +1810,8 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
   unknown_assume_role のうち、内部で、data の `caller` と `role_arn` が同じ 12 桁のアカウントの ARN として読め `caller_account`・`role_account` と一致し、期限内の項目に当たる
   (`require_mfa` なら finding の `mfa` が true) ものを resolved にし、`resolved_reason: known_pair` と `allowlist_subject` を残す。
   組に当たって報告しなかった分の info の行は、その呼び出し元の期限内の項目が無くなったら resolved にする (`resolved_reason: pair_removed`)。
+  決定 (ADR 0121): 内向きの finding も同じ (data の `caller` と `role_arn` が別の 12 桁のアカウントの ARN として読め、`caller_account`・`role_account` と一致し、`caller_account` の期限内の項目に当たる)。
+  内向きの info の行 (`known-inbound-pair:`) は、その外部アカウントの期限内の項目が無くなったら resolved にする (`resolved_reason: pair_removed`)。
 - 決定 (ADR 0055): `oidc_subjects` による解消も、evaluate の冒頭でする (approve は `oidc_subjects` を書かないので、経路は人が既知リストを直したときだけ)。
   open / acked / snoozed の oidc_assume_role のうち、知らない組として報告した finding (`reasons` が `unknown_subject` だけ) の組が期限内の項目に一致するものを
   resolved にし、`resolved_reason: known_oidc_subject` と `allowlist_subject` を残す。時間帯・送信元の外の finding と平常帯の行は解消しない (入り口は既に既知)。

@@ -108,3 +108,12 @@ assume_pairs:
   - 項目が残り続ける: 担当が変わったら項目を消す。期限のある仕事なら `expires` を書く (`config check` が期限切れを warn にし、週次の報告が期限の近い項目を出す)
 - `config check` の件数の行に `assume_pairs N` が増える (ゴールデン `config_check.txt` / `config_check.json` を更新)
 - data に `pair_status` (報告した finding) と、info の行の項目 (`known_pair` など) が増える。項目の追加なので互換 (ADR 0054)
+
+## 追記 (2026-12-09): 内向きの組 (ADR 0121)
+
+決定の 5 は、内向き (外部アカウントの主体が自アカウントのロールを引き受ける) を「ロール側の記録に呼び出し元のアカウントしか残らないので、今までどおり `principals` の `account:`」とした。
+`account:` はそのアカウントの全主体を承認して広すぎるため、ADR 0121 でこの節に `caller_account` (外部アカウントの 12 桁) の形を足し、内向きの組を書けるようにした。
+
+- 向きで分ける: `caller` / `caller_pattern` の項目は内部の向きだけ、`caller_account` の項目は内向きだけに効く。外向きは ADR 0047 の `assume_destinations` だけ。1 つの引き受けに 2 つが効くことは無い
+- 呼び出し元を主体として承認しないこと、`roles`・`require_mfa`・`note` が必須であること、MFA の判定の規則、approve が書かないことは、この ADR のまま
+- 内向きの info の行は外部アカウントごとで、Key の先頭を `known-inbound-pair:` に分けた (この ADR の `known-pair:<呼び出し元>` の行は内部だけ)

@@ -23,9 +23,9 @@ PR は提案で、承認するのは差分を見てマージする人 (上の原
        tags: [deploy]                                # 任意。語彙は下
    ```
 
-2. `arata config check -c <arata.yaml>` を実行し、`ng` と `warn` (同じ主体の重複、行き先の重複・期限切れ、組 (`assume_pairs`) の重複・期限切れ・principals で承認済みの呼び出し元、人の多い送信元の `source_ips` との重なり・広すぎる範囲・期限切れ) が無いことを確かめる (AWS にもストアにも繋がない)
+2. `arata config check -c <arata.yaml>` を実行し、`ng` と `warn` (同じ主体の重複、行き先の重複・期限切れ、組 (`assume_pairs`) の重複・期限切れ・principals で承認済みの呼び出し元と外部アカウント、人の多い送信元の `source_ips` との重なり・広すぎる範囲・期限切れ) が無いことを確かめる (AWS にもストアにも繋がない)
 3. PR の本文に、finding の `id`・承認の対象・承認してよい理由 (下の目安に照らして) を書く。ARN やアカウント ID を、リポジトリの外 (公開の場所) に書かない
-4. 人が差分を見てマージする。次の run が、一致する finding を allowlisted として解消する (resolve は要らない)。行き先 (`assume_destinations`。下の「行き先を既知にする」) を足したときは、外向き・MFA ありの finding が known_destination として、組 (`assume_pairs`。下の「呼び出し元 × ロールの組を既知にする」) を足したときは、当たる内部の finding が known_pair として、OIDC の入り口 (`oidc_subjects`。書き方は `arata help ai playbook oidc_assume_role`) を足したときは、その入り口の finding が known_oidc_subject として解消する (ack 済みのものも)
+4. 人が差分を見てマージする。次の run が、一致する finding を allowlisted として解消する (resolve は要らない)。行き先 (`assume_destinations`。下の「行き先を既知にする」) を足したときは、外向き・MFA ありの finding が known_destination として、組 (`assume_pairs`。下の「呼び出し元 × ロールの組を既知にする」) を足したときは、当たる内部・内向きの finding が known_pair として、OIDC の入り口 (`oidc_subjects`。書き方は `arata help ai playbook oidc_assume_role`) を足したときは、その入り口の finding が known_oidc_subject として解消する (ack 済みのものも)
 
 主体の承認ではないもの (下の「approve ではなく ack / snooze / resolve にするもの」) は PR では止まらない。ack / snooze / resolve を人に提案する。
 
@@ -67,13 +67,13 @@ assume_destinations:                # principals とは別の節。account: の�
 
 ## 呼び出し元 × ロールの組を既知にする (assume_pairs)
 
-自アカウントの決まった主体が、自アカウントの決まったロールを繰り返し引き受けるのが通常業務のとき (例: `cdk deploy` のたびに CDK の bootstrap のロール)、unknown_assume_role は内部の引き受けを組ごとに high で報告する。呼び出し元を承認すると、その人の**すべての引き受けと new_principal・iam_changes などまで止まる**。代わりに組を `assume_pairs` に書く (ADR 0120。形は `arata help ai`、CDK の例は `arata help ai playbook unknown_assume_role`)。
+自アカウントの決まった主体が、自アカウントの決まったロールを繰り返し引き受けるのが通常業務のとき (例: `cdk deploy` のたびに CDK の bootstrap のロール)、unknown_assume_role は内部の引き受けを組ごとに high で報告する。呼び出し元を承認すると、その人の**すべての引き受けと new_principal・iam_changes などまで止まる**。代わりに組を `assume_pairs` に書く (ADR 0120。形は `arata help ai`、CDK の例は `arata help ai playbook unknown_assume_role`)。外部アカウント (取引先など) の社員が自アカウントの決まったロールへスイッチロールする (内向き) なら、`account:` でアカウント全体を承認せず、`caller_account` の組を書く (ADR 0121)。
 
-- 項目: `caller` (完全一致) か `caller_pattern` (glob。例 `arn:aws:iam::123456789012:role/ops-*`) のどちらか 1 つ、`roles` (ロール名の glob)・`require_mfa` (true / false)・`note` は必須、`approved_by`・`approved_at`・`expires` は任意。root・アカウントを固定しない glob・`user/*` のような種類だけの glob・`*` だけの `roles` は書けない
-- 報告されなくなるのは、内部・この呼び出し元・このロール (`require_mfa: true` なら MFA あり) の引き受けだけ (呼び出し元ごとの info の 1 行に件数が残る)。外向き・内向き・ほかのロールは high のまま。長期のアクセスキーでの呼び出し (`mfa: unknown`) は `require_mfa: false` でしか当たらない
+- 項目: `caller` (完全一致) か `caller_pattern` (glob。例 `arn:aws:iam::123456789012:role/ops-*`) か `caller_account` (内向き。外部アカウントの 12 桁。例 `"111122223333"`) のどれか 1 つ、`roles` (ロール名の glob)・`require_mfa` (true / false)・`note` は必須、`approved_by`・`approved_at`・`expires` は任意。root・アカウントを固定しない glob・`user/*` のような種類だけの glob・`*` だけの `roles` は書けない
+- 報告されなくなるのは、内部・この呼び出し元・このロール (`caller_account` なら内向き・この外部アカウント・このロール。`require_mfa: true` なら MFA あり) の引き受けだけ (呼び出し元ごと、内向きは外部アカウントごとの info の 1 行に件数が残る)。外向き・ほかのロールは high のまま。長期のアクセスキーでの呼び出しと、内向きのコンソールのスイッチロール (ロール側の記録に MFA が残らない) は `mfa: unknown` なので `require_mfa: false` でしか当たらない。内向きの MFA はロールの信頼ポリシーの Condition (`aws:MultiFactorAuthPresent`) で求める (arata は信頼ポリシーを確かめない。外す変更は iam_changes が報告する)
 - **`arata approve` は組を書かない。** 人が PR で足し、`arata config check` を通す。次の run が、当たる finding (ack 済みを含む) を known_pair として解消する
 - **目安**: 誰が・なぜそのロールを繰り返し引き受けるかを説明でき、ロールを決まった名前か接頭辞の glob で書ける。1 回きり (resolve で足りる)・管理者のロール・誰か分からない呼び出し元は書かない
-- **残るリスク** (提案に書き添える): 組に書いた人の認証情報が漏れると、組のロールへの引き受けは報告されない (組のロールでの操作は iam_changes・principal_new_source などで見る)。担当が変わったら項目を消す。`principals` で承認済みの主体を組に書いても効かない (`arata config check` が warn)
+- **残るリスク** (提案に書き添える): 組に書いた人の認証情報が漏れると、組のロールへの引き受けは報告されない (組のロールでの操作は iam_changes・principal_new_source などで見る)。担当が変わったら項目を消す。`principals` で承認済みの主体・`account:` で承認済みのアカウントを組に書いても効かない (`arata config check` が warn)。内向きの組は、外部アカウントの中の誰が引き受けたかを区別しない (ロール側の記録に無い。組のロールの権限は小さく保つ)
 
 ## 人の多い送信元 (shared_sources)
 
