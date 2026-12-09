@@ -53,6 +53,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"account_suspension_open": "解除されないまま open_days を過ぎた凍結が、種類ごとの max_open を超えた (state 型。low、罠の凍結 system は medium)。設定は account_suspension を読む (ADR 0106)",
 	"waf_label_spike":         "WAF のマネージドのラベル (ATP・ACFP) の時の数が、時間帯の平常帯を超えた (medium)。labels と、waf_managed_labels の collect: hourly のソースが要る。クエリを足さない (ADR 0106)",
 	"endpoint_denied_spike":   "入口の束 (ログイン・登録・再設定・API など) への拒否の 60 分の件数が、時間帯の平常帯を超えた (medium)。異なる送り元の数も超えれば high (IP を替える詰め込み・総当たり)。sources・statuses・groups が要る。signup_burst と同じクエリ B に行を足す (ADR 0112)",
+	"dest_fanout":             "1 つの送り元 (IP・/24・/64) が 60 分に多くの別の宛先へ、再設定の申し込み・確認メールの再送・ログインを送った (列挙・乗っ取りの下調べ。medium、多ければ・Tor・怪しい IP の一覧なら high)。アプリの dest の行 (arata help ai dest) と sources・ops が要る。クエリ D が 1 本増える (ADR 0117)",
 	"signup_waf_risk":         "危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)",
 	"user_multi_source":       "同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)",
 	"client_mismatch":         "TLS の指紋 (JA4) と User-Agent の名乗りの食い違い (アプリ・ブラウザのふりをした道具)。sources と families が要る。WAF のログのクエリが 1 本増える (high / medium。ADR 0100)",
@@ -178,6 +179,12 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"trap_hit.waf_paths":                          "罠の入口のパス (glob の全体一致・大小文字を問わない。メソッドは問わない)。signup_waf で送り元の JA4 を引く。signup_waf.sources が要る",
 	"dest_fanout.sources":                         "送り元ごとの宛先の数を数えるソースの id (request_lines で request.dest を書き、ip を取り出すもの)。空なら読まない。宛先の値は部品の行にだけ残す。集計条件 (ADR 0117。arata help ai dest)",
 	"dest_fanout.ops":                             "数える入口 (アプリの dest の行の op。例 [reset_request, confirm_resend, login_failure]。小文字と _ の 32 文字まで、16 まで)。sources を書いたら要る。集計条件",
+	"dest_fanout.min_dests":                       "IP の 60 分の窓の宛先の数がこれ以上で medium (ふつうの送り元は 2 まで。案の値)",
+	"dest_fanout.high_dests":                      "IP の窓の宛先の数がこれ以上で high",
+	"dest_fanout.group_min_dests":                 "まとまり (IPv4 の /24・IPv6 の /64。窓の IP が 2 つ以上) の宛先の数がこれ以上で medium (携帯の網は多くの利用者が同じ /24 にいるので高めに)。中継の出口・shared_sources はまとまりに入れない",
+	"dest_fanout.shared_min_dests":                "shared_sources (人の多い送信元) の IP の下限 (medium。上げない)",
+	"dest_fanout.strong_ip_reasons":               "min_dests 以上の IP を high に上げる、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない",
+	"dest_fanout.anonymous":                       "匿名のネットワークの出口 (ip_ranges の tor_exit) の min_dests 以上の IP を high に上げる。中継の出口は上げない。一覧が無ければ使わない (coverage に出す)",
 	"account_suspension.sources":                  "凍結を判定するソースの id (request_lines で request.suspension を書いたもの)。空なら判定しない (行の読み取りは request.suspension で決まる)",
 	"account_suspension.baseline_days":            "平常帯に使う過去の日数 (凍結の行を読んだ日だけ。同じ時の値の中央値)",
 	"account_suspension.factor":                   "平常帯の中央値に掛ける倍率",
@@ -296,11 +303,13 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 // 決定 (ADR 0104 の 3 節・4 節): 中継の出口の扱い (relay_ranges) も既定を持たない。雛形には true を書く。
 // 決定 (ADR 0107 の 2 節): X の強さ (strong_ip_reasons・anonymous) も既定を持たない。雛形には [waf_block, probe] と true を書き、
 // strong_ip_reasons は suspect_ip_reasons の部分集合なので、suspect_ip_reasons に waf_block・probe も書く (雛形の ip_list.reasons の 3 つ)。
+// 決定 (ADR 0117 の 6 節): dest_fanout の上げ方 (strong_ip_reasons・anonymous) も同じ値を雛形に書く (user_inactive_access の強い X と同じ送り元を強いとみなす)。
 var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "user_inactive_access.states": []string{"withdrawn", "suspended", "deleted"},
 	"user_inactive_access.suspect_ip_reasons": []string{"waf_block", "probe", "sign_in_failure"}, "user_inactive_access.cloud_ranges": true,
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true,
 	"user_inactive_access.strong_ip_reasons": []string{"waf_block", "probe"}, "user_inactive_access.anonymous": true,
-	"waf_managed_labels.labels": RecommendedWAFLabels, "endpoint_denied_spike.statuses": []int{400, 401, 403, 422}}
+	"waf_managed_labels.labels": RecommendedWAFLabels, "endpoint_denied_spike.statuses": []int{400, 401, 403, 422},
+	"dest_fanout.strong_ip_reasons": []string{"waf_block", "probe"}, "dest_fanout.anonymous": true}
 
 // RecommendedWAFLabels は雛形が書く、ATP と ACFP の推奨のラベル (ADR 0106 の 3 節)。応答の検査のラベルは CloudFront の WebACL だけで付くので書かない。
 // 決定 (ADR 0106 の 3 節): 既定は空 (ADR 0014)。雛形にだけ書く (sources を書くまで数えない)。
@@ -322,7 +331,8 @@ var RecommendedWAFLabels = func() []string {
 // noDefaultOptional は既定を持たないが、書かなくてもチェックが skip しないパラメータ (書くまで、その材料を使わない)。
 var noDefaultOptional = map[string]bool{"user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true,
-	"user_inactive_access.strong_ip_reasons": true, "user_inactive_access.anonymous": true}
+	"user_inactive_access.strong_ip_reasons": true, "user_inactive_access.anonymous": true,
+	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true}
 
 // templateParams は雛形に書くパラメータ (この版の既定値。既定を持たないものは noDefaultParams の値)。
 func templateParams() []config.Param {
@@ -357,7 +367,7 @@ const silencedComment = "報告に「黙らせているもの」(ack・snooze �
 // Profiles は雛形のプロファイル。決定: daily には hourly のチェックも入れる (hourly を回さず daily だけ運用しても拾えるように。
 // 両方回しても hourly で報告済みの事象は daily の already_reported に回り、二重には鳴らない)。
 var Profiles = []Profile{
-	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension・endpoint_denied_spike は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
+	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension・endpoint_denied_spike・dest_fanout は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
 	// 決定 (ADR 0101 の 3 節。15 分の取得の実装で時間を測って決めた): fast は hourly と同じチェック (アプリの 4 つに、CloudTrail の 4 つと trap_hit・account_suspension も)。
 	// 15 分の取得の一式は fast だけを判定する (hourly と 2 回の run にすると、1 回のジョブが 1 分を超えて課金が倍になる。設計書の決定)
 	{Name: "fast", Window: "1h", Comment: "15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する",

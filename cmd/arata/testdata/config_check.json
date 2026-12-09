@@ -79,6 +79,17 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
+      "message": "dest_fanout watches nothing (reports 0 findings without looking): checks.dest_fanout.sources is empty (nothing to read; the app must emit dest lines, see `arata help ai dest`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "dest_fanout",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
       "message": "endpoint_abuse watches nothing (reports 0 findings without looking): checks.endpoint_abuse.endpoints is empty (nothing to watch; see `arata help ai playbook endpoint_abuse`) (profile daily)",
       "code": "CHECK_IDLE",
       "check": "endpoint_abuse",

@@ -34,6 +34,7 @@ const logsGuideSources = `
   - { id: app_lines, kind: cloudwatch-logs, log_group: prod-app, format: request_lines, request: { id: '\[(?P<request_id>\S+)\] ', lines: [{ name: started, regex: '(?P<ip>\S+) (?P<path>\S+)' }] } }
   - { id: app_text, kind: cloudwatch-logs, log_group: prod-app, format: text }
   - { id: app_state, kind: cloudwatch-logs, log_group: prod-app-audit, format: request_lines, yields: http_user, request: { id: '\[(?P<request_id>\S+)\] ', lines: [{ name: started, regex: '(?P<method>[A-Z]+) (?P<ip>\S+) (?P<path>\S+)' }, { name: completed, regex: 'Completed (?P<status>\d{3})' }], user_id: { from: app_line, regex: 'actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: state=(?P<user_state>[a-z_]{1,32}))?$' }, signup: { regex: 'signup result=(?P<signup_result>success) kind=(?P<signup_kind>[a-z_]{1,32}) id=(?P<signup_id>[A-Za-z0-9_-]{1,64})$' } } }
+  - { id: app_dest, kind: cloudwatch-logs, log_group: prod-app, format: request_lines, request: { id: '\[(?P<request_id>\S+)\] ', lines: [{ name: started, regex: '(?P<ip>\S+) (?P<path>\S+)' }], dest: { regex: 'dest op=(?P<dest_op>[a-z_]{1,32}) h=(?P<dest_h>[0-9a-f]{4})$' } } }
   - { id: app_user, kind: cloudwatch-logs, log_group: prod-app, format: request_lines, yields: http_user, request: { id: '\[(?P<request_id>\S+)\] ', lines: [{ name: started, regex: '(?P<ip>\S+) (?P<path>\S+)' }], user_id: { from: app_line, regex: 'actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})$' } } }
 `
 
@@ -47,6 +48,7 @@ const logsGuideChecks = `checks:
   signup_waf: { sources: [waf], creation_paths: [/users] }
   signup_waf_risk: { labels: [awswaf:managed:aws:acfp:risk_score:high] }
   endpoint_denied_spike: { sources: [nginx, alb], statuses: [401], groups: [{ name: login, paths: [/users/sign_in] }] }
+  dest_fanout: { sources: [app_dest], ops: [reset_request] }
 `
 
 // logsGuideTable は「チェックと記録の対応」の表を、Registry (チェックの Needs / StoredNeeds) とソースの種類 (kindsOf) から作る。

@@ -35,6 +35,8 @@ type SignupBurst struct {
 	Trap config.TrapHit
 	// WAF は signup_waf の設定 (同じ JA4 の作成の POST の束ね。ADR 0106 の 4 節)。sources が空なら束ねない。
 	WAF config.SignupWAF
+	// Dest は dest_fanout の設定 (同じ日の同じ送り元の宛先の数を related で指す。ADR 0117 の 8 節)。sources が空なら見ない。
+	Dest config.DestFanout
 }
 
 const signupBurstName = "signup_burst"
@@ -158,6 +160,10 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 	if err != nil {
 		return nil, err
 	}
+	dests, err := destIPsOn(ctx, q, c.Dest, dates)
+	if err != nil {
+		return nil, err
+	}
 	var obs []Observation
 	ipObs := map[string]map[string]bool{} // 日 → finding にした送り元 (束の related)
 	for _, date := range dates {
@@ -183,6 +189,10 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 			sort.Strings(v.related)
 			o := c.observe(ip, date, *v, minCount, shared)
 			addClientRelated(o, tools[date][ip])
+			if dests[date][ip] {
+				r, _ := o.Data["related"].([]string)
+				o.Data["related"] = append(append([]string(nil), r...), destFanoutName)
+			}
 			obs = append(obs, o)
 			if ipObs[date] == nil {
 				ipObs[date] = map[string]bool{}

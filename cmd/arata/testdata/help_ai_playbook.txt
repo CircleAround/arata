@@ -27,6 +27,7 @@ LLM はこの手順に沿って、根拠 (finding の `data`) と利用者の事
 | cost_anomaly | 費用の異常 (急増) | `arata help ai playbook cost_anomaly` |
 | credential_hygiene | 認証情報の衛生 | `arata help ai playbook credential_hygiene` |
 | defense_evasion | 監査・検知の仕組みを止める・弱める操作 | `arata help ai playbook defense_evasion` |
+| dest_fanout | 1 つの送り元から多くの宛先への申し込み・再送・ログイン | `arata help ai playbook dest_fanout` |
 | ecs_exec | 本番のコンテナでシェルを開く操作 (ECS Exec) | `arata help ai playbook ecs_exec` |
 | endpoint_abuse | 画面への分散した集中と連鎖 | `arata help ai playbook endpoint_abuse` |
 | endpoint_denied_spike | 入口の束ごとの拒否の急増 | `arata help ai playbook endpoint_denied_spike` |

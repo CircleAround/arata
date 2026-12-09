@@ -220,6 +220,11 @@
         "cause": "idle"
       },
       {
+        "check": "dest_fanout",
+        "reason": "checks.dest_fanout.sources is empty (nothing to read; the app must emit dest lines, see `arata help ai dest`)",
+        "cause": "idle"
+      },
+      {
         "check": "endpoint_abuse",
         "reason": "checks.endpoint_abuse.endpoints is empty (nothing to watch; see `arata help ai playbook endpoint_abuse`)",
         "cause": "idle"

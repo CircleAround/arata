@@ -24,7 +24,7 @@ func addCloud(t *ipranges.Table, data map[string]any, ip, summary string) string
 	return summary + " (クラウド: " + label + ")"
 }
 
-// SetCloudRanges は rate_limited_ip・login_bruteforce・signup_burst・user_inactive_access (印 X)・user_multi_source・trap_hit (添えるだけ) にクラウドの事業者の範囲 (config.Config.IPRanges を読んだもの) を渡す。nil なら引かない。
+// SetCloudRanges は rate_limited_ip・login_bruteforce・signup_burst・user_inactive_access (印 X)・user_multi_source・trap_hit (添えるだけ)・dest_fanout (Tor で上げ、ほかは添える) にクラウドの事業者の範囲 (config.Config.IPRanges を読んだもの) を渡す。nil なら引かない。
 func (r *Registry) SetCloudRanges(t *ipranges.Table) {
 	if c, ok := r.byName[rateLimitedIPName].(RateLimitedIP); ok {
 		c.Ranges = t
@@ -50,15 +50,23 @@ func (r *Registry) SetCloudRanges(t *ipranges.Table) {
 		c.Ranges = t
 		r.byName[c.Name()] = c
 	}
+	if c, ok := r.byName[destFanoutName].(DestFanout); ok {
+		c.Ranges = t
+		r.byName[c.Name()] = c
+	}
 }
 
-// SetIPList は user_inactive_access・user_multi_source に怪しい IP の一覧の設定 (config.Config.IPList。ADR 0069) を渡す (印 X の材料)。nil なら一覧を引かない。
+// SetIPList は user_inactive_access・user_multi_source・dest_fanout (strong_ip_reasons) に怪しい IP の一覧の設定 (config.Config.IPList。ADR 0069) を渡す (印 X の材料)。nil なら一覧を引かない。
 func (r *Registry) SetIPList(l *config.IPList) {
 	if c, ok := r.byName[userInactiveAccessName].(UserInactiveAccess); ok {
 		c.IPList = l
 		r.byName[c.Name()] = c
 	}
 	if c, ok := r.byName[userMultiSourceName].(UserMultiSource); ok {
+		c.IPList = l
+		r.byName[c.Name()] = c
+	}
+	if c, ok := r.byName[destFanoutName].(DestFanout); ok {
 		c.IPList = l
 		r.byName[c.Name()] = c
 	}

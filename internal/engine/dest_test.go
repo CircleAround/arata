@@ -61,7 +61,7 @@ func TestDestGroupKey(t *testing.T) {
 	}
 }
 
-// doctor: dest_fanout のソースは D を 1 本読む (dest_cost に読むプロファイルと 1 日分。D を要るチェックが無ければ「読まれない」)。
+// doctor: dest_fanout のソースは D を 1 本読む (dest_cost に読むプロファイルと「1 日に読むのは 1 日分」)。
 func TestDoctorDestCost(t *testing.T) {
 	src := strings.Replace(requestLinesSource, "          set: { status: 404 }\n",
 		"          set: { status: 404 }\n      dest:\n        regex: ' -- : \\[[A-Za-z0-9_@-]{1,255}\\] dest op=(?P<dest_op>[a-z_]{1,32}) h=(?P<dest_h>[0-9a-f]{4})$'\n", 1)
@@ -78,7 +78,7 @@ func TestDoctorDestCost(t *testing.T) {
 	if row == nil {
 		t.Fatalf("dest_cost の行が無い: %+v", res.Rows)
 	}
-	for _, want := range []string{"dest_rows", "読まれない", "max_scan_gb が未設定"} {
+	for _, want := range []string{"dest_rows", "daily", "1 日分", "max_scan_gb が未設定"} {
 		if !strings.Contains(row.Detail, want) {
 			t.Errorf("dest_cost lacks %q: %+v", want, row)
 		}
