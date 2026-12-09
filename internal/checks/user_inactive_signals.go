@@ -380,7 +380,13 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 							r.shared = true
 						}
 					}
-					for k, st := range flowMarks(r, maxU) {
+					fm := flowMarks(r, maxU)
+					// 印にしない別の送り元からの申し込み (ADR 0119)。本人の形の条件 2 は満たさないまま (ownerShape は r で決める)
+					unmarked := requestElsewhereUnmarked(r)
+					if unmarked != "" {
+						delete(fm, markRequestElsewhere)
+					}
+					for k, st := range fm {
 						marks[k] = st
 					}
 					owner = ownerShape(r, maxU, marks)
@@ -392,6 +398,12 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 						}
 						if r.linkLag >= 0 {
 							flowData["link_lag_seconds"] = r.linkLag
+						}
+						if r.link > 0 && !r.requestBeforeLink {
+							flowData["request_elsewhere"] = true
+							if unmarked != "" {
+								flowData["request_elsewhere_unmarked"] = unmarked
+							}
 						}
 					}
 				}
