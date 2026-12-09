@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"fmt"
 	"math"
 	"net/netip"
 	"slices"
@@ -498,6 +499,158 @@ func FuzzEvalFlowLinkWindow(f *testing.F) {
 		}
 		if base.link > 0 && wide.linkLag < base.linkLag {
 			t.Fatalf("最後のリンクが早まった: %+v %+v", base, wide)
+		}
+	})
+}
+
+// 再設定の送り元のまとまりが中継の出口 (relay:<事業者>) なら、別の送り元からの申し込み (request_elsewhere) を印にしない (ADR 0119)。
+// メールのアプリから中継を使うブラウザに移れば送り元が変わるのは中継の作りそのもの。data の flow に request_elsewhere: true と、印にしなかった理由 (relay) を残す。
+// 本人の形の条件 2 (リンクの前に同じまとまりの申し込み) は満たさないまま (印にしないことを本人の形の根拠にしない)。中継の出口の弱い X は残る。
+// 値はすべて架空 (10.0.0.0/8 は表の中継の出口。10.9.0.1 は一覧に sign_in_failure で載っている)。
+func TestResetFlowRequestElsewhereRelay(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	at := func(h, mi int) time.Time { return time.Date(2026, 10, 21, h, mi, 0, 0, time.UTC) }
+	m.put("2026-10-20", "app", cwlogs.MetricResetFlowHours, "", 24)
+	m.put(d, "app", cwlogs.MetricResetFlowHours, "", 24)
+	// elsewhere は申し込みを reqIP から、リンクと更新を再設定の送り元 ip から
+	elsewhere := func(reqIP, ip string, h int) {
+		putStep(m, "request", reqIP, at(h, 0), 1)
+		putStep(m, "link", ip, at(h, 2), 1)
+		putStep(m, "update", ip, at(h, 3), 1)
+	}
+	type tc struct {
+		name, user, ip string
+		h              int
+		setup          func(user string)
+		sev            Severity
+		marks          string
+		unmarked       any // flow.request_elsewhere_unmarked (nil は書かない)
+	}
+	cases := []tc{
+		// 背景の誤報の形: 家の回線で申し込み、メールのリンクを中継の出口 (一覧に sign_in_failure。弱い X) で開いて再設定。弱い印 2 つで high だった
+		{"中継の出口の再設定", "user:51", "10.9.0.1", 1, func(u string) {
+			elsewhere("198.51.100.51", "10.9.0.1", 1)
+		}, Medium, "x=weak", "relay"},
+		// 中継の出口が怪しい IP の一覧とクラウドの範囲に当たる (relay.not_x に ip_list・cloud。弱い X)。申し込みは別のまとまり: medium
+		{"中継の出口が一覧とクラウドに当たる", "user:59", "172.16.0.9", 9, func(u string) {
+			elsewhere("198.51.100.59", "172.16.0.9", 9)
+		}, Medium, "x=weak", "relay"},
+		// 中継の出口で X の無い再設定: 印が無く報告しない
+		{"中継の出口の再設定 (X なし)", "user:52", "10.30.0.2", 2, func(u string) {
+			elsewhere("198.51.100.52", "10.30.0.2", 2)
+		}, "", "", "relay"},
+		// 中継でない再設定 (一覧で弱い X): 今のまま弱い印 2 つで high
+		{"中継でない再設定", "user:53", "192.0.2.151", 3, func(u string) {
+			elsewhere("198.51.100.53", "192.0.2.151", 3)
+		}, High, "request_elsewhere=weak,x=weak", nil},
+		// 申し込みが中継の出口でも、再設定が中継でなければ今のまま
+		{"申し込みだけ中継", "user:54", "192.0.2.151", 4, func(u string) {
+			elsewhere("10.20.0.4", "192.0.2.151", 4)
+		}, High, "request_elsewhere=weak,x=weak", nil},
+		// shared_sources の送り元 (中継でない共有の出口。waf_block の一覧で弱い X) は対象にしない
+		{"shared_sources の再設定", "user:55", "192.0.2.160", 5, func(u string) {
+			elsewhere("198.51.100.55", "192.0.2.160", 5)
+		}, High, "request_elsewhere=weak,x=weak", nil},
+		// 他人に届く書き込みがあれば、今までどおり強い印で high (本人の形でないので sensitive_after は強い)
+		{"中継の出口 + 危ない書き込み", "user:56", "10.9.0.1", 6, func(u string) {
+			elsewhere("198.51.100.56", "10.9.0.1", 6)
+			putAfter(m, d, u, map[string]float64{"writes": 1, "outbound": 1, "email_change": 0})
+		}, High, "sensitive_after=strong,x=weak", "relay"},
+		// 中継の出口でも、リンクが無ければ今のまま no_link (強い)
+		{"中継の出口 + リンクなし", "user:57", "10.9.0.1", 7, func(u string) {
+			putStep(m, "request", "198.51.100.57", at(7, 0), 1)
+			putStep(m, "update", "10.9.0.1", at(7, 3), 1)
+		}, High, "no_link=strong,x=weak", nil},
+	}
+	for _, c := range cases {
+		putCand(m, d, c.user, "R", at(c.h, 3), "", "reset", c.ip, "use", c.ip)
+		c.setup(c.user)
+	}
+	if err := st.ReplaceIPListDay(t.Context(), "app", "2026-10-20", []store.IPListRow{{Date: "2026-10-20", Source: "app", Reason: "sign_in_failure", IP: "172.16.0.9", Count: 40}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	// 中継の出口で同じまとまりの申し込みがある本人の形: 弱い X が消えて報告しない (今のまま)
+	putCand(m, d, "user:58", "R", at(8, 3), "", "reset", "10.9.0.1", "use", "10.9.0.1")
+	elsewhere("10.40.0.8", "10.9.0.1", 8)
+	ck := flowCheck(t, st, d)
+	got := evaluate(t, ck, st, strengthAllowlist(t))
+	if o, ok := got["user:58|"+d]; ok {
+		t.Errorf("中継の出口の本人の形: 報告しない: %v %s %#v", o.Severity, marksOf(o), o.Data["flow"])
+	}
+	for _, c := range cases {
+		o, ok := got[c.user+"|"+d]
+		if c.sev == "" {
+			if ok {
+				t.Errorf("%s: want no finding, got %v %s", c.name, o.Severity, marksOf(o))
+			}
+			continue
+		}
+		if !ok || o.Severity != c.sev || marksOf(o) != c.marks || o.Data["owner_shape"] != "no" {
+			t.Errorf("%s: %v %s %v, want %v %s no\n%s", c.name, o.Severity, marksOf(o), o.Data["owner_shape"], c.sev, c.marks, o.Summary)
+			continue
+		}
+		f, _ := o.Data["flow"].(map[string]any)
+		if want := c.marks != "no_link=strong,x=weak"; (f["request_elsewhere"] == true) != want {
+			t.Errorf("%s: flow.request_elsewhere: %#v", c.name, f)
+		}
+		if f["request_elsewhere_unmarked"] != c.unmarked {
+			t.Errorf("%s: request_elsewhere_unmarked = %v, want %v", c.name, f["request_elsewhere_unmarked"], c.unmarked)
+		}
+		if strings.Contains(o.Summary, "別の送り元からの申し込み") != strings.Contains(c.marks, "request_elsewhere") {
+			t.Errorf("%s: summary の印が marks と合わない: %s", c.name, o.Summary)
+		}
+	}
+	// 中継の出口の一覧・クラウドの理由は x_reasons に入れず relay.not_x に残す (ADR 0104)。弱い X として数える (ADR 0107)
+	if o := got["user:59|"+d]; o.Data["relay"] == nil || !strings.Contains(fmt.Sprint(o.Data["relay"]), "not_x:[ip_list cloud]") {
+		t.Errorf("relay.not_x: %#v", o.Data["relay"])
+	}
+	// flow を書いていない (流れが分からない): 今のまま弱い X が 1 つで medium
+	ck.Config.Flow = config.ResetFlow{}
+	got = evaluate(t, ck, st, strengthAllowlist(t))
+	if o := got["user:51|"+d]; o.Severity != Medium || marksOf(o) != "x=weak" || o.Data["owner_shape"] != "unknown" || o.Data["flow"] != nil {
+		t.Errorf("flow なし: %v %s %v", o.Severity, marksOf(o), o.Data["owner_shape"])
+	}
+}
+
+// requestElsewhereUnmarked の規則 (ADR 0119)。段はストアの値 (ログ由来) から作る。
+// 規則: 理由があるのは flowMarks が request_elsewhere を付ける形のときだけ。理由は relay だけで、再設定のまとまりが中継の出口のときに限る。
+// 印にしないかで本人の形は変わらない (ownerShape は印でなく流れの数で決める)。
+func FuzzRequestElsewhereUnmarked(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 10, 20, 1}, true)
+	f.Add([]byte{5, 255, 0, 2, 17, 1}, false)
+	ranges := strengthTable(f)
+	f.Fuzz(func(t *testing.T, raw []byte, relay bool) {
+		at := time.Date(2026, 10, 21, 3, 0, 0, 0, time.UTC)
+		in := &flowInput{known: map[string]bool{"2026-10-20": true, "2026-10-21": true}}
+		ip := netip.MustParseAddr("192.0.2.200")
+		if relay {
+			ip = netip.MustParseAddr("10.9.0.1")
+		}
+		for i := 0; i+2 < len(raw); i += 3 {
+			a := netip.AddrFrom4([4]byte{192, 0, 2, raw[i+1]})
+			if raw[i+1]%2 == 1 {
+				a = netip.AddrFrom4([4]byte{10, 9, 0, raw[i+1]})
+			}
+			in.hits = append(in.hits, flowHit{t: at.Add(-time.Duration(raw[i]%20) * time.Minute), ip: a, step: config.FlowSteps[int(raw[i+2])%3], n: 1})
+		}
+		r := in.evalFlow(ip, at, 15*time.Minute, 15*time.Minute, ranges)
+		un := requestElsewhereUnmarked(r)
+		marks := flowMarks(r, 5)
+		if un != "" && marks[markRequestElsewhere] == "" {
+			t.Fatalf("request_elsewhere でないのに理由: %q %+v", un, r)
+		}
+		if un != "" && (un != unmarkedRelay || !strings.HasPrefix(r.group, "relay:")) {
+			t.Fatalf("理由 %q group %q", un, r.group)
+		}
+		if marks[markRequestElsewhere] != "" && strings.HasPrefix(r.group, "relay:") != (un != "") {
+			t.Fatalf("中継の出口の request_elsewhere を印にした: %+v", r)
+		}
+		before := ownerShape(r, 5, marks)
+		delete(marks, markRequestElsewhere)
+		if ownerShape(r, 5, marks) != before {
+			t.Fatalf("印にしないことで本人の形が変わった")
 		}
 	})
 }

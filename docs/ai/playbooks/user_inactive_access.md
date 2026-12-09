@@ -19,7 +19,7 @@
   - **N+D** (休眠のアカウントが、`return_gap` (既定 1 日) 以上空けて、直前の `reset_window` に auth の成功の行なしに戻った): 強い X と重なれば high、弱い X と重なれば medium
   - 強い印: **強い X** (下)、**有効でない状態のアカウント** (`inactive_state`。同じ日に `states` の状態の actor の行を持つ)、**リンクを開かない再設定** (`no_link`)・**更新の繰り返し** (`update_repeat`。中継・共有のまとまりでは見ない) (この 2 つは `flow` を書いたときだけ)、
     **再設定の後の危ない書き込み** (`sensitive_after`。`after_reset` に書いた入口への、再設定の後 `reset_window` の中の通った要求。本人の形 (`owner_shape: yes`) なら**弱い**。ただしアカウントの変更 (`email_change`・`password_change`・`link_change`) が再設定と**別のまとまり** (/24・/64・中継の事業者) から来たら強いまま。ADR 0115)
-  - 弱い印: **弱い X**、**休眠** (`dormant`。休眠の後に戻る本人は再設定から戻ることが多い)、**別の送り元からの申し込み** (`request_elsewhere`。リンクはあるが同じまとまりからの申し込みが無い。別の端末でメールを開く本人も多い)
+  - 弱い印: **弱い X**、**休眠** (`dormant`。休眠の後に戻る本人は再設定から戻ることが多い)、**別の送り元からの申し込み** (`request_elsewhere`。リンクはあるが同じまとまりからの申し込みが無い。別の端末でメールを開く本人も多い)。再設定の送り元が中継の出口 (`icloud_relay`) なら印にしない (メールのアプリから中継を使うブラウザに移れば送り元が変わる。ADR 0119)。そのときも `flow.request_elsewhere: true` と `flow.request_elsewhere_unmarked: relay` が残り、本人の形にはならない (中継の弱い X は残る)
   - **X (怪しい送り元)** は、再設定か利用の送り元が、次のどれかに当たるとき。allowlist の `source_ips` の送り元は X にしない
     - 匿名のネットワークの出口 (`anonymous`。`ip_ranges` の `tor_exit`): `checks.user_inactive_access.anonymous: true` (雛形の値) なら**強い**、書かなければ弱い。中継・共有でも強い
     - 怪しい IP の一覧 (`ip_list`。`suspect_ip_reasons` の理由): 理由が `strong_ip_reasons` (雛形は `[waf_block, probe]`) なら**強い**、ほか (雛形では `sign_in_failure`) は弱い

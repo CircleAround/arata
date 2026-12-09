@@ -33,6 +33,10 @@ import (
 //     窓の update は出口を共有する他人の更新の和で、本人の再設定でも上限を超えうる (誤報の向き)。他人の要求と取り違える数は、弱い X と同じく中継・共有では使わない (追記)。
 //     no_link が他人のリンクで消えるのは見落とす向きなので、そのまま数える (ADR の「引き受けるコスト」)
 //
+// 決定 (ADR 0119):
+//   - 再設定の送り元のまとまりが中継の出口 (relay:<事業者>) なら request_elsewhere を印にしない (data の flow に request_elsewhere と理由を残す)。
+//     本人の形の条件 2 は満たさないまま (ownerShape は印でなく流れの数で決める)。shared_sources は対象にしない
+//
 // 決定 (ADR 0115):
 //   - 本人の形 (owner_shape=yes) なら sensitive_after は弱い印。ただし、アカウントの変更 (email_change・password_change・link_change) が
 //     再設定の送り元と別のまとまりから来ていれば強いまま (再設定の後、別の場所からアカウントを奪い切る形)
@@ -199,6 +203,22 @@ func flowMarks(r flowResult, maxUpdates int) map[string]string {
 		out[markUpdateRepeat] = strengthStrong
 	}
 	return out
+}
+
+// unmarkedRelay は request_elsewhere を印にしない理由 (ADR 0119。data の flow.request_elsewhere_unmarked): 再設定の送り元のまとまりが中継の出口。
+const unmarkedRelay = "relay"
+
+// requestElsewhereUnmarked は、request_elsewhere の形 (リンクはあるが、その前に同じまとまりからの申し込みが無い) のとき、印にしない理由を返す (ADR 0119)。
+// 再設定のまとまりが中継の出口 (relay:<事業者>) なら印にしない。メールのアプリから中継を使うブラウザに移れば送り元が変わるのは中継の作りそのもの。
+// shared_sources の送り元 (中継でない共有の出口) は対象にしない。
+func requestElsewhereUnmarked(r flowResult) string {
+	if !r.known || r.link == 0 || r.requestBeforeLink {
+		return ""
+	}
+	if strings.HasPrefix(r.group, "relay:") {
+		return unmarkedRelay
+	}
+	return ""
 }
 
 // ownerShape は本人の形か (ADR 0107 の 3 節)。marks は印 (流れの印・inactive_state・sensitive_after・D・X を含む)。X と sensitive_after は見ない (ADR 0115)。
