@@ -101,3 +101,12 @@ assume_destinations:
 - MFA の記録が取れない引き受け (長期のアクセスキーでの呼び出しなど。`mfa: unknown`) は報告が続く。止めたいなら、呼び出しに MFA を付ける運用に直す
 - info の行が、行き先のアカウントごとに 1 つ増える (hourly のプロファイルなら毎時更新される)
 - `config check` が出す既知リストの件数の行に `assume_destinations N` が増える (ゴールデン `config_check.txt` を更新)
+
+## 追記 (2026-12-09): 自アカウントの中の組 (ADR 0120)
+
+この ADR の行き先 (`assume_destinations`) は外向きだけに効く。自アカウントの中の引き受け (内部の向き。例: IAM ユーザーが `cdk deploy` のたびに CDK の bootstrap のロールを引き受ける) を
+呼び出し元の承認より狭く既知にするため、ADR 0120 で別の節 `assume_pairs` (呼び出し元 × ロールの名前の glob × `require_mfa`) を足した。
+
+- 向きで分ける: 外向きはこの ADR の `assume_destinations` だけ、内部は `assume_pairs` だけが効く。同じ引き受けに両方が当たることは無い
+- この ADR が却下した「人 × 行き先の組で書く」案は、外向きについては今も却下のまま (0120 は外向きに組を効かせない)
+- 報告しなかった分の info の行・期限切れの warn・既知リストを直した後の解消は、この ADR と同じ形にそろえた (`known-pair:<呼び出し元>`・`known_pair`・`pair_removed`)

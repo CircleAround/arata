@@ -50,6 +50,20 @@ assume_destinations:
     approved_at: 2026-11-13
     expires: 2027-03-31          # 契約の終わりに合わせる。過ぎたら再び報告される (config check が warn にする)
     # roles: ["ReadOnly", "ops-*"]   # 書けばこのロールだけ (ロール名の glob。ARN の role/ より後ろ)
+# 自アカウントの中の引き受けで、既知の「呼び出し元 × ロール」の組 (ADR 0120)。unknown_assume_role は、内部の向きで、ここの期限内の項目に当たる
+# (require_mfa: true なら MFA あり) 引き受けだけを報告しない (呼び出し元ごとに info の 1 行に件数を残す)。呼び出し元は主体として承認されない
+# (その人のほかのロールへの引き受けと、new_principal・iam_changes などは今までどおり)。外向きは assume_destinations。arata approve はここを書かない (人が書く)
+assume_pairs:
+  - caller: arn:aws:iam::123456789012:user/alice   # caller (完全一致) か caller_pattern (glob。例 arn:aws:iam::123456789012:role/ops-*) のどちらか 1 つ。root は書けない
+    roles:                                          # 必須。ロール名の glob (ARN の role/ より後ろ)。* だけは書けない
+      - "cdk-hnb659fds-deploy-role-123456789012-*"
+      - "cdk-hnb659fds-file-publishing-role-123456789012-*"
+      - "cdk-hnb659fds-lookup-role-123456789012-*"
+    require_mfa: false           # 必須。true なら MFA ありと確かめられた引き受けだけ。長期のアクセスキーでの cdk deploy は MFA 不明になるので false
+    note: cdk deploy のたびに CDK の bootstrap のロールを引き受ける   # 必須
+    approved_by: alice
+    approved_at: 2026-12-09
+    # expires: 2027-03-31        # 任意。過ぎたら再び報告される (config check が warn にする)
 # OIDC でのロールの引き受け (GitHub Actions など) の、既知の入り口 (ADR 0055)。oidc_assume_role は (プロバイダ, sub, ロール) の組をここと比べる。
 # ロールがここに無ければ medium、ロールはあるが入り口 (リポジトリ・ブランチ・environment) が無ければ high。principals (主体の承認) とは別で、
 # ロールを principals で承認しても入り口は既知にならない。arata approve はここを書かない (人が書く)

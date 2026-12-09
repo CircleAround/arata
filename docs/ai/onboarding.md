@@ -38,7 +38,7 @@ LLM がこの流れを手伝うときも、run と review を読んで材料を�
 |---|---|---|
 | アプリの起動時に、実行用のロールが秘匿値をまとめて読む (一括読み出し。high) | secret_access | 起動のたびに決まった組を読むサービスのロールなら `secrets_access` に `bulk: exempt` (下の注)。それ以外の正規の読み手は、平常帯がそろう日まで snooze。ack しない |
 | 導入作業の IAM 変更 (読み取り専用ロールを作る・ポリシーを付ける) | iam_changes | 作業として確認できたら resolve (終わった出来事)。IaC のデプロイ主体なら approve (`--tag deploy`) |
-| 監査の仕組みや社員によるロールの引き受け | unknown_assume_role / new_principal | 説明できる主体は approve。受託先などへのスイッチロールは行き先を `assume_destinations` に |
+| 監査の仕組みや社員によるロールの引き受け | unknown_assume_role / new_principal | 説明できる主体は approve。受託先などへのスイッチロールは行き先を `assume_destinations` に。`cdk deploy` のように決まった人が自アカウントの決まったロールを引き受けるものは組を `assume_pairs` に |
 | 設定していない守り (証跡・GuardDuty・パスワードポリシー・ALB の WAF など) | posture | 直す日を決めて snooze。意図して外しているものも、理由を残して見直す日まで snooze |
 | 古いアクセスキー・MFA の無いユーザー | credential_hygiene | 直す日を決めて snooze |
 | アプリのログに残った秘密の値の形・署名付き URL・隠されていない送信項目 (設定に書いたロググループだけ) | log_hygiene | 秘密の値は先に無効化。出力元を直すと次の次の週に解消する。誤検知は確かめて、見直す日まで snooze (`arata help ai playbook log_hygiene`) |
@@ -63,7 +63,7 @@ finding の ID は `arata review` と report に出る。手段は 4 つで、�
 1. **承認する**: 誰が・何のために使うかを説明できる主体は、人が `arata approve <id> --note "<理由>"` を実行する (allowlist.yaml に追記され、finding は解消する)。
    LLM は提案まで。approve できるのは主体の承認になるチェックだけで、`arata review` が対象を示す
 2. **設定で直す**: 主体の承認ではない正常な動作は、allowlist.yaml の該当する節に人が書く
-   (`secrets_access` / `source_ips` / `assume_destinations` / `expected_denied`。形式は `arata help ai`)。編集したら `arata config check`。
+   (`secrets_access` / `source_ips` / `assume_destinations` / `assume_pairs` / `expected_denied`。形式は `arata help ai`)。編集したら `arata config check`。
    何が止まるかは節ごとに違う (`secrets_access` が止めるのは初出だけ。一括読み出しは `bulk: exempt` の項目の組だけが外れる)。既に出た finding が残ったら、下の選び方で snooze か resolve を選ぶ
 3. **直す予定を決める**: 直すつもりのもの (設定していない守り、使っていないキーなど) は、期日を決めて `arata snooze <id> --until YYYY-MM-DD`
 4. **確認して閉じる**: もう終わった出来事だと確かめたものは `arata resolve <id>`。ack は、そのチェックの playbook の「片付け」の表が許す重大度だけ

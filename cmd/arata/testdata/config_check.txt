@@ -29,4 +29,4 @@ warn  <dir>/config.yaml: waf_block_trend watches nothing (reports 0 findings wit
 warn  <dir>/config.yaml: waf_label_spike watches nothing (reports 0 findings without looking): checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`) (profile daily)
 warn  <dir>/config.yaml: waf_review watches nothing (reports 0 findings without looking): no waf_config source (profile weekly)
 warn  <dir>/allowlist.yaml:7: principals[2]: duplicate of principals[0] (line 2): arn:aws:iam::123456789012:role/Deploy (expires, tags and dynamic_source are taken from only one of them; merge the entries)
-ok    <dir>/allowlist.yaml: principals 3, source_ips 1, admin_users 0, secrets_access 0, assume_destinations 0, oidc_subjects 0, shared_sources 0
+ok    <dir>/allowlist.yaml: principals 3, source_ips 1, admin_users 0, secrets_access 0, assume_destinations 0, assume_pairs 0, oidc_subjects 0, shared_sources 0

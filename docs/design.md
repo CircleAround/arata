@@ -1537,6 +1537,11 @@ assume_destinations:             # 外向きの引き受けで、行き先とし
     approved_by: alice
     approved_at: 2026-11-13
     expires: 2027-03-31
+assume_pairs:                    # 自アカウントの中の引き受けで、既知の「呼び出し元 × ロール」の組 (ADR 0120)。呼び出し元は承認しない
+  - caller: arn:aws:iam::123456789012:user/alice
+    roles: ["cdk-hnb659fds-deploy-role-123456789012-*", "cdk-hnb659fds-lookup-role-123456789012-*"]
+    require_mfa: false
+    note: cdk deploy のたびに bootstrap のロールを引き受ける
 oidc_subjects:                   # OIDC でのロールの引き受けの、既知の入り口 (ADR 0055)。principals (主体の承認) とは別
   - provider: token.actions.githubusercontent.com
     role: arn:aws:iam::123456789012:role/gha-deploy
@@ -1710,6 +1715,19 @@ client_fingerprints:             # ブラウザ・アプリの UA を名乗る�
   - 却下した案「MFA があれば行き先に関係なく報告しない」: 知らないアカウントへの移動・MFA 後のセッションの奪取・本人の不正が見えなくなる。
     行き先を既知にしても、MFA 後のセッションの奪取は見えない (principal_new_source と、行き先のアカウント側の監査で補う)。契約が終わったら項目を消す
   - `config check` は重なる項目と期限切れを warn にする。`doctor` は監査対象のアカウントそのものを書いた項目を ng にする (sts:GetCallerIdentity で比べる)
+- 決定 (ADR 0120): `assume_pairs` は、自アカウントの中の引き受け (内部の向き) で「既知の呼び出し元 × 引き受け先のロール」の組。unknown_assume_role は、
+  **内部・呼び出し元とロールの名前が期限内の項目に当たる・項目が `require_mfa: true` なら MFA あり (その組の全イベントで)** の全部を満たす引き受けだけを報告しない。
+  組に無いロール、MFA を求める組に MFA なし・不明・混在、期限切れ、外向き、内向き、向きが決まらない引き受けは今までどおり high。
+  - `principals` (主体を丸ごと承認する) とは別の節。組は呼び出し元を主体として承認しない (new_principal・iam_changes などは今までどおり)。
+    外向きは `assume_destinations` だけ、内部は `assume_pairs` だけが効く
+  - 呼び出し元は `caller` (完全一致) か `caller_pattern` (glob) のどちらか 1 つ。自アカウントの主体の形 (12 桁を固定し、`user/`・`role/`・`assumed-role/`・`federated-user/` で始まる) で、
+    root は書けず当たらない。`caller_pattern` は種類の後ろに固定の文字が要る。`roles` (必須) は `assume_destinations` の `roles` と同じ形で、`*` `?` `/` だけの glob は書けない。
+    `require_mfa` (true / false) と `note` は必須。`expires` は principals と同じ
+  - 報告しなかった分は、呼び出し元ごとに info で 1 行出す (Key は `known-pair:<呼び出し元の ARN>`。data に `known_pair`・`pair_caller`・`roles`・`count`・`mfa`・`allowlist_subjects`)。
+    Fingerprint は固定。`caller` / `role_arn` は持たせない (approve の対象にしない)
+  - 組があるのに報告するときは、data に `pair_status` (`mfa_required` / `expired`) を出し、見出しの括弧に理由を足す。Key・重大度・Fingerprint は変えない
+  - `arata approve` は組を書かない (人が書く。1 つの finding からロールの束の glob を決められない)。info の行は approve できない
+  - `config check` は同じ組の項目・期限切れ・`principals` で承認済みの `caller` (組が効かない) を warn にする
 
 ### 6-2. 状態遷移
 
@@ -1776,6 +1794,10 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
   外向き・行き先が期限内で既知・finding の `mfa` が true のものを resolved にし、`resolved_reason: known_destination` と `allowlist_subject` を残す。
   ack 済みの finding も同じ (MFA が無い・不明のものは残る)。行き先を消す・期限が切れると、次の引き受けは new として報告される。
   報告しなかった分の info の行は、その行き先の期限内の項目が無くなったら resolved にする (`resolved_reason: destination_removed`)。
+- 決定 (ADR 0120): 組 (`assume_pairs`) による解消は evaluate の冒頭でする (approve は組を書かないので、経路は人が既知リストを直したときだけ)。open / acked / snoozed の
+  unknown_assume_role のうち、内部で、data の `caller` と `role_arn` が同じ 12 桁のアカウントの ARN として読め `caller_account`・`role_account` と一致し、期限内の項目に当たる
+  (`require_mfa` なら finding の `mfa` が true) ものを resolved にし、`resolved_reason: known_pair` と `allowlist_subject` を残す。
+  組に当たって報告しなかった分の info の行は、その呼び出し元の期限内の項目が無くなったら resolved にする (`resolved_reason: pair_removed`)。
 - 決定 (ADR 0055): `oidc_subjects` による解消も、evaluate の冒頭でする (approve は `oidc_subjects` を書かないので、経路は人が既知リストを直したときだけ)。
   open / acked / snoozed の oidc_assume_role のうち、知らない組として報告した finding (`reasons` が `unknown_subject` だけ) の組が期限内の項目に一致するものを
   resolved にし、`resolved_reason: known_oidc_subject` と `allowlist_subject` を残す。時間帯・送信元の外の finding と平常帯の行は解消しない (入り口は既に既知)。
@@ -1795,7 +1817,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 |---|---|---|---|---|
 | root_usage | hourly | trail_event | Root の利用 | critical |
 | defense_evasion (決定: 当初の trail_tampering を置き換え。daily) | daily | trail_event | 監査・検知の仕組み (CloudTrail・GuardDuty・Access Analyzer・ログ・フローログ・Config・Security Hub・WAF のログ・証跡の宛先バケット) を止める・弱める操作の成功。決定: ADR 0026 | critical / high (deploy タグなら 1 段下げる) |
-| unknown_assume_role | hourly | trail_event | 呼び出し元 ARN が allowlist に無い AssumeRole。決定 (Issue #161): 重大度は high。同じ組 (Key) の引き受けが全部断られた (errorCode あり) ときは 1 段下げて medium (oidc_assume_role・ecs_exec の失敗の試行と同じ)。1 件でも成功すれば high で、成功が後で加われば medium → high に上がる。決定: AWS サービス主体 (EC2 / Lambda がインスタンスロールを引き受けるもの) は対象外。決定 (ADR 0055): OIDC での引き受け (`AssumeRoleWithWebIdentity`) も名前で対象外にする (oidc_assume_role が扱う)。向き (外向き / 内向き / 内部) と MFA の有無を見出しと data に出す (6 章の決定)。決定 (ADR 0047): 外向きで、行き先のアカウントが allowlist の `assume_destinations` に期限内で載っていて、MFA ありの引き受けは報告しない (行き先ごとに info で 1 行残す) | high (報告しなかった分の行は info) |
+| unknown_assume_role | hourly | trail_event | 呼び出し元 ARN が allowlist に無い AssumeRole。決定 (Issue #161): 重大度は high。同じ組 (Key) の引き受けが全部断られた (errorCode あり) ときは 1 段下げて medium (oidc_assume_role・ecs_exec の失敗の試行と同じ)。1 件でも成功すれば high で、成功が後で加われば medium → high に上がる。決定: AWS サービス主体 (EC2 / Lambda がインスタンスロールを引き受けるもの) は対象外。決定 (ADR 0055): OIDC での引き受け (`AssumeRoleWithWebIdentity`) も名前で対象外にする (oidc_assume_role が扱う)。向き (外向き / 内向き / 内部) と MFA の有無を見出しと data に出す (6 章の決定)。決定 (ADR 0047): 外向きで、行き先のアカウントが allowlist の `assume_destinations` に期限内で載っていて、MFA ありの引き受けは報告しない (行き先ごとに info で 1 行残す)。決定 (ADR 0120): 内部で、呼び出し元とロールが allowlist の `assume_pairs` の期限内の項目に当たる引き受け (`require_mfa` なら MFA あり) は報告しない (呼び出し元ごとに info で 1 行残す) | high (報告しなかった分の行は info) |
 | oidc_assume_role | hourly | trail_event | OIDC でのロールの引き受け (`AssumeRoleWithWebIdentity`) を (プロバイダ, sub, ロール) の組にまとめ、allowlist の `oidc_subjects` と比べる。sub を読むのは GitHub のプロバイダだけ (ほかは (プロバイダ, ロール) の組)。既知の入り口の分は報告せず、ロールごとに info で 1 行残す。`job_workflow_ref` は記録に無いので、ワークフローの単位では見られない。決定: ADR 0055 | high (既知のロールに、項目に無い入り口から) / medium (どの項目にも無いロール。既知の入り口だが項目の時間帯・送信元の外) / low・medium (既知の入り口の、その日の回数が平常帯超え) / low (全部失敗) |
 | secret_access (決定: 当初の secret_access_unknown を置き換え。daily) | daily | trail_event | 秘匿値 (Secrets Manager・SSM SecureString) の「主体 × 秘匿値」の初出と一括読み出し。決定: ADR 0027 | low / medium / high |
 | guardduty_findings | hourly (High) / daily (他)。決定: Step 3 は weekly のみ (state) | guardduty | finding ID 初出、count 増加 | severity 準拠 |
@@ -2360,7 +2382,7 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
 - acked / snoozed 中の finding はレポートの findings に出さない。決定 (ADR 0022): ただし重大度が ack / snooze したときより上がったものは `changed` に出す (Data の `escalated_from_suppressed`)。
 - 決定 (ADR 0068 の 3 節・9 節): プロファイルに `silenced: true` を書いたときだけ (雛形では weekly)、`silenced` (黙らせているもの) を足す。
   ストアの acked / snoozed の finding 全部 (このプロファイルのチェックに限らない)、`snooze_expiring` (7 日以内に期日)、`snooze_expired` (期日を過ぎても snoozed のまま。event 型は観測されなければ残る)、
-  `allowlist_expiring` (principals・assume_destinations・oidc_subjects の `expires` が 30 日以内か過ぎたもの。期限の日は有効)、`summary` (件数)。
+  `allowlist_expiring` (principals・assume_destinations・assume_pairs・oidc_subjects の `expires` が 30 日以内か過ぎたもの。期限の日は有効)、`summary` (件数)。
   high 以上は今の重大度と黙らせたときの重大度の重いほうで決め、並びはその重大度の高い順 → 黙らせた時刻の古い順。各 finding に最後の片付けの操作 (`last_action`: 理由・人・日時・forced)。
   Key・要約・理由・allowlist の対象は findings と同じく個人を特定できる値を伏せる。7 日・30 日は固定値 (設定は足さない)。状態は変えない。
   report.md には「黙らせているもの」の節を出し、理由はコードの中に入れる (Markdown として解釈させない)。`silenced` が無い報告は今までと 1 バイトも変わらない

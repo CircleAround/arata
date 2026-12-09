@@ -201,6 +201,8 @@ type List struct {
 	SecretsAccess []SecretsAccessEntry `yaml:"secrets_access"`
 	// AssumeDestinations は、外向きの引き受けで行き先として既知のアカウント (ADR 0047)。principals (呼び出し元) とは別。
 	AssumeDestinations []DestinationEntry `yaml:"assume_destinations"`
+	// AssumePairs は、自アカウントの中の引き受けで既知の「呼び出し元 × ロール」の組 (ADR 0120)。呼び出し元を主体として承認しない。
+	AssumePairs []PairEntry `yaml:"assume_pairs"`
 	// OIDCSubjects は、OIDC でのロールの引き受けの既知の入り口 (ADR 0055)。principals (主体の承認) とは別。
 	OIDCSubjects []OIDCSubjectEntry `yaml:"oidc_subjects"`
 	// SharedSources は、NAT の内側に多くの利用者がいる送信元 (ADR 0094 の 1 節。shared.go)。外さず、別のしきい値で見る。
@@ -330,6 +332,11 @@ func Parse(b []byte) (*List, error) {
 	for i := range l.AssumeDestinations {
 		if err := l.AssumeDestinations[i].validate(); err != nil {
 			return nil, entryErr("assume_destinations", i, "%w", err)
+		}
+	}
+	for i := range l.AssumePairs {
+		if err := l.AssumePairs[i].validate(); err != nil {
+			return nil, entryErr("assume_pairs", i, "%w", err)
 		}
 	}
 	for i := range l.OIDCSubjects {

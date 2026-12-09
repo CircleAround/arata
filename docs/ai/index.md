@@ -115,6 +115,7 @@ secrets_access:                   # 主体 × 読んでよい秘匿値 (名前�
   - { principal: "arn:aws:iam::123456789012:role/example-app-exec", secrets: ["/example-app/prod/secrets/*"], bulk: exempt, note: 起動時に ECS が読む }   # 一括読み出しの数からも外す (サービスのロールだけ。広い glob はエラー。ADR 0073。ECS が発行した認証情報の直後の読み取りだけ。ADR 0076。作り直すと末尾の乱数が変わるロールは principal の代わりに principal_pattern: "arn:aws:iam::123456789012:role/<スタック>-<論理 ID>-*"。* は英数字だけに一致。ADR 0079)
 assume_destinations:              # 外向きの引き受けで、行き先として既知のアカウント。そこへの MFA ありの引き受けは unknown_assume_role が報告しない
   - { account: "111122223333", note: 運用を受託しているアカウント, expires: 2027-03-31 }   # principals の account: とは別 (主体は承認されない)。note 必須。roles: ["ReadOnly"] でロールに絞れる
+assume_pairs: [{ caller: "arn:aws:iam::123456789012:user/alice", roles: ["cdk-hnb659fds-deploy-role-123456789012-*"], require_mfa: false, note: cdk deploy }]   # 自アカウントの中の既知の「呼び出し元 × ロール」の組。当たる内部の引き受けは unknown_assume_role が報告しない (呼び出し元は承認しない。caller か caller_pattern、roles・require_mfa・note は必須。approve は書かない。ADR 0120)
 oidc_subjects:                    # OIDC でのロールの引き受け (GitHub Actions など) の既知の入り口。oidc_assume_role が比べる。approve は書かない (人が書く。arata help ai playbook oidc_assume_role)
   - { provider: token.actions.githubusercontent.com, role: "arn:aws:iam::123456789012:role/github-actions-deploy", repo: example-org/example-repo, refs: ["refs/heads/main"], note: 本番のデプロイ }
 shared_sources: [{ cidr: 198.51.100.0/24, note: 試験の会場, approved_by: alice, approved_at: 2026-11-28, expires: 2026-12-20 }]   # NAT の内側に多くの利用者がいる送信元 (学校・会場・社内の回線)。外さず、login_bruteforce・rate_limited_ip が高い下限 (shared_min_count) で見る。note 必須。source_ips とも当たる IP は source_ips が優先 (外す)。IPv4 は /24、IPv6 は /48 より広い範囲は config check が warn
@@ -128,8 +129,7 @@ shared_sources: [{ cidr: 198.51.100.0/24, note: 試験の会場, approved_by: al
 - `aws login` (ブラウザでのサインイン) のセッションは Go SDK から直接読めない。
   `credential_process = aws configure export-credentials --profile <login 済み profile> --format process` の profile を作るか、本番は Roles Anywhere / インスタンスロールを使う
 - 権限は読み取りのみ。追加の裏取りをするときも読み取り API だけを使う
-- 例外は `iam:GenerateCredentialReport` (書き込み系: 認証情報レポートの生成のみ)。拒否されても 4 時間以内に生成済みのレポートがあれば使う。
-  必要な action の一覧は `arata doctor` の表の最後に出る
+- 例外は `iam:GenerateCredentialReport` (書き込み系: 認証情報レポートの生成のみ)。拒否されても 4 時間以内に生成済みのレポートがあれば使う。必要な action の一覧は `arata doctor` の表の最後に出る
 - 読み取り専用ロールが中身を読めるのは `AllowedLogGroupNames` に並べたロググループだけ (`*` なら全部、`none` ならどれも読めない)。`DeniedLogGroupNames` に書いたもの (個人情報だけを書くログなど) は明示の Deny で読めない。`sources` に書かない。ソースを足したら `arata config role-params` の値でロールのスタックを更新する。一覧に足すのは人が中身の種類 (個人情報が混ざらないか) を確かめてから
 
 ## 次に読むもの
