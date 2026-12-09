@@ -23,6 +23,7 @@ AWS のログと設定を定期的に改め、**前回から新しく発生し�
 - CLI: `config init` (推奨設定の雛形と `--diff`) / `config check` (設定と allowlist のオフラインの検査) / `profiles` (効いているチェックとパラメータ) / `init` (日単位の分割と `--resume`) / `doctor` / `run` / `collect` / `evaluate` / `report` (`--from --to` / `--month` で期間レポート) / `review` / `approve` / `ack` / `snooze` / `resolve` / `help ai`
 - allowlist: `principals[]` の `arn` / `account` (アカウント単位) / `arn_pattern` (glob)、`tags` は `deploy` / `ai`、`expected_denied` (access_denied で数えない想定済みの拒否。ADR 0022)、
   `assume_destinations[]` (外向きの引き受けで行き先として既知のアカウント。そこへの MFA ありの引き受けを unknown_assume_role が報告しない。ADR 0047)、
+  `assume_pairs[]` (自アカウントの中の引き受けで既知の「呼び出し元 × ロール」の組。当たる引き受けを unknown_assume_role が報告しない。呼び出し元は承認しない。ADR 0120)、
   `oidc_subjects[]` (OIDC でのロールの引き受けの既知の入り口。GitHub Actions はリポジトリとブランチ・environment まで。oidc_assume_role が比べる。ADR 0055)
 - ack / snooze 中の finding も、重大度が上がれば changed として再報告する (ADR 0022)
 - 1 時間ごとの速報: プロファイルに `min_severity` (雛形では hourly に `high`) を書くと、下限より下の観測を記録せずに捨て、次の daily が新規として報告する。
@@ -355,6 +356,19 @@ arata resolve <id> <id>,<id> --reason "直した"   # 複数の ID (100 件ま�
   報告されなくなるのは「外向き・そのアカウントのロール・MFA あり」の全部を満たす引き受けだけ (行き先ごとに info の 1 行で件数を残す)。
   知らないアカウントへの引き受けと、MFA なし・不明の引き受けは high のまま。社員を承認すると、知らないアカウントへの引き受けまで止まる。
   MFA 済みのセッションを奪われた場合は見えないので principal_new_source と併せて使い、契約が終わったら項目を消す
+- 自アカウントの決まった人が決まったロールを繰り返し引き受けるのが通常業務なら (例: `cdk deploy` のたびに CDK の bootstrap のロール)、その人を承認するのではなく、
+  allowlist.yaml の `assume_pairs` に組を書く (ADR 0120。`arata approve` は書かない)。
+
+  ```yaml
+  assume_pairs:
+    - caller: arn:aws:iam::123456789012:user/alice   # caller (完全一致) か caller_pattern (glob)
+      roles: ["cdk-hnb659fds-deploy-role-123456789012-*", "cdk-hnb659fds-lookup-role-123456789012-*"]   # 必須。ロール名の glob
+      require_mfa: false                              # 必須
+      note: cdk deploy のたびに bootstrap のロールを引き受ける   # 必須
+  ```
+
+  報告されなくなるのは「内部 (呼び出し元とロールが同じアカウント)・その呼び出し元・そのロール」の引き受けだけ (呼び出し元ごとに info の 1 行で件数を残す)。
+  呼び出し元は主体として承認されないので、その人のほかのロールへの引き受けと、new_principal・iam_changes などは今までどおり出る
 - 主体に関しない finding (root_usage やアプリ層) は approve できない。ack / snooze / resolve を使う
 - LLM には approve を実行させず、人に提案させる (`arata help ai approve`)
 

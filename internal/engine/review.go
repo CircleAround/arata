@@ -189,6 +189,9 @@ func subjectPrincipal(f store.Finding) (string, record.PrincipalKind, error) {
 		if _, ok := checks.IsKnownDestinationLine(f.Key, f.Data); ok {
 			return "", "", fmt.Errorf("%w: this line only records assumptions that were not reported (known destination with MFA); there is nothing to approve", errNotApprovable)
 		}
+		if _, ok := checks.IsKnownPairLine(f.Key, f.Data); ok {
+			return "", "", fmt.Errorf("%w: this line only records assumptions that were not reported (known caller and role pair in assume_pairs); there is nothing to approve", errNotApprovable)
+		}
 		arn, kind = str(f.Data["caller"]), str(f.Data["caller_kind"])
 	case "iam_changes":
 		arn, kind = str(f.Data["principal"]), str(f.Data["principal_kind"])
@@ -226,6 +229,10 @@ const (
 	ReasonKnownDestination = "known_destination"
 	// ReasonDestinationRemoved は、報告しなかった引き受けをまとめた info の行の行き先が、既知リストから外れた (期限切れを含む)。
 	ReasonDestinationRemoved = "destination_removed"
+	// ReasonKnownPair は、内部の引き受けの呼び出し元とロールの組が assume_pairs で既知になった (ADR 0120)。
+	ReasonKnownPair = "known_pair"
+	// ReasonPairRemoved は、組に当たって報告しなかった引き受けをまとめた info の行の呼び出し元が、assume_pairs の期限内の項目から無くなった。
+	ReasonPairRemoved = "pair_removed"
 	// ReasonKnownOIDCSubject は、OIDC の引き受けの入り口が oidc_subjects で既知になった (ADR 0055)。
 	ReasonKnownOIDCSubject = "known_oidc_subject"
 	// ReasonOIDCSubjectRemoved は、報告しなかった OIDC の引き受けをまとめた info の行のロールが、oidc_subjects の期限内の項目から無くなった。
@@ -241,6 +248,9 @@ const (
 // 決定 (ADR 0055): oidc_assume_role は、知らない組として報告した finding の組が oidc_subjects で既知になったら解消する (人が既知リストに入り口を書いた後)。
 // 時間帯・送信元の外の finding と、平常帯の行は解消しない (入り口は既に既知)。info の行は、ロールが期限内の項目から無くなったら解消する。
 // principals での承認 (ロールを主体として承認) では解消しない。
+//
+// 決定 (ADR 0120): unknown_assume_role は、内部の引き受けの組が assume_pairs で既知になったときも解消する (条件はチェックが報告しない条件と同じ。
+// require_mfa の項目なら finding の mfa が true)。組に当たって報告しなかった分の info の行は、呼び出し元の期限内の項目が無くなったら解消する。
 func allowlistResolution(al *allowlist.List, f store.Finding, at time.Time) (reason, subject string) {
 	if f.Check == "oidc_assume_role" {
 		if role, ok := checks.IsKnownOIDCLine(f.Key, f.Data); ok {
@@ -261,6 +271,12 @@ func allowlistResolution(al *allowlist.List, f store.Finding, at time.Time) (rea
 			}
 			return ReasonDestinationRemoved, ""
 		}
+		if caller, ok := checks.IsKnownPairLine(f.Key, f.Data); ok {
+			if al.HasAssumePair(caller, at) {
+				return "", ""
+			}
+			return ReasonPairRemoved, ""
+		}
 	}
 	if arn, _, err := subjectPrincipal(f); err == nil {
 		if entry, st := al.Principal(arn, at); st == allowlist.StatusApproved {
@@ -270,6 +286,9 @@ func allowlistResolution(al *allowlist.List, f store.Finding, at time.Time) (rea
 	if f.Check == "unknown_assume_role" {
 		if entry, ok := checks.KnownDestinationOf(al, f.Data, at); ok {
 			return ReasonKnownDestination, entry.Subject()
+		}
+		if entry, ok := checks.KnownPairOf(al, f.Data, at); ok {
+			return ReasonKnownPair, entry.Subject()
 		}
 	}
 	return "", ""

@@ -4,14 +4,12 @@
 
 - approve は allowlist.yaml を書き換え、以後その主体を報告しなくなる。**LLM は実行せず、人に提案するだけ**にする
 - 提案には次を書く: finding の `id`、承認の対象 (`arata review --format json` の `approve`)、承認してよい理由、期限を付けるか、タグ
-- 人が実行するコマンドの例を添えてよい:
-  `arata approve <id> --note "<理由>" [--expires YYYY-MM-DD] [--tag deploy|ai] [--by <承認者>]`
+- 人が実行するコマンドの例を添えてよい: `arata approve <id> --note "<理由>" [--expires YYYY-MM-DD] [--tag deploy|ai] [--by <承認者>]`
 - `--commit` を付けると allowlist.yaml だけを git commit する。push とレビューは人が行う
 
 ## allowlist.yaml を PR で直す運用
 
-定期実行が GitHub Actions (ストアは S3) で、allowlist.yaml の変更は PR でレビューする運用では、`arata approve` を使わない。
-approve は追記と同時にストアの finding を resolved にするので、PR がマージされる前に finding が消えてしまう。代わりに allowlist.yaml を直す PR を作る。
+定期実行が GitHub Actions (ストアは S3) で、allowlist.yaml の変更は PR でレビューする運用では、`arata approve` を使わない。approve は追記と同時にストアの finding を resolved にするので、PR がマージされる前に finding が消えてしまう。代わりに allowlist.yaml を直す PR を作る。
 PR は提案で、承認するのは差分を見てマージする人 (上の原則と同じ)。LLM が PR を作ってよいのは、人に頼まれたときだけ。
 
 1. `principals` の末尾に項目を足す。ほかの行 (コメント・順序・空行) は変えない。1 つの PR には 1 つの判断だけを入れる
@@ -25,10 +23,9 @@ PR は提案で、承認するのは差分を見てマージする人 (上の原
        tags: [deploy]                                # 任意。語彙は下
    ```
 
-2. `arata config check -c <arata.yaml>` を実行し、`ng` と `warn` (同じ主体の重複、行き先の重複・期限切れ、人の多い送信元の `source_ips` との重なり・広すぎる範囲・期限切れ) が無いことを確かめる (AWS にもストアにも繋がない)
+2. `arata config check -c <arata.yaml>` を実行し、`ng` と `warn` (同じ主体の重複、行き先の重複・期限切れ、組 (`assume_pairs`) の重複・期限切れ・principals で承認済みの呼び出し元、人の多い送信元の `source_ips` との重なり・広すぎる範囲・期限切れ) が無いことを確かめる (AWS にもストアにも繋がない)
 3. PR の本文に、finding の `id`・承認の対象・承認してよい理由 (下の目安に照らして) を書く。ARN やアカウント ID を、リポジトリの外 (公開の場所) に書かない
-4. 人が差分を見てマージする。次の run が、一致する finding を allowlisted として解消する (resolve は要らない)。
-   行き先 (`assume_destinations`。下の「行き先を既知にする」) を足したときは、外向き・MFA ありの finding が known_destination として、OIDC の入り口 (`oidc_subjects`。書き方は `arata help ai playbook oidc_assume_role`) を足したときは、その入り口の finding が known_oidc_subject として解消する (ack 済みのものも)
+4. 人が差分を見てマージする。次の run が、一致する finding を allowlisted として解消する (resolve は要らない)。行き先 (`assume_destinations`。下の「行き先を既知にする」) を足したときは、外向き・MFA ありの finding が known_destination として、組 (`assume_pairs`。下の「呼び出し元 × ロールの組を既知にする」) を足したときは、当たる内部の finding が known_pair として、OIDC の入り口 (`oidc_subjects`。書き方は `arata help ai playbook oidc_assume_role`) を足したときは、その入り口の finding が known_oidc_subject として解消する (ack 済みのものも)
 
 主体の承認ではないもの (下の「approve ではなく ack / snooze / resolve にするもの」) は PR では止まらない。ack / snooze / resolve を人に提案する。
 
@@ -68,6 +65,16 @@ assume_destinations:                # principals とは別の節。account: の�
 - **既知にしてはいけないもの**: 何者か分からないアカウント、個人のアカウント、監査対象のアカウントそのもの (効かない。`arata doctor` が ng にする)。「MFA があるから」だけを理由にしない (MFA は本人確認で、行き先の妥当性は示さない)
 - **残るリスク** (提案に書き添える): MFA 済みのセッションを奪われると、既知の行き先への引き受けは本人のものと区別できず報告されない (principal_new_source と、行き先のアカウント側の監査で補う)。行き先の中での操作は相手の CloudTrail にしか残らない。契約が終わったら項目を消す (残すと、終わった後の引き受けも黙る。`arata config check` は期限切れを warn にする)
 
+## 呼び出し元 × ロールの組を既知にする (assume_pairs)
+
+自アカウントの決まった主体が、自アカウントの決まったロールを繰り返し引き受けるのが通常業務のとき (例: `cdk deploy` のたびに CDK の bootstrap のロール)、unknown_assume_role は内部の引き受けを組ごとに high で報告する。呼び出し元を承認すると、その人の**すべての引き受けと new_principal・iam_changes などまで止まる**。代わりに組を `assume_pairs` に書く (ADR 0120。形は `arata help ai`、CDK の例は `arata help ai playbook unknown_assume_role`)。
+
+- 項目: `caller` (完全一致) か `caller_pattern` (glob。例 `arn:aws:iam::123456789012:role/ops-*`) のどちらか 1 つ、`roles` (ロール名の glob)・`require_mfa` (true / false)・`note` は必須、`approved_by`・`approved_at`・`expires` は任意。root・アカウントを固定しない glob・`user/*` のような種類だけの glob・`*` だけの `roles` は書けない
+- 報告されなくなるのは、内部・この呼び出し元・このロール (`require_mfa: true` なら MFA あり) の引き受けだけ (呼び出し元ごとの info の 1 行に件数が残る)。外向き・内向き・ほかのロールは high のまま。長期のアクセスキーでの呼び出し (`mfa: unknown`) は `require_mfa: false` でしか当たらない
+- **`arata approve` は組を書かない。** 人が PR で足し、`arata config check` を通す。次の run が、当たる finding (ack 済みを含む) を known_pair として解消する
+- **目安**: 誰が・なぜそのロールを繰り返し引き受けるかを説明でき、ロールを決まった名前か接頭辞の glob で書ける。1 回きり (resolve で足りる)・管理者のロール・誰か分からない呼び出し元は書かない
+- **残るリスク** (提案に書き添える): 組に書いた人の認証情報が漏れると、組のロールへの引き受けは報告されない (組のロールでの操作は iam_changes・principal_new_source などで見る)。担当が変わったら項目を消す。`principals` で承認済みの主体を組に書いても効かない (`arata config check` が warn)
+
 ## 人の多い送信元 (shared_sources)
 
 学校・試験の会場・社内の回線のように NAT の内側の多くの人が 1 つの IP からログインする送信元は、login_bruteforce・rate_limited_ip に出やすい。`source_ips` に入れると丸ごと外れ、**その回線からの総当たりも見えなくなる**。代わりに `shared_sources` (形式は `arata help ai`) に入れる。外さず、高い下限 (`checks.login_bruteforce.shared_min_count`・`checks.rate_limited_ip.shared_min_count`) で見続ける。
@@ -75,8 +82,7 @@ assume_destinations:                # principals とは別の節。account: の�
 - **人が判断して実行する** (ほかの approve と同じ)。LLM は自分で approve も allowlist の編集もせず、材料を添えて人に提案するだけにする
 - 人が実行するコマンド: `arata approve <id> --shared --note "<なぜ人が多いのか>" [--shared-cidr <CIDR>] [--expires YYYY-MM-DD] [--by <承認者>]`。使えるのは rate_limited_ip と login_bruteforce の、まだ shared でない IP の finding だけ (`arata review --format json` の `approve_shared` に既定の範囲が出る)。既定は IP そのもの (/32、IPv6 は /128)。`--shared-cidr` は IP を含むネットワークの形だけで、IPv4 は /24、IPv6 は /48 より広い範囲と `source_ips` に重なる範囲は書かない。過去の `--expires` は拒む。PR で直す運用では `shared_sources` の末尾に `cidr`・`note` (必須)・`approved_by`・`approved_at`・`expires` (任意) の項目を足す
 - **提案してよい目安**: rate_limited_ip の `suggest_shared` (同じ IP からログインできた利用者が多い) で、利用者の側の心当たり (試験・講習・一斉の申し込み) をアプリの運用者が確かめた。1 日だけの催しなら `expires` を付ける。範囲は運用者が分かる回線の範囲まで (分からなければ IP そのもの)
-- **提案してはいけないもの**: `few_users` の IP、`sign_in_failures` だけが多い IP、逆引きのドメイン名 (PTR) が学校らしいだけの IP (持ち主が自由に書ける)、広い範囲 (クラウドの事業者の範囲など)。「429 が多いから」だけを理由にしない。
-  data に `cloud` のある IP (クラウドの事業者の範囲。ADR 0095) は、学校・会場の回線ではない。VPN・プロキシの出口だと運用者が確かめたときだけ提案する。足す範囲がクラウドの範囲と重なると approve は止まり、人が `--allow-cloud` を付けて足す (`arata config check` もその項目を warn にする)
+- **提案してはいけないもの**: `few_users` の IP、`sign_in_failures` だけが多い IP、逆引きのドメイン名 (PTR) が学校らしいだけの IP (持ち主が自由に書ける)、広い範囲 (クラウドの事業者の範囲など)。「429 が多いから」だけを理由にしない。data に `cloud` のある IP (クラウドの事業者の範囲。ADR 0095) は、学校・会場の回線ではない。VPN・プロキシの出口だと運用者が確かめたときだけ提案する。足す範囲がクラウドの範囲と重なると approve は止まり、人が `--allow-cloud` を付けて足す (`arata config check` もその項目を warn にする)
 - **残るリスク** (提案に書き添える): その回線からの総当たり (乗っ取った端末、内部の利用者) は高い下限を超えるまで報告されず、login_bruteforce はその IP の「最多 IP が初出」も報告しない。催しが終わったら項目を消す (`arata config check` は期限切れを warn にする)
 
 ## 監査する側のアカウント (audit_account)
@@ -92,8 +98,7 @@ assume_destinations:                # principals とは別の節。account: の�
 ## 外部アカウント root の見方
 
 - 「外部アカウント NNN」は、そのアカウントの誰か (どの IAM 主体かは CloudTrail に残らない) が操作したことを表す。自社アカウントのルートユーザーの利用 (root_usage、critical) とは別物
-- ARN の末尾の `root` は「アカウントそのもの」の意味で、**そのアカウントのルートユーザーが使われたことを表さない**。
-  data の `caller_identity` / `principal_identity` が `account_only` なら、見出しのとおり「外部アカウント NNN (呼び出した主体は記録に無い)」と書き、「NNN の root」「ルートユーザー」と書かない
+- ARN の末尾の `root` は「アカウントそのもの」の意味で、**そのアカウントのルートユーザーが使われたことを表さない**。data の `caller_identity` / `principal_identity` が `account_only` なら、見出しのとおり「外部アカウント NNN (呼び出した主体は記録に無い)」と書き、「NNN の root」「ルートユーザー」と書かない
 - 知らないアカウント ID からの AssumeRole は、ロールの信頼ポリシーが広すぎる可能性がある。承認より先に信頼ポリシーの確認を提案する
 
 ## arn_pattern の使いどころ
@@ -121,13 +126,10 @@ assume_destinations:                # principals とは別の節。account: の�
 access_denied は allowlist で主体を承認しても止まらない (承認済みの主体でも拒否の急増は報告する)。
 `--expected-denied` を付けない approve は拒否される。data の `apis` (拒否された API と件数) を見て、次のどれかを提案する。
 
-- **想定内の拒否** (IAM の Deny を意図して入れている、権限外の API を試す運用が分かっている): `expected_denied` で主体 × API の単位で除く。
-  除いた後も、想定外の API の拒否は数え続ける (乗っ取られたときの列挙は見える)
-  - 主体の項目がまだ無いとき: `arata approve <id> --expected-denied 'logs:StartQuery' --expected-denied 'logs:Get*' --note "<なぜ想定内か>"`。
-    finding は resolved にならず、次の run で除いて数え直す
+- **想定内の拒否** (IAM の Deny を意図して入れている、権限外の API を試す運用が分かっている): `expected_denied` で主体 × API の単位で除く。除いた後も、想定外の API の拒否は数え続ける (乗っ取られたときの列挙は見える)
+  - 主体の項目がまだ無いとき: `arata approve <id> --expected-denied 'logs:StartQuery' --expected-denied 'logs:Get*' --note "<なぜ想定内か>"`。finding は resolved にならず、次の run で除いて数え直す
   - 主体の項目が既にあるとき: approve は書き換えずに止まり、足す行を示す。人がその項目に `expected_denied: [...]` を手で足す
-  - 書式は「サービス:操作」の glob (`apis` と同じ形。`*` は任意の文字列)。広すぎるもの (`*:*`、`iam:*` など) は列挙を隠すので避ける。
-    期限を付けられる (`--expires`)。期限を過ぎたら再び数える
+  - 書式は「サービス:操作」の glob (`apis` と同じ形。`*` は任意の文字列)。広すぎるもの (`*:*`、`iam:*` など) は列挙を隠すので避ける。期限を付けられる (`--expires`)。期限を過ぎたら再び数える
   - 注意: 項目を新しく作ると、その主体そのものも承認される (new_principal なども止まる)。主体の承認として妥当でないなら作らない
 - **主体ごと止めたい** (権限の足りないバッチの修正待ちなど): `ack` (medium だけ) か `snooze`。ただし ack / snooze しても、重大度が上がれば (medium → high など) 再報告される
 - **説明が付かない**: 承認も ack もせず、要対処として扱う (乗っ取り・SaaS 側の侵害の疑い。`arata help ai report` の相関付け)
@@ -137,10 +139,8 @@ access_denied は allowlist で主体を承認しても止まらない (承認�
 どちらも承認済みの主体の悪用を見るチェックなので、approve では止まらない (主体の承認ではない)。正規と確かめられたときの止め方は、人が allowlist を手で編集する
 (approve は書かない)。調べる前に提案しない。
 
-- principal_new_source: 恒常的な拠点の送信元は `source_ips` に (`cidr` と `note`)。CI のランナーのように送信元が毎回変わる主体は、主体の項目に `dynamic_source: true`
-  (low が出なくなる。書き込みが多い・新しいリージョン・拒否も出ているときの medium 以上は出る)。一時的な出張などは snooze (low・medium なら ack も)
-- secret_access: 恒常的な「主体 × 秘匿値」は `secrets_access` に (`principal` と `secrets` の glob。例 `["prod/app-a/*"]`)。初出に数えなくなる (一括読み出しには、`bulk: exempt` の項目の組のほかは数える。
-  playbook の「起動時の読み取り」)。広い glob (`*`) は初出を隠すので勧めない。一時的な読み取りは snooze (low・medium なら ack も。high は ack できない)
+- principal_new_source: 恒常的な拠点の送信元は `source_ips` に (`cidr` と `note`)。CI のランナーのように送信元が毎回変わる主体は、主体の項目に `dynamic_source: true` (low が出なくなる。書き込みが多い・新しいリージョン・拒否も出ているときの medium 以上は出る)。一時的な出張などは snooze (low・medium なら ack も)
+- secret_access: 恒常的な「主体 × 秘匿値」は `secrets_access` に (`principal` と `secrets` の glob。例 `["prod/app-a/*"]`)。初出に数えなくなる (一括読み出しには、`bulk: exempt` の項目の組のほかは数える。playbook の「起動時の読み取り」)。広い glob (`*`) は初出を隠すので勧めない。一時的な読み取りは snooze (low・medium なら ack も。high は ack できない)
 
 ## approve ではなく ack / snooze / resolve にするもの
 

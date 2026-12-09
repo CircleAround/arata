@@ -12,7 +12,7 @@ type ExpiringEntry struct {
 	Expires string
 }
 
-// Expiring は期限のある項目 (principals・assume_destinations・oidc_subjects・shared_sources・client_fingerprints) を、期限の早い順に返す (ADR 0068 の 3 節)。
+// Expiring は期限のある項目 (principals・assume_destinations・assume_pairs・oidc_subjects・shared_sources・client_fingerprints) を、期限の早い順に返す (ADR 0068 の 3 節)。
 // 期限の近さで絞るのは呼び出し側 (報告の作り手) が行う。
 func (l *List) Expiring() []ExpiringEntry {
 	var out []ExpiringEntry
@@ -24,6 +24,11 @@ func (l *List) Expiring() []ExpiringEntry {
 	for i := range l.AssumeDestinations {
 		if e := &l.AssumeDestinations[i]; e.Expires != "" {
 			out = append(out, ExpiringEntry{Section: "assume_destinations", Subject: e.Subject(), Expires: e.Expires})
+		}
+	}
+	for i := range l.AssumePairs {
+		if e := &l.AssumePairs[i]; e.Expires != "" {
+			out = append(out, ExpiringEntry{Section: "assume_pairs", Subject: e.Subject(), Expires: e.Expires})
 		}
 	}
 	for i := range l.OIDCSubjects {

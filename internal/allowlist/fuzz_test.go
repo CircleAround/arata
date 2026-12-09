@@ -50,6 +50,11 @@ func FuzzParse(f *testing.F) {
 		clientYAML, "client_fingerprints: [{ja4: t13d311100_eeeeeeeeeeee_ffffffffffff, note: n, families: []}, {ja4: x, note: n}]\n",
 		"client_fingerprints:\n  - ja4: '*_eeeeeeeeeeee'\n    note: n\n  - ja4: t13d1516h2_aaaaaaaaaaaa\n    families: [browser]\n    note: n\n",
 		"client_fingerprints:\n  - ja4: t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb\n    families: [app_ios]\n    note: n\n    expires: 2026-11-08\n",
+		"assume_pairs:\n  - caller: arn:aws:iam::123456789012:user/alice\n    roles: [\"cdk-hnb659fds-*-role-123456789012-*\"]\n    require_mfa: false\n    note: n\n    expires: 2026-12-31\n",
+		"assume_pairs:\n  - caller_pattern: arn:aws:iam::123456789012:role/ops-*\n    roles: [ReadOnly, \"a/b\"]\n    require_mfa: true\n    note: n\n",
+		"assume_pairs:\n  - caller_pattern: \"arn:aws:iam::123456789012:*\"\n    roles: [\"*\"]\n    require_mfa: false\n    note: n\n",
+		"assume_pairs:\n  - caller: arn:aws:iam::999999999999:root\n    roles: [x]\n    require_mfa: false\n    note: n\n", "assume_pairs: [{caller: x, roles: [], note: \" \"}]\n",
+		"assume_pairs:\n  - caller_pattern: arn:aws:iam::999999999999:role/fuzz-*\n    roles: [\"fuzz-?\", \"\\xff\"]\n    require_mfa: false\n    note: n\n", "assume_pairs: &p [*p]\n",
 		"oidc_subjects: &o [*o]\n", "principals:\n  - arn: arn:aws:iam::123456789012:role/gha-deploy\n    tags: [deploy]\noidc_subjects: []\n",
 	} {
 		f.Add([]byte(s))
@@ -142,6 +147,56 @@ func FuzzParse(f *testing.F) {
 			}
 			if _, st := l.Principal(arn, at); st != StatusUnknown && len(l.Principals) == 0 {
 				t.Fatalf("principals が空なのに、行き先のアカウントの主体が %s になった", st)
+			}
+		}
+		// 呼び出し元 × ロールの組 (assume_pairs。ADR 0120): 呼び出し元は 1 つで、自アカウントの形 (12 桁を固定し、主体の種類で始まり、root でない)、
+		// roles は必須で全部のロールの glob は書けない、require_mfa と note は必須
+		for i := range l.AssumePairs {
+			e := &l.AssumePairs[i]
+			if (e.Caller == "") == (e.CallerPattern == "") || e.RequireMFA == nil || strings.TrimSpace(e.Note) == "" || len(e.Roles) == 0 || len(e.roles) != len(e.Roles) {
+				t.Fatalf("assume_pairs[%d]: 検証が抜けた: %+v", i, e)
+			}
+			if e.Caller != "" && (!pairCallerRe.MatchString(e.Caller) || strings.ContainsAny(e.Caller, "*?") || strings.HasSuffix(e.Caller, ":root")) {
+				t.Fatalf("assume_pairs[%d]: caller に書けない値を受け入れた: %q", i, e.Caller)
+			}
+			if e.CallerPattern != "" && (e.pattern == nil || !accountRe.MatchString(AccountOf(e.CallerPattern))) {
+				t.Fatalf("assume_pairs[%d]: アカウントを固定していない caller_pattern を受け入れた: %q", i, e.CallerPattern)
+			}
+			for _, g := range e.Roles {
+				if CheckPairRole(g) != nil || onlyWildcards(g) || strings.ContainsAny(g, ": \t\n") {
+					t.Fatalf("assume_pairs[%d]: roles に書けない値を受け入れた: %q", i, g)
+				}
+			}
+			// root はどの項目にも当たらない。MFA を求める項目は、MFA の無い引き受けを approved にしない
+			root := "arn:aws:iam::" + AccountOf(e.callerSpec()) + ":root"
+			for _, r := range e.Roles {
+				if _, st := l.AssumePair(root, r, true, at); st != PairUnknown {
+					t.Fatalf("assume_pairs[%d]: root が組に %s", i, st)
+				}
+			}
+			if e.Caller != "" && *e.RequireMFA {
+				if pe, st := l.AssumePair(e.Caller, e.Roles[0], false, at); st == PairApproved && *pe.RequireMFA {
+					t.Fatalf("assume_pairs[%d]: MFA を求める項目が MFA なしを approved にした", i)
+				}
+			}
+		}
+		// 組は書いた呼び出し元とロールにだけ当たる。当たった項目は呼び出し元とロールに一致し、期限内で、MFA の条件を満たす
+		for _, c := range []struct{ caller, role string }{{outsider, "fuzz-outsider"}, {"arn:aws:iam::123456789012:user/alice", "cdk-hnb659fds-deploy-role-123456789012-us-east-1"}, {"arn:aws:iam::123456789012:role/ops-x", "ReadOnly"}} {
+			for _, mfa := range []bool{false, true} {
+				pe, st := l.AssumePair(c.caller, c.role, mfa, at)
+				if (pe == nil) != (st == PairUnknown) {
+					t.Fatalf("組の状態と項目が合わない: %s %+v", st, pe)
+				}
+				if pe != nil && (!pe.matchesCaller(c.caller) || !pe.matchesRole(c.role) || AccountOf(pe.callerSpec()) != AccountOf(c.caller)) {
+					t.Fatalf("書いていない呼び出し元・ロールが組に %s: %q %q → %+v", st, c.caller, c.role, pe)
+				}
+				if st == PairApproved && (!pe.active(at) || (*pe.RequireMFA && !mfa)) {
+					t.Fatalf("期限切れ・MFA の条件を満たさない項目で approved: %+v", pe)
+				}
+			}
+			// 組は呼び出し元を主体として承認しない
+			if _, st := l.Principal(c.caller, at); st != StatusUnknown && len(l.Principals) == 0 {
+				t.Fatalf("principals が空なのに、組の呼び出し元が %s になった", st)
 			}
 		}
 		// OIDC の入り口 (oidc_subjects。ADR 0055): プロバイダは名前 (ARN でない)、ロールは glob の無い ARN、note は必須。
