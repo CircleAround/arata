@@ -164,6 +164,13 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return key, light[key], heavy[key]
 		},
 	},
+	// 宛先の数が min_dests の IP (medium) は、同じ日に high_dests に届けば同じ Key のまま high (ADR 0117 の 6 節)
+	"dest_fanout": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			const key = "192.0.2.200|2026-10-21"
+			return key, destEscalationObs(t, 3)[key], destEscalationObs(t, 7)[key]
+		},
+	},
 	"signup_waf_risk": {
 		Medium: func(t *testing.T) (string, Observation, Observation) {
 			return "user:1|2026-10-21", wafRiskObs(t, false), wafRiskObs(t, true)
@@ -311,5 +318,13 @@ func spikeEscalationObs(t *testing.T, sources float64) map[string]Observation {
 	m.read(1, 21)
 	m.win("2026-10-21", "login", "02:00", 40, sources, 3)
 	got, _ := spikeObs(t, deniedSpikeCheck(), m)
+	return got
+}
+
+// destEscalationObs は dest_fanout の 1 つの送り元の窓の最大 (dests) を置いて判定する。
+func destEscalationObs(t *testing.T, dests float64) map[string]Observation {
+	st := newStore(t)
+	putDest(metricSeed{st, t}, "2026-10-21", "app", "192.0.2.200", dests, destAt(21, 1, 0), dests, nil)
+	got, _ := evalDest(t, DestFanout{Config: destConfig("app")}, st)
 	return got
 }

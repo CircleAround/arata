@@ -57,6 +57,7 @@
 | cost_anomaly | 対応する公開の事例はまだ無い |
 | credential_hygiene | ghostaction-2026-10 |
 | defense_evasion | lucr-3-2023-09, scarleteel-2023-02 |
+| dest_fanout | 対応する公開の事例はまだ無い |
 | ecs_exec | 対応する公開の事例はまだ無い |
 | endpoint_abuse | 対応する公開の事例はまだ無い |
 | endpoint_denied_spike | 対応する公開の事例はまだ無い |

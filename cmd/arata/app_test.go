@@ -285,7 +285,7 @@ func TestProfileOverridesAndUnusedChecks(t *testing.T) {
 			warned = m
 		}
 	}
-	if warned == nil || warned["level"] != "WARN" || fmt.Sprint(warned["checks"]) != "[root_usage ecs_exec unknown_assume_role oidc_assume_role credential_hygiene guardduty_findings posture access_analyzer waf_review log_hygiene signup_burst endpoint_denied_spike user_inactive_access user_multi_source client_mismatch trap_hit account_suspension waf_label_spike signup_waf_risk]" {
+	if warned == nil || warned["level"] != "WARN" || fmt.Sprint(warned["checks"]) != "[root_usage ecs_exec unknown_assume_role oidc_assume_role credential_hygiene guardduty_findings posture access_analyzer waf_review log_hygiene signup_burst endpoint_denied_spike dest_fanout user_inactive_access user_multi_source client_mismatch trap_hit account_suspension waf_label_spike signup_waf_risk]" {
 		t.Fatalf("CHECK_UNUSED: %v", warned)
 	}
 	if code := c.run("evaluate", "--config", c.cfg, "--profile", "daily"); code != 0 || !strings.Contains(strings.Join(c.codes(), ","), "CHECK_UNUSED") {

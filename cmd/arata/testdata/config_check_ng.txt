@@ -5,6 +5,7 @@ warn  <dir>/config.yaml: account_suspension_open watches nothing (reports 0 find
 warn  <dir>/config.yaml: client_mismatch watches nothing (reports 0 findings without looking): checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`) (profile daily)
 warn  <dir>/config.yaml: cost_anomaly watches nothing (reports 0 findings without looking): no cost_anomaly source (profile daily)
 warn  <dir>/config.yaml: credential_hygiene watches nothing (reports 0 findings without looking): no iam_credential_report source (profile weekly)
+warn  <dir>/config.yaml: dest_fanout watches nothing (reports 0 findings without looking): checks.dest_fanout.sources is empty (nothing to read; the app must emit dest lines, see `arata help ai dest`) (profile daily)
 warn  <dir>/config.yaml: endpoint_abuse watches nothing (reports 0 findings without looking): checks.endpoint_abuse.endpoints is empty (nothing to watch; see `arata help ai playbook endpoint_abuse`) (profile daily)
 warn  <dir>/config.yaml: endpoint_denied_spike watches nothing (reports 0 findings without looking): checks.endpoint_denied_spike.sources, statuses or groups is empty (nothing to count; see `arata help ai playbook endpoint_denied_spike`) (profile daily)
 warn  <dir>/config.yaml: guardduty_findings watches nothing (reports 0 findings without looking): no guardduty source (profile weekly)

@@ -36,8 +36,24 @@ func TestRequestDest(t *testing.T) {
 
 func TestDestFanoutDefaults(t *testing.T) {
 	// 暗黙の既定を持たない (ADR 0014)
-	if c := DefaultChecks().DestFanout; len(c.Sources) != 0 || len(c.Ops) != 0 {
+	if c := DefaultChecks().DestFanout; len(c.Sources) != 0 || len(c.Ops) != 0 || len(c.StrongIPReasons) != 0 || c.Anonymous {
 		t.Fatalf("既定は空: %+v", c)
+	}
+	// 閾値は ADR 0117 の 6 節の案 (config init --diff で見える)
+	if c := DefaultChecks().DestFanout; c.MinDests != 3 || c.HighDests != 6 || c.GroupMinDests != 8 || c.SharedMinDests != 15 {
+		t.Fatalf("閾値: %+v", c)
+	}
+}
+
+// 強い理由は ip_list.reasons に書いた理由 (書いていない理由では一覧に載らない)。anonymous は書いたまま読む。
+func TestDestFanoutStrong(t *testing.T) {
+	cfg, err := Load(write(t, logsSource(railsRequest+destBlock(destRegex))+"ip_list:\n  reasons:\n    probe: {}\n"+
+		"checks:\n"+destChecks+"    strong_ip_reasons: [probe]\n    anonymous: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cfg.Checks.DestFanout; !c.Anonymous || strings.Join(c.StrongIPReasons, ",") != "probe" {
+		t.Fatalf("%+v", c)
 	}
 }
 
@@ -67,6 +83,12 @@ func TestDestFanoutInvalid(t *testing.T) {
 		{"ops が無い", src, "  dest_fanout:\n    sources: [web]\n", "ops"},
 		{"ops の形", src, "  dest_fanout:\n    sources: [web]\n    ops: [Reset]\n", `"Reset"`},
 		{"ops が 2 回", src, "  dest_fanout:\n    sources: [web]\n    ops: [a, a]\n", "twice"},
+		{"min_dests が 2 未満", src, "  dest_fanout:\n    sources: [web]\n    ops: [a]\n    min_dests: 1\n", "min_dests"},
+		{"high_dests が min_dests 未満", src, "  dest_fanout:\n    sources: [web]\n    ops: [a]\n    min_dests: 5\n    high_dests: 4\n", "high_dests"},
+		{"group_min_dests が 2 未満", src, "  dest_fanout:\n    sources: [web]\n    ops: [a]\n    group_min_dests: 1\n", "group_min_dests"},
+		{"shared_min_dests が min_dests 未満", src, "  dest_fanout:\n    sources: [web]\n    ops: [a]\n    shared_min_dests: 2\n", "shared_min_dests"},
+		{"閾値が大きすぎる", src, "  dest_fanout:\n    sources: [web]\n    ops: [a]\n    high_dests: 100000\n", "high_dests"},
+		{"ip_list に無い強い理由", src, "  dest_fanout:\n    sources: [web]\n    ops: [a]\n    strong_ip_reasons: [waf_block]\n", "strong_ip_reasons"},
 		{"ops が多すぎる", src, "  dest_fanout:\n    sources: [web]\n    ops: [" + manyOps(MaxDestOps+1) + "]\n", "at most"},
 	} {
 		_, err := Load(write(t, logsSource(c.src)+"checks:\n"+c.checks))

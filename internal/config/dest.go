@@ -39,12 +39,40 @@ func ValidDestOp(s string) bool { return destOpPattern.MatchString(s) }
 //   - sources・ops は既定を持たない (ADR 0014)。sources が空なら D を流さない
 //   - sources と ops は収集の条件 (D の行と日の値の形を決める)。ops に無い入口の行は数えず、数を日の値 dest_other_op に残す (ADR 0117 の 6 節)
 //   - 窓は 60 分に固定する (設定に書かない)。窓の始まりは部品の長さの格子で、格子と窓の長さの組み合わせを誤らせないため (0112 の束の窓と同じ)
+//   - 閾値は固定 (平常帯を持たない。ADR 0117 の 6 節)。値は案で、雛形と config init --diff に出る。どれも 2 以上
+//     (日の値は窓の最大が 2 以上の送り元だけを残す。cwlogs の destStoreMin)
+//   - strong_ip_reasons・anonymous は既定を持たない (雛形が [waf_block, probe] と true を書く。user_inactive_access の X の強さと同じ。ADR 0107 の 2 節)
 type DestFanout struct {
 	// Sources は dest の行を読む request_lines のソース (request.dest を書いたもの。D を時の単位で続きから読む)。空なら読まない。
 	Sources []string `yaml:"sources"`
 	// Ops は数える入口 (dest の行の op。例 reset_request・confirm_resend・login_failure)。sources を書いたら要る。
 	Ops []string `yaml:"ops"`
+	// MinDests は IP の 60 分の窓の宛先の数の下限 (medium)。判定だけ。
+	MinDests float64 `yaml:"min_dests"`
+	// HighDests は IP の窓の宛先の数がこれ以上で high。判定だけ。
+	HighDests float64 `yaml:"high_dests"`
+	// GroupMinDests はまとまり (IPv4 の /24・IPv6 の /64。IP が 2 つ以上の窓) の宛先の数の下限 (medium)。判定だけ。
+	GroupMinDests float64 `yaml:"group_min_dests"`
+	// SharedMinDests は shared_sources (人の多い送信元) の IP の下限 (medium。上げない)。判定だけ。
+	SharedMinDests float64 `yaml:"shared_min_dests"`
+	// StrongIPReasons は、min_dests 以上の IP を high に上げる怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない。判定だけ。
+	StrongIPReasons []string `yaml:"strong_ip_reasons"`
+	// Anonymous は、匿名のネットワークの出口 (ip_ranges の tor_exit) の min_dests 以上の IP を high に上げるか。判定だけ。
+	Anonymous bool `yaml:"anonymous"`
 }
+
+// maxDestThreshold は閾値の上限 (1 つの送り元の 60 分の窓の宛先の数として、これより大きい値は誤り)。
+const maxDestThreshold = 10000
+
+func (d *DestFanout) applyDefaults() {
+	setFloat(&d.MinDests, 3)
+	setFloat(&d.HighDests, 6)
+	setFloat(&d.GroupMinDests, 8)
+	setFloat(&d.SharedMinDests, 15)
+}
+
+// StrongReason は ip_list の理由 r で min_dests 以上の IP を high に上げるか。
+func (d DestFanout) StrongReason(r string) bool { return containsString(d.StrongIPReasons, r) }
 
 // Covers はソース id で dest の行を読むか。
 func (d DestFanout) Covers(id string) bool { return containsString(d.Sources, id) }
@@ -58,6 +86,20 @@ func (d DestFanout) validate() error {
 	}
 	if len(d.Ops) > MaxDestOps {
 		return fmt.Errorf("ops: at most %d entries (got %d)", MaxDestOps, len(d.Ops))
+	}
+	for _, t := range []struct {
+		name string
+		v    float64
+	}{{"min_dests", d.MinDests}, {"high_dests", d.HighDests}, {"group_min_dests", d.GroupMinDests}, {"shared_min_dests", d.SharedMinDests}} {
+		if t.v < 2 || t.v > maxDestThreshold || t.v != float64(int(t.v)) {
+			return fmt.Errorf("%s: must be a whole number from 2 to %d (got %v)", t.name, maxDestThreshold, t.v)
+		}
+	}
+	if d.HighDests < d.MinDests {
+		return fmt.Errorf("high_dests (%v) must not be smaller than min_dests (%v)", d.HighDests, d.MinDests)
+	}
+	if d.SharedMinDests < d.MinDests {
+		return fmt.Errorf("shared_min_dests (%v) must not be smaller than min_dests (%v): shared_sources are many people behind one address", d.SharedMinDests, d.MinDests)
 	}
 	seen := map[string]bool{}
 	for _, op := range d.Ops {
@@ -77,6 +119,15 @@ func (c *Config) validateDestSources() error {
 	byID := map[string]Source{}
 	for _, s := range c.Sources {
 		byID[s.ID] = s
+	}
+	var written []string
+	if c.IPList != nil {
+		written = c.IPList.written()
+	}
+	for _, r := range c.Checks.DestFanout.StrongIPReasons {
+		if !containsString(written, r) {
+			return fmt.Errorf("dest_fanout: strong_ip_reasons: %q is not a reason written in ip_list.reasons (%v)", r, written)
+		}
 	}
 	seen := map[string]bool{}
 	for _, id := range c.Checks.DestFanout.Sources {

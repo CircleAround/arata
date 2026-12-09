@@ -236,6 +236,15 @@ var evidenceSpecs = map[string]evidenceSpec{
 		addSet(e, "hours", evStrings(d["hours"])...)
 		addSet(e, "reasons", evStrings(d["reasons"])...)
 	}},
+	// 送り元ごとの宛先の数は理由と、窓の最大の段 (min_dests の何倍か。ADR 0117 の 6 節)。宛先の数そのものは data にだけ置く
+	"dest_fanout": {names: []string{"reasons", "dest_steps"}, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "reasons", evStrings(d["reasons"])...)
+		if mx, ok := evNum(d["max_dests"]); ok {
+			if mn, ok := evNum(d["min_dests"]); ok && mn > 0 {
+				setLevel(e, "dest_steps", mx/mn)
+			}
+		}
+	}},
 	"account_suspension": {names: []string{"hours", "count"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...) // 急増は超えた時、API の鍵は凍結のあった時
 		if n, ok := evNum(d["count_steps"]); ok {

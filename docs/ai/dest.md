@@ -3,7 +3,7 @@
 ## 使い方
 
 1 つの送り元が短い時間に多くの別の宛先 (メールアドレス) へ、再設定の申し込み・確認メールの再送・ログインを送る形 (アカウントの列挙・乗っ取りの前の下調べ) を見るための行。
-**メールアドレスはログに出さない**。アプリが鍵付きのハッシュの先頭 16 ビットだけを出し、arata はアドレスも鍵も持たない。チェック (`dest_fanout`) は次の段で、今は日の値まで (ADR 0117)。
+**メールアドレスはログに出さない**。アプリが鍵付きのハッシュの先頭 16 ビットだけを出し、arata はアドレスも鍵も持たない。チェック (`dest_fanout`) の判定と片付けは `arata help ai playbook dest_fanout` (ADR 0117)。
 
 - arata は読み取り専用で、LLM を呼ばない。アプリへ行を足すのは利用者の開発の作業。この文書は、その形と出し方の勧めと、読む側の設定
 - `format: request_lines` のソースが要る (`arata help ai request_lines`)。actor・auth の行 (`arata help ai user_id`) は要らない。例の値はすべて架空
@@ -42,6 +42,12 @@ checks:
   dest_fanout:
     sources: [app_log]                                       # request.dest を書いた request_lines のソース
     ops: [reset_request, confirm_resend, login_failure]      # 数える入口 (既定は無い)
+    min_dests: 3                                             # IP の 60 分の窓の宛先の数がこれ以上で medium (以下は雛形の案の値)
+    high_dests: 6                                            # これ以上で high
+    group_min_dests: 8                                       # /24・/64 のまとまり (IP が 2 つ以上) で medium
+    shared_min_dests: 15                                     # shared_sources の IP の下限 (medium。上げない)
+    strong_ip_reasons: [waf_block, probe]                    # この ip_list の理由の IP は min_dests で high
+    anonymous: true                                          # Tor の出口 (ip_ranges の tor_exit) は min_dests で high
 ```
 
 - 名前付きキャプチャは `dest_op`・`dest_h` (どちらも必須)。`$` で終える (actor・auth と同じ規則)。値の形 (入口は小文字と `_` の 32 文字まで、宛先は 16 進の小文字 4 桁) は arata が絞り、合わない行は `dest_invalid`、1 つの要求に 2 行あれば `dest_multi`、`ops` に無い入口は `dest_other_op` に数だけ残す
@@ -51,5 +57,5 @@ checks:
 ## 確かめ方
 
 - `arata config check` (オフライン。キャプチャの名前、`$` で終わるか、`dest_fanout.sources` が request.dest を書いた request_lines のソースか、`ops` の形)
-- `arata doctor` の queries の行に D (`dest_rows`) の構文の検査、`dest_cost` の行に読むプロファイル。D を要るチェック (`dest_fanout`) を入れるまでは「読まれない」と出る
+- `arata doctor` の queries の行に D (`dest_rows`) の構文の検査、`dest_cost` の行に読むプロファイル。`dest_fanout` をどのプロファイルにも入れていなければ「読まれない」と出る
 - 行が当たっているかは、CloudWatch Logs で `dest op=` を含む行を探し、設定の正規表現と見比べる

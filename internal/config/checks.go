@@ -608,6 +608,7 @@ func (c *Checks) applyDefaults() {
 	c.RateLimitedIP.applyDefaults()
 	c.SignupBurst.applyDefaults()
 	c.EndpointDeniedSpike.applyDefaults()
+	c.DestFanout.applyDefaults()
 	c.SignupWAFRisk.applyDefaults()
 	ua := &c.UserInactiveAccess
 	setInt(&ua.DormantDays, 90)
