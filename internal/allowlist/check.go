@@ -50,7 +50,8 @@ type Problem struct {
 //     報告される (契約が続くなら期限を延ばし、終わったなら項目を消す)。principals の期限切れは見ない (従来どおり。期限切れは finding で知らせる)
 //
 //   - assume_pairs (ADR 0120) の、同じ組を書いた項目 (呼び出し元の指定とロールの集合が同じ) と、期限の切れた項目を警告にする。
-//     caller (完全一致) の主体が principals で承認済みなら、組は効かない (unknown_assume_role は承認済みの主体を見ない) ので、それも警告にする
+//     caller (完全一致) の主体が principals で承認済みなら、組は効かない (unknown_assume_role は承認済みの主体を見ない) ので、それも警告にする。
+//     caller_account (ADR 0121) のアカウントが principals の account: で承認済みのときも同じ
 //
 //   - oidc_subjects (ADR 0055) の、同じ入り口を書いた項目 (プロバイダ・ロール・リポジトリ・refs / environments の集合・pull_request が同じ) と、
 //     期限の切れた項目も警告にする (期限が切れると、その入り口からの引き受けは次の run から報告される)
@@ -116,6 +117,11 @@ func Check(b []byte, at time.Time) (*List, []Problem) {
 				out = append(out, Problem{Line: lines[i], Warn: true, Msg: fmt.Sprintf(
 					"assume_pairs[%d]: the caller is already approved by principals, so unknown_assume_role does not report it and this pair has no effect: %s (remove one of them)", i, e.Caller)})
 			}
+		}
+		// 決定 (ADR 0121): 外部アカウントが principals の account: で承認済みなら、内向きの組は効かない
+		if e.Inbound() && l.Account(e.CallerAccount, at) == StatusApproved {
+			out = append(out, Problem{Line: lines[i], Warn: true, Msg: fmt.Sprintf(
+				"assume_pairs[%d]: the caller account is already approved by principals (account:), so unknown_assume_role does not report it and this pair has no effect: %s (remove the account: entry to narrow it to these roles, or remove this entry)", i, e.CallerAccount)})
 		}
 	}
 	lines = entryLines(b, "oidc_subjects")

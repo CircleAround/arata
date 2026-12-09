@@ -19,9 +19,14 @@ import (
 //     加えて `*` `?` `/` だけの glob (全部のロール) は書けない
 //   - require_mfa は必須 (true / false)。MFA の要否は組ごとの判断で、書き忘れを既定で埋めない。true なら MFA ありと確かめられた引き受けだけに当たる
 //   - note は必須。expires は期限日の終わりまで有効 (assume_destinations と同じ)
+//
+// 決定 (ADR 0121): 呼び出し元を外部アカウントで書く caller_account (12 桁) も書ける。caller_account の項目は内向き
+// (外部アカウントが自アカウントのロールを引き受ける) にだけ効き、caller / caller_pattern の項目は内部の向きにだけ効く。
+// ロール側の記録には呼び出した主体が残らないので、内向きはアカウントで当てる。外部アカウントを主体として承認しない
 type PairEntry struct {
 	Caller        string   `yaml:"caller"`
 	CallerPattern string   `yaml:"caller_pattern"`
+	CallerAccount string   `yaml:"caller_account"`
 	Roles         []string `yaml:"roles"`
 	RequireMFA    *bool    `yaml:"require_mfa"`
 	Note          string   `yaml:"note"`
@@ -53,6 +58,8 @@ var (
 	pairCallerRe = regexp.MustCompile(`^arn:aws[a-z-]*:(?:iam|sts)::[0-9]{12}:(?:user|role|assumed-role|federated-user)/[A-Za-z0-9+=,.@_/-]+\z`)
 	// pairCallerPatternRe は caller_pattern の形。アカウントと種類は固定し、種類の後ろに glob を書ける。
 	pairCallerPatternRe = regexp.MustCompile(`^arn:aws[a-z-]*:(?:iam|sts)::[0-9]{12}:(?:user|role|assumed-role|federated-user)/([A-Za-z0-9+=,.@_/*?-]+)\z`)
+	// pairAccountRe は caller_account の形 (12 桁の数字だけ。`$` は末尾の改行にも合うので \z)。
+	pairAccountRe = regexp.MustCompile(`^[0-9]{12}\z`)
 )
 
 // onlyWildcards は glob が `*` `?` `/` だけでできているか (固定の名前の文字が無い)。
@@ -69,13 +76,19 @@ func CheckPairRole(g string) error {
 	return nil
 }
 
-// callerSpec は呼び出し元の指定 (caller か caller_pattern の書いた値)。
+// callerSpec は呼び出し元の指定 (caller か caller_pattern の書いた値。caller_account は account:<アカウント>)。
 func (e *PairEntry) callerSpec() string {
-	if e.Caller != "" {
+	switch {
+	case e.Caller != "":
 		return e.Caller
+	case e.CallerAccount != "":
+		return "account:" + e.CallerAccount
 	}
 	return e.CallerPattern
 }
+
+// Inbound は、内向きの項目 (caller_account。ADR 0121) か。
+func (e *PairEntry) Inbound() bool { return e.CallerAccount != "" }
 
 // Subject は項目の表示 (assume_pair:<呼び出し元> roles:<ロール>。MFA を求める項目は require_mfa を添える)。
 func (e *PairEntry) Subject() string {
@@ -90,8 +103,9 @@ func (e *PairEntry) active(at time.Time) bool {
 	return e.expires.IsZero() || at.Before(e.expires)
 }
 
+// matchesCaller は内部の向きの項目 (caller / caller_pattern) が呼び出し元に当たるか。caller_account の項目は当たらない。
 func (e *PairEntry) matchesCaller(caller string) bool {
-	if caller == "" || strings.HasSuffix(caller, ":root") {
+	if caller == "" || strings.HasSuffix(caller, ":root") || e.Inbound() {
 		return false
 	}
 	if e.Caller != "" {
@@ -114,8 +128,17 @@ func (e *PairEntry) matchesRole(role string) bool {
 
 // validate は 1 件を検証し、照合に使う値を作る。
 func (e *PairEntry) validate() error {
-	if (e.Caller == "") == (e.CallerPattern == "") {
-		return fmt.Errorf("exactly one of caller, caller_pattern is required")
+	n := 0
+	for _, s := range []string{e.Caller, e.CallerPattern, e.CallerAccount} {
+		if s != "" {
+			n++
+		}
+	}
+	if n != 1 {
+		return fmt.Errorf("exactly one of caller, caller_pattern, caller_account is required")
+	}
+	if e.CallerAccount != "" && !pairAccountRe.MatchString(e.CallerAccount) {
+		return fmt.Errorf("caller_account %q: want the 12-digit ID of the external account whose principals assume your roles (quote it, e.g. \"111122223333\")", e.CallerAccount)
 	}
 	e.pattern = nil
 	if e.Caller != "" && !pairCallerRe.MatchString(e.Caller) {
@@ -169,10 +192,20 @@ func (e *PairEntry) validate() error {
 // 一致する項目のうち、期限内で MFA の条件も満たすものがあれば approved、期限内だが MFA を求める項目しか無ければ mfa_required、
 // 一致するものが全部期限切れなら expired、無ければ unknown (entry は nil)。向き (内部か) は呼ぶ側が決める。principals は見ない。
 func (l *List) AssumePair(caller, role string, mfa bool, at time.Time) (*PairEntry, PairStatus) {
+	return l.assumePair(func(e *PairEntry) bool { return e.matchesCaller(caller) }, role, mfa, at)
+}
+
+// AssumeInboundPair は、外部アカウント account (呼び出し元のアカウント) が自アカウントのロール role を引き受けたことが、at 時点で既知の組 (caller_account の項目) かを返す。
+// 状態の決め方は AssumePair と同じ。向き (内向きか) は呼ぶ側が決める (ADR 0121)。
+func (l *List) AssumeInboundPair(account, role string, mfa bool, at time.Time) (*PairEntry, PairStatus) {
+	return l.assumePair(func(e *PairEntry) bool { return account != "" && e.Inbound() && e.CallerAccount == account }, role, mfa, at)
+}
+
+func (l *List) assumePair(caller func(*PairEntry) bool, role string, mfa bool, at time.Time) (*PairEntry, PairStatus) {
 	var needMFA, expired *PairEntry
 	for i := range l.AssumePairs {
 		e := &l.AssumePairs[i]
-		if !e.matchesCaller(caller) || !e.matchesRole(role) {
+		if !caller(e) || !e.matchesRole(role) {
 			continue
 		}
 		switch {
@@ -207,9 +240,19 @@ func (l *List) HasAssumePair(caller string, at time.Time) bool {
 	return false
 }
 
+// HasInboundPair は、外部アカウント account の期限内の内向きの項目が 1 つでもあるか (ロールと MFA は見ない)。
+func (l *List) HasInboundPair(account string, at time.Time) bool {
+	for i := range l.AssumePairs {
+		if e := &l.AssumePairs[i]; account != "" && e.Inbound() && e.CallerAccount == account && e.active(at) {
+			return true
+		}
+	}
+	return false
+}
+
 // samePair は 2 つの項目が同じ組を書いているか (呼び出し元の指定が同じで、ロールの集合が同じ)。Check の重複の警告が使う。
 func samePair(a, b *PairEntry) bool {
-	if a.Caller != b.Caller || a.CallerPattern != b.CallerPattern {
+	if a.Caller != b.Caller || a.CallerPattern != b.CallerPattern || a.CallerAccount != b.CallerAccount {
 		return false
 	}
 	x, y := append([]string(nil), a.Roles...), append([]string(nil), b.Roles...)

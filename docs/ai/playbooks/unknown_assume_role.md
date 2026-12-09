@@ -28,7 +28,7 @@ AWS のサービス主体 (EC2・Lambda などのインスタンスロール) �
 - **MFA** (`mfa`): `true` (あり)・`false` (なし)・`unknown` (不明。記録に MFA の項目が無い。**「なし」ではない**)・`mixed` (イベントによって違う)
 - **既知の行き先** (allowlist の `assume_destinations`): 外向き・行き先が既知・MFA ありの引き受けは high にならず、行き先ごとの info の行(Key `known-destination:<アカウント>`) に件数が残る。通常業務の記録で、対応は要らない
 - `destination_status` がある finding は、行き先は既知だが MFA ありと確かめられない (`approved`) か期限切れ (`expired`)。「既知だから問題ない」と書かない
-- **既知の組** (allowlist の `assume_pairs`。ADR 0120): 内部で呼び出し元とロールが組に当たる引き受け (MFA を求める組なら MFA あり) は high にならず、呼び出し元ごとの info の行 (Key `known-pair:<呼び出し元の ARN>`。data の `pair_caller`・`roles`・`count`) に件数が残る (対応は要らない)。組は呼び出し元を承認しないので、その人のほかのロールとほかのチェックは今までどおり出る。`pair_status` がある finding は、組は既知だが MFA ありと確かめられない (`mfa_required`) か期限切れ (`expired`)。「既知だから問題ない」と書かない
+- **既知の組** (allowlist の `assume_pairs`。ADR 0120): 内部で呼び出し元とロールが組に当たる引き受け (MFA を求める組なら MFA あり) は high にならず、呼び出し元ごとの info の行 (Key `known-pair:<呼び出し元の ARN>`。data の `pair_caller`・`roles`・`count`) に件数が残る (対応は要らない)。組は呼び出し元を承認しないので、その人のほかのロールとほかのチェックは今までどおり出る。内向きは `caller_account` の組 (ADR 0121。行は `known-inbound-pair:<アカウント>`)。`pair_status` がある finding は、組は既知だが MFA ありと確かめられない (`mfa_required`) か期限切れ (`expired`)。「既知だから問題ない」と書かない
 
 - Key は `<呼び出し元 ARN>-><引き受けたロール ARN>`
 - data: `caller`、`caller_kind`、`caller_identity` (`account_only` のときだけ)、`role_arn` (引き受け先が記録に無いときは空)、`role_identity` (`error_message` / `not_recorded`。引き受け先を記録の roleArn・resources から取れなかったときだけ)、`direction`・`caller_account`・`role_account` (向きが決まったとき)、`mfa`、`external_account` (そのときのアカウント ID)、`allowlist_status` (unknown / expired)、`count`、`ips`、`event_names` (AssumeRole / AssumeRoleWithSAML など)、
@@ -83,7 +83,7 @@ AWS のサービス主体 (EC2・Lambda などのインスタンスロール) �
    外向きのときは、自アカウントで止められるのは呼び出し元だけ (呼び出し元のアクセスキーの無効化、`sts:AssumeRole` の権限を絞る)。外部アカウントのロールのセッションは相手の管理者が失効する
 2. **承認**: 正規なら `arata approve <id> --note "<理由>"` を人に提案する。`caller_identity: account_only` の finding は `account:` で承認される。期限付きの委託は `--expires`。基準は `arata help ai approve`
 3. **行き先を既知にする**: 外向きで `mfa: true`、受託先などへの通常業務なら `arata approve <id> --destination --note "<理由>"` を人に提案する(呼び出し元は承認されない。基準は `arata help ai approve`)。expected_denied は対象外
-4. **組を既知にする**: 内部で決まった人が決まったロールを繰り返し引き受ける通常業務なら、allowlist.yaml の `assume_pairs` に組を書く PR を人に提案する (`arata approve` は組を書かない。呼び出し元は承認されず、ほかのロールは high のまま。基準は `arata help ai approve`)。CDK の例: `{ caller: "arn:aws:iam::123456789012:user/alice", roles: ["cdk-hnb659fds-deploy-role-123456789012-*", "cdk-hnb659fds-file-publishing-role-123456789012-*", "cdk-hnb659fds-lookup-role-123456789012-*"], require_mfa: false, note: cdk deploy のたびに bootstrap のロールを引き受ける }` (長期のアクセスキーでの `cdk deploy` は `mfa: unknown` になるので `require_mfa: false`。MFA が記録に残る使い方なら true)
+4. **組を既知にする**: 内部で決まった人が決まったロールを繰り返し引き受ける通常業務なら、allowlist.yaml の `assume_pairs` に組を書く PR を人に提案する (`arata approve` は組を書かない。呼び出し元は承認されず、ほかのロールは high のまま。基準は `arata help ai approve`)。CDK の例: `{ caller: "arn:aws:iam::123456789012:user/alice", roles: ["cdk-hnb659fds-deploy-role-123456789012-*", "cdk-hnb659fds-file-publishing-role-123456789012-*", "cdk-hnb659fds-lookup-role-123456789012-*"], require_mfa: false, note: cdk deploy のたびに bootstrap のロールを引き受ける }` (長期のアクセスキーでの `cdk deploy` は `mfa: unknown` になるので `require_mfa: false`。MFA が記録に残る使い方なら true)。内向きで決まったロールへのスイッチロールなら、`account:` でなく `caller_account: "111122223333"` の組 (ロール側の記録に MFA は残らないので `require_mfa: false`。MFA は信頼ポリシーで求める)
 5. **片付け**: 片付けは下の「片付け」の節。承認したくないが当面続くもの (移行期間など) は、期日を決めて snooze。ack はできない
 6. **設定の修正**: SaaS 連携の信頼ポリシーに `sts:ExternalId` の条件を付ける、Principal をアカウント全体ではなく特定のロールにする
 
@@ -96,7 +96,7 @@ AWS のサービス主体 (EC2・Lambda などのインスタンスロール) �
 
 上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・Fingerprint の部分・最後の記録の時刻 (`through`)・日。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
 
-- approve: 正規の呼び出し元なら approve (外向きで MFA ありの通常業務なら `--destination`。内部の決まった組なら approve ではなく `assume_pairs` を書く PR)。基準は `arata help ai approve`。info の行 (`known-destination:`・`known-pair:`) は approve できない (resolve か、そのまま。行き先・組が既知リストから外れれば arata が解消する)
+- approve: 正規の呼び出し元なら approve (外向きで MFA ありの通常業務なら `--destination`。内部・内向きの決まった組なら approve ではなく `assume_pairs` を書く PR)。基準は `arata help ai approve`。info の行 (`known-destination:`・`known-pair:`・`known-inbound-pair:`) は approve できない (resolve か、そのまま。行き先・組が既知リストから外れれば arata が解消する)
 - snooze: 承認したくないが当面続くもの (移行期間など) は、期日を決めて
 - resolve: 終わった 1 回の引き受け (調べて説明がついたもの)。同じ組がまた起きれば新規として報告される。medium は全部が断られた引き受けで、断られた試行だと確かめたら resolve でよい (同じ組の成功が加われば high で出直す)
 - 表で許さない ack は arata が止める (`ACK_REFUSED`)。終わった出来事だと確かめたうえでどうしても ack するなら、人が `--force --reason "<理由>"` を付ける (記録に force が残り、週次の報告に出る)。LLM は `--force` を提案しない

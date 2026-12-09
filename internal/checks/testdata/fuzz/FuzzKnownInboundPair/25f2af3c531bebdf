@@ -1,0 +1,6 @@
+go test fuzz v1
+string("arn:aws:iam::111122223333:root")
+byte('\x00')
+string("arn:aws:iam::999999999999:role/partner/")
+string("")
+string("0")
