@@ -718,6 +718,8 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   (`config check` が確かめる。同じソースを signup_burst の `sources` と `path_sources` の両方には書けない)。1 段目で要求にまとめ (`latest(rl_v_signup)` など)、
   `by` の付いた要求 (actor・signup の両方) を外し、利用者の付いた要求か signup の要求を残す (state を読まないソースは signup の要求だけ)。
   通った = 2xx、または GET・HEAD 以外の 3xx (status の無い要求は通っていない側に数える)。
+  決定 (ADR 0122): ソースの `request.rejected_paths` (アプリが弾いた要求の行に書くパス。既定は空) に当たった 3xx は、通った数と書き込みの数に数えない (2xx は通ったまま)。
+  2 段目で `path` から印 `a_rj` を作って `a_ms` の末尾に付ける。書いたときだけ、パスの印を短い形 (捕獲しないグループ、同じパスの列の共有) にする。書かなければ A は変わらない
   `stats count(*) as a_n, count(a_m) as a_mark, min(rl_first) as a_t, count(a_ok) …, count(a_pr) … by t (時), ip, user_kind, user_id, user_state, a_skind, a_sid, signup_via` → `sort a_mark desc` → `limit 10000`
 - 決定 (列): 3 段目 (`user_last_seen` と R・N・D・X) で列と軸 (時 × 利用者) を足す前提で、2 段目は S と signup の行の数に要る列だけにする
 - 決定 (3 段目の前半で軸を変えた): 行を (時, 送り元, 利用者, state, 作った ID, 経路) にし、state の無い利用者の要求も行にする (`user_last_seen` に要る)。

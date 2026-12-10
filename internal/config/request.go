@@ -60,6 +60,8 @@ type Request struct {
 	Suspension *RequestSuspension `yaml:"suspension"`
 	// Dest は宛先の行 (dest) の読み方 (ADR 0117 の 2 節)。書かなければ読まない。
 	Dest *RequestDest `yaml:"dest"`
+	// RejectedPaths は、アプリが認証などで弾いた要求の行に書くパス (glob。ADR 0122)。当たった 3xx を「通った」に数えない (2xx は通ったまま)。既定は空。
+	RejectedPaths []string `yaml:"rejected_paths"`
 }
 
 // request.user_id.from の値。
@@ -171,6 +173,9 @@ func (s *Source) validateRequest() error {
 		return err
 	}
 	if _, err := s.Request.DestGroups(); err != nil {
+		return err
+	}
+	if err := s.validateRejectedPaths(); err != nil {
 		return err
 	}
 	// 決定 (ADR 0098 の 1 節): 登録の数は http_user の日の値なので、ユーザー ID の取り方が要る (無ければ数えても出さないソースになる)

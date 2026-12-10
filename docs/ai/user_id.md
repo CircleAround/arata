@@ -135,7 +135,7 @@ profiles:
 - 判定はどれも、本人の平常帯とアプリの平常帯 (ふだんの日のいちばん多い利用者の値) の両方を超えたもの。閾値は仮の値で、実データで見直す。導入の直後 (アプリの記録のある日が `min_baseline_days` に満たない間) は判定せず `coverage.notes` に残りの日数が出る
 - 代わりにログインした操作 (`by` の付いた要求) は数えない。1 つの要求に actor の行が複数あれば、**最後の行**の利用者に数える (種類と ID は同じ行の組。片方が形に合わない行は使わない)
 - 指摘の読み方と片付けは `arata help ai playbook <チェック>`
-- **有効でない利用者の要求** (`user_inactive_access`): `state` を読むソースを `checks.user_inactive_access.sources` に書き、`states` にアプリが拒むはずの状態 (例 `[withdrawn, locked]`)、`ignore_states` にアプリが通す作りの状態 (例 `[unconfirmed]`: メールの確認の前でも使える) を書く。どちらにも無い値は `unknown_state` (medium) になる。凍結中も少数の入口 (サインアウト・版の確認など) だけを通す作りなら、状態は `states` に残し、その入口を `passed_exempt` に書く (ADR 0105。playbook)。登録の集中を signup の行で数えるなら `checks.signup_burst.sources` に書く (playbook)。同じ利用者の 1 時間の多数の広い送り元 (`user_multi_source`) は、同じソースを `checks.user_multi_source.sources` に書く (クエリは増えない。閾値は日の値 `multi_source_dist` で決め直す)
+- **有効でない利用者の要求** (`user_inactive_access`): `state` を読むソースを `checks.user_inactive_access.sources` に書き、`states` にアプリが拒むはずの状態 (例 `[withdrawn, locked]`)、`ignore_states` にアプリが通す作りの状態 (例 `[unconfirmed]`: メールの確認の前でも使える) を書く。どちらにも無い値は `unknown_state` (medium) になる。凍結中も少数の入口 (サインアウト・版の確認など) だけを通す作りなら、状態は `states` に残し、その入口を `passed_exempt` に書く (ADR 0105。playbook)。弾いた要求を 3xx で返すアプリは `request.rejected_paths` を書く (`arata help ai request_lines`)。登録の集中を signup の行で数えるなら `checks.signup_burst.sources` に書く (playbook)。同じ利用者の 1 時間の多数の広い送り元 (`user_multi_source`) は、同じソースを `checks.user_multi_source.sources` に書く (クエリは増えない。閾値は日の値 `multi_source_dist` で決め直す)
 - `rate_limited_ip` (429 の集まった IP) に同じ IP からログインできた利用者の数を添えるには、ID と ip を読むソースを `checks.rate_limited_ip.user_sources` に書く (U3 が 1 日 1 本増える)。ALB の IP と同じ値かは doctor の `ip_users` の行で見る (Rails の `remote_ip` が信頼するプロキシの設定次第)
 
 ## 確かめ方と出る場所

@@ -521,7 +521,7 @@ func (c *Config) validateInactiveSources() error {
 				return fmt.Errorf("does not extract %s (a request passed when it got 2xx, or 3xx for a method other than GET and HEAD)", f)
 			}
 		}
-		return nil
+		return c.Checks.UserInactiveAccess.rejectedConflict(s.Request.RejectedPaths)
 	})
 	if err != nil {
 		return err

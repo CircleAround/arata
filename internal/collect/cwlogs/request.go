@@ -89,6 +89,8 @@ type requestStage struct {
 	// suspFields は request.suspension の名前付きキャプチャ (ADR 0106 の 2 節)。
 	suspFields  []string
 	userPrelude string
+	// rejected は request.rejected_paths (アプリが弾いた要求のパス。クエリ A の「通った」から 3xx を外す。ADR 0122)。
+	rejected []string
 }
 
 // requestSet は「行の種類 kind があり、status が取れなかったリクエスト」に補う値。
@@ -106,7 +108,7 @@ func requestProfile(p *Profile, r *config.Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	st := &requestStage{margin: r.MaxDuration}
+	st := &requestStage{margin: r.MaxDuration, rejected: r.RejectedPaths}
 	parts := []string{"parse @message /" + escapeSlashes(prefixCaptures(r.ID, rlPrefix)) + "/"}
 	has := map[string]bool{}
 	for i, l := range r.Lines {
