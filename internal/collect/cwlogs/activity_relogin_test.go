@@ -21,7 +21,7 @@ func reloginChecks(link bool) config.Checks {
 	c := exemptChecks()
 	c.UserInactiveAccess.Relogin = config.Relogin{States: []string{"locked"}, Via: []string{"oauth"}, Window: "1h"}
 	if link {
-		c.UserInactiveAccess.AfterReset.LinkChange = []config.Endpoint{{Method: "POST", Path: "/account/links"}}
+		c.UserInactiveAccess.AfterReset.LinkChange = reloginLinks
 	}
 	return c
 }
@@ -141,17 +141,19 @@ func TestCollectActivityRelogin(t *testing.T) {
 	}
 }
 
-// reloginRow は A の行 1 つ。
+// reloginLinks は reloginChecks(true) の連携の変更の入口。
+var reloginLinks = []config.Endpoint{{Method: "POST", Path: "/account/links"}}
+
+// reloginRow は A の行 1 つ。本物と同じく、0 件の数の列は無い (Insights は "0" を返さない)。連携の変更の入口の印は、部品を置く前に書き添えた形。
 func reloginRow(first, last time.Time, ip string, kv ...string) map[string]string {
 	r := cwlogstest.Rows(kv...)
 	r["t"] = first.Truncate(time.Hour).Format("2006-01-02 15:04:05.000")
 	r["a_t"], r["a_t2"] = strconv.FormatInt(first.UnixMilli(), 10), strconv.FormatInt(last.UnixMilli(), 10)
 	r["ip"] = ip
-	for _, k := range []string{activityHits, "a_n_link_change"} {
-		if _, ok := r[k]; !ok {
-			r[k] = map[string]string{activityHits: "1", "a_n_link_change": "0"}[k]
-		}
+	if _, ok := r[activityHits]; !ok {
+		r[activityHits] = "1"
 	}
+	r[activityLinkRead] = linkReadMark(reloginLinks)
 	return r
 }
 
@@ -250,7 +252,11 @@ func TestReloginRows(t *testing.T) {
 		{"ロック中の要求の連携の変更", []map[string]string{base[0], edit(base[1], "a_n_link_change", "1")}, nil, 0, 2},
 		{"ほかの利用者の連携の変更", with(edit(linkRow(at(9, 0, 0)), "user_id", "71")), nil, 2, 2},
 		{"時刻の読めない連携の変更は、その時の全体", with(edit(linkRow(prev(10, 1)), "a_t2", "")), nil, 0, 2},
-		{"link_change の列の無い古い部品の行", with(edit(linkRow(at(3, 0, 0)), "a_n_link_change", "")), nil, 0, 2},
+		{"数でない連携の変更", with(edit(linkRow(at(3, 0, 0)), "a_n_link_change", "x")), nil, 0, 2},
+		{"連携の変更の無い行 (列なし)", with(edit(linkRow(at(3, 0, 0)), "a_n_link_change", "")), nil, 2, 2},
+		{"link_change を書く前に読んだ部品 (印なし)", with(edit(linkRow(at(3, 0, 0)), "user_id", "71", "a_n_link_change", "", activityLinkRead, "")), nil, 0, 2},
+		{"別の入口で読んだ部品 (印が違う)", with(edit(linkRow(at(3, 0, 0)), "user_id", "71", "a_n_link_change", "", activityLinkRead, linkReadMark(reloginLinks[:0]))), nil, 0, 2},
+		{"24h より前の印の無い部品", with(edit(linkRow(prev(9, 0)), "a_n_link_change", "", activityLinkRead, "")), nil, 2, 2},
 		{"連携の変更が覚える上限を超えた", with(append(manyLinks, linkRow(at(9, 0, 0)))...), nil, 0, 2},
 
 		// 読んでいない部品・上限に当たった部品は、link_change を書いたときだけ下げない理由になる
@@ -297,13 +303,34 @@ func TestReloginQuarterGap(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		in := newReloginInput(config.Relogin{States: []string{"locked"}, Via: []string{"oauth"}, Window: "1h"}, true, spans, from)
+		in := newReloginInput(config.Relogin{States: []string{"locked"}, Via: []string{"oauth"}, Window: "1h"}, reloginLinks, spans, from)
 		if got := in.known(from, day21(2, 50, 0)); got == missing {
 			t.Errorf("欠け %v: known = %v", missing, got)
 		}
 		if !in.known(day21(1, 30, 0), day21(2, 50, 0)) || in.known(from.Add(-time.Minute), from) {
 			t.Error("欠けの外は読んだ、読んだ範囲の前は読んでいない")
 		}
+	}
+}
+
+// 連携の変更の入口の印は、最後に見た日のストアが無くても全部の行に書き添える。入口の並びの順では変わらず、入口を変えれば変わる。
+func TestLinkReadMark(t *testing.T) {
+	for _, link := range []bool{true, false} {
+		col := reloginCollector(t, reloginChecks(link)) // LastSeen なし
+		rows := []map[string]string{{"user_id": "70"}, {"ip": "198.51.100.7"}}
+		if err := col.annotateActivity(t.Context(), day21(1, 0, 0), rows, false); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			if got, ok := r[activityLinkRead]; ok != link || link && got != linkReadMark(reloginLinks) {
+				t.Errorf("link_change %v: %v", link, r)
+			}
+		}
+	}
+	a, b := config.Endpoint{Method: "POST", Path: "/a"}, config.Endpoint{Method: "DELETE", Path: "/b"}
+	m := linkReadMark([]config.Endpoint{a, b})
+	if m != linkReadMark([]config.Endpoint{b, a}) || m == linkReadMark([]config.Endpoint{a}) || m == linkReadMark([]config.Endpoint{a, {Method: "POST", Path: "/b"}}) {
+		t.Errorf("印 %q", m)
 	}
 }
 
@@ -368,8 +395,9 @@ func FuzzRelogin(f *testing.F) {
 		if t0.Before(at) || t1.After(at.Add(time.Hour)) {
 			t.Fatalf("auth %v、要求 %v〜%v で下げた", at, t0, t1)
 		}
+		// 値の無い列は 0 件。数でない値・負の値は、変更があったとみなす
 		n, err := strconv.ParseFloat(strings.TrimSpace(links), 64)
-		if link && !tl.After(t1) && !tl.Before(t0.Add(-24*time.Hour)) && (err != nil || !(n < 1)) {
+		if link && !tl.After(t1) && !tl.Before(t0.Add(-24*time.Hour)) && links != "" && (err != nil || !(n >= 0 && n < 1)) {
 			t.Fatalf("連携の変更 %q (%v) の後の %v で下げた", links, tl, t0)
 		}
 	})

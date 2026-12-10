@@ -1,7 +1,10 @@
 package cwlogs
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/netip"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,8 +20,23 @@ import (
 //   - 同じソース・同じ利用者・完全に同じ IP の、relogin.via の成功の auth だけ。auth の行の時刻は、最初と最後の分だけを使う (どちらも実際の auth の分)
 //   - after_reset.link_change を書いたら、要求の前の ReloginLinkLookback に、その利用者の連携の変更があれば数えない (送り元は問わない)
 //   - 材料が欠けたら数えない (critical のまま): 時刻の読めない行。link_change を書いたときは、遡る範囲の読んでいない部品と行の上限に当たった部品、
-//     連携の変更の列の無い行 (書く前に読んだ部品)、覚える数の上限を超えた利用者も
+//     今の入口で読んだ印 (activityLinkRead) の無い行のある部品 (書く前・入口を変える前に読んだ)、覚える数の上限を超えた利用者も
 //   - 下げうる行のある利用者の auth と連携の変更だけを覚える。R・N・user_multi_source の材料 (signalInput・multiInput) には混ぜない (読む範囲を広げても、ほかの印を変えない)
+
+// activityLinkRead は、A の部品の行に書き添える、読んだときの連携の変更の入口 (after_reset.link_change) の印 (linkReadMark。annotateActivity)。
+// 決定 (2026-12-10): Insights は 0 件の count を "0" でなく列なしで返すので、列の有無では「書く前に読んだ部品」と「変更が 0 件」を見分けられない。
+const activityLinkRead = "a_link_read"
+
+// linkReadMark は入口の組の短いハッシュ (書いた順によらない)。
+func linkReadMark(eps []config.Endpoint) string {
+	l := make([]string, len(eps))
+	for i, e := range eps {
+		l[i] = e.Method + " " + e.Path
+	}
+	sort.Strings(l)
+	sum := sha256.Sum256([]byte(strings.Join(l, "\n")))
+	return hex.EncodeToString(sum[:4])
+}
 
 // timeSpan は [from, to] の分。
 type timeSpan struct{ from, to time.Time }
@@ -50,14 +68,14 @@ func reloginLook(cfg config.UserInactiveAccess) time.Duration {
 	return max(cfg.Relogin.WindowDuration(), config.ReloginLinkLookback)
 }
 
-// newReloginInput は部品 spans (始まりの順) から材料を集める。下げうるのは from 以後の行。
-func newReloginInput(cfg config.Relogin, link bool, spans []store.PartSpan, from time.Time) *reloginInput {
-	in := &reloginInput{cfg: cfg, window: cfg.WindowDuration(), link: link, logins: map[string][]loginAt{}, links: map[string][]timeSpan{}, full: map[string]bool{}}
-	users := map[string]bool{}
+// newReloginInput は部品 spans (始まりの順) から材料を集める。下げうるのは from 以後の行。links は連携の変更の入口 (空なら見ない)。
+func newReloginInput(cfg config.Relogin, links []config.Endpoint, spans []store.PartSpan, from time.Time) *reloginInput {
+	in := &reloginInput{cfg: cfg, window: cfg.WindowDuration(), link: len(links) > 0, logins: map[string][]loginAt{}, links: map[string][]timeSpan{}, full: map[string]bool{}}
+	users, mark := map[string]bool{}, linkReadMark(links)
 	for _, p := range spans {
-		truncated := false
+		partial := false // 連携の変更が無いと言えない部品 (行の無い部品は言える)
 		for _, raw := range p.Rows {
-			truncated = truncated || raw[activityTrunc] == "1"
+			partial = partial || raw[activityTrunc] == "1" || in.link && raw[activityLinkRead] != mark
 			if !cfg.Covers(raw["user_state"]) {
 				continue
 			}
@@ -65,7 +83,7 @@ func newReloginInput(cfg config.Relogin, link bool, spans []store.PartSpan, from
 				users[r.user] = true
 			}
 		}
-		if truncated {
+		if partial {
 			continue
 		}
 		end := p.Start.Add(p.Length)
@@ -162,8 +180,13 @@ func (in *reloginInput) known(from, to time.Time) bool {
 	return false
 }
 
-// noLinkChange は、A の行 r に連携の変更の通った要求が無いと言えるか。列が無い・数でない行は言えない (link_change を書く前に読んだ部品)。
+// noLinkChange は、A の行 r に連携の変更の通った要求が無いか。0 件の列は無い。数でない値・負の値は、無いと言えない。
+// 今の入口で読んだ行かは、部品の単位で見る (newReloginInput)。
 func noLinkChange(r map[string]string) bool {
-	v, err := strconv.ParseFloat(strings.TrimSpace(r[AfterCol("link_change")]), 64)
+	s := r[AfterCol("link_change")]
+	if s == "" {
+		return true
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	return err == nil && v >= 0 && v < 1
 }

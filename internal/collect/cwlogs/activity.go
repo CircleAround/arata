@@ -629,7 +629,7 @@ func (c *Collector) readsTrapSuspension() bool {
 }
 
 // annotateActivity は、読んだ時 h の A の行に、user_last_seen を進めた結果を書き添える (部分の行に置く前。ADR 0098 の 4 節)。
-// user_inactive_access のソースで、ストアがあるときだけ。行の上限に当たった時の印と、凍結の行を読んだ印は、いつも書き添える。
+// user_inactive_access のソースで、ストアがあるときだけ。行の上限に当たった時の印・凍結の行を読んだ印・連携の変更の入口の印は、ストアが無くても書き添える。
 func (c *Collector) annotateActivity(ctx context.Context, h time.Time, rows []map[string]string, truncated bool) error {
 	if truncated {
 		for _, r := range rows {
@@ -641,6 +641,12 @@ func (c *Collector) annotateActivity(ctx context.Context, h time.Time, rows []ma
 			if r["trap_result"] != "" {
 				r[activitySuspRead] = "1"
 			}
+		}
+	}
+	if links := c.checks.UserInactiveAccess.AfterReset.LinkChange; len(links) > 0 && c.inactiveCovered() {
+		mark := linkReadMark(links)
+		for _, r := range rows {
+			r[activityLinkRead] = mark
 		}
 	}
 	if c.LastSeen == nil || !c.inactiveCovered() {
@@ -721,7 +727,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	var relogin *reloginInput
 	if rl > 0 {
 		u := c.checks.UserInactiveAccess
-		relogin = newReloginInput(u.Relogin, len(u.AfterReset.LinkChange) > 0, spans, from)
+		relogin = newReloginInput(u.Relogin, u.AfterReset.LinkChange, spans, from)
 	}
 	var rows []map[string]string
 	for _, p := range spans {
