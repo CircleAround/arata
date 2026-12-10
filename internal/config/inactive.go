@@ -52,6 +52,8 @@ type UserInactiveAccess struct {
 	Flow ResetFlow `yaml:"flow"`
 	// AfterReset は再設定の後に数える書き込みの入口の種類 (ADR 0107 の 4 節・7 節)。書いた種類だけ数える。収集の条件。
 	AfterReset AfterReset `yaml:"after_reset"`
+	// Relogin は、ロック中に外部の ID の連携で入り直した後の通った要求を critical から下げる条件 (ADR 0123)。書かなければ下げない。収集の条件。
+	Relogin Relogin `yaml:"relogin"`
 }
 
 // Endpoint は入口 1 つ (メソッドとパスの glob。passed_exempt と同じ書き方。ADR 0105)。
@@ -433,6 +435,9 @@ func (u UserInactiveAccess) validate() error {
 	if err := u.AfterReset.validate(); err != nil {
 		return err
 	}
+	if err := u.Relogin.validate(u); err != nil {
+		return err
+	}
 	if len(u.Sources) > 0 && len(u.States) == 0 {
 		return fmt.Errorf("states is required with sources: the states your app writes for users who must not be served (e.g. [withdrawn, suspended, deleted])")
 	}
@@ -524,6 +529,9 @@ func (c *Config) validateInactiveSources() error {
 		return c.Checks.UserInactiveAccess.rejectedConflict(s.Request.RejectedPaths)
 	})
 	if err != nil {
+		return err
+	}
+	if err := c.validateReloginSources(); err != nil {
 		return err
 	}
 	// flow は段の要求の行 (ログインの前の要求も) を送り元・パス・メソッド・ステータスで数える (ADR 0107 の 7 節。signup_burst.path_sources と同じ)

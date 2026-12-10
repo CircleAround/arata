@@ -2,19 +2,18 @@
 
 ## この指摘の意味
 
-アプリが actor の行に `state=` を付けた利用者 (退会した・止められた、など。ふつうに使える状態でない身元) の要求があった (hourly と daily)。
-平常帯は持たない。有効でない身元で要求が**通る**ことは、アプリの作りとして起きてはいけない。乗っ取られたアカウントの古い cookie・token が使われている、
-退会や停止の処理がセッションを失効させていない、の疑いとして扱う (ADR 0098 の 2 節)。
+アプリが actor の行に `state=` を付けた利用者 (退会した・止められた、など) の要求があった (hourly と daily)。
+有効でない身元で要求が**通る**ことは、アプリの作りとして起きてはいけない。乗っ取られたアカウントの古い cookie・token の利用か、
+退会や停止の処理がセッションを失効させていない疑い (ADR 0098 の 2 節)。
 
 - **critical**: `checks.user_inactive_access.states` にある状態で、**通った要求**が 1 件以上。通った = 2xx、または GET・HEAD 以外の 3xx (送信の後の転送。`request.rejected_paths` を除く)
-- **medium**: 同じ状態の要求が、その日はすべて拒まれた (401・403・GET の 3xx など)。アプリは拒めているが、古い cookie や token がまだ使われている記録。
-  同じ日に通った要求が来れば、同じ Key のまま critical に上がる
-- **passed_exempt (除外の入口)**: `checks.user_inactive_access.passed_exempt` に書いた (状態, メソッド, パス) の入口 (凍結中もアプリが通すサインアウトなど) で通った要求は、通った数に数えない (ADR 0105)。件数は data の `passed_exempt` と summary に残る。
-  除外の分しか通っていない組は medium。除外の外で 1 件でも通れば critical
-- **medium (`unknown_state=`)**: `states` にも `ignore_states` にも無い state の値の要求。値ごと・日ごとに 1 つ。アプリが新しい状態を出している
-- **high・medium (乗っ取りの兆候)**: パスワードの再設定の後の利用 (R) などに添えた印の**強さ**で重さを決める (ADR 0107)。アカウントの乗っ取り (パスワードの再設定の穴、外に出た token) の疑いとして扱う
+- **medium**: 同じ状態の要求が、その日はすべて拒まれた (401・403・GET の 3xx など)。古い cookie や token がまだ使われている記録。同じ日に通った要求が来れば critical に上がる
+- **passed_exempt (除外の入口)**: `checks.user_inactive_access.passed_exempt` の入口 (凍結中もアプリが通すサインアウトなど) で通った要求は、通った数に数えない (ADR 0105)。件数は data に残る。除外の分しか通っていない組は medium
+- **relogin (入り直しの後)**: ロック中に外部の ID の連携 (`via=oauth`) で入り直した後の要求も、`relogin` に書いた状態なら通った数に数えない (同じ利用者・同じ IP・`window` の中で、前の 24h に `link_change` が無いとき。ADR 0123)。件数は `passed_relogin`。除外と入り直しの後のほかに 1 件でも通れば critical
+- **medium (`unknown_state=`)**: `states` にも `ignore_states` にも無い state の値の要求。値ごと・日ごとに 1 つ
+- **high・medium (乗っ取りの兆候)**: パスワードの再設定の後の利用 (R) などに添えた印の**強さ**で重さを決める (ADR 0107)。再設定の穴や外に出た token の疑い
   - **R** (再設定の後の利用): パスワードの再設定 (auth の行の `via=reset`) の後 `reset_window` (既定 1h) の中に、その利用者の要求があった。R だけでは報告しない (正規の再設定は毎日ある)
-  - **high**: R と**強い印** 1 つ以上、または R と**弱い印** 2 つ以上。**medium**: R と弱い印 1 つ (hourly では鳴らず daily に残る。同じ日に印が増えれば同じ Key で high に上がる)
+  - **high**: R と**強い印** 1 つ以上、または R と**弱い印** 2 つ以上。**medium**: R と弱い印 1 つ (hourly では鳴らず daily に残る。同じ日に印が増えれば high に上がる)
   - **N+D** (休眠のアカウントが、`return_gap` (既定 1 日) 以上空けて、直前の `reset_window` に auth の成功の行なしに戻った): 強い X と重なれば high、弱い X と重なれば medium
   - 強い印: **強い X** (下)、**有効でない状態のアカウント** (`inactive_state`。同じ日に `states` の状態の actor の行を持つ)、**リンクを開かない再設定** (`no_link`)・**更新の繰り返し** (`update_repeat`。中継・共有のまとまりでは見ない) (この 2 つは `flow` を書いたときだけ)、
     **再設定の後の危ない書き込み** (`sensitive_after`。`after_reset` に書いた入口への、再設定の後 `reset_window` の中の通った要求。本人の形 (`owner_shape: yes`) なら**弱い**。ただしアカウントの変更 (`email_change`・`password_change`・`link_change`) が再設定と**別のまとまり** (/24・/64・中継の事業者) から来たら強いまま。ADR 0115)
@@ -34,12 +33,12 @@
     窓の日に段のクエリ (`reset_flow`) を読んでいない時があれば `owner_shape: unknown` (流れの印にせず X も下げない)
   - 同じ利用者・同じ日に S (有効でない状態の要求) があれば 1 つの finding にまとめる (重大度は重い方。`signals` に `S` も並ぶ)
   - R・N は、auth の相手 (`auth_kind`・`auth_id`) を読むソースでだけ決まる。auth の行を出さない経路 (再設定の API など) の再設定は見えない (`arata help ai user_id`)
-- 数えるのは `checks.user_inactive_access.sources` に書いた request_lines のソース (request.user_id に `user_state` を書いたもの)。既定は空で、書かなければ読まない。
+- 数えるのは `checks.user_inactive_access.sources` に書いた request_lines のソース (request.user_id に `user_state` を書いたもの)。既定は空 (読まない)。
   `ignore_states` の状態 (例 `unconfirmed`: メールの確認の前でも使える作り) は数えるだけで指摘にしない。`state=active` は state なしと同じ。代わりにログインした操作 (`by` の付いた要求) は数えない
 - Key は `<kind>:<id>|<日>` (利用者ごと・日ごとに 1 つ。同じ日の複数のソース・複数の state は 1 つにまとめる)。`unknown_state` は `unknown_state=<値>|<日>`
-- 材料は Logs Insights のクエリ (user_activity) を時の単位で続きから読んで作る (同じ時を 2 度読まない)。1 日に読む量は、そのソースの 1 日分
-- data: `user` (`<kind>:<id>`)、`date` (UTC の日)、`states`、`requests`・`passed`・`rejected` (要求の数。`passed` は除外の入口の外で通った数)、
-  `passed_exempt` (除外の入口に当たって通った数。1 以上のときだけ)、`first_at` (その日の最初の要求の時刻。RFC 3339)、
+- 材料は Logs Insights のクエリ (user_activity)。1 日に読む量は、そのソースの 1 日分
+- data: `user` (`<kind>:<id>`)、`date` (UTC の日)、`states`、`requests`・`passed`・`rejected` (要求の数。`passed` は除外の入口と入り直しの後を除く)、
+  `passed_exempt`・`passed_relogin` (除外の入口・入り直しの後に通った数。1 以上のときだけ)、`first_at` (その日の最初の要求の時刻。RFC 3339)、
   `first_ip` (その送り元。読めなければ無い)、`signals` (印の組。`S`・`R`・`N`・`D`・`X` の順)。`unknown_state` は `state`・`date`・`requests`・`unknown_state: true`。
   印の組 (high・medium) は `marks` (印の並び。`[{"name": "x", "strength": "strong" | "weak"}, …]`、名前の順)、
   `r_severity` (R の組の重大度。S と重なって critical になっても読める)、`owner_shape` (本人の形か。`yes`・`no`・`unknown`)、
@@ -49,7 +48,7 @@
   `relay` (再設定と利用の送り元のうち中継の出口のもの。送り元 → `{provider, region, not_x}`。`not_x` は中継の出口のために X にしなかった理由で、外さなければ無い)。
   作られた ID が同じ日の `signup_burst` の送り元のものなら `related: [signup_burst]` と `signup_ip`。S の利用者が罠で凍結されている (`request.suspension` の行で `by=system`。解除されていない) なら `suspended_by: system`・`suspended_at` と `related` に `trap_hit` (罠に当たった機械が凍結の後も叩いている。重大度は変えない)
 - **D (休眠)** は、前回の活動の日が `dormant_days` (既定 90) より前か、記録の無い利用者。arata は利用者ごとの最後の活動の日 (種類・ID・日だけ) をストアに持つ。
-  D だけでは報告しない。数は report の coverage.notes に「報告しない印の組」として出る。始まりの日から `dormant_days` が過ぎるまでは「分からない」で、残りの日数が notes に出る
+  D だけでは報告しない。数は report の coverage.notes に「報告しない印の組」として出る。始まりから `dormant_days` の間は「分からない」(残りの日数も notes に)
 
 ## まず確かめること
 
@@ -61,9 +60,9 @@
 4. 退会・停止の処理が、その利用者のセッションと「ログインの保持」の token を失効させているかを確かめる。再設定の経路や API の経路も含めて、
    token を出す全部の経路が auth の行を出しているか (`arata help ai user_id`)
 5. `first_ip` の IP の、ほかの指摘 (login_bruteforce・probe_paths・rate_limited_ip・signup_burst) を `arata review --format json` で探す
-6. 印の組 (high・medium) なら、まず `marks` と `r_severity` を見る (どの印で上がったか)。`reset_at` の前後のその利用者の要求を引く。再設定の依頼のメールがどこに送られたか (メールアドレスの変更が先にあったか) をアプリの管理者に確かめてもらう。
+6. 印の組 (high・medium) なら、まず `marks` と `r_severity` を見る (どの印で上がったか)。`reset_at` の前後のその利用者の要求を引く。再設定のメールの宛先 (メールアドレスの変更が先にあったか) をアプリの管理者に確かめてもらう。
    `reset_many` があれば同じ送り元が再設定したほかの id を、`multi_source` があれば同じ利用者・同じ日の user_multi_source の `sources` と `block_hint` を見る。
-   `relay` があれば、その送り元は中継の出口 (多数の利用者が共有する)。止める案にその IP を入れると、同じ出口のほかの正規の利用者も止まる。`not_x` の理由は弱い材料として見る。
+   `relay` があれば、その送り元は中継の出口 (止めると、同じ出口の正規の利用者も止まる)。`not_x` の理由は弱い材料として見る。
    `anonymous` は匿名のネットワーク (Tor の出口) からの再設定か利用。`no_link` は、メールのリンクを開かずに更新が通っている (token を別の手で得たか、再設定の API の穴を疑う)。
    `sensitive_after` があれば、`after_reset.kinds` のどの種類かを見て、送った宛先・変えたメールアドレスをアプリの側で確かめてもらう (arata は値を持たない。`after_reset` は時の単位の概数で、同じ時の再設定の前の書き込みも数えうるので、2. のクエリで前後を見る)。`owner_shape: yes` で `sensitive_after=strong` は、メール・パスワード・連携の変更が再設定と別の場所から来た形 (再設定のメールを開いた端末と、奪い切る端末が別)。変えたメールアドレスが本人のものかを先に確かめてもらう
    `owner_shape: unknown` の medium は、同じ送り元から数分で申し込み → リンク → 更新と進んだかを 2. のクエリで見る (そうなら本人のことが多い)
@@ -74,12 +73,13 @@
 - **アプリの作りによる誤報**: その状態の利用者にもアプリが通す作り (停止しても閲覧だけ許す) なら、その状態を `states` から外して `ignore_states` に書く
 - **少数の入口だけを通す作り** (凍結中もサインアウト・版の確認だけは 2xx): 状態は `states` に残したまま、その入口を `passed_exempt` に書く。
   例 `passed_exempt: [{ states: [suspended], method: GET, path: /api/app/version }]`。`path` は glob (`*` は 1 区間、`**` は 0 区間以上、`:id` は数字か UUID) で常に全体一致、問い合わせ (`?…`) は書かない。
-  `method` は必須で、メソッドごとに 1 行。書く入口は、凍結した利用者に何も渡さない入口に限る。どの入口が通っているかは「まず確かめること」の 2 のクエリで見る
+  `method` は必須で、メソッドごとに 1 行。凍結した利用者に何も渡さない入口に限る。通っている入口は「まず確かめること」の 2 のクエリで見る
 - **弾いたのに 3xx**: 行のパスがアプリの弾いた印 (Devise の `/unauthenticated` など) なら、ソースの `request.rejected_paths` に書く (2xx は通ったまま。ADR 0122)
-- `passed_exempt` があっても critical なら除外の外の入口で通っている。除外を広げる前に、本当に通してよい入口かをアプリの管理者に確かめる
-- **要対応**: 退会・停止の後に通った要求がある。とくに送信・変更の要求、心当たりのない送り元、同じ日に複数の利用者
-- medium (すべて拒まれた) は、ブラウザに残った古い cookie の再送のことが多い。件数が続く・送り元が変わるなら、token が外に出ている疑いとして critical と同じに見る
-- `unknown_state`: アプリの側に、その値の意味を確かめる。有効でない状態なら `states`、通す作りなら `ignore_states` に書く
+- **自動のロックの後、連携で入り直した本人**: `relogin: { states: [locked], via: [oauth], window: 1h }` を書く。`after_reset.link_change` も書く (連携を始める POST。GET のコールバックの 302 は「通った」に数えない)。`passed_relogin` の medium は、連携先ごとの乗っ取りとは見分けられない。送り元に見覚えが無ければ本人に確かめてもらう
+- `passed_exempt` があっても critical なら除外の外で通っている。広げる前に、通してよい入口かをアプリの管理者に確かめる
+- **要対応**: 退会・停止の後に通った要求がある。とくに送信・変更、心当たりのない送り元、同じ日に複数の利用者
+- medium (すべて拒まれた) は、ブラウザに残った古い cookie の再送のことが多い。件数が続く・送り元が変わるなら、token が外に出た疑いとして critical と同じに見る
+- `unknown_state`: 値の意味をアプリの側に確かめ、有効でない状態なら `states`、通す作りなら `ignore_states` に書く
 
 ## 対処の選択肢
 
@@ -91,7 +91,7 @@
 4. **片付け**: 片付けは下の「片付け」の節
 5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states`、通す作りの入口は `passed_exempt` (全体の checks: でだけ変えられる。overrides では変えられない。
    変えた後に読んだ時から効く)。再設定の流れと書き込みの入口 (`flow`・`after_reset`。既定なし) は、アプリのルーティングから**画面と API の両方**の入口
-   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、自分の再設定が当たるかを 2. のクエリで確かめる。フォームが `_method=put` で更新を送るアプリ (Rails など) は、nginx の行では更新が POST に見えて申し込みと見分けられないので、`flow.sources` にアプリの request の行のソース (`request_lines`。`yields: http_user` でもよい) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする (それより前のリンクは同じトークンではあり得ず、他人のリンクと取り違えるだけ)。リンクから更新まで時間のかかる本人の `no_link` は `link_window` で直し、`window` は広げない (他人の更新まで `update_repeat` に数える)。リンクの直後にまとまりが変わる本人は直らない (ADR 0113)
+   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、自分の再設定が当たるかを 2. のクエリで確かめる。フォームが `_method=put` で更新を送るアプリ (Rails など) は、nginx の行では更新が POST に見えて申し込みと見分けられないので、`flow.sources` にアプリの request の行のソース (`request_lines`。`yields: http_user` でもよい) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする (それより前は他人のリンク)。リンクから更新まで時間のかかる本人の `no_link` は `link_window` で直し、`window` は広げない (他人の更新まで数える。ADR 0113)
 
 ## 片付け
 

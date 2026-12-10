@@ -188,6 +188,7 @@ profile daily (window 24h, max_catchup 7d)
   user_inactive_access.passed_exempt           既定値     []
   user_inactive_access.flow                    既定値     {}
   user_inactive_access.after_reset             既定値     {}
+  user_inactive_access.relogin                 既定値     {}
   user_multi_source.sources                    既定値     []
   user_multi_source.high_wide                  既定値     5
   user_multi_source.critical_wide              既定値     4
