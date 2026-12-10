@@ -60,3 +60,7 @@
 
 `passed_exempt` は「その状態でも**通す**と決めた入口」の規則。アプリが**弾いた**要求が 3xx になる形 (Devise の `/unauthenticated` など) は、ソースの `request.rejected_paths` に書く (ADR 0122)。
 当たった 3xx は通った数に入らないので、`passed_exempt` の件数にも入らない。同じ入口を両方に書くと `config check` が誤りにする。この ADR の決定は変わらない。
+
+## 追記 (2026-12-10): 入り直しの後の要求 (ADR 0123)
+
+通った数からは、外部の ID の連携で入り直した後の要求 (`relogin`。既定は空) も引く。引く順は `passed_exempt` が先で、同じ要求を 2 度引かない。この ADR の決定は変わらない。

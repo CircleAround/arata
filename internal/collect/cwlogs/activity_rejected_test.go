@@ -62,13 +62,13 @@ func TestActivityQueryRejectedPaths(t *testing.T) {
 // 長い設定 (passed_exempt 6、after_reset 7、flow、state・by・auth・signup を読む request_lines) でも上限に収まる。
 // 約 8,900 文字の設定に足しても伸びない (短い形で減る分が、足す分より多い)。
 func TestActivityQueryRejectedPathsLength(t *testing.T) {
+	ep := func(m, p string) config.Endpoint { return config.Endpoint{Method: m, Path: p} }
 	build := func(pad int) (config.Source, config.Checks) {
 		c := activityChecks()
 		u := &c.UserInactiveAccess
 		for i := 0; i < 6; i++ {
 			u.PassedExempt = append(u.PassedExempt, config.PassedExempt{States: []string{"locked"}, Method: "GET", Path: "/api/v1/version/" + string(rune('a'+i)) + strings.Repeat("x", pad)})
 		}
-		ep := func(m, p string) config.Endpoint { return config.Endpoint{Method: m, Path: p} }
 		u.AfterReset = config.AfterReset{
 			Outbound:       []config.Endpoint{ep("POST", "/messages"), ep("POST", "/api/v1/messages")},
 			EmailChange:    []config.Endpoint{ep("PATCH", "/account"), ep("PUT", "/account")},
@@ -78,6 +78,19 @@ func TestActivityQueryRejectedPathsLength(t *testing.T) {
 		u.Flow = config.ResetFlow{Sources: []string{"web"}, Request: []config.Endpoint{ep("POST", "/password")}, Link: []config.Endpoint{ep("GET", "/password/edit")},
 			Update: []config.Endpoint{ep("PUT", "/password")}, Window: "15m", MaxUpdateAttempts: 5}
 		return signalSource(), c
+	}
+	// link_change をもう 1 つ足しても (relogin を書くときに要る。ADR 0123)、約 8,900 文字の設定の A に収まる
+	{
+		src, c := build(0)
+		_, plain := rejectedActivity(t, src, c)
+		src, c = build((8900 - len(plain)) / 6)
+		_, before := rejectedActivity(t, src, c, "/unauthenticated")
+		c.UserInactiveAccess.AfterReset.LinkChange = append(c.UserInactiveAccess.AfterReset.LinkChange, ep("POST", "/account/links/**/connect"))
+		_, q := rejectedActivity(t, src, c, "/unauthenticated")
+		t.Logf("link_change を足す: %d → %d", len(before), len(q))
+		if len(q) > 8600 {
+			t.Errorf("link_change を足した A %d", len(q))
+		}
 	}
 	for _, target := range []int{0, 8900, UserQueryLen} {
 		pad := 0

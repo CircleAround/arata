@@ -719,7 +719,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `by` の付いた要求 (actor・signup の両方) を外し、利用者の付いた要求か signup の要求を残す (state を読まないソースは signup の要求だけ)。
   通った = 2xx、または GET・HEAD 以外の 3xx (status の無い要求は通っていない側に数える)。
   決定 (ADR 0122): ソースの `request.rejected_paths` (アプリが弾いた要求の行に書くパス。既定は空) に当たった 3xx は、通った数と書き込みの数に数えない (2xx は通ったまま)。
-  2 段目で `path` から印 `a_rj` を作って `a_ms` の末尾に付ける。書いたときだけ、パスの印を短い形 (捕獲しないグループ、同じパスの列の共有) にする。書かなければ A は変わらない
+  2 段目で `path` から印 `a_rj` を作って `a_ms` の末尾に付ける。書いたときだけ、パスの印を短い形 (捕獲しないグループ、同じパスの列の共有、列の名前を `ix<i>` にそろえる) にする。書かなければ A は変わらない
   `stats count(*) as a_n, count(a_m) as a_mark, min(rl_first) as a_t, count(a_ok) …, count(a_pr) … by t (時), ip, user_kind, user_id, user_state, a_skind, a_sid, signup_via` → `sort a_mark desc` → `limit 10000`
 - 決定 (列): 3 段目 (`user_last_seen` と R・N・D・X) で列と軸 (時 × 利用者) を足す前提で、2 段目は S と signup の行の数に要る列だけにする
 - 決定 (3 段目の前半で軸を変えた): 行を (時, 送り元, 利用者, state, 作った ID, 経路) にし、state の無い利用者の要求も行にする (`user_last_seen` に要る)。
@@ -737,12 +737,15 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   出すのは要る種類だけ (hourly に S だけを入れたなら、signup の日の値は出さない)
 - 決定 (S の日の値。種類 `http_user_activity`): `inactive_requests`・`inactive_passed` (key = `<kind>:<id>|<state>`)、`inactive_first` (key = `…|<state>|<ip>`、値は UNIX 秒。IP が読めなければ空)。
   `inactive_passed_exempt` (key = `<kind>:<id>|<state>`。通った数のうち `passed_exempt` の入口に当たった数。1 以上のときだけ。ADR 0105)。
-  `states` にある状態の利用者だけを、日ごとに除外の外で通った数・通った数・要求の多い順に 500 まで。`inactive_state_requests` (key = state。全部の state)、`inactive_dropped`、`activity_hours`
+  `inactive_passed_relogin` (key は同じ。除外の分を引いた残りのうち、外部の ID の連携で入り直した後の数。1 以上のときだけ。ADR 0123)。
+  `states` にある状態の利用者だけを、日ごとに除外と入り直しの後の外で通った数・通った数・要求の多い順に 500 まで。`inactive_state_requests` (key = state。全部の state)、`inactive_dropped`、`activity_hours`
 - 決定 (signup の行の日の値。種類 `http_signup`): 同じ ID の登録は日ごとに最初の 1 回だけ数え、B と同じ滑る窓の値 (`signup_window_max` など) を作る。
   加えて `signup_window_ids` (key = `<ip>|<kind>:<id>`、値は時刻) と `signup_window_via` (key = `<ip>|<via>`)。最初の窓の IP ごとに ID は 20 まで
 - 決定 (チェック): `user_inactive_access` は `states` の状態で通った要求があれば critical、すべて拒まれたら medium、`states` にも `ignore_states` にも無い値は `unknown_state=<値>|<日>` (medium)。
   `states` は既定を持たない (アプリが決める値。雛形に `[withdrawn, suspended, deleted]` を案として書く)。
   `passed_exempt` (既定は空) の入口 (状態, メソッド, glob のパスの全体一致) に当たって通った要求は passed に数えず data の `passed_exempt` に残し、除外の分しか通っていない組は medium。
+  `relogin` (既定は空。ADR 0123) に書いた状態では、外部の ID の連携で入り直した後に通った要求も passed に数えず data の `passed_relogin` に残す。A の行の全体が、同じ利用者・同じ IP の `via=oauth` の成功から `window` の中にあり、
+  前の 24h に `after_reset.link_change` の通った要求が無いときだけ。材料 (時刻・部品・列) が欠けたら下げない。A は変えず、部品を最大 24h 遡る (R・N・`user_multi_source` に渡す範囲は変えない)。
   クエリ A は 1 段目で規則ごとのパスの印 `ix<i>` を付け、2 段目で `concat(通った印の数字, メソッド, state, 印の並び)` を規則の和の 1 つの `parse` で `a_ex` にし、`count(a_ex) as a_n_ex` を足す (ADR 0105)。`signup_burst` は `sources` と `path_sources` の両方を読み、data に `created_ids`・`via`
 - doctor: queries の行に A、`activity_cost` の行に読むプロファイルと「1 日に読むのは 1 日分」
 - 決定 (3 段目の後半。A の auth の列): state を読み、auth の相手 (`auth_kind`・`auth_id`) を読むソースでは、A に成功の auth の列を足す。
@@ -1860,7 +1863,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。同じ /24・/48 の束の集中 (`prefix_min_count`。2 つ以上の送り元) は medium、同じ日に方法の偏り・罠の当たりが重なれば high。方法 (`via`) ごとの時の数の平常帯超えは medium。`signup_waf` を書けば、平常で珍しい JA4 の作成の POST の集中も medium (束に重なれば束を high)。hourly と daily の両方に入る。決定: ADR 0098 の 3 節・0106 の 4 節 | high |
 | endpoint_denied_spike | hourly | http_denied (`sources` の http_access のソースで、`groups`・`statuses` を書いたとき。日の値 `endpoint_denied_window` など) | 束ごとの 60 分の窓の件数が `min_count` 以上かつ同じ UTC の時の平常帯 (直近 `baseline_days` の読んだ日の最大。超えた印のある日は外す。半分以上なら入れる) の `band_factor` 倍以上で medium、異なる送り元の数も `min_sources` 以上かつ平常帯の `sources_factor` 倍以上で high。読み終えた日の件数が `min_day_count` 以上かつ中央値の `day_factor` 倍を超えたら medium。hourly と daily の両方に入る。決定: ADR 0112 | high |
 | dest_fanout | hourly | http_dest (`sources` の request_lines のソースで、`request.dest` を書いたとき。日の値 `dest_window_max` など) | 1 つの IP の 60 分の窓の宛先の数 (アプリの dest の行の 16 ビットの値の異なり) が `min_dests` (案 3) 以上で medium、`high_dests` (案 6) 以上か、匿名のネットワークの出口 (`anonymous`)・怪しい IP の一覧の強い理由 (`strong_ip_reasons`) に当たれば high。`shared_sources` は `shared_min_dests` (案 15) で medium (上げない)。/24・/64 のまとまり (IP が 2 つ以上、中継の出口・shared_sources を除く) は `group_min_dests` (案 8) で medium (まとまりの IP が IP の finding なら出さない)。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0117 | high |
-| user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105 | critical |
+| user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口と、入り直しの後 (`relogin`) だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105・0123 | critical |
 | user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。hourly と daily の両方に入る。決定: ADR 0099 | critical |
 | trap_hit | hourly | http_user_activity (`sources` のソース) | アプリの罠に当たった送り元。`lock` があれば high、`record` か知らない結果があれば medium。`skip` は報告しない。`names` で数える罠を絞れる。hourly と daily の両方に入る。決定: ADR 0106 の 1 節 | high |
 | account_suspension | hourly | http_user (`sources` の request_lines のソースで、`request.suspension` を書いたもの) | 凍結の急増 (by の種類ごとの時の数が、同じ時の平常帯 (凍結の行を読んだ日の中央値 × `factor`、下限 `min_count`) を超えた) は medium。API の鍵の凍結 (鍵ごとの日・時の平常帯を超えた、平常の無い鍵は `api_key_min_count` 以上) は high。hourly と daily の両方に入る。決定: ADR 0106 の 2 節・追記 | high |

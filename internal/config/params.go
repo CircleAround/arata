@@ -39,6 +39,8 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	"passed_exempt": true,
 	// 再設定の流れの入口と、再設定の後の書き込みの入口も、クエリの形 (段の列・書き込みの列) を決める (ADR 0107 の 7 節)
 	"flow": true, "after_reset": true,
+	// 入り直しの後の要求の数も、収集の側で日の値 (inactive_passed_relogin) にする (ADR 0123)
+	"relogin": true,
 	// 休眠の日数も日の値 (inactive_signals) の形を決める (ADR 0098 の 2 節の D)
 	"dormant_days": true,
 	// 再設定の窓と復帰の間も、収集の側で決める印 (R・N) の形を決める (ADR 0098 の 2 節。X の材料は判定だけ)

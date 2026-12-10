@@ -59,10 +59,12 @@ const (
 	MetricInactivePassed   = "inactive_passed"   // key = <kind>:<id>|<state>。そのうち通った数
 	// MetricInactivePassedExempt は key = <kind>:<id>|<state>。通った数のうち、除外の入口 (passed_exempt) に当たった数 (ADR 0105。1 以上のときだけ)
 	MetricInactivePassedExempt = "inactive_passed_exempt"
-	MetricInactiveFirst        = "inactive_first"          // key = <kind>:<id>|<state>|<送り元>。その日の最初の要求の時刻 (UNIX 秒) と送り元
-	MetricInactiveStates       = "inactive_state_requests" // key = state。state ごとの要求の数 (ignore_states と、どちらにも無い状態を含む)
-	MetricInactiveDropped      = "inactive_dropped"        // key なし。inactiveStoreTop を超えて残さなかった利用者の数
-	MetricActivityHours        = "activity_hours"          // key なし。その日のうち、A の部品を読んだ時の数 (0〜24。15 分の部品が 1 つでもあれば 1)
+	// MetricInactivePassedRelogin は key = <kind>:<id>|<state>。通った数のうち、除外の分を引いた残りで、外部の ID の連携で入り直した後の数 (relogin。ADR 0123。1 以上のときだけ)
+	MetricInactivePassedRelogin = "inactive_passed_relogin"
+	MetricInactiveFirst         = "inactive_first"          // key = <kind>:<id>|<state>|<送り元>。その日の最初の要求の時刻 (UNIX 秒) と送り元
+	MetricInactiveStates        = "inactive_state_requests" // key = state。state ごとの要求の数 (ignore_states と、どちらにも無い状態を含む)
+	MetricInactiveDropped       = "inactive_dropped"        // key なし。inactiveStoreTop を超えて残さなかった利用者の数
+	MetricActivityHours         = "activity_hours"          // key なし。その日のうち、A の部品を読んだ時の数 (0〜24。15 分の部品が 1 つでもあれば 1)
 	// D (休眠。ADR 0098 の 2 節・4 節)
 	MetricInactiveSignals        = "inactive_signals"         // key = 印の組 (今は D)。その日に、その組だけを持った利用者の数 (報告しない組の数。組み合わせを見直す材料)
 	MetricInactiveDormantUnknown = "inactive_dormant_unknown" // key なし。D が分からなかった利用者の数 (始まりの日から dormant_days が過ぎていない、前の日が分からない)
@@ -209,8 +211,15 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 	}
 	col := func(name string) string { return name } // 印の名前 → 2 段目で読む列
 	if len(rejected) > 0 {
+		// 共有した印の列は ix0, ix1, … の短い名前にする (名前は 1 つの印につき 4 度出る。結果の行には出ない。ADR 0123)
 		uniq, of := shareMarks(marks0)
-		marks0, col = uniq, func(name string) string { return of[name] }
+		short := map[string]string{}
+		marks0 = nil
+		for i, m := range uniq {
+			short[m.name] = exemptMark(i)
+			marks0 = append(marks0, mark{exemptMark(i), m.re})
+		}
+		col = func(name string) string { return short[of[name]] }
 	}
 	var b strings.Builder
 	b.WriteString(p.head(p.partAxis(), "t", "", marks0, false, true, true, noPaths, extra...))
@@ -464,6 +473,8 @@ type activityRow struct {
 	// lockNoSusp は罠の lock なのに、同じ要求に system の lock の凍結の行が無い (ADR 0106 の 2 節)。
 	// 凍結の行を読んだ部品の行 (activitySuspRead) だけで決め、凍結の行が形に合わないときは数えない
 	lockNoSusp bool
+	timed      bool // 最初と最後の分 (a_t・a_t2) がどちらも読めた (ADR 0123)
+	noLink     bool // 連携の変更 (after_reset.link_change) の通った要求が無いと言える (ADR 0123)
 }
 
 // readActivityRow は A の結果の 1 行を読む。時刻・数の読めない行は ok = false。形に合わない値は空にする。
@@ -475,13 +486,14 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 	}
 	// 分は最初の要求の時刻 (a_t) から。同じ時の中にあるときだけ使う。a_t の無い行は t の分 (v0.40.0 の形は t が分。今の形の t は時の頭)
 	hour := t.UTC().Truncate(time.Hour)
-	out := activityRow{t: t.UTC().Truncate(time.Minute), n: n, trunc: r[activityTrunc] == "1"}
+	out := activityRow{t: t.UTC().Truncate(time.Minute), n: n, trunc: r[activityTrunc] == "1", noLink: noLinkChange(r)}
+	first := false
 	if at, ok := parseTime(r["a_t"]); ok && !at.Before(hour) && at.Before(hour.Add(time.Hour)) {
-		out.t = at.UTC().Truncate(time.Minute)
+		out.t, first = at.UTC().Truncate(time.Minute), true
 	}
 	out.tLast = out.t
 	if at, ok := parseTime(r["a_t2"]); ok && !at.Before(hour) && at.Before(hour.Add(time.Hour)) && !at.UTC().Truncate(time.Minute).Before(out.t) {
-		out.tLast = at.UTC().Truncate(time.Minute)
+		out.tLast, out.timed = at.UTC().Truncate(time.Minute), first
 	}
 	if k, id := r["a_akind"], r["a_aid"]; ValidUserKind(k) && ValidUserID(id) && id != "none" {
 		out.auth = k + ":" + id
@@ -671,6 +683,7 @@ func (c *Collector) annotateActivity(ctx context.Context, h time.Time, rows []ma
 type inactiveDay struct {
 	n, passed float64
 	exempt    float64 // passed のうち除外の入口に当たった数 (ADR 0105)
+	relogin   float64 // passed のうち、除外の外で、入り直しの後の数 (ADR 0123)
 	first     time.Time
 	ip        string
 }
@@ -695,9 +708,26 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	if multi {
 		look = max(look, time.Hour, c.checks.UserMultiSource.NewWithinDuration())
 	}
-	rows, _, err := c.Parts.Parts(ctx, c.src.ID, ActivityPartsQuery, from.Add(-look).Truncate(time.Hour), to)
+	// relogin は auth と連携の変更をもっと前まで遡る (ADR 0123)。ほかの印が読む範囲 (lookFrom 以後) は変えない
+	lookFrom := from.Add(-look).Truncate(time.Hour)
+	var rl time.Duration
+	if inactive {
+		rl = reloginLook(c.checks.UserInactiveAccess)
+	}
+	spans, err := c.Parts.PartSpans(ctx, c.src.ID, ActivityPartsQuery, from.Add(-max(look, rl)).UTC().Truncate(time.Hour), to.UTC())
 	if err != nil {
 		return err
+	}
+	var relogin *reloginInput
+	if rl > 0 {
+		u := c.checks.UserInactiveAccess
+		relogin = newReloginInput(u.Relogin, len(u.AfterReset.LinkChange) > 0, spans, from)
+	}
+	var rows []map[string]string
+	for _, p := range spans {
+		if !p.Start.Before(lookFrom) {
+			rows = append(rows, p.Rows...)
+		}
 	}
 	in := newSignalInput()
 	users := map[string]map[string]*inactiveDay{} // 日 → <kind>:<id>|<state> → 値
@@ -762,6 +792,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 			}
 			v.n, v.passed = math.Min(v.n+r.n, maxRequestCount), math.Min(v.passed+r.passed, maxRequestCount)
 			v.exempt = math.Min(v.exempt+r.exempt, v.passed)
+			v.relogin = math.Min(v.relogin+relogin.passed(r), v.passed-v.exempt)
 			if v.first.IsZero() || r.t.Before(v.first) || r.t.Equal(v.first) && ipString(r.ip) < v.ip {
 				v.first, v.ip = r.t, ipString(r.ip)
 			}
@@ -924,8 +955,8 @@ func (c *Collector) emitInactive(ctx context.Context, from, to time.Time, users 
 		}
 		sort.Slice(keys, func(i, j int) bool {
 			a, b := users[day][keys[i]], users[day][keys[j]]
-			// 除外の外で通った数の多い順 (除外の入口だけの利用者が、残す数の上限で critical の利用者を押し出さない。ADR 0105)
-			if pa, pb := a.passed-a.exempt, b.passed-b.exempt; pa != pb {
+			// 除外と入り直しの後の外で通った数の多い順 (medium に下がる利用者が、残す数の上限で critical の利用者を押し出さない。ADR 0105・0123)
+			if pa, pb := a.passed-a.exempt-a.relogin, b.passed-b.exempt-b.relogin; pa != pb {
 				return pa > pb
 			}
 			if a.passed != b.passed {
@@ -954,6 +985,11 @@ func (c *Collector) emitInactive(ctx context.Context, from, to time.Time, users 
 			}
 			if v.exempt > 0 {
 				if err := emit(day, MetricInactivePassedExempt, k, v.exempt); err != nil {
+					return err
+				}
+			}
+			if v.relogin > 0 {
+				if err := emit(day, MetricInactivePassedRelogin, k, v.relogin); err != nil {
 					return err
 				}
 			}
