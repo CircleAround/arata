@@ -604,3 +604,12 @@ retention:
 - **related だけ**: 同じ日に同じ JA4 の別の送り元の finding があれば、互いを `related: [trap_hit]` と `same_ja4_ips` で指す。JA4 は Key にも重大度にも使わない (1 節のとおり)。
   ふつうのブラウザの JA4 で偶然重なることがあるので、playbook に書く。平常の割合で珍しい JA4 に絞る (signup_burst の `ja4_common_share`) のは、実データで重なりが多ければ後で足す
 - trap_hit は `OptionalNeeds` で waf_signup を引かせる (`trap_hit.waf_paths` と `signup_waf.sources` を書いたときだけ。取れなくても skip しない)
+
+### A の旧い部品の見分けを直す (2026-12-10)
+
+- **誤り**: 段 3 の前半では、凍結の行の数の列 (`a_susp_lines`) の無い行を旧い部品とみなした。実際の Insights は、0 件の `count(<列>)` と、値のある行の無い `sum` を `"0"` でなく列なしで返す。
+  そのため、凍結の行の無い罠の lock がどれも旧い部品に見え、送り元ごとの `trap_ip_lock_without_suspension` (trap_hit の `lock_without_suspension`) に数えられなかった。
+  日の値 `trap_lock_without_suspension` は解釈率のクエリから作り、列の有無を見ないので、この誤りは無い
+- **直し方**: 凍結の行を読んだ部品の、罠の当たりの行に、置く前に印 `a_susp_read` を書き添える。印のある行は、列なしを 0 件と読む。印も列も無い行は、今までどおり数えない
+- **影響**: この版より前に置いた部品には印が無い。部品が入れ替わるまで (既定で 3 日)、その分は数えない
+- テストの模擬 (`cwlogstest.Sim`) も `"0"` を返していたので見つからなかった。本物に合わせた

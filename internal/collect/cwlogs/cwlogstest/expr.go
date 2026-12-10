@@ -11,8 +11,8 @@ import (
 //   - if の分岐は定数の文字列か、分岐が定数の if だけ (本物は stats の後で else の項目を null にした。stats の前でも頼らない)。条件は ispresent(<項目>) だけ
 //   - concat に無い項目を渡さない (本物の null の扱いを確かめていない)。coalesce か if を通す
 //   - coalesce は最初の「ある」値 (空の文字列もある値)
-//   - `<項目> + <項目>` は数の和 (U1 の sort の順。片方が無ければ値なし)
-//   - `<項目> * <整数>` は数の積 (B の sort の順 `s_mark * 1000000000 + signup_hits`。ADR 0112 の 2 節。`+` より強く結ぶ)
+//   - `<項目> + <項目>` は数の和 (U1 の sort の順。片方が無ければ値なし。0 件の count は値なしなので、coalesce(<項目>, 0) を通す)
+//   - `<項目> * <整数>` は数の積 (B の sort の順 `coalesce(s_mark, 0) * 1000000000 + signup_hits`。ADR 0112 の 2 節。`+` より強く結ぶ)
 //   - strcontains(<項目>, '<文字列>') は、含めば "1"、含まなければ "0" (Insights の関数の説明どおり。ADR 0106 の 3 節のラベルの列)。
 //     文字列は一重引用符で包み、中に ' と \ を置かない (二重引用符は置ける。'"name":"<ラベル>"' の形)
 //   - concat の引数は MaxConcatArgs 個まで (本物は項目・式の引数が 11 個で「Too Many Arguments」の MalformedQueryException。
@@ -44,10 +44,10 @@ func parseExpr(s string) *simExpr {
 		v := s[1 : len(s)-1]
 		return &simExpr{lit: &v}
 	}
-	if a, b, ok := strings.Cut(s, " + "); ok && !strings.Contains(s, "(") {
+	if a, b, ok := cutTop(s, " + "); ok {
 		return &simExpr{fn: "+", args: []*simExpr{parseExpr(a), parseExpr(b)}}
 	}
-	if a, b, ok := strings.Cut(s, " * "); ok && !strings.Contains(s, "(") {
+	if a, b, ok := cutTop(s, " * "); ok {
 		return &simExpr{fn: "*", args: []*simExpr{parseExpr(a), parseExpr(b)}}
 	}
 	if _, err := strconv.ParseUint(s, 10, 64); err == nil {
@@ -187,6 +187,29 @@ func isIdent(s string) bool {
 		}
 	}
 	return true
+}
+
+// cutTop は括弧と引用符の外の、最初の sep で分ける。
+func cutTop(s, sep string) (string, string, bool) {
+	depth := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case depth == 0 && strings.HasPrefix(s[i:], sep):
+			return s[:i], s[i+len(sep):], true
+		}
+	}
+	return s, "", false
 }
 
 // splitTop は括弧と引用符の外の ", " で分ける。

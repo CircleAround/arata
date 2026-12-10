@@ -219,7 +219,8 @@ func TestSuspensionActivityOldParts(t *testing.T) {
 	if !ok || r.lockNoSusp {
 		t.Fatalf("旧い部品の行: %+v", r)
 	}
-	row[activitySuspLines] = "0"
+	// 凍結の行を読んだ部品の行 (印あり)。Insights は 0 件の数を "0" でなく列なしで返す
+	row[activitySuspRead] = "1"
 	if r, _ := readActivityRow(row); !r.lockNoSusp {
 		t.Fatal("凍結の行の無い lock を数えない")
 	}
@@ -268,7 +269,7 @@ func FuzzSuspensionTuple(f *testing.F) {
 		}
 		row := map[string]string{"t": "2026-10-21 01:00:00.000", "ip": "203.0.113.7", activityHits: "1",
 			"trap_result": trapResult, "trap_name": "fake_admin", "trap_kind": "path", "trap_id": "42", "trap_reason": "-",
-			"susp_action": action, "susp_by_kind": byKind, activitySuspLines: lines}
+			"susp_action": action, "susp_by_kind": byKind, activitySuspLines: lines, activitySuspRead: "1"}
 		r, good := readActivityRow(row)
 		if !good {
 			return

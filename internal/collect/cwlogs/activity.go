@@ -259,7 +259,7 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 		present, marks = append(present, "trap_name"), append(marks, "trap_name")
 	}
 	// 罠の lock と凍結の行の突き合わせ (ADR 0106 の 2 節の lock_without_suspension)。凍結の行は罠の当たった要求では 1 つなので、行はほぼ割れない。
-	// 凍結の行の数の列は、この版の部品の印にもなる (列の無い旧い部品では数えない)
+	// 読んだ部品の印は annotateActivity が書き添える (凍結の行の数の列は、0 件なら結果の行に無い)
 	trapSusp := trap && len(r.suspFields) > 0
 	if trapSusp {
 		group = append(group, "susp_action", "susp_by_kind")
@@ -312,6 +312,10 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 
 // activitySuspLines は A の、凍結の行の数の列 (罠と凍結の両方の行を読むソースだけ。ADR 0106 の 2 節)。
 const activitySuspLines = "a_susp_lines"
+
+// activitySuspRead は、凍結の行を読んだ A の部品の、罠の当たりの行に書き添える印 ("1"。annotateActivity)。
+// 決定 (2026-12-10): Insights は 0 件の数 (count・sum) を "0" でなく列なしで返すので、列の有無では「凍結の行を読んでいない旧い部品」と「凍結の行が 0」を見分けられない。
+const activitySuspRead = "a_susp_read"
 
 // activityExempt は A の、除外の入口 (passed_exempt) に当たって通った要求の数の列 (ADR 0105)。
 const activityExempt = "a_n_ex"
@@ -458,7 +462,7 @@ type activityRow struct {
 	writes    float64            // 通った書き込みの数 (after_reset を書いたときだけ。ADR 0107)
 	after     map[string]float64 // after_reset の種類 → 通った要求の数 (1 以上のものだけ)
 	// lockNoSusp は罠の lock なのに、同じ要求に system の lock の凍結の行が無い (ADR 0106 の 2 節)。
-	// 凍結の行の数の列のある行 (凍結の行を読んだ版の部品) だけで決め、凍結の行が形に合わないときは数えない
+	// 凍結の行を読んだ部品の行 (activitySuspRead) だけで決め、凍結の行が形に合わないときは数えない
 	lockNoSusp bool
 }
 
@@ -543,11 +547,16 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 	return out, true
 }
 
-// lockWithoutSuspension は、罠の lock の行 r に system の lock の凍結の行が無いか。凍結の行の数の列が読めなければ false (分からない)。
+// lockWithoutSuspension は、罠の lock の行 r に system の lock の凍結の行が無いか。
+// 凍結の行の数の列は、0 件なら無い。読んだ印 (activitySuspRead) のある行だけ、列なしを 0 件と読む。印も列も無い旧い部品の行は false (分からない)。
 func lockWithoutSuspension(r map[string]string) bool {
-	v, err := strconv.ParseFloat(strings.TrimSpace(r[activitySuspLines]), 64)
-	if err != nil || !(v >= 0) {
-		return false
+	lines, has := r[activitySuspLines]
+	v := 0.0
+	if has || r[activitySuspRead] != "1" {
+		var err error
+		if v, err = strconv.ParseFloat(strings.TrimSpace(lines), 64); err != nil || !(v >= 0) {
+			return false
+		}
 	}
 	sp, ok := ParseSuspension(strings.Join([]string{r["susp_action"], "none", r["susp_by_kind"], "none"}, " "))
 	switch {
@@ -601,12 +610,25 @@ func dormant(day, prev, since string, days int) (d, known bool) {
 	return prev < cutoff, true
 }
 
+// readsTrapSuspension は A が、罠の当たった要求の凍結の行も読むか (ActivityQueryWith の trapSusp と同じ条件)。
+func (c *Collector) readsTrapSuspension() bool {
+	r := c.prof.req
+	return r != nil && len(r.trapFields) > 0 && len(r.suspFields) > 0
+}
+
 // annotateActivity は、読んだ時 h の A の行に、user_last_seen を進めた結果を書き添える (部分の行に置く前。ADR 0098 の 4 節)。
-// user_inactive_access のソースで、ストアがあるときだけ。行の上限に当たった時は、その印も書き添える。
+// user_inactive_access のソースで、ストアがあるときだけ。行の上限に当たった時の印と、凍結の行を読んだ印は、いつも書き添える。
 func (c *Collector) annotateActivity(ctx context.Context, h time.Time, rows []map[string]string, truncated bool) error {
 	if truncated {
 		for _, r := range rows {
 			r[activityTrunc] = "1"
+		}
+	}
+	if c.readsTrapSuspension() {
+		for _, r := range rows {
+			if r["trap_result"] != "" {
+				r[activitySuspRead] = "1"
+			}
 		}
 	}
 	if c.LastSeen == nil || !c.inactiveCovered() {

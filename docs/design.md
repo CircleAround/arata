@@ -918,7 +918,8 @@ ATP・ACFP などのマネージドのルールグループが付けたラベル
   凍結の行があっても形に合わなければ数えない (`suspension_invalid` に数える)。日の値 `trap_lock_without_suspension` (http_user。解釈率のクエリの罠の軸と凍結の軸の組で数える。doctor が warn) と、
   送り元ごとの `trap_ip_lock_without_suspension` (http_user_activity。A の軸に `susp_action`・`susp_by_kind` と列 `a_susp_lines` (凍結の行の数) を足す。0 は書かない)。
   trap_hit の data の `lock_without_suspension` に出る (重大度は変えない)
-- 決定 (旧い部品): A の時の部品は残るので、凍結の列 (`a_susp_lines`) の無い部品の行は「凍結の行が無い」と読まない (分からないものを数えない)
+- 決定 (旧い部品。2026-12-10 に直した): A の時の部品は残るので、凍結の行を読んでいない部品の行は「凍結の行が無い」と読まない (分からないものを数えない)。
+  見分けは、部品を置く前に罠の当たりの行に書き添える印 `a_susp_read` で行う。Insights は 0 件の `count(<列>)` と、値のある行の無い `sum` を `"0"` でなく列なしで返すので、列の有無では見分けられない
 - 決定 (長さ): 凍結の行は、取り出した 4 つの値をつないだ組に形を 1 度だけ当てる (値ごとの parse を置かない)。A に約 780 文字を足す。
   actor・auth・signup を全部読む設定に罠と凍結を重ねると、passed_exempt 2・after_reset 2 までが上限に収まる目安。超えれば LongQueries が返し、config check と doctor が止める
 - 決定 (3 段目の後半。案 C): 凍結の対象と操作者の ID は、A でなく解釈率のクエリの 2 段目の軸 (`susp_id`・`susp_by_id`) に足す。凍結の無い要求ではどれも null で、
@@ -976,9 +977,10 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
 - **B** (束を書いたソースだけ形が変わる。束の無いソースは 2-10 のまま): `filter (<登録の成功の条件>) or (<ステータス> in [...] and (<束 1 の glob と methods> or …))` →
   束ごとに `parse path /^(?<ed<N>>\/)(?:<束のパスの glob>|…)/` (パスの一覧が同じ束は印を共有) →
   登録も数えるソースでは `fields concat(method, " ", status, " ", path) as s_line` と `parse s_line /^(?<s_m>…)/` (登録の条件と同じ意味の印) →
-  `stats count(*) as signup_hits[, count(s_m) as s_mark] by bin(1m) as t, ip, <ステータス>[, method], ed0, …` → `fields s_mark * 1000000000 + signup_hits as rk` → `sort rk desc` → `limit 10000`
+  `stats count(*) as signup_hits[, count(s_m) as s_mark] by bin(1m) as t, ip, <ステータス>[, method], ed0, …` → `fields coalesce(s_mark, 0) * 1000000000 + signup_hits as rk` → `sort rk desc` → `limit 10000`
 - 決定 (並べ替え): 登録の行を先に並べる 1 つのキー (`s_mark × 10^9 + 件数`)。上限に当たったとき落ちるのは束の拒否の行。2 つのキーの `sort` は Insights が受けたが、
-  行の無い sandbox で順を確かめられなかったので使わない。登録の行は `s_mark > 0` で見分け、`s_mark` の無い行は束の印も無ければ束を足す前の形の登録の行とみなす
+  行の無い sandbox で順を確かめられなかったので使わない。登録の行は `s_mark > 0` で見分け、`s_mark` の無い行は束の印も無ければ束を足す前の形の登録の行とみなす。
+  登録の無い組の `s_mark` は列なしで返るので、`coalesce` で 0 にしてから足す (無いと順位が値なしになり、束の拒否の行が件数の順に並ばない。2026-12-10)
 - 決定 (ステータス): alb_access はターゲットのステータス (`app_status`。parse に名前付きの捕獲を 1 つ足した。`-` はターゲットに届いていない) で数える。ほかの形式は `status`
 - 決定 (束への振り分け): Go で、設定の順で最初に印が付きメソッドも合う束に入れる (二重に数えない)。印の正規表現は glob の全体一致 (`MatchGlob` と同じ意味。`FuzzDeniedMarks`)
 - 決定 (送り元): netip で読める IP を正規の形で数え、allowlist の `source_ips` は数えず、`shared_sources` (期限内) はその範囲を 1 つの送り元にする。

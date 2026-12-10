@@ -348,9 +348,10 @@ func TestUserActorPair(t *testing.T) {
 		got[r["path"]] = fmt.Sprintf("%s:%s by %s:%s users=%s bys=%s", r["user_kind"], r["user_id"], r["by_kind"], r["by_id"], r["rl_users"], r["rl_bys"])
 	}
 	for path, want := range map[string]string{
-		"/p1": "user:42 by : users=1 bys=0",
-		"/p2": "user:43 by : users=1 bys=0",
-		"/p3": "staff:5 by : users=2 bys=0",
+		// by の無い要求の数は "0" でなく列なし (Insights の 0 件)
+		"/p1": "user:42 by : users=1 bys=",
+		"/p2": "user:43 by : users=1 bys=",
+		"/p3": "staff:5 by : users=2 bys=",
 		"/p4": "user:46 by staff:6 users=2 bys=1", // by の組も同じ行から (Staff:7 は形に合わない)
 		"/p5": "user:48 by staff:8 users=2 bys=1",
 	} {

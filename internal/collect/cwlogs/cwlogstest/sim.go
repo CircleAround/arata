@@ -35,6 +35,8 @@ type Event struct {
 //     earliest / latest は最初の stats だけで受け付ける (本物は 2 段目以降で「Unknown symbols found in or after stats: @timestamp」の
 //     MalformedQueryException。行の時刻を暗に使うため。2026-11-28 に確かめた。max は 2 段目以降でも通り、値のある行が 1 つでもあれば値あり、無ければ値なしだった。
 //     ただし 2 段目以降の max に数でない値 ("GET 404") を渡すと値なしになったので、2 段目以降の min / max は数でない値で止める)
+//     count(<f>) が 0 の組と、値のある行が 1 つも無い組の sum は、"0" でなく値なし (結果の行に列が無く、次の段にも渡らない)。sum は数の 0 のある行があれば "0"。
+//     前の段の count が 0 だった行だけを次の段で sum・max・count した組も値なしだった (2026-12-10 に確かめた)。列の有無で「読んでいない」と「0 件」を見分けないこと
 //   - `limit`
 //
 // 問い合わせの範囲 [StartTime, EndTime] (両端を含む) の行だけを数える。group by のフィールドが無い行は null の組にまとめ、結果の行にそのフィールドを出さない。
@@ -371,12 +373,17 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 				switch {
 				case ag.fn == "count" && ag.arg == "*":
 					st.sum += r.n
+					st.has = true
 				case ag.fn == "count":
 					if present {
 						st.sum += r.n
+						st.has = true
 					}
 				case ag.fn == "sum":
-					st.sum += num(v) * r.n
+					if present && isNumber(v) {
+						st.sum += num(v) * r.n
+						st.has = true
+					}
 				case ag.arg == "@timestamp":
 					if !st.has || r.t.Before(st.min) {
 						st.min = r.t
@@ -418,9 +425,9 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 			for i, ag := range aggs {
 				st := a.st[i]
 				switch {
+				case !st.has:
 				case ag.fn == "count" || ag.fn == "sum":
 					a.row.f[ag.name] = strconv.FormatFloat(st.sum, 'f', -1, 64)
-				case !st.has:
 				case ag.arg == "@timestamp":
 					t := st.min
 					if ag.fn == "max" {
