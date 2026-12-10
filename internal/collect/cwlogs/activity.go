@@ -285,12 +285,12 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 		aggs = append(aggs, "sum("+rlSuspLines+") as "+activitySuspLines)
 	}
 	if state {
-		passed, writes, rejectMark := passedPattern, writesPattern, ""
+		okRegex, writes, rejectMark := passedPattern, writesPattern, ""
 		if len(rejected) > 0 {
 			b.WriteString("\n| parse path /" + rejectedRegex(p.StripPrefix, rejected) + "/")
-			passed, writes, rejectMark = passedRejectPattern, writesRejectPattern, `, coalesce(a_rj, "")`
+			okRegex, writes, rejectMark = passedRejectPattern, writesRejectPattern, `, coalesce(a_rj, "")`
 		}
-		b.WriteString("\n| fields concat(method, \" \", status" + rejectMark + ") as a_ms\n| parse a_ms /" + passed + "/")
+		b.WriteString("\n| fields concat(method, \" \", status" + rejectMark + ") as a_ms\n| parse a_ms /" + okRegex + "/")
 		aggs = append(aggs, "count(a_ok) as a_n_ok", "count(a_pr) as a_n_pr")
 		if len(exempt) > 0 {
 			b.WriteString(exemptLines(exempt, col))
