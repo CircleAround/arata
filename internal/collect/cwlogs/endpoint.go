@@ -68,7 +68,10 @@ func globTrailing(glob string) string {
 
 // MatchGlob は glob の全体一致の Go の照合。EndpointPathRegex(prefix, glob) と同じ意味 (FuzzMatchGlob で固定する)。
 // Insights の外で同じ規則を使う所 (束の振り分けなど。ADR 0112) が使う。正規表現を組み立てずに区間ごとに比べる。
-func MatchGlob(prefix, glob, path string) bool {
+func MatchGlob(prefix, glob, path string) bool { return matchGlob(prefix, glob, path, false) }
+
+// matchGlob は MatchGlob に、拡張子を落とす照合 (ext。endpointFlag の any_extension と同じ意味。FuzzWatchedEndpoint で固定する) を足したもの。
+func matchGlob(prefix, glob, path string, ext bool) bool {
 	// 問い合わせとフラグメント ([?#] から後ろ) は見ない。正規表現の末尾 ([?#].*)?$ と同じく、どの [?#] で切ってもよい。
 	// ただし "." は改行に当たらないので、切った後ろに改行があれば当たらない (正規表現と同じ意味にする)
 	for i := 0; i <= len(path); i++ {
@@ -81,8 +84,17 @@ func MatchGlob(prefix, glob, path string) bool {
 		}
 		r := s[len(prefix):]
 		segs := strings.Split(glob, "/")[1:]
-		if matchGlobSegs(segs, r) || (globTrailing(glob) != "" && strings.HasSuffix(r, "/") && matchGlobSegs(segs, r[:len(r)-1])) {
-			return true
+		ends := []string{r}
+		if globTrailing(glob) != "" && strings.HasSuffix(r, "/") {
+			ends = append(ends, r[:len(r)-1])
+		}
+		for _, e := range ends {
+			if matchGlobSegs(segs, e) {
+				return true
+			}
+			if j := strings.LastIndexByte(e, '.'); ext && j >= 0 && j < len(e)-1 && !strings.ContainsAny(e[j:], "/?#") && matchGlobSegs(segs, e[:j]) {
+				return true
+			}
 		}
 	}
 	return false
@@ -207,6 +219,15 @@ func globParts(glob string) []string {
 	return out
 }
 
+// methodRegex は入口 e のメソッドの正規表現 (1 つならそのまま。複数なら名前の順の和。値は config が大文字だけと確かめている)。
+func methodRegex(e config.Endpoint) string {
+	l := e.MethodList()
+	if len(l) == 1 {
+		return l[0]
+	}
+	return "(?:" + strings.Join(l, "|") + ")"
+}
+
 // endpointGroupFields は集計の軸 (時間幅の後ろ)。ip は必須、ua は形式が出すときだけ。
 func endpointGroupFields(p Profile) []string {
 	out := []string{"ip"}
@@ -257,6 +278,23 @@ func flagRegexShort(flag, prefix, glob string) string {
 	return "^(?<" + flag + `>\/)` + uncaptureGroups(flagBody(prefix, glob))
 }
 
+// extensionRegex は最後の区間の後ろの拡張子 1 つ (ADR 0124)。末尾の "/" (globTrailing) の前に置く。
+// 決定: 文字の種類と長さを絞らない (Rails の :format の既定 [^.\/?]+ から、パスに含めない "#" を除いた形)。絞ると、長い拡張子を付けて見張りを外せる。
+const extensionRegex = `(?:\.[^\/.?#]+)?`
+
+// endpointFlag は見張る入口 e のパスの印 (flagRegex か、short なら flagRegexShort)。any_extension の行だけ、拡張子を落としても当てる。
+func endpointFlag(flag, prefix string, e config.Endpoint, short bool) string {
+	ext := ""
+	if e.AnyExtension {
+		ext = extensionRegex
+	}
+	body := flagBodyExt(prefix, e.Path, ext)
+	if short {
+		return "^(?<" + flag + `>\/)` + uncaptureGroups(body)
+	}
+	return "^(?<" + flag + `>\/)` + nameGroups(flag, body)
+}
+
 // flagRegexAny は globs のどれかに一致したときだけ flag に先頭の "/" を捕獲する (入口の束の印。denied.go)。
 func flagRegexAny(flag, prefix string, globs []string) string {
 	if len(globs) == 1 {
@@ -270,12 +308,15 @@ func flagRegexAny(flag, prefix string, globs []string) string {
 }
 
 // flagBody は flagRegex の、先頭の "/" の後ろ (末尾の問い合わせまで)。
-func flagBody(prefix, glob string) string {
+func flagBody(prefix, glob string) string { return flagBodyExt(prefix, glob, "") }
+
+// flagBodyExt は flagBody の最後の区間の後ろに ext を足したもの (`**` だけの glob には足さない。もともと拡張子にも当たる)。
+func flagBodyExt(prefix, glob, ext string) string {
 	parts := globParts(glob)
 	var body string
 	switch {
 	case prefix != "":
-		body = strings.TrimPrefix(regexLiteral(prefix), `\/`) + strings.Join(parts, "") + globTrailing(glob)
+		body = strings.TrimPrefix(regexLiteral(prefix), `\/`) + strings.Join(parts, "") + ext + globTrailing(glob)
 	default:
 		k := 0
 		for k < len(parts) && strings.HasPrefix(parts[k], "(") {
@@ -285,7 +326,7 @@ func flagBody(prefix, glob string) string {
 			// `**` だけの glob: 先頭の "/" の後ろに、0 個以上の区間と末尾の "/" 1 つ ("/" だけにも当たり、"//" には当たらない)
 			body = `([^\/?#]+(\/[^\/?#]+)*\/?)?`
 		} else {
-			body = strings.Repeat(`([^\/?#]+\/)*`, k) + strings.TrimPrefix(parts[k], `\/`) + strings.Join(parts[k+1:], "") + globTrailing(glob)
+			body = strings.Repeat(`([^\/?#]+\/)*`, k) + strings.TrimPrefix(parts[k], `\/`) + strings.Join(parts[k+1:], "") + ext + globTrailing(glob)
 		}
 	}
 	return body + endpointSuffix

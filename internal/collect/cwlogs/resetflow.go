@@ -60,8 +60,7 @@ func ResetFlowQuery(p Profile, f config.ResetFlow) (MergedQuery, error) {
 	var marks []mark
 	for s, eps := range steps {
 		for i, e := range eps {
-			glob := e.Path
-			marks = append(marks, mark{resetFlowMark(s, i), func(name string) string { return flagRegex(name, p.StripPrefix, glob) }})
+			marks = append(marks, mark{resetFlowMark(s, i), func(name string) string { return endpointFlag(name, p.StripPrefix, e, false) }})
 		}
 	}
 	var b strings.Builder
@@ -74,7 +73,7 @@ func ResetFlowQuery(p Profile, f config.ResetFlow) (MergedQuery, error) {
 		var flags, alts []string
 		for i, e := range eps {
 			flags = append(flags, `coalesce(`+resetFlowMark(s, i)+`, "-")`)
-			alts = append(alts, regexLiteral(e.Method)+" "+strings.Repeat(".", i)+`\/`+strings.Repeat(".", len(eps)-1-i))
+			alts = append(alts, methodRegex(e)+" "+strings.Repeat(".", i)+`\/`+strings.Repeat(".", len(eps)-1-i))
 		}
 		flag := flags[0]
 		if len(flags) > 1 {

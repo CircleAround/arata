@@ -745,7 +745,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `states` は既定を持たない (アプリが決める値。雛形に `[withdrawn, suspended, deleted]` を案として書く)。
   `passed_exempt` (既定は空) の入口 (状態, メソッド, glob のパスの全体一致) に当たって通った要求は passed に数えず data の `passed_exempt` に残し、除外の分しか通っていない組は medium。
   `relogin` (既定は空。ADR 0123) に書いた状態では、外部の ID の連携で入り直した後に通った要求も passed に数えず data の `passed_relogin` に残す。A の行の全体が、同じ利用者・同じ IP の `via=oauth` の成功から `window` の中にあり、
-  前の 24h に `after_reset.link_change` の通った要求が無いときだけ。材料 (時刻・部品) が欠けたら下げない。`link_change` を変える前に読んだ部品は、行に書き添えた印 `a_link_read` (入口の組のハッシュ) で見分け、欠けた部品と同じに扱う。A は変えず、部品を最大 24h 遡る (R・N・`user_multi_source` に渡す範囲は変えない)。
+  前の 24h に `after_reset.link_change` の通った要求が無いときだけ。材料 (時刻・部品) が欠けたら下げない。`link_change` を変える前に読んだ部品は、行に書き添えた印 `a_link_read` (入口の組の当たり方のハッシュ) で見分け、欠けた部品と同じに扱う。A は変えず、部品を最大 24h 遡る (R・N・`user_multi_source` に渡す範囲は変えない)。
   クエリ A は 1 段目で規則ごとのパスの印 `ix<i>` を付け、2 段目で `concat(通った印の数字, メソッド, state, 印の並び)` を規則の和の 1 つの `parse` で `a_ex` にし、`count(a_ex) as a_n_ex` を足す (ADR 0105)。`signup_burst` は `sources` と `path_sources` の両方を読み、data に `created_ids`・`via`
 - doctor: queries の行に A、`activity_cost` の行に読むプロファイルと「1 日に読むのは 1 日分」
 - 決定 (3 段目の後半。A の auth の列): state を読み、auth の相手 (`auth_kind`・`auth_id`) を読むソースでは、A に成功の auth の列を足す。
@@ -781,6 +781,8 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   本人の形の条件 2 は満たさないまま (印にしないことを本人の形の根拠にしない) で、中継の弱い X は残る。`shared_sources` は対象にしない。relay は iCloud プライベートリレーだけ (WARP・Tor・一般の VPN は扱わない)
   決定 (coverage): `coverage.formats[].reset_flow` に段ごとの要求の数 (`steps`)・日の数・時の数・残さなかった数、`coverage.formats[].after_reset` に数えた利用者の数・書き込みの和・種類ごとの和を出す
   (この run が日の値を作り直した日の和。送り元・時刻・利用者の ID は出さない。解釈率を測ったソースだけ。init は足さずに最後の日の分を残す)。監査のリポジトリの user-coverage の段が数だけを出す`client_mismatch` との重なりは次の段。
+  決定 (ADR 0124): 当たると重くなる側 (`after_reset` と `flow.update`) の行には、`methods` (5 個まで。`method` とどちらか 1 つ) と `any_extension: true` を書ける。`any_extension` の行は、パスの印の最後の区間の後ろに `(?:\.[^\/.?#]+)?` を足し、
+  拡張子 1 つ (`/account.json`・`/items/12.json`) を落としても当てる。書かない行のクエリは変わらない。上限は行で数える。同じ入口の検査・`rejected_paths` との重なりの検査・印 `a_link_read` も、この当たり方で見る
   `flow.sources` は http_access のソースのほか、`request_lines` のアプリの request の行のソース (`yields: http_user` も) を受ける (フォームの `_method=put` の更新は nginx の行では POST に見える。ADR 0107 の追記)
   `suspect_ip_reasons` と `cloud_ranges` は既定を持たない (雛形が `[sign_in_failure]`・`true` を書く。書かなくてもチェックは動き、その材料を使わない)。ADR 0098 の 7 節の案の `suspect_ip_list.reasons` は、パラメータの表が葉の項目を扱うので 1 段の `suspect_ip_reasons` にした
 - 決定 (related): `signup_burst` の作られた ID が同じ日に S か R を持てば、`signup_burst` に `related: [user_inactive_access]`・`related_users` を、

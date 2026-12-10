@@ -66,8 +66,8 @@ func (u UserInactiveAccess) rejectedConflict(paths []string) error {
 		}
 		for _, kind := range u.AfterReset.Kinds() {
 			for i, e := range u.AfterReset.Endpoints(kind) {
-				if GlobsOverlap(p, e.Path) {
-					return fmt.Errorf("request.rejected_paths: %q overlaps checks.user_inactive_access.after_reset.%s[%d] (%s %s): its 3xx would no longer be counted", p, kind, i, e.Method, e.Path)
+				if e.Overlaps(p) {
+					return fmt.Errorf("request.rejected_paths: %q overlaps checks.user_inactive_access.after_reset.%s[%d] (%s): its 3xx would no longer be counted", p, kind, i, e)
 				}
 			}
 		}

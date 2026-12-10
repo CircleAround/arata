@@ -89,9 +89,9 @@
 2. **承認**: 対象外 (有効でない身元の要求は承認しない)
 3. **expected_denied**: 対象外
 4. **片付け**: 片付けは下の「片付け」の節
-5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states`、通す作りの入口は `passed_exempt` (全体の checks: でだけ変えられる。overrides では変えられない。
+5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states`、通す作りの入口は `passed_exempt` (overrides では変えられない。
    変えた後に読んだ時から効く)。再設定の流れと書き込みの入口 (`flow`・`after_reset`。既定なし) は、アプリのルーティングから**画面と API の両方**の入口
-   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、自分の再設定が当たるかを 2. のクエリで確かめる。フォームが `_method=put` で更新を送るアプリ (Rails など) は、nginx の行では更新が POST に見えて申し込みと見分けられないので、`flow.sources` にアプリの request の行のソース (`request_lines`。`yields: http_user` でもよい) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする (それより前は他人のリンク)。リンクから更新まで時間のかかる本人の `no_link` は `link_window` で直し、`window` は広げない (他人の更新まで数える。ADR 0113)
+   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、自分の再設定が当たるかを 2. のクエリで確かめる。`after_reset` と `flow.update` は、`/account.json` や PUT と PATCH の違いで見張りから外れないよう `{ methods: [PUT, PATCH], path: /account, any_extension: true }` と書ける (ADR 0124)。`_method=put` で更新を送るアプリ (Rails など) は、nginx の行では申し込みと同じ POST に見えるので、`flow.sources` にアプリの行のソース (`request_lines`) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする。本人の遅い更新の `no_link` は `link_window` で直し、`window` は広げない (ADR 0113)
 
 ## 片付け
 
