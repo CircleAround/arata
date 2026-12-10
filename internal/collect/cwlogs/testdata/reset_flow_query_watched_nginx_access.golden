@@ -1,0 +1,14 @@
+parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| parse path /^(?<rf0_0>\/)password\/?(?<rf0_0_g1>[?#].*)?$/
+| parse path /^(?<rf1_0>\/)password\/edit\/?(?<rf1_0_g1>[?#].*)?$/
+| parse path /^(?<rf2_0>\/)password(?:\.[^\/.?#]+)?\/?(?<rf2_0_g1>[?#].*)?$/
+| fields concat(coalesce(method, ""), " ", coalesce(rf0_0, "-")) as rf_s0
+| parse rf_s0 /^(?<rf_request>(?:POST \/))$/
+| fields concat(coalesce(method, ""), " ", coalesce(rf1_0, "-")) as rf_s1
+| parse rf_s1 /^(?<rf_link>(?:GET \/))$/
+| fields concat(coalesce(method, ""), " ", coalesce(rf2_0, "-")) as rf_s2
+| parse rf_s2 /^(?<rf_update>(?:(?:PATCH|PUT) \/))$/
+| fields coalesce(rf_request, rf_link, rf_update) as rf_any
+| filter ispresent(rf_any)
+| stats count(rf_request) as rf_n_request, count(rf_link) as rf_n_link, count(rf_update) as rf_n_update by bin(1m) as t, ip
+| limit 10000

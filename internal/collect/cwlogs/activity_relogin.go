@@ -27,11 +27,11 @@ import (
 // 決定 (2026-12-10): Insights は 0 件の count を "0" でなく列なしで返すので、列の有無では「書く前に読んだ部品」と「変更が 0 件」を見分けられない。
 const activityLinkRead = "a_link_read"
 
-// linkReadMark は入口の組の短いハッシュ (書いた順によらない)。
+// linkReadMark は入口の組の当たり方の短いハッシュ (行と methods の書いた順、1 行にまとめたかによらない。any_extension の有無で変わる。ADR 0124)。
 func linkReadMark(eps []config.Endpoint) string {
-	l := make([]string, len(eps))
-	for i, e := range eps {
-		l[i] = e.Method + " " + e.Path
+	var l []string
+	for _, e := range eps {
+		l = append(l, e.MatchKeys()...)
 	}
 	sort.Strings(l)
 	sum := sha256.Sum256([]byte(strings.Join(l, "\n")))

@@ -345,3 +345,4 @@ checks:
 - 2026-12-08: 3 節の本人の形の条件 4 と、4 節の `sensitive_after` の強さは、ADR 0115 で置き換えた (本人の形なら弱い印。別のまとまりからのアカウントの変更は強いまま)
 - 2026-12-09: 3 節の窓は、ADR 0113 で段ごとに分けた (申し込みとリンクは `flow.link_window`、更新の数は `flow.window` のまま。`link_window` を書かなければ `window` と同じ)
 - 2026-12-09: 3 節の弱い印 `request_elsewhere` は、ADR 0119 で、再設定の送り元が中継の出口のときは印にしないことにした (data の `flow` には残す。本人の形の条件 2 は満たさないまま)
+- 2026-12-10: 7 節の `flow.update` と `after_reset` の行には、ADR 0124 で `methods` (複数のメソッド) と `any_extension` (拡張子を落とす照合) も書ける。書かなければ今のまま。`flow.request`・`flow.link` は変わらない

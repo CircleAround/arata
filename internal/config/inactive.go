@@ -56,29 +56,11 @@ type UserInactiveAccess struct {
 	Relogin Relogin `yaml:"relogin"`
 }
 
-// Endpoint は入口 1 つ (メソッドとパスの glob。passed_exempt と同じ書き方。ADR 0105)。
-type Endpoint struct {
-	Method string `yaml:"method"`
-	Path   string `yaml:"path"`
-}
-
-func (e Endpoint) key() string { return e.Method + " " + e.Path }
-
-// validate は入口の形を確かめる (passed_exempt の method・path と同じ規則)。
-func (e Endpoint) validate() error {
-	if e.Method == "" {
-		return fmt.Errorf("method is required (write one entry per method)")
-	}
-	if !exemptMethod.MatchString(e.Method) {
-		return fmt.Errorf("method %q must be an upper-case HTTP method (e.g. GET)", e.Method)
-	}
-	return validateGlobPath(e.Path)
-}
-
 // MaxResetEndpoints は flow の段ごとの入口の数の上限 (クエリ C の長さと concat の引数の上限のため)。
 const MaxResetEndpoints = 10
 
 // MaxAfterResetEndpoints は after_reset の入口の数の上限 (種類をまたいだ合計。クエリ A は passed_exempt の印も持ち、長さの上限に近いため)。
+// 決定 (ADR 0124): 行で数える。パスの印の列と concat の引数は行で決まり、メソッドを足しても数文字しか伸びない。
 const MaxAfterResetEndpoints = 8
 
 // ResetFlow は再設定の流れの入口 (ADR 0107 の 7 節)。
@@ -159,10 +141,11 @@ func (f ResetFlow) validate() error {
 	if len(f.Sources) == 0 {
 		return fmt.Errorf("flow: sources is required (the sources whose requests show the reset steps)")
 	}
-	seen := map[string]string{}
+	var seen []endpointIn
 	for i, eps := range f.Steps() {
 		name := FlowSteps[i]
-		if err := validateEndpoints("flow: "+name, eps, seen, name); err != nil {
+		var err error
+		if seen, err = validateEndpoints("flow: "+name, eps, seen, name, name == "update"); err != nil {
 			return err
 		}
 	}
@@ -248,34 +231,12 @@ func (a AfterReset) validate() error {
 	if n > MaxAfterResetEndpoints {
 		return fmt.Errorf("after_reset: at most %d entries in all (got %d; query A must stay within the Logs Insights length)", MaxAfterResetEndpoints, n)
 	}
-	seen := map[string]string{}
+	var seen []endpointIn
 	for i, eps := range a.all() {
-		if err := validateEndpoints("after_reset: "+AfterResetKinds[i], eps, seen, AfterResetKinds[i]); err != nil {
+		var err error
+		if seen, err = validateEndpoints("after_reset: "+AfterResetKinds[i], eps, seen, AfterResetKinds[i], true); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// validateEndpoints は入口の並び eps を確かめる。seen は入口 → 書いた段・種類 (同じ入口を 2 つに書けない)。
-func validateEndpoints(name string, eps []Endpoint, seen map[string]string, group string) error {
-	if len(eps) == 0 && strings.HasPrefix(name, "flow: ") {
-		return fmt.Errorf("%s is required (write the method and path of each entry, including the API ones)", name)
-	}
-	if len(eps) > MaxResetEndpoints {
-		return fmt.Errorf("%s: at most %d entries (got %d)", name, MaxResetEndpoints, len(eps))
-	}
-	for i, e := range eps {
-		if err := e.validate(); err != nil {
-			return fmt.Errorf("%s[%d]: %w", name, i, err)
-		}
-		if prev, ok := seen[e.key()]; ok {
-			if prev == group {
-				return fmt.Errorf("%s[%d]: %s is listed twice", name, i, e.key())
-			}
-			return fmt.Errorf("%s[%d]: %s is in both %s and %s", name, i, e.key(), prev, group)
-		}
-		seen[e.key()] = group
 	}
 	return nil
 }

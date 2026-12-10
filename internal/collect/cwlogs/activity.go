@@ -205,8 +205,7 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 	}
 	for _, kind := range after.Kinds() {
 		for i, e := range after.Endpoints(kind) {
-			glob := e.Path
-			marks0 = append(marks0, mark{afterMark(kind, i), func(name string) string { return flag(name, p.StripPrefix, glob) }})
+			marks0 = append(marks0, mark{afterMark(kind, i), func(name string) string { return endpointFlag(name, p.StripPrefix, e, len(rejected) > 0) }})
 		}
 	}
 	col := func(name string) string { return name } // 印の名前 → 2 段目で読む列
@@ -347,7 +346,7 @@ func afterLines(kind string, eps []config.Endpoint, col func(string) string) str
 	var flags, alts []string
 	for i, e := range eps {
 		flags = append(flags, `coalesce(`+col(afterMark(kind, i))+`, "-")`)
-		alts = append(alts, e.Method+" "+strings.Repeat(".", i)+`\/`+strings.Repeat(".", len(eps)-1-i))
+		alts = append(alts, methodRegex(e)+" "+strings.Repeat(".", i)+`\/`+strings.Repeat(".", len(eps)-1-i))
 	}
 	flag := flags[0]
 	if len(flags) > 1 {

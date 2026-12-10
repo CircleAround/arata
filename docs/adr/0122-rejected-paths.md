@@ -61,3 +61,7 @@
   - request_id を使い回した要求は項目が混ざるので (ADR 0051)、最初の行のパスが弾いた印なら、最後の 3xx も拒まれた側になる。数は `request_id_reused` に出る
   - A の形が 2 つになる。答えが同じことは、日の値を比べるテストとファズ (`FuzzMatchGlob`・`FuzzRejectedPassed`) で確かめる
 - `Started` の行からパスを取る Rails の既定のログでは、パスは元のままなので当たらない。弾いた要求は `Completed 401` で終わり、もともと拒まれた側に数える
+
+## 追記 (2026-12-10): 拡張子を落とす入口との重なり (ADR 0124)
+
+`after_reset` の行に `any_extension` を書くと、重なりの検査は、弾いたパスの拡張子を落とした形でも比べる (`/account.json` と、`any_extension` の `/account` は重なる)。`rejected_paths` の照合は全体一致のままで、この ADR の決定は変わらない。

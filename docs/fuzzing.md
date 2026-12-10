@@ -75,6 +75,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzMatchGlob` | 設定の glob とログの要求のパス (endpoint_abuse・signup_burst・signup_waf・trap_hit・passed_exempt など。ADR 0112 の追記 2 節) | Go の照合 (`MatchGlob`) と、クエリに入れる 4 つの正規表現 (`EndpointPathRegex`・印の `flagRegex` と短い形の `flagRegexShort`・signup_waf の選択) が同じ答え。末尾の `**` を除いた最後の区間が空になれない glob では、`/` で始まるパスとその末尾に `/` を 1 つ足したものは同じ答えで、`/` を 2 つ足したものには当たらない |
 | | `FuzzRejectedPassed` | 弾いたパス (`request.rejected_paths`) と要求のメソッド・ステータス・パス (ADR 0122) | 弾いたパスの正規表現は `MatchGlob` と同じ答え。当たった 3xx だけが通った印と書き込みの印から外れ、2xx とほかのパスの答えは変わらない |
 | | `FuzzRelogin` | クエリ A の auth・有効でない利用者・連携の変更の行 (ADR 0123) | 入り直しの後と数えるのは、書いた状態で、同じ IP の `oauth` の成功が行の最初の分以前・最後の分から窓の中にあり、前の 24h に連携の変更が無い (無いと言える) ときだけ。数は通った数から除外の数を引いた残りを超えない |
+| | `FuzzWatchedEndpoint` | 見張る入口 (`any_extension`) の glob と要求のパス (ADR 0124) | 印の 2 つの形の正規表現と Go の照合は同じ答え。落とさない入口が当たるパスには必ず当たり、増えるのは拡張子 1 つ (と末尾の `/`) の付いた形だけ。弾いたパスとの重なりの検査は、当たるパスを見落とさない |
 | | `FuzzDeniedGroup` | 入口の束の名前とパス (`checks.endpoint_denied_spike.groups`。ADR 0112 の 7 節) | 通った名前は `[a-z0-9_]{1,32}` だけ (key と印の名前に入る)。通ったパスは `/` で始まり、クエリの `/…/` と `'…'` から抜け出せない |
 | | `FuzzDeniedMarks` | クエリ B の束の印と登録の印の正規表現 (ADR 0112 の 2 節) | 束の印は、束のパスの glob のどれかに `MatchGlob` で当たるときだけ `/` を捕獲する。登録の印は、メソッド・ステータス・パスが登録の条件に合うときだけ捕獲する |
 | | `FuzzDeniedRows` | クエリ B の束の拒否の行 (ADR 0112 の 5 節) | 束の値の key は設定した束の名前 (と数えるステータス・`HH:MM` の窓) だけで、IP や任意の文字列を含まない。値は有限で負でなく、送り元の数 ≤ 件数、窓の 1 つの送り元の最大 ≤ 窓の件数 |
