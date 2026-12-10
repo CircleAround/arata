@@ -6,12 +6,11 @@
 平常帯は持たない。有効でない身元で要求が**通る**ことは、アプリの作りとして起きてはいけない。乗っ取られたアカウントの古い cookie・token が使われている、
 退会や停止の処理がセッションを失効させていない、の疑いとして扱う (ADR 0098 の 2 節)。
 
-- **critical**: `checks.user_inactive_access.states` にある状態で、**通った要求**が 1 件以上。通った = 2xx、または GET・HEAD 以外の 3xx (送信の後の転送)
+- **critical**: `checks.user_inactive_access.states` にある状態で、**通った要求**が 1 件以上。通った = 2xx、または GET・HEAD 以外の 3xx (送信の後の転送。`request.rejected_paths` を除く)
 - **medium**: 同じ状態の要求が、その日はすべて拒まれた (401・403・GET の 3xx など)。アプリは拒めているが、古い cookie や token がまだ使われている記録。
   同じ日に通った要求が来れば、同じ Key のまま critical に上がる
-- **passed_exempt (除外の入口)**: `checks.user_inactive_access.passed_exempt` に書いた (状態, メソッド, パス) の入口に当たって通った要求は、通った数に数えない (ADR 0105)。
-  凍結などの状態でもアプリが通す作りの入口 (サインアウト、アプリの版の確認など) のため。件数は data の `passed_exempt` と summary に残る。
-  除外の分しか通っていない組は medium (すべて拒まれたのと同じ)。除外の外で 1 件でも通れば critical
+- **passed_exempt (除外の入口)**: `checks.user_inactive_access.passed_exempt` に書いた (状態, メソッド, パス) の入口 (凍結中もアプリが通すサインアウトなど) で通った要求は、通った数に数えない (ADR 0105)。件数は data の `passed_exempt` と summary に残る。
+  除外の分しか通っていない組は medium。除外の外で 1 件でも通れば critical
 - **medium (`unknown_state=`)**: `states` にも `ignore_states` にも無い state の値の要求。値ごと・日ごとに 1 つ。アプリが新しい状態を出している
 - **high・medium (乗っ取りの兆候)**: パスワードの再設定の後の利用 (R) などに添えた印の**強さ**で重さを決める (ADR 0107)。アカウントの乗っ取り (パスワードの再設定の穴、外に出た token) の疑いとして扱う
   - **R** (再設定の後の利用): パスワードの再設定 (auth の行の `via=reset`) の後 `reset_window` (既定 1h) の中に、その利用者の要求があった。R だけでは報告しない (正規の再設定は毎日ある)
@@ -74,8 +73,9 @@
 
 - **アプリの作りによる誤報**: その状態の利用者にもアプリが通す作り (停止しても閲覧だけ許す) なら、その状態を `states` から外して `ignore_states` に書く
 - **少数の入口だけを通す作り** (凍結中もサインアウト・版の確認だけは 2xx): 状態は `states` に残したまま、その入口を `passed_exempt` に書く。
-  例 `passed_exempt: [{ states: [suspended], method: GET, path: /api/app/version }]`。`path` は glob (`*` は 1 区間、`**` は 0 区間以上、`:id` は数字か UUID) で常に全体一致 (末尾の `/` は 1 つだけ無視する)、問い合わせ (`?…`) は書かない。
+  例 `passed_exempt: [{ states: [suspended], method: GET, path: /api/app/version }]`。`path` は glob (`*` は 1 区間、`**` は 0 区間以上、`:id` は数字か UUID) で常に全体一致、問い合わせ (`?…`) は書かない。
   `method` は必須で、メソッドごとに 1 行。書く入口は、凍結した利用者に何も渡さない入口に限る。どの入口が通っているかは「まず確かめること」の 2 のクエリで見る
+- **弾いたのに 3xx**: 行のパスがアプリの弾いた印 (Devise の `/unauthenticated` など) なら、ソースの `request.rejected_paths` に書く (2xx は通ったまま。ADR 0122)
 - `passed_exempt` があっても critical なら除外の外の入口で通っている。除外を広げる前に、本当に通してよい入口かをアプリの管理者に確かめる
 - **要対応**: 退会・停止の後に通った要求がある。とくに送信・変更の要求、心当たりのない送り元、同じ日に複数の利用者
 - medium (すべて拒まれた) は、ブラウザに残った古い cookie の再送のことが多い。件数が続く・送り元が変わるなら、token が外に出ている疑いとして critical と同じに見る

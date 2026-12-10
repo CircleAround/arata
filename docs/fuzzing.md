@@ -72,7 +72,8 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzWAFPath` | 作成のパス・罠の入口のパス (`checks.signup_waf.creation_paths`・`trap_hit.waf_paths`。ADR 0106 の 4 節) | 通ったパスは `/` で始まり 201 文字までで、英数字と `/_.~%:@*-` だけ (クエリの `/…/` と `'…'` から抜け出せない) |
 | | `FuzzWAFLabelColumn` | 同じ名前を入れた waf_lines の列 (Sim で流す) | 文を Sim が読め、名前の項目 `"name":"<名前>"` のある要求だけを数え、要求の側の値 (JSON の中で `\"` になった同じ文字列) は数えない。件数は行の数を超えない |
 | | `FuzzSignupWAFPathRegex` | 作成のパス (`checks.signup_waf.creation_paths`。ADR 0106 の追記) | クエリの正規表現は Go でも読める。`*` と `:id` の無いパスはそれ自身と問い合わせ付きに当たり、`**` の無いパスは後ろに区間を足したもの (`<パス>/zz`) に当たらない (前方一致にしない) |
-| | `FuzzMatchGlob` | 設定の glob とログの要求のパス (endpoint_abuse・signup_burst・signup_waf・trap_hit・passed_exempt など。ADR 0112 の追記 2 節) | Go の照合 (`MatchGlob`) と、クエリに入れる 3 つの正規表現 (`EndpointPathRegex`・印の `flagRegex`・signup_waf の選択) が同じ答え。末尾の `**` を除いた最後の区間が空になれない glob では、`/` で始まるパスとその末尾に `/` を 1 つ足したものは同じ答えで、`/` を 2 つ足したものには当たらない |
+| | `FuzzMatchGlob` | 設定の glob とログの要求のパス (endpoint_abuse・signup_burst・signup_waf・trap_hit・passed_exempt など。ADR 0112 の追記 2 節) | Go の照合 (`MatchGlob`) と、クエリに入れる 4 つの正規表現 (`EndpointPathRegex`・印の `flagRegex` と短い形の `flagRegexShort`・signup_waf の選択) が同じ答え。末尾の `**` を除いた最後の区間が空になれない glob では、`/` で始まるパスとその末尾に `/` を 1 つ足したものは同じ答えで、`/` を 2 つ足したものには当たらない |
+| | `FuzzRejectedPassed` | 弾いたパス (`request.rejected_paths`) と要求のメソッド・ステータス・パス (ADR 0122) | 弾いたパスの正規表現は `MatchGlob` と同じ答え。当たった 3xx だけが通った印と書き込みの印から外れ、2xx とほかのパスの答えは変わらない |
 | | `FuzzDeniedGroup` | 入口の束の名前とパス (`checks.endpoint_denied_spike.groups`。ADR 0112 の 7 節) | 通った名前は `[a-z0-9_]{1,32}` だけ (key と印の名前に入る)。通ったパスは `/` で始まり、クエリの `/…/` と `'…'` から抜け出せない |
 | | `FuzzDeniedMarks` | クエリ B の束の印と登録の印の正規表現 (ADR 0112 の 2 節) | 束の印は、束のパスの glob のどれかに `MatchGlob` で当たるときだけ `/` を捕獲する。登録の印は、メソッド・ステータス・パスが登録の条件に合うときだけ捕獲する |
 | | `FuzzDeniedRows` | クエリ B の束の拒否の行 (ADR 0112 の 5 節) | 束の値の key は設定した束の名前 (と数えるステータス・`HH:MM` の窓) だけで、IP や任意の文字列を含まない。値は有限で負でなく、送り元の数 ≤ 件数、窓の 1 つの送り元の最大 ≤ 窓の件数 |

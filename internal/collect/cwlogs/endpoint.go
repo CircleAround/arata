@@ -252,6 +252,11 @@ func flagRegex(flag, prefix, glob string) string {
 	return "^(?<" + flag + `>\/)` + nameGroups(flag, flagBody(prefix, glob))
 }
 
+// flagRegexShort は flagRegex と同じ行に一致する短い形。中のグループに名前を付けず、捕獲しないグループにする (ADR 0122。FuzzMatchGlob で同じ答えを固定する)。
+func flagRegexShort(flag, prefix, glob string) string {
+	return "^(?<" + flag + `>\/)` + uncaptureGroups(flagBody(prefix, glob))
+}
+
 // flagRegexAny は globs のどれかに一致したときだけ flag に先頭の "/" を捕獲する (入口の束の印。denied.go)。
 func flagRegexAny(flag, prefix string, globs []string) string {
 	if len(globs) == 1 {
@@ -289,16 +294,26 @@ func flagBody(prefix, glob string) string {
 // nameGroups は body の名前の無いグループを <flag>_g<N> の名前付きにする (parse は名前付きの捕獲をフィールドにする。
 // 名前の無いグループを parse に入れたときの扱いに頼らない)。(?: … ) と (?<name> … ) はそのまま。
 func nameGroups(flag, body string) string {
-	var b strings.Builder
 	g := 0
+	return openGroups(body, func() string {
+		g++
+		return "(?<" + flag + "_g" + strconv.Itoa(g) + ">"
+	})
+}
+
+// uncaptureGroups は body の名前の無いグループを捕獲しないグループ (?: … ) にする。
+func uncaptureGroups(body string) string { return openGroups(body, func() string { return "(?:" }) }
+
+// openGroups は body の名前の無いグループの開きを open() に置き換える。(?: … ) と (?<name> … ) はそのまま。
+func openGroups(body string, open func() string) string {
+	var b strings.Builder
 	for i := 0; i < len(body); i++ {
 		switch {
 		case body[i] == '\\' && i+1 < len(body):
 			b.WriteString(body[i : i+2])
 			i++
 		case body[i] == '(' && (i+1 >= len(body) || body[i+1] != '?'):
-			g++
-			b.WriteString("(?<" + flag + "_g" + strconv.Itoa(g) + ">")
+			b.WriteString(open())
 		default:
 			b.WriteByte(body[i])
 		}

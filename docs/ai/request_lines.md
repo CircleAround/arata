@@ -52,6 +52,10 @@ sources:
   (`Parameters:` の行のように利用者の入力が入る行から、任意の値を取り出す設定は書けない)
 - `ip` と `path` は同じ行の種類で取り出す。同じ項目を 2 つの行の種類で取り出さない。値の出ない場合の補いは `set` (書けるのは `status` だけで、`set` を持つ行の種類は 1 つ)
 - 正規表現は Go (RE2) で読める形。先読み・後方参照は使えない。行の種類は 8 つまで、1 つ 512 文字まで
+- `request.rejected_paths` (任意。既定は空。ADR 0122): **弾いた要求が 3xx になるアプリ**で、その行に書くパス。例 `rejected_paths: [/unauthenticated]`。Devise の failure app は弾いた要求のパスを `/unauthenticated` に変えて 302 で戻すので、
+  要求ごとに 1 行を最後に書くアプリでは「通った」(GET・HEAD 以外の 3xx) と数え、`user_inactive_access` が誤って critical を出す。当たった 3xx だけを、メソッドと state によらず「通った」から外す (2xx は通ったまま)。`user_multi_source` の通った数にも効く
+  - glob の全体一致で 5 個まで。最後の区間は決まった文字 (`/**`・`/api/**`・`/items/:id`・`/401` は書けない)。`passed_exempt`・`after_reset` の入口と重ねられない。`user_state`・`method`・`status` を取り出すソースだけ。変えた後に読んだ時から効く
+  - 書く前に、そのパスのステータスの内訳を Logs Insights で見て、弾いたときにだけ出るパスかを確かめる。`Started` の行からパスを取る上の見本では要らない (弾いた要求は `Completed 401`)
 
 ## 鍵 (request.id) の書き方
 

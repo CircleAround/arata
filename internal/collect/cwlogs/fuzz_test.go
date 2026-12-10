@@ -160,17 +160,22 @@ func FuzzMatchGlob(f *testing.F) {
 			return
 		}
 		want := MatchGlob(prefix, glob, path)
-		res := map[string]string{"EndpointPathRegex": EndpointPathRegex(prefix, glob), "flagRegex": flagRegex("f", prefix, glob)}
+		res := map[string]string{"EndpointPathRegex": EndpointPathRegex(prefix, glob), "flagRegex": flagRegex("f", prefix, glob),
+			"flagRegexShort": flagRegexShort("f", prefix, glob)}
 		if prefix == "" {
 			res["wafPathAlternation"] = "^" + wafPathAlternation([]string{glob}) + endpointSuffix
 		}
 		for name, re := range res {
-			if name == "flagRegex" && !strings.HasPrefix(path, "/") {
+			if strings.HasPrefix(name, "flagRegex") && !strings.HasPrefix(path, "/") {
 				continue // 印は先頭の "/" を捕獲する (要求のパスは "/" で始まる。空のパスは今も前も EndpointPathRegex とだけ食い違う)
 			}
 			if got := regexp.MustCompile(strings.ReplaceAll(re, "(?<", "(?P<")).MatchString(path); got != want {
 				t.Fatalf("%s(%q, %q) on %q = %v, MatchGlob = %v (%s)", name, prefix, glob, path, got, want, re)
 			}
+		}
+		// 規則 (ADR 0122): 2 つの glob が同じパスに当たるなら、重なりの検査は必ず重なると答える (相手は path を glob として読んだもの)
+		if prefix == "" && strings.HasPrefix(path, "/") && !strings.ContainsAny(glob+path, "?#") && want && MatchGlob("", path, path) && !config.GlobsOverlap(glob, path) {
+			t.Fatalf("GlobsOverlap(%q, %q) = false、どちらも %q に当たる", glob, path, path)
 		}
 		// 末尾の "**" を除いた最後の区間が空になれる glob ("/x/***"・"/a//**" など。空の区間と "*" の並びは空の区間に当たる) は、
 		// 末尾の "/" を空の区間として受けるので除く

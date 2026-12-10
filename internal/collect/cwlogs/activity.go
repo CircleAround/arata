@@ -112,6 +112,29 @@ const signupIDsDayTop = 5000
 // 通った印 (a_ok は 2xx、a_pr は GET・HEAD 以外の 3xx)。
 const passedPattern = `^(?:(?:GET|HEAD) 3\d\d|\S+ (?<a_pr>3\d\d)|\S+ (?<a_ok>2\d\d))$` // #nosec G101 -- 名前に pass を含むだけの、ステータスの形を見る正規表現で、秘密の値ではない
 
+// writesPattern は通った書き込みの印 (a_w。ADR 0107 の 7 節)。
+const writesPattern = `^(?:POST|PUT|PATCH|DELETE) (?<a_w>[23]\d\d)$`
+
+// 弾いたパス (request.rejected_paths。ADR 0122) を書いたときの、通った印と書き込みの印。a_ms の末尾に、弾いたパスに当たった要求だけ "/" が付く。
+// 決定: 外すのは 3xx だけ。2xx は当たっても通ったまま (本物を隠さない)。
+const (
+	passedRejectPattern = `^(?:(?:GET|HEAD) 3\d\d|\S+ (?<a_pr>3\d\d)|\S+ (?<a_ok>2\d\d)\/?)$` // #nosec G101 -- 名前に pass を含むだけの、ステータスの形を見る正規表現で、秘密の値ではない
+	writesRejectPattern = `^(?:POST|PUT|PATCH|DELETE) (?<a_w>3\d\d|2\d\d\/?)$`
+)
+
+// rejectedRegex は、弾いたパスのどれかに全体が当たれば a_rj に先頭の "/" を捕獲する正規表現 (passed_exempt と同じ glob)。
+func rejectedRegex(prefix string, globs []string) string {
+	bodies := make([]string, len(globs))
+	for i, g := range globs {
+		bodies[i] = uncaptureGroups(flagBody(prefix, g))
+	}
+	body := bodies[0]
+	if len(bodies) > 1 {
+		body = "(?:" + strings.Join(bodies, "|") + ")"
+	}
+	return `^(?<a_rj>\/)` + body
+}
+
 // ActivityQuery は A。state も signup の行も読まない設定、送り元を取り出さない設定では誤り。
 // state を読む設定では、ふつうの利用者の要求も行にする (user_last_seen)。signup の行だけを読む設定では、登録の要求だけを行にする。
 // exempt は user_inactive_access.passed_exempt (ADR 0105。state を読む設定でだけ使う)。空なら A は規則の無いときと 1 文字も変わらない。
@@ -131,6 +154,11 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 //   - 書き込み (a_n_w) は、通った (2xx、GET・HEAD 以外の 3xx) POST・PUT・PATCH・DELETE の要求の数。メソッドを並べて書く (Insights の parse が否定の先読みを受けるかを確かめていない)
 //   - 入口の種類ごとの数 (a_n_<種類>) は、passed_exempt と同じ「1 段目でパスの印、2 段目で通った数字・メソッド・印の並びの 1 つの parse」で数える。通った要求だけ
 //   - 最後の時刻は列にしない。行 (時, 送り元, 利用者) の最初と最後の分 (a_t・a_t2) で窓と重ねる (見落とさない向き。approx)
+//
+// 決定 (ADR 0122): ソースに request.rejected_paths があれば、当たった 3xx を通った印 (a_pr) と書き込みの印 (a_w) から外す。
+//   - 通った印を使う列 (a_n_pr・a_n_ex・a_n_w・a_n_<種類>) のすべてに効く。書かなければ A は 1 文字も変わらない
+//   - 長さの上限に近い設定にも入るよう、書いたときだけ、意味の同じ短い形にする: パスの印の中のグループに名前を付けず、同じパスの印は 1 つの列を共有する
+//   - 弾いたパスは 2 段目で、1 段目が作った path の列を読む (1 段目に印の列を足すより短い)
 func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.AfterReset) (MergedQuery, error) {
 	r := p.req
 	if r == nil || r.userPrelude == "" {
@@ -160,16 +188,29 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 	if !state {
 		exempt, after = nil, config.AfterReset{}
 	}
+	var rejected []string
+	if state {
+		rejected = r.rejected
+	}
+	flag := flagRegex
+	if len(rejected) > 0 {
+		flag = flagRegexShort
+	}
 	var marks0 []mark
 	for i, e := range exempt {
 		glob := e.Path
-		marks0 = append(marks0, mark{exemptMark(i), func(name string) string { return flagRegex(name, p.StripPrefix, glob) }})
+		marks0 = append(marks0, mark{exemptMark(i), func(name string) string { return flag(name, p.StripPrefix, glob) }})
 	}
 	for _, kind := range after.Kinds() {
 		for i, e := range after.Endpoints(kind) {
 			glob := e.Path
-			marks0 = append(marks0, mark{afterMark(kind, i), func(name string) string { return flagRegex(name, p.StripPrefix, glob) }})
+			marks0 = append(marks0, mark{afterMark(kind, i), func(name string) string { return flag(name, p.StripPrefix, glob) }})
 		}
+	}
+	col := func(name string) string { return name } // 印の名前 → 2 段目で読む列
+	if len(rejected) > 0 {
+		uniq, of := shareMarks(marks0)
+		marks0, col = uniq, func(name string) string { return of[name] }
 	}
 	var b strings.Builder
 	b.WriteString(p.head(p.partAxis(), "t", "", marks0, false, true, true, noPaths, extra...))
@@ -244,17 +285,22 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 		aggs = append(aggs, "sum("+rlSuspLines+") as "+activitySuspLines)
 	}
 	if state {
-		b.WriteString("\n| fields concat(method, \" \", status) as a_ms\n| parse a_ms /" + passedPattern + "/")
+		okRegex, writes, rejectMark := passedPattern, writesPattern, ""
+		if len(rejected) > 0 {
+			b.WriteString("\n| parse path /" + rejectedRegex(p.StripPrefix, rejected) + "/")
+			okRegex, writes, rejectMark = passedRejectPattern, writesRejectPattern, `, coalesce(a_rj, "")`
+		}
+		b.WriteString("\n| fields concat(method, \" \", status" + rejectMark + ") as a_ms\n| parse a_ms /" + okRegex + "/")
 		aggs = append(aggs, "count(a_ok) as a_n_ok", "count(a_pr) as a_n_pr")
 		if len(exempt) > 0 {
-			b.WriteString(exemptLines(exempt))
+			b.WriteString(exemptLines(exempt, col))
 			aggs = append(aggs, "count(a_ex) as "+activityExempt)
 		}
 		if !after.IsZero() {
-			b.WriteString("\n| parse a_ms /^(?:POST|PUT|PATCH|DELETE) (?<a_w>[23]\\d\\d)$/")
+			b.WriteString("\n| parse a_ms /" + writes + "/")
 			aggs = append(aggs, "count(a_w) as "+activityWrites)
 			for _, kind := range after.Kinds() {
-				b.WriteString(afterLines(kind, after.Endpoints(kind)))
+				b.WriteString(afterLines(kind, after.Endpoints(kind), col))
 				aggs = append(aggs, "count("+afterCapture(kind)+") as "+AfterCol(kind))
 			}
 		}
@@ -284,10 +330,10 @@ func afterMark(kind string, i int) string { return "ar_" + kind + "_" + fmt.Spri
 
 // afterLines は、2 段目で種類 kind の入口に当たって通った要求に印を付ける行 (exemptLines と同じ形。state は見ない)。
 // 入口は config.MaxResetEndpoints (10) までなので、内側の concat の引数は上限に収まる。
-func afterLines(kind string, eps []config.Endpoint) string {
+func afterLines(kind string, eps []config.Endpoint, col func(string) string) string {
 	var flags, alts []string
 	for i, e := range eps {
-		flags = append(flags, `coalesce(`+afterMark(kind, i)+`, "-")`)
+		flags = append(flags, `coalesce(`+col(afterMark(kind, i))+`, "-")`)
 		alts = append(alts, e.Method+" "+strings.Repeat(".", i)+`\/`+strings.Repeat(".", len(eps)-1-i))
 	}
 	flag := flags[0]
@@ -301,14 +347,14 @@ func afterLines(kind string, eps []config.Endpoint) string {
 // exemptMark は passed_exempt の i 番目の規則のパスの印。
 func exemptMark(i int) string { return "ix" + fmt.Sprint(i) }
 
-// exemptLines は、2 段目で除外に当たって通った要求に a_ex を付ける行 (ADR 0105)。
+// exemptLines は、col(印の名前) の列を読み、2 段目で除外に当たって通った要求に a_ex を付ける行 (ADR 0105)。
 // a_xs は「<通った数字か -> <メソッド> <state> <印の並び>」。印の並びは規則ごとに 1 文字 ("/" は当たった、"-" は当たらない)。
 // 規則 i は「メソッドと state が合い、i 文字目が /」。値の形 (メソッドは大文字、state は [a-z_]) は config が確かめている。
 // 規則は config.MaxPassedExempt (10) まで。concat の引数は Insights の上限 (10 個) に収まる。
-func exemptLines(exempt []config.PassedExempt) string {
+func exemptLines(exempt []config.PassedExempt, col func(string) string) string {
 	var flags []string
 	for i := range exempt {
-		flags = append(flags, `coalesce(`+exemptMark(i)+`, "-")`)
+		flags = append(flags, `coalesce(`+col(exemptMark(i))+`, "-")`)
 	}
 	flag := flags[0]
 	if len(flags) > 1 {
