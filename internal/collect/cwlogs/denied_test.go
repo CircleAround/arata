@@ -94,7 +94,7 @@ func TestDeniedQueryShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"count(s_m) as s_mark", "| fields s_mark * 1000000000 + " + signupHits + " as rk", "| sort rk desc",
+	for _, want := range []string{"count(s_m) as s_mark", "| fields coalesce(s_mark, 0) * 1000000000 + " + signupHits + " as rk", "| sort rk desc",
 		`path like /^\/users\/?([?#].*)?$/`, "status in [401, 403, 422]"} {
 		if !strings.Contains(q.Query, want) {
 			t.Errorf("両方の B に %q が無い:\n%s", want, q.Query)

@@ -24,7 +24,7 @@ import (
 //	U1: <1 段目> | filter 利用者 | parse status (拒否・2xx・404 の印)
 //	    | stats … by day, user_kind, user_id, tpl          … (利用者, 型) ごとの拒否の件数と、型ごとのステータスの印
 //	    | stats sum(拒否) as user_denied, count(tpl) as user_templates, … by day, user_kind, user_id
-//	    | fields user_denied + user_templates as u_rank | sort u_rank desc | limit 10000
+//	    | fields coalesce(user_denied, 0) + user_templates as u_rank | sort u_rank desc | limit 10000
 //	U2: <1 段目 (tid を足す)> | filter 利用者 | filter ispresent(tid) | fields concat(method, " ", status) as u_ms | parse u_ms (成功・拒否・3xx・メソッドの印)
 //	    | stats … by day, user_kind, user_id, tpl, tid      … (利用者, 型, 対象 ID) ごとの印
 //	    | stats count(*) as user_ids, count(成功) as user_ids_ok, … by day, user_kind, user_id, tpl
@@ -187,7 +187,7 @@ func UserSummaryQuery(p Profile, ch config.Checks, templates bool) string {
 		b.WriteString("\n| stats sum(u_d) as " + MetricUserDenied + ", count(" + rlTemplate + ") as " + MetricUserTemplates +
 			", count(u_tok) as " + MetricUserTemplatesOK + ", count(u_tdn) as " + MetricUserTemplatesDenied + ", count(u_tnf) as " + MetricUserTemplatesNotFound +
 			", sum(u_n) as u_rq by day, user_kind, user_id")
-		b.WriteString("\n| fields " + MetricUserDenied + " + " + MetricUserTemplates + " as u_rank\n| sort u_rank desc")
+		b.WriteString("\n| fields coalesce(" + MetricUserDenied + ", 0) + " + MetricUserTemplates + " as u_rank\n| sort u_rank desc")
 	}
 	b.WriteString("\n| limit " + strconv.Itoa(MaxRows))
 	return b.String()

@@ -157,7 +157,7 @@ func BQuery(p Profile, srcID string, checks config.Checks) (MergedQuery, error) 
 	}
 	b.WriteString("\n| stats " + aggs + " by " + p.binBy("1m", "t") + ", " + strings.Join(group, ", "))
 	if signup {
-		b.WriteString("\n| fields " + signupMark + " * 1000000000 + " + signupHits + " as " + signupRank + "\n| sort " + signupRank + " desc")
+		b.WriteString("\n| fields coalesce(" + signupMark + ", 0) * 1000000000 + " + signupHits + " as " + signupRank + "\n| sort " + signupRank + " desc")
 	} else {
 		b.WriteString("\n| sort " + signupHits + " desc")
 	}
@@ -195,7 +195,7 @@ func annotateDenied(_ context.Context, _ time.Time, rows []map[string]string, tr
 }
 
 // isSignupRow は B の行が登録の成功の行か。s_mark が 1 以上なら登録。s_mark の無い行は、束の印も無ければ束を足す前の形の登録の行で、
-// 束の印があれば束の拒否の行 (印の無い組の count(s_m) が 0 でなく項目ごと無くなる場合でも、取り違えない。行のある sandbox で確かめられていない)。
+// 束の印があれば束の拒否の行 (印の無い組の count(s_m) は "0" でなく列なしで返る。2026-12-10 に確かめた)。
 func isSignupRow(r map[string]string) bool {
 	if v, ok := r[signupMark]; ok {
 		return num(v) > 0
