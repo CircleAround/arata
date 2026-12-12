@@ -1,6 +1,7 @@
 package record
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 	"unicode"
@@ -236,6 +237,52 @@ func FuzzSignin(f *testing.F) {
 		}
 		if v, ok := SigninFlag(s); ok != (s == "true" || s == "false") || ok && v != (s == "true") {
 			t.Fatalf("SigninFlag(%q) = %v, %v", s, v, ok)
+		}
+	})
+}
+
+// FuzzSourceWidePrefix は送り元の広い帯 (ADR 0126)。入力はストアの集計のキー (ログ由来の IP から作った /24・/48) と、ログの IP。
+// 規則: (1) 通すのは SourcePrefix が出す形 (端数の無い IPv4 の /24・IPv6 の /48) だけで、ほかは false。
+// (2) 出す値は端数の無い /16 (IPv4)・/32 (IPv6) で、元の範囲を含み、元より広い (重大度を下げる範囲を /16・/32 より広げない)。
+// (3) IP として読める値は、SourcePrefix → SourceWidePrefix が必ず通り、その IP を含む。
+func FuzzSourceWidePrefix(f *testing.F) {
+	for _, s := range []string{"10.20.30.0/24", "10.20.30.7/24", "10.20.0.0/16", "10.0.0.0/8", "0.0.0.0/0", "2001:db8:1::/48", "2001:db8::/32", "::/0",
+		"::ffff:10.20.30.0/24", "::ffff:10.20.30.7", "10.20.30.7", "2001:db8:1::5", "fe80::1%eth0", "fe80::1%eth0/48", "10.20.30.0/24\n", " 10.20.30.0/24",
+		"10.20.30.0/024", "10.020.30.0/24", "10.20.30.0/-1", "AWS Internal", "ec2.amazonaws.com", ""} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		if w, ok := SourceWidePrefix(s); ok {
+			in, err := netip.ParsePrefix(s)
+			if err != nil || in.String() != s || in.Masked() != in {
+				t.Fatalf("SourcePrefix の形でない値を通した: %q → %q", s, w)
+			}
+			out, err := netip.ParsePrefix(w)
+			if err != nil || out.Masked() != out || out.String() != w {
+				t.Fatalf("広い帯が範囲の形でない: %q → %q", s, w)
+			}
+			inBits, outBits := 48, 32
+			if in.Addr().Is4() {
+				inBits, outBits = 24, 16
+			}
+			if in.Bits() != inBits || out.Bits() != outBits || in.Addr().Is4() != out.Addr().Is4() || !out.Contains(in.Addr()) {
+				t.Fatalf("広い帯が規則に合わない: %q → %q", s, w)
+			}
+			if p, ok := SourcePrefix(in.Addr().String()); !ok || p != s {
+				t.Fatalf("SourcePrefix の値でない: %q (SourcePrefix は %q)", s, p)
+			}
+		} else if w != "" {
+			t.Fatalf("false なのに値がある: %q → %q", s, w)
+		}
+		if p, ok := SourcePrefix(s); ok {
+			a, err := netip.ParseAddr(s)
+			w, wok := SourceWidePrefix(p)
+			if err != nil || !wok {
+				t.Fatalf("SourcePrefix の値を広い帯にできない: %q → %q", s, p)
+			}
+			if out, err := netip.ParsePrefix(w); err != nil || !out.Contains(a.Unmap().WithZone("")) {
+				t.Fatalf("広い帯が元の IP を含まない: %q → %q", s, w)
+			}
 		}
 	})
 }

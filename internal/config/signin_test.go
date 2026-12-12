@@ -27,7 +27,16 @@ func TestSigninSessionConfig(t *testing.T) {
 	if got := cfg.Checks.SigninSession.MinBaselineDays; got != 7 {
 		t.Fatalf("min_baseline_days: %d", got)
 	}
+	// near_prefix (ADR 0126) は書いたときだけ効く (既定を持たない。ADR 0014)
+	if cfg.Checks.SigninSession.NearPrefix {
+		t.Fatal("near_prefix must be off unless written")
+	}
+	cfg, err = Load(write(t, minimal+"checks:\n  signin_session:\n    near_prefix: true\n"))
+	if err != nil || !cfg.Checks.SigninSession.NearPrefix {
+		t.Fatalf("near_prefix: %v %+v", err, cfg)
+	}
 	for _, body := range []string{
+		minimal + "checks:\n  signin_session:\n    near_prefix: 16\n",
 		minimal + "checks:\n  signin_session:\n    session_lookback: soon\n",
 		minimal + "checks:\n  signin_session:\n    session_lookback: -1h\n",
 		minimal + "checks:\n  signin_session:\n    session_lookback: 91d\n",

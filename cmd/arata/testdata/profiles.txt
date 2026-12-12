@@ -81,6 +81,7 @@ profile daily (window 24h, max_catchup 7d)
   signin_session.session_lookback              既定値     (書いていない。既定は無い)
   signin_session.min_failures                  既定値     3
   signin_session.min_sessions                  既定値     3
+  signin_session.near_prefix                   既定値     false
   oidc_assume_role.baseline_days               既定値     14
   oidc_assume_role.factor                      既定値     3
   oidc_assume_role.min_count                   既定値     20

@@ -72,6 +72,8 @@ var triageTable = map[string][]TriageRow{
 	"new_principal":        {row(false, apNoAck, Medium)},
 	"principal_new_source": {row(false, noAck, High), row(true, withAck, Medium, Low)},
 	// signin_session (ADR 0092): low の new_prefix は、同じセッションが平常帯の外の /24 に移れば high で出直す。medium は平常帯が短い間の high
+	// 決定 (ADR 0126 の 5 節): near_prefix の medium は同じ Key のまま high に上がりうるが、平常帯が短い間の medium は上がらないので、守りの側に倒して「なし」のまま
+	// (TestSigninSessionNearPrefixThenOutside)
 	"signin_session":         {row(false, noAck, High, Medium), row(true, withAck, Low)},
 	"unused_region_activity": {row(false, noAck, Critical, High), row(true, withAck, Medium)},
 	"cost_anomaly":           {row(false, noAck, High, Medium)},
