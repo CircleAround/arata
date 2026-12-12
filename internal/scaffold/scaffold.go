@@ -31,7 +31,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"public_exposure":         "セキュリティグループ・S3・RDS・スナップショットなどを外部に開く設定変更。deploy タグでも下げない (high / medium / low)",
 	"principal_new_source":    "既知の主体が初めての送信元 (/24・/48)・リージョンから使われた (アクセスキーの漏洩の典型)。導入直後は報告しない (low / medium / high)",
 	"secret_access":           "秘匿値 (Secrets Manager・SSM SecureString) の初めての読み手・一括読み出し (low / medium / high)",
-	"signin_session":          "aws login のログインのセッションの出し直しが、そのセッションでまだ見ていない送信元から来た (平常帯の外なら high、内なら low)。出し直しの失敗・セッションの数の増加 (low)。session_lookback を書くまで skip",
+	"signin_session":          "aws login のログインのセッションの出し直しが、そのセッションでまだ見ていない送信元から来た (平常帯の外なら high、内なら low。near_prefix: true なら、平常帯と同じ /16・/32 の内は medium)。出し直しの失敗・セッションの数の増加 (low)。session_lookback を書くまで skip",
 	"login_bruteforce":        "sign-in 失敗の IP 別件数が平常帯超え (medium)",
 	"probe_paths":             "機密パス探索の 403/404 が平常帯超え (low)",
 	"endpoint_abuse":          "設定した画面への多数の IP からの短時間の集中・「A のあと B」の連鎖がふだん超え。endpoints が空なら何もしない (medium / low)",
@@ -264,6 +264,7 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"signin_session.session_lookback":             "そのセッションの過去の出し直しを遡って見る長さ。既定は無い (書かなければ skip)。そのアカウントの IAM ユーザーのサインインの長さの上限に合わせる (上限 90d)",
 	"signin_session.min_failures":                 "主体 × 日の失敗した出し直しがこれ以上なら low (失敗の記録の形は未確認)",
 	"signin_session.min_sessions":                 "主体の 1 日のログインのセッションの数が、平常帯の最大より多く、これ以上なら low",
+	"signin_session.near_prefix":                  "true なら、平常帯に無い新しい送信元が、平常帯の送信元と同じ広い帯 (IPv4 は /16、IPv6 は /32) の中のとき high でなく medium にする (携帯の回線のように /24 が日ごとに変わる利用者の誤報を減らす。同じ /16 からの悪用も medium になり、min_severity: high の回には出ない。ADR 0126)。既定は無い (書かなければ下げない)",
 	"credential_hygiene.unused_days":              "アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)",
 	"posture.min_password_length":                 "IAM パスワードポリシーの最小文字数の下限",
 	"log_hygiene.sources":                         "見る cloudwatch-logs のソースの id (例 [app_prod])。空なら何も読まない。weekly の run ごとに 1 本、種類ごとの行数だけを数える。集計条件",
@@ -305,7 +306,8 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 // 決定 (ADR 0107 の 2 節): X の強さ (strong_ip_reasons・anonymous) も既定を持たない。雛形には [waf_block, probe] と true を書き、
 // strong_ip_reasons は suspect_ip_reasons の部分集合なので、suspect_ip_reasons に waf_block・probe も書く (雛形の ip_list.reasons の 3 つ)。
 // 決定 (ADR 0117 の 6 節): dest_fanout の上げ方 (strong_ip_reasons・anonymous) も同じ値を雛形に書く (user_inactive_access の強い X と同じ送り元を強いとみなす)。
-var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "user_inactive_access.states": []string{"withdrawn", "suspended", "deleted"},
+// 決定 (ADR 0126 の 1 節): signin_session.near_prefix も既定を持たない。守りを弱める側の切り替えなので、雛形には false を書く (見えるようにするだけで、勧めない)。
+var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "signin_session.near_prefix": false, "user_inactive_access.states": []string{"withdrawn", "suspended", "deleted"},
 	"user_inactive_access.suspect_ip_reasons": []string{"waf_block", "probe", "sign_in_failure"}, "user_inactive_access.cloud_ranges": true,
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true,
 	"user_inactive_access.strong_ip_reasons": []string{"waf_block", "probe"}, "user_inactive_access.anonymous": true,
@@ -330,7 +332,7 @@ var RecommendedWAFLabels = func() []string {
 }()
 
 // noDefaultOptional は既定を持たないが、書かなくてもチェックが skip しないパラメータ (書くまで、その材料を使わない)。
-var noDefaultOptional = map[string]bool{"user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,
+var noDefaultOptional = map[string]bool{"signin_session.near_prefix": true, "user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true,
 	"user_inactive_access.strong_ip_reasons": true, "user_inactive_access.anonymous": true,
 	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true}

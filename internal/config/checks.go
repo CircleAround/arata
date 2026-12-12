@@ -241,6 +241,10 @@ type SigninSession struct {
 	MinFailures int `yaml:"min_failures"`
 	// MinSessions は、主体の 1 日のセッションの数が平常帯の最大より多く、これ以上なら low。
 	MinSessions int `yaml:"min_sessions"`
+	// NearPrefix は、新しい /24・/48 が主体の平常帯に無くても、平常帯の送り元と同じ広い帯 (IPv4 は /16、IPv6 は /32) の中なら、
+	// high でなく medium にするか (ADR 0126)。判定だけ。
+	// 決定 (ADR 0126 の 1 節): 既定を持たない (ADR 0014)。書かなければ下げない (雛形は false を書く)。幅は設定にしない
+	NearPrefix bool `yaml:"near_prefix"`
 }
 
 // MaxSessionLookback は session_lookback の上限 (events の既定の保持と同じ 90 日。それより前の出し直しの記録は残っていない)。

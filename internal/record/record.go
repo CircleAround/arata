@@ -279,6 +279,28 @@ func SourcePrefix(ip string) (string, bool) {
 	return p.String(), true
 }
 
+// SourceWidePrefix は SourcePrefix の値 (/24・/48) を、それを含む広い帯 (IPv4 は /16、IPv6 は /32) にする (ADR 0126)。
+// 決定: 通すのは SourcePrefix が出す形 (端数の無い /24・/48) だけ。ストアの集計のキーから読む値なので、ほかの形 (もっと広い範囲など) は false にして、
+// 重大度を下げる帯が /16・/32 より広がらないようにする。幅は設定にしない (ADR 0126 の 2 節)。
+func SourceWidePrefix(prefix string) (string, bool) {
+	p, err := netip.ParsePrefix(prefix)
+	if err != nil || p.Masked() != p || p.String() != prefix {
+		return "", false
+	}
+	from, to := 48, 32
+	if p.Addr().Is4() {
+		from, to = 24, 16
+	}
+	if p.Bits() != from {
+		return "", false
+	}
+	w, err := p.Addr().Prefix(to)
+	if err != nil {
+		return "", false
+	}
+	return w.String(), true
+}
+
 // DateLayout は Metric.Date の書式。
 const DateLayout = "2006-01-02"
 

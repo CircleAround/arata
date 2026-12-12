@@ -33,6 +33,9 @@ import (
 //   - 平常帯の日は ADR 0090 のとおり、CloudTrail を収集し終えた日と、principal_source の値のある日。min_baseline_days に足りない間は、
 //     high を medium に下げ、data に baseline_short: true。sessions は判定しない (平常帯の最大を比べられない)
 //   - sessions の平常帯は、そのうち principal_signin_session がストアに初めて現れた日より後の日だけ (足す前の版で集めた日を 0 と数えない)
+//   - 決定 (ADR 0126): near_prefix: true のときだけ、平常帯に無い新しい /24・/48 が、平常帯の送り元と同じ広い帯 (/16・/32。record.SourceWidePrefix) の
+//     中なら high でなく medium にし、data に in_principal_baseline_wide を足す (書かなければ足さない)。新しい送信元のどれかが広い帯の外なら high のまま。
+//     平常帯が短い間の medium と重なっても medium (2 段は下げない)。同じ Key で後から広い帯の外の送り元が増えれば high で出直す
 //   - User-Agent は重大度に使わない。data の cli_versions は collector が形を確かめた値 (aws-cli/<版>) だけ
 //   - session_lookback には既定を持たない (ADR 0014)。書かなければ skip (Disabled)
 type SigninSession struct {
@@ -99,6 +102,7 @@ type signinMove struct {
 	principal, session, uuid, client string
 	newPrefixes                      []string
 	outside                          map[string]bool // 平常帯の外の新しい /24
+	far                              map[string]bool // そのうち、平常帯の広い帯 (/16・/32) にも無いもの (near_prefix のときだけ使う。ADR 0126)
 	refreshes                        int
 	firstSeen                        time.Time
 	firstOutsideLookback             bool
@@ -145,6 +149,22 @@ func (c SigninSession) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 			}
 			baseline[arn][p] = true
 		}
+	}
+	// near_prefix (ADR 0126): 主体 → 平常帯の送り元の広い帯 (/16・/32)。形の合わないキーは使わない
+	baselineWide := map[string]map[string]bool{}
+	if b.NearPrefix {
+		for arn, ps := range baseline {
+			baselineWide[arn] = map[string]bool{}
+			for p := range ps {
+				if w, ok := record.SourceWidePrefix(p); ok {
+					baselineWide[arn][w] = true
+				}
+			}
+		}
+	}
+	inWide := func(principal, prefix string) bool {
+		w, ok := record.SourceWidePrefix(prefix)
+		return ok && baselineWide[principal][w]
 	}
 
 	f := store.EventFilter{Names: []string{signinEventName}, EventSources: []string{signinEventSource}}
@@ -222,7 +242,7 @@ func (c SigninSession) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 		seen[k] = true
 		m := moves[k]
 		if m == nil {
-			m = &signinMove{principal: k.principal, session: r.session, uuid: k.uuid, outside: map[string]bool{}, cli: map[string]bool{}, firstSeen: first[k]}
+			m = &signinMove{principal: k.principal, session: r.session, uuid: k.uuid, outside: map[string]bool{}, far: map[string]bool{}, cli: map[string]bool{}, firstSeen: first[k]}
 			if m.firstSeen.IsZero() {
 				m.firstSeen = r.e.Time
 			}
@@ -244,6 +264,12 @@ func (c SigninSession) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 			known[k] = map[string]bool{}
 		}
 		inBase := baseline[k.principal][r.prefix]
+		markOutside := func() {
+			m.outside[r.prefix] = true
+			if !inWide(k.principal, r.prefix) {
+				m.far[r.prefix] = true
+			}
+		}
 		switch {
 		case r.grant != record.GrantRefreshToken || known[k][r.prefix]:
 		case firstHere:
@@ -251,13 +277,13 @@ func (c SigninSession) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 			if !inBase {
 				m.firstOutsideLookback = true
 				m.newPrefixes = append(m.newPrefixes, r.prefix)
-				m.outside[r.prefix] = true
+				markOutside()
 			}
 		default:
 			if !contains(m.newPrefixes, r.prefix) {
 				m.newPrefixes = append(m.newPrefixes, r.prefix)
 				if !inBase {
-					m.outside[r.prefix] = true
+					markOutside()
 				}
 			}
 		}
@@ -276,11 +302,13 @@ func (c SigninSession) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 		sort.Strings(knownList)
 		newList := append([]string(nil), m.newPrefixes...)
 		sort.Strings(newList)
+		// near: 平常帯に無い新しい送信元が、全部、平常帯の広い帯の中 (near_prefix のときだけ。ADR 0126)
+		near := b.NearPrefix && len(m.outside) > 0 && len(m.far) == 0
 		sev := Low
 		if len(m.outside) > 0 {
 			sev = High
-			if short {
-				sev = Medium
+			if short || near {
+				sev = Medium // 2 つが重なっても medium (2 段は下げない)
 			}
 		}
 		data := base(m.principal)
@@ -289,6 +317,9 @@ func (c SigninSession) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 		data["new_prefixes"] = capList(newList, maxSigninPrefixes)
 		data["known_prefixes"] = capList(knownList, maxSigninPrefixes)
 		data["in_principal_baseline"] = len(m.outside) == 0
+		if b.NearPrefix {
+			data["in_principal_baseline_wide"] = len(m.far) == 0
+		}
 		data["refreshes"] = m.refreshes
 		data["first_seen"] = m.firstSeen.UTC().Format(time.RFC3339)
 		data["first_outside_lookback"] = m.firstOutsideLookback
@@ -304,7 +335,9 @@ func (c SigninSession) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 		if m.firstOutsideLookback {
 			parts[0] = fmt.Sprintf("ログインのセッションの出し直しが、主体のふだんの送信元に無い %s から来た (セッションの始まりは session_lookback より前)", strings.Join(capList(newList, 5), ", "))
 		}
-		if len(m.outside) > 0 {
+		if near {
+			parts = append(parts, "主体のふだんの送信元には無いが、ふだんの送信元と同じ広い帯 (/16・/32) の内なので下げた (near_prefix)")
+		} else if len(m.outside) > 0 {
 			parts = append(parts, "主体のふだんの送信元にも無い")
 		} else {
 			parts = append(parts, "主体のふだんの送信元の内")

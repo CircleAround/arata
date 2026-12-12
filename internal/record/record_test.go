@@ -136,3 +136,44 @@ func TestRebuildFieldsRoundTrip(t *testing.T) {
 		t.Fatal("the marker is not a snapshot kind")
 	}
 }
+
+// SourceWidePrefix は SourcePrefix の値 (/24・/48) だけを、それを含む広い帯 (/16・/32) にする (ADR 0126)。
+func TestSourceWidePrefix(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{"10.20.30.0/24", "10.20.0.0/16", true},
+		{"192.168.7.0/24", "192.168.0.0/16", true},
+		{"2001:db8:1::/48", "2001:db8::/32", true},
+		{"10.20.30.7/24", "", false},    // 端数のある形 (SourcePrefix は出さない)
+		{"10.20.0.0/16", "", false},     // /24 でない
+		{"10.0.0.0/8", "", false},       // 広い帯より広い
+		{"10.20.30.7", "", false},       // IP (範囲でない)
+		{"2001:db8:1::/64", "", false},  // /48 でない
+		{"2001:db8:1::1/48", "", false}, // 端数のある形
+		{"::ffff:10.20.30.0/24", "", false},
+		{"", "", false}, {"AWS Internal", "", false}, {"10.20.30.0/24\n", "", false}, {"10.20.30.0/024", "", false},
+	} {
+		got, ok := SourceWidePrefix(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("SourceWidePrefix(%q) = %q, %v; want %q, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+	// SourcePrefix の値は必ず広い帯にでき、同じ /16・/32 の IP は同じ値になる
+	for _, pair := range [][2]string{{"10.20.30.7", "10.20.99.200"}, {"2001:db8:1::5", "2001:db8:ffff::9"}, {"::ffff:10.20.30.7", "10.20.1.1"}} {
+		var wide [2]string
+		for i, ip := range pair {
+			p, ok := SourcePrefix(ip)
+			if !ok {
+				t.Fatalf("SourcePrefix(%q)", ip)
+			}
+			if wide[i], ok = SourceWidePrefix(p); !ok {
+				t.Fatalf("SourceWidePrefix(%q)", p)
+			}
+		}
+		if wide[0] != wide[1] {
+			t.Errorf("%v: %v", pair, wide)
+		}
+	}
+}

@@ -130,7 +130,7 @@ sources:
 #   public_exposure          daily   event  trail_event     セキュリティグループ・S3・RDS・スナップショットなどを外部に開く設定変更。deploy タグでも下げない (high / medium / low)
 #   principal_new_source     daily   event  trail_event,principal_seen  既知の主体が初めての送信元 (/24・/48)・リージョンから使われた (アクセスキーの漏洩の典型)。導入直後は報告しない (low / medium / high)
 #   secret_access            daily   event  trail_event     秘匿値 (Secrets Manager・SSM SecureString) の初めての読み手・一括読み出し (low / medium / high)
-#   signin_session           daily   event  trail_event,principal_seen  aws login のログインのセッションの出し直しが、そのセッションでまだ見ていない送信元から来た (平常帯の外なら high、内なら low)。出し直しの失敗・セッションの数の増加 (low)。session_lookback を書くまで skip
+#   signin_session           daily   event  trail_event,principal_seen  aws login のログインのセッションの出し直しが、そのセッションでまだ見ていない送信元から来た (平常帯の外なら high、内なら low。near_prefix: true なら、平常帯と同じ /16・/32 の内は medium)。出し直しの失敗・セッションの数の増加 (low)。session_lookback を書くまで skip
 #   login_bruteforce         daily   event  http_access     sign-in 失敗の IP 別件数が平常帯超え (medium)
 #   probe_paths              daily   event  http_access     機密パス探索の 403/404 が平常帯超え (low)
 #   endpoint_abuse           daily   event  http_access     設定した画面への多数の IP からの短時間の集中・「A のあと B」の連鎖がふだん超え。endpoints が空なら何もしない (medium / low)
@@ -225,7 +225,7 @@ profiles:
       - public_exposure          # セキュリティグループ・S3・RDS・スナップショットなどを外部に開く設定変更。deploy タグでも下げない (high / medium / low)
       - principal_new_source     # 既知の主体が初めての送信元 (/24・/48)・リージョンから使われた (アクセスキーの漏洩の典型)。導入直後は報告しない (low / medium / high)
       - secret_access            # 秘匿値 (Secrets Manager・SSM SecureString) の初めての読み手・一括読み出し (low / medium / high)
-      - signin_session           # aws login のログインのセッションの出し直しが、そのセッションでまだ見ていない送信元から来た (平常帯の外なら high、内なら low)。出し直しの失敗・セッションの数の増加 (low)。session_lookback を書くまで skip
+      - signin_session           # aws login のログインのセッションの出し直しが、そのセッションでまだ見ていない送信元から来た (平常帯の外なら high、内なら low。near_prefix: true なら、平常帯と同じ /16・/32 の内は medium)。出し直しの失敗・セッションの数の増加 (low)。session_lookback を書くまで skip
       - login_bruteforce         # sign-in 失敗の IP 別件数が平常帯超え (medium)
       - probe_paths              # 機密パス探索の 403/404 が平常帯超え (low)
       - endpoint_abuse           # 設定した画面への多数の IP からの短時間の集中・「A のあと B」の連鎖がふだん超え。endpoints が空なら何もしない (medium / low)
@@ -329,6 +329,7 @@ checks:
     session_lookback: 3d                         # そのセッションの過去の出し直しを遡って見る長さ。既定は無い (書かなければ skip)。そのアカウントの IAM ユーザーのサインインの長さの上限に合わせる (上限 90d)
     min_failures: 3                              # 主体 × 日の失敗した出し直しがこれ以上なら low (失敗の記録の形は未確認)
     min_sessions: 3                              # 主体の 1 日のログインのセッションの数が、平常帯の最大より多く、これ以上なら low
+    near_prefix: false                           # true なら、平常帯に無い新しい送信元が、平常帯の送信元と同じ広い帯 (IPv4 は /16、IPv6 は /32) の中のとき high でなく medium にする (携帯の回線のように /24 が日ごとに変わる利用者の誤報を減らす。同じ /16 からの悪用も medium になり、min_severity: high の回には出ない。ADR 0126)。既定は無い (書かなければ下げない)
   oidc_assume_role:
     baseline_days: 14                            # 既知の入り口の回数の平常帯 = その組 (プロバイダ・sub・ロール) 自身の直近 baseline_days 日の日次の回数の中央値 × factor
     factor: 3                                    # 平常帯の倍率

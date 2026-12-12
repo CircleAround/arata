@@ -1851,7 +1851,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | console_login (未実装。ADR 0005 の例にもあるが、チェックは無い。ログインの失敗は login_bruteforce) | daily | trail_event | 失敗が閾値超え、MFA 無し成功 | medium / high |
 | new_principal | daily | principal_seen | allowlist にも principals にも無い主体。決定: principals.status が unknown / expired の主体を毎回観測する (承認されるまで still_open として残る)。root は root_usage が扱うので対象外 | medium |
 | principal_new_source (決定: 当初の new_source_ip を置き換え。国の判定はしない) | daily | trail_event, principal_seen (+ 主体の活動の日次集計) | 既知の主体の初めての送信元 (/24・/48)・書き込みのリージョン。決定: ADR 0027 | low / medium / high |
-| signin_session | daily | trail_event, principal_seen (+ 主体の活動の日次集計) | aws login のログインのセッションの出し直しが、そのセッションでまだ見ていない送信元から来た・失敗した出し直し・1 日のセッションの数の増加。決定: ADR 0092 | high (主体の平常帯の外。平常帯が短い間は medium) / low |
+| signin_session | daily | trail_event, principal_seen (+ 主体の活動の日次集計) | aws login のログインのセッションの出し直しが、そのセッションでまだ見ていない送信元から来た・失敗した出し直し・1 日のセッションの数の増加。決定: ADR 0092 | high (主体の平常帯の外。平常帯が短い間は medium。`near_prefix: true` なら平常帯と同じ /16・/32 の内は medium。ADR 0126) / low |
 | unused_region_activity (決定: 当初の foreign_region を置き換え) | daily | unused_region_event (`cloudtrail-unused-regions`) | ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。決定: ADR 0032 | critical / high / medium |
 | cost_anomaly | daily | cost_anomaly (`cost-anomaly`) | AWS Cost Anomaly Detection の異常を予想に対する増加の割合で。決定: ADR 0032 | high / medium |
 | public_exposure (決定: 当初の network_exposure を置き換え) | daily | trail_event | SG の 0.0.0.0/0・::/0 開放、S3 の公開 (ポリシー・ACL・Public Access Block)、RDS PubliclyAccessible、スナップショット / AMI の公開共有、Lambda の Principal `*`。決定: ADR 0026。Public Access Block は前の状態と比べる (ADR 0086。posture の snapshot はあれば使う) | high / medium / low / info (deploy タグでも下げない) |
@@ -2088,6 +2088,15 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 - 平常帯の日は ADR 0090 のとおり、CloudTrail を収集し終えた日と、`principal_source` の値のある日。`min_baseline_days` (7) 未満なら high を medium にし、data に `baseline_short: true`、sessions は判定しない
 - `session_lookback` は既定を持たない (ADR 0014)。書かなければ skip (`checks.Disabler`)。雛形は `3d` を書き、`config init --diff` は動くチェックの設定に無ければ節ごと無くても `missing_param` で出す。`arata profiles` は「書いていない」と出す。上限は 90d
 - 片付けの表: high・medium は snooze・resolve、low は ack も許す (low の new_prefix は、同じセッションが平常帯の外に移れば high で出直す)
+- 決定 (ADR 0126): `near_prefix: true` を書いたときだけ、平常帯に無い新しい送信元が、全部、平常帯の送信元と同じ広い帯 (IPv4 は /16、IPv6 は /32。`record.SourceWidePrefix`) の中なら、
+  high でなく medium にし、data に `in_principal_baseline_wide` を足す (書かなければ項目も足さない)。新しい送信元の 1 つでも広い帯の外なら high のまま。平常帯にある /24 の low は変えない。
+  `first_outside_lookback` の形にも同じ規則。広い帯は、その主体の平常帯だけから作る (ほかの主体の平常帯は使わない)。幅は設定にしない
+  - `baseline_short` と重なっても medium (2 段は下げない。data には両方が出る)
+  - 既定を持たない (ADR 0014)。雛形は `near_prefix: false` を書き、`config init --diff` は設定に無ければ `missing_param` (書くまで使わない) で出す
+  - `min_severity: high` を書いたプロファイル (雛形の hourly) では medium は記録も報告もしない。下限の無いプロファイル (daily) の回で出る
+  - 片付けの表は変えない (medium は「上がる余地なし」で snooze・resolve)。`near_prefix` の medium は同じ Key のまま high に上がりうるが、平常帯が短い間の medium は上がらないので、
+    行ごと守りの側に倒す (`triage.go` の決まり)。上がった high は重大度と Fingerprint が違うので、snooze 中でも resolve の後でも出直す (ADR 0022・0103)。テストで固定
+  - 弱くなる所: 控えを盗んだ者が、本人の平常帯と同じ /16・/32 から使うと medium になる
 - 2 つとも (iam_changes の変更も) 追加の権限は要らない (`cloudtrail:LookupEvents` だけ)
 
 決定 (unused_region_activity / cost_anomaly。ADR 0032):
