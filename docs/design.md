@@ -774,7 +774,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   決定 (ADR 0113): 窓は段で分ける。更新 (`update_repeat`・本人の形の条件 3) は `flow.window` (1m〜1h)、申し込みとリンク (`no_link`・`request_elsewhere`・本人の形の条件 1・2) は `flow.link_window`
   (`window` 以上 24h 以下。書かなければ `window` と同じ)。値はアプリの再設定トークンの有効時間に合わせる (それより前のリンクは同じトークンではあり得ない)。評価だけの値で、C のクエリの範囲は変わらない。`after_reset` を書くと A に通った書き込みと入口の種類ごとの数の列が増え、
   R の候補の再設定の後 `reset_window` の数を日の値 `inactive_signal_after` に出す (種類ごとの数が 1 以上なら印 `sensitive_after`)。
-  決定 (ADR 0115): 本人の形は `sensitive_after` を除いて決め、本人の形なら `sensitive_after` は弱い印。アカウントの変更 (`email_change`・`password_change`・`link_change`) が再設定と別のまとまりから来たら強いまま。
+  決定 (ADR 0115): 本人の形は `sensitive_after` を除いて決め、本人の形なら `sensitive_after` は弱い印。アカウントの変更 (`email_change`・`password_change`・`link_change`・`account_update`) が再設定と別のまとまりから来たら強いまま。
   本人の形でない・分からないなら強い。そのため収集は、R の候補のアカウントの変更を送り元のまとまりごとに日の値 `inactive_signal_after_group` (key = `<kind>:<id>|<種類>|<まとまり>`。
   まとまりは /24・/64・`relay:<事業者>` で、IP は書かない) に出す。まとまりごとの数が種類の数に足りない (古い日の値など) ときは、利用の送り元がすべて再設定と同じまとまりのときだけ弱くする
   決定 (ADR 0119): 再設定の送り元のまとまりが中継の出口 (`relay:<事業者>`) なら `request_elsewhere` を印にしない。data の `flow` に `request_elsewhere: true` と `request_elsewhere_unmarked: relay` を残す。
@@ -783,6 +783,8 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   (この run が日の値を作り直した日の和。送り元・時刻・利用者の ID は出さない。解釈率を測ったソースだけ。init は足さずに最後の日の分を残す)。監査のリポジトリの user-coverage の段が数だけを出す`client_mismatch` との重なりは次の段。
   決定 (ADR 0124): 当たると重くなる側 (`after_reset` と `flow.update`) の行には、`methods` (5 個まで。`method` とどちらか 1 つ) と `any_extension: true` を書ける。`any_extension` の行は、パスの印の最後の区間の後ろに `(?:\.[^\/.?#]+)?` を足し、
   拡張子 1 つ (`/account.json`・`/items/12.json`) を落としても当てる。書かない行のクエリは変わらない。上限は行で数える。同じ入口の検査・`rejected_paths` との重なりの検査・印 `a_link_read` も、この当たり方で見る
+  決定 (ADR 0107 の追記): `after_reset` の 5 つ目の種類 `account_update` (アカウントの情報の更新) は、名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (ログに更新した項目が無く見分けられない)。
+  扱いはアカウントの変更と同じ。種類の並びの最後に足したので、書かない設定の A・日の値・data・`a_link_read` は変わらない
   `flow.sources` は http_access のソースのほか、`request_lines` のアプリの request の行のソース (`yields: http_user` も) を受ける (フォームの `_method=put` の更新は nginx の行では POST に見える。ADR 0107 の追記)
   `suspect_ip_reasons` と `cloud_ranges` は既定を持たない (雛形が `[sign_in_failure]`・`true` を書く。書かなくてもチェックは動き、その材料を使わない)。ADR 0098 の 7 節の案の `suspect_ip_list.reasons` は、パラメータの表が葉の項目を扱うので 1 段の `suspect_ip_reasons` にした
 - 決定 (related): `signup_burst` の作られた ID が同じ日に S か R を持てば、`signup_burst` に `related: [user_inactive_access]`・`related_users` を、

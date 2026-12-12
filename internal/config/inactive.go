@@ -175,18 +175,23 @@ type AfterReset struct {
 	EmailChange    []Endpoint `yaml:"email_change,omitempty"`
 	PasswordChange []Endpoint `yaml:"password_change,omitempty"`
 	LinkChange     []Endpoint `yaml:"link_change,omitempty"`
+	// AccountUpdate は項目を問わないアカウントの情報の更新 (名前・メール・パスワードなどを 1 つの入口で更新するアプリ用)。
+	// 決定 (ADR 0107 の追記): アクセスのログには更新した項目が無く、そうした入口を email_change に書くと、メールを変えていない更新も
+	// 「メールの変更」と出る。項目を問わない種類として分け、扱いはほかのアカウントの変更と同じにする。
+	AccountUpdate []Endpoint `yaml:"account_update,omitempty"`
 }
 
 // AfterResetKinds は after_reset の種類の名前 (data の kinds の key。この順)。
-var AfterResetKinds = []string{"outbound", "email_change", "password_change", "link_change"}
+// 種類を足すときは最後に足す (書かない設定のクエリと日の値を変えないため)。
+var AfterResetKinds = []string{"outbound", "email_change", "password_change", "link_change", "account_update"}
 
 func (a AfterReset) all() [][]Endpoint {
-	return [][]Endpoint{a.Outbound, a.EmailChange, a.PasswordChange, a.LinkChange}
+	return [][]Endpoint{a.Outbound, a.EmailChange, a.PasswordChange, a.LinkChange, a.AccountUpdate}
 }
 
 // AccountChangeKinds は after_reset の種類のうち、アカウントの変更 (乗っ取った後にアカウントを奪い切る書き込み)。
 // 本人の形の再設定でも、再設定と別の送り元のまとまりから来たら強い印のまま残す (ADR 0115)。
-var AccountChangeKinds = []string{"email_change", "password_change", "link_change"}
+var AccountChangeKinds = []string{"email_change", "password_change", "link_change", "account_update"}
 
 // AccountChangeKinds は書いた種類のうち、アカウントの変更 (AfterResetKinds の順)。
 func (a AfterReset) AccountChangeKinds() []string {

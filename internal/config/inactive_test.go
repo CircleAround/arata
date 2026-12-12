@@ -336,3 +336,51 @@ func TestUserInactiveAccessFlowLinkWindow(t *testing.T) {
 		t.Errorf("link_window だけ: %v", err)
 	}
 }
+
+// after_reset.account_update (ADR 0107 の追記): 1 つの入口で名前・メール・パスワードなどをまとめて更新するアプリの、項目を問わない種類。
+// アカウントの変更として扱い、種類の並びの最後に足す (既存の順は変えない)。合計の上限にも数える。パスは架空。
+func TestUserInactiveAccessAfterResetAccountUpdate(t *testing.T) {
+	if got := strings.Join(AfterResetKinds, ","); got != "outbound,email_change,password_change,link_change,account_update" {
+		t.Fatalf("AfterResetKinds (既存の順のまま最後に足す): %s", got)
+	}
+	if got := strings.Join(AccountChangeKinds, ","); got != "email_change,password_change,link_change,account_update" {
+		t.Fatalf("AccountChangeKinds: %s", got)
+	}
+	src := railsRequest + actorStateBlock
+	after := "    after_reset:\n      outbound: [{ method: POST, path: /messages }]\n" +
+		"      account_update: [{ methods: [PUT, PATCH], path: /account, any_extension: true }]\n"
+	cfg, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+after))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cfg.Checks.UserInactiveAccess.AfterReset
+	if k := strings.Join(a.Kinds(), ","); k != "outbound,account_update" {
+		t.Fatalf("Kinds: %s", k)
+	}
+	if k := strings.Join(a.AccountChangeKinds(), ","); k != "account_update" {
+		t.Fatalf("AccountChangeKinds(): %s", k)
+	}
+	if eps := a.Endpoints("account_update"); len(eps) != 1 || len(eps[0].MethodList()) != 2 || !eps[0].AnyExtension {
+		t.Fatalf("Endpoints(account_update): %+v", eps)
+	}
+	// 書かなければ種類に出ない
+	if k := strings.Join(DefaultChecks().UserInactiveAccess.AfterReset.Kinds(), ","); k != "" {
+		t.Fatalf("既定: %s", k)
+	}
+	for _, c := range []struct{ name, checks, want string }{
+		{"同じ入口を email_change と account_update に", "    after_reset:\n      email_change: [{ method: PUT, path: /account }]\n      account_update: [{ method: PUT, path: /account }]\n", "both email_change and account_update"},
+		{"account_update の method", "    after_reset:\n      account_update: [{ method: put, path: /account }]\n", `after_reset: account_update[0]: method "put"`},
+		{"account_update も合計の上限に数える", "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }, { method: POST, path: /e }]\n" +
+			"      account_update: [{ method: PUT, path: /a }, { method: PUT, path: /b }, { method: PUT, path: /c }, { method: PUT, path: /d }]\n", "in all"},
+	} {
+		_, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+c.checks))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+	ok := "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }]\n" +
+		"      account_update: [{ method: PUT, path: /a }, { method: PUT, path: /b }, { method: PUT, path: /c }, { method: PUT, path: /d }]\n"
+	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+ok)); err != nil {
+		t.Errorf("合計 8 は通る: %v", err)
+	}
+}

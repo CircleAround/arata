@@ -38,7 +38,7 @@ import (
 //     本人の形の条件 2 は満たさないまま (ownerShape は印でなく流れの数で決める)。shared_sources は対象にしない
 //
 // 決定 (ADR 0115):
-//   - 本人の形 (owner_shape=yes) なら sensitive_after は弱い印。ただし、アカウントの変更 (email_change・password_change・link_change) が
+//   - 本人の形 (owner_shape=yes) なら sensitive_after は弱い印。ただし、アカウントの変更 (email_change・password_change・link_change・account_update) が
 //     再設定の送り元と別のまとまりから来ていれば強いまま (再設定の後、別の場所からアカウントを奪い切る形)
 //   - 別のまとまりかは、収集の inactive_signal_after_group (利用者 × 種類 × まとまり) で見る。まとまりごとの数が種類の数に足りない
 //     (古いストア・まとまりの読めない送り元・形の合わない key) ときは、利用の送り元がすべて再設定と同じまとまりのときだけ弱くする (安全側)
@@ -297,7 +297,7 @@ func (c UserInactiveAccess) afterResetData(v map[string]float64) (map[string]any
 }
 
 // afterKindLabels は after_reset の種類の、通知の言葉。
-var afterKindLabels = map[string]string{"outbound": "他人に届く書き込み", "email_change": "メールの変更", "password_change": "パスワードの変更", "link_change": "連携の付け外し"} // #nosec G101 -- 入口の種類の名前と表示の言葉で、秘密の値ではない
+var afterKindLabels = map[string]string{"outbound": "他人に届く書き込み", "email_change": "メールの変更", "password_change": "パスワードの変更", "link_change": "連携の付け外し", "account_update": "アカウントの情報の更新"} // #nosec G101 -- 入口の種類の名前と表示の言葉で、秘密の値ではない
 
 // afterGroups は再設定の後のアカウントの変更の、まとまりごとの日の値 (inactive_signal_after_group) を、日 → 利用者 → 種類 → まとまり → 数で返す (ADR 0115)。
 func (c UserInactiveAccess) afterGroups(ctx context.Context, q store.Query, dates []string) (map[string]map[string]map[string]map[string]float64, error) {
