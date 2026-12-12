@@ -781,9 +781,11 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   本人の形の条件 2 は満たさないまま (印にしないことを本人の形の根拠にしない) で、中継の弱い X は残る。`shared_sources` は対象にしない。relay は iCloud プライベートリレーだけ (WARP・Tor・一般の VPN は扱わない)
   決定 (ADR 0125): `flow.link_near` (1m〜10m、`window` 以下。書かなければ見ない) を書くと、再設定のまとまり U にリンクが無いとき、別のまとまり L のリンクが U の最初の更新の直前 `link_near` の中にあり、
   その前に U か L の申し込みがあり、その後 `window` に L の更新が無く (横取りしない)、近くのリンクの無い更新のまとまりの数が空いたリンクの数を超えず、同じリンクを 2 人以上の再設定が使わず、
-  窓にかかる日に `reset_flow_dropped` が無く窓の後ろまで C を読んでいれば、`no_link` にせず本人の形にする (印にしない。扱いは `linkElsewhereTreatment` の 1 か所)。
-  分の箱なので本当の間隔は最大で `link_near` + 59 秒。data の `flow` に `link_elsewhere`・`link_elsewhere_lag_seconds`・`link_elsewhere_rejected` (`claimed`・`no_request`・`crowded`・`dropped`・`unread`)、
-  coverage.notes に救った数。集計 (C・日の値) は変えず、書いたときだけ評価が `reset_flow_dropped` を読む
+  窓にかかる日に `reset_flow_dropped` が無く再設定の時まで C を読んでいれば、`no_link` にせず本人の形にする (印にしない。扱いは `linkElsewhereTreatment` の 1 か所)。
+  後ろの窓 (横取りと混み具合) は読めている所まで (`reset_flow_hours` から 0 時から順に読んだとみなす) で見て、短くなったら `link_elsewhere_partial`。毎時の実行は同じ日の候補を毎回評価し直すので、読み足して `claimed` になれば high が新規に出る (遅れる)。
+  後ろの窓が次の日にかかるときは、次の日を窓の終わりの次の時まで読むまで救わない (日の境の再設定は後の実行が評価し直さない)。
+  分の箱なので本当の間隔は最大で `link_near` + 59 秒。data の `flow` に `link_elsewhere`・`link_elsewhere_lag_seconds`・`link_elsewhere_partial`・`link_elsewhere_rejected` (`claimed`・`no_request`・`crowded`・`dropped`・`unread`)、
+  coverage.notes に救った数と、そのうち読み途中の数。集計 (C・日の値) は変えず、書いたときだけ評価が `reset_flow_dropped` を読む
   決定 (coverage): `coverage.formats[].reset_flow` に段ごとの要求の数 (`steps`)・日の数・時の数・残さなかった数、`coverage.formats[].after_reset` に数えた利用者の数・書き込みの和・種類ごとの和を出す
   (この run が日の値を作り直した日の和。送り元・時刻・利用者の ID は出さない。解釈率を測ったソースだけ。init は足さずに最後の日の分を残す)。監査のリポジトリの user-coverage の段が数だけを出す`client_mismatch` との重なりは次の段。
   決定 (ADR 0124): 当たると重くなる側 (`after_reset` と `flow.update`) の行には、`methods` (5 個まで。`method` とどちらか 1 つ) と `any_extension: true` を書ける。`any_extension` の行は、パスの印の最後の区間の後ろに `(?:\.[^\/.?#]+)?` を足し、

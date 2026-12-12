@@ -425,8 +425,11 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 					combos[v.source] = map[string]float64{}
 				}
 				combos[v.source][flowNotePrefix+owner]++
-				if links[user+"|"+date].rescued {
+				if lo := links[user+"|"+date]; lo.rescued {
 					combos[v.source][flowNotePrefix+markLinkElsewhere]++ // 救った数 (報告しないものを含む。ADR 0125)
+					if lo.partial {
+						combos[v.source][flowNotePrefix+linkElsewherePartialNote]++ // そのうち後ろの窓が読み途中
+					}
 				}
 			}
 			var rSev, sev Severity

@@ -67,7 +67,7 @@ type flowHit struct {
 type flowInput struct {
 	hits    []flowHit
 	known   map[string]bool    // C を読んだ日 (reset_flow_hours のある日)
-	hours   map[string]float64 // 日 → C を読んだ時の数 (link_elsewhere の後ろの窓を読んだか。ADR 0125)
+	hours   map[string]float64 // 日 → C を読んだ時の数 (ソースの中で最も少ないもの。link_elsewhere の後ろの窓。ADR 0125)
 	dropped map[string]bool    // 日の上限で (段, 送り元, 分) を捨てた日 (link_near を書いたときだけ読む。ADR 0125)
 }
 
@@ -104,7 +104,10 @@ func (c UserInactiveAccess) flowSteps(ctx context.Context, q store.Query, dates 
 			if name == cwlogs.MetricResetFlowHours {
 				if m.Value > 0 {
 					in.known[m.Date] = true
-					in.hours[m.Date] += m.Value
+					// 読んだ時の数は、ソースの中で最も少ないもの (どのソースも読めている所まで)。ストアの値なので 24 で丸める
+					if h, ok := in.hours[m.Date]; !ok || m.Value < h {
+						in.hours[m.Date] = math.Min(math.Floor(m.Value), 24)
+					}
 				}
 				continue
 			}

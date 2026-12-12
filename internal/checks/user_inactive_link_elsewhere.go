@@ -20,7 +20,10 @@ import (
 //     (4a) そのリンクの後 window の中に、L からの更新が無い (あれば L の人の流れのリンク。claimed)
 //     (4b) [起点 − link_near, 起点 + link_near] の中の、リンクの無い更新のまとまりの数が、(4a) を満たすリンクの数を超えない。
 //     さらに、同じリンクを 2 人以上の再設定 (R の候補) が使うなら、そのリンクでは救わない (crowded)。多くのアカウントに一度に更新だけを送る攻撃を、1 つの空いたリンクでまとめて救わない
-//     (5) 窓にかかる日に、日の上限で捨てた行が無い (dropped)、窓の後ろまで C を読んでいる (unread)。捨てた更新でリンクが空いて見えるのを防ぐ
+//     (5) 窓にかかる日に、日の上限で捨てた行が無い (dropped)。捨てた更新でリンクが空いて見えるのを防ぐ。
+//     再設定の分の時まで C を読んでいる (unread)。後ろの窓 (横取りと混み具合を見る分) は読めている所まで見て、短くなったら partial
+//     (毎時の実行は時の終わりの再設定をいつも読み途中で評価するため。同じ日の後の実行が読み直す)。後ろの窓が日をまたぎ、次の日を読んでいなければ unread
+//     (日の境の再設定は、後の実行が評価し直さないので、読み途中のまま救わない)
 //   - 救った形の扱いは linkElsewhereTreatment の 1 か所で決める (今は本人の形にし、印にしない。ADR 0125 の 2 節)
 //   - data の flow に link_elsewhere (救った)・link_elsewhere_lag_seconds (起点までの秒。分の単位の概数)・link_elsewhere_rejected (候補のリンクはあったが救わなかった理由) を書く。
 //     リンクの送り元・まとまりは書かない
@@ -36,8 +39,11 @@ const (
 	linkRejectNoRequest = "no_request" // 申し込みが、更新のまとまりからもリンクのまとまりからも、リンクの前に無い (3)
 	linkRejectCrowded   = "crowded"    // リンクの無い更新が近くに多い、か、同じリンクを 2 人以上の再設定が使う (4b)
 	linkRejectDropped   = "dropped"    // 窓にかかる日に、日の上限で捨てた行がある (5)
-	linkRejectUnread    = "unread"     // 窓の後ろまで C を読んでいない (5)
+	linkRejectUnread    = "unread"     // 再設定の分の時まで、または日をまたぐ後ろの窓を C で読んでいない (5)
 )
+
+// linkElsewherePartialNote は coverage.notes の流れの数で、救ったうち後ろの窓が読み途中だった数の key。
+const linkElsewherePartialNote = "link_elsewhere_partial"
 
 // linkKey はリンク 1 つ (分, 送り元)。
 type linkKey struct {
@@ -51,6 +57,7 @@ type linkCandidate struct {
 	anchor   time.Time
 	usable   []linkKey
 	rejected string
+	partial  bool // 後ろの窓を読めている所までに短くした
 }
 
 // linkOutcome は救ったかの結果。
@@ -59,6 +66,7 @@ type linkOutcome struct {
 	rescued  bool
 	lag      float64 // 秒
 	rejected string
+	partial  bool // 救ったが、後ろの窓は読めている所まで (data の link_elsewhere_partial)
 }
 
 // linkElsewhereCandidate は、no_link の形の再設定 (分 at、まとまり r.group) の、別のまとまりのリンクの候補を探す (ADR 0125 の (1)〜(5))。
@@ -102,8 +110,14 @@ func (in *flowInput) linkElsewhereCandidate(r flowResult, at time.Time, window, 
 		return links[i].ip.Less(links[j].ip)
 	})
 	out := linkCandidate{applies: true, anchor: anchor}
-	// (5) 材料が欠けていないか: 申し込みを遡る始まりから、横取りを見る窓の終わりまで
-	start, end := at.Add(-lw), anchor.Add(window)
+	// (5) 材料が欠けていないか。後ろの窓 (横取りと混み具合) は、読めている所まで (end) で見る
+	start := at.Add(-lw)
+	end, ok := in.readEnd(at, anchor.Add(window))
+	if !ok {
+		out.rejected = linkRejectUnread
+		return out
+	}
+	out.partial = end.Before(anchor.Add(window))
 	for d := start.Truncate(24 * time.Hour); !d.After(end); d = d.AddDate(0, 0, 1) {
 		day := d.Format(record.DateLayout)
 		if in.dropped[day] {
@@ -114,10 +128,6 @@ func (in *flowInput) linkElsewhereCandidate(r flowResult, at time.Time, window, 
 			out.rejected = linkRejectUnread
 			return out
 		}
-	}
-	if in.hours[end.Format(record.DateLayout)] < float64(end.Hour()+1) {
-		out.rejected = linkRejectUnread // 時は 0 時から順に読む前提 (読み始めの日は少なく見え、救わない向き)
-		return out
 	}
 	// (3)・(4a)
 	free := 0.0
@@ -132,7 +142,7 @@ func (in *flowInput) linkElsewhereCandidate(r flowResult, at time.Time, window, 
 				if g := flowGroup(h.ip, ranges); g == r.group || g == lg {
 					req = true
 				}
-			case h.step == "update" && !h.t.Before(k.t) && !h.t.After(k.t.Add(window)) && flowGroup(h.ip, ranges) == lg:
+			case h.step == "update" && !h.t.Before(k.t) && !h.t.After(minTime(k.t.Add(window), end)) && flowGroup(h.ip, ranges) == lg:
 				taken = true
 			case h.step == "link" && h.t.Equal(k.t) && h.ip == k.ip:
 				n += h.n
@@ -157,7 +167,7 @@ func (in *flowInput) linkElsewhereCandidate(r flowResult, at time.Time, window, 
 	// (4b) リンクの無い更新のまとまり (U を含む) の数
 	orphans := map[string]bool{r.group: true}
 	for _, h := range in.hits {
-		if h.step != "update" || h.t.Before(anchor.Add(-near)) || h.t.After(anchor.Add(near)) {
+		if h.step != "update" || h.t.Before(anchor.Add(-near)) || h.t.After(minTime(anchor.Add(near), end)) {
 			continue
 		}
 		g := flowGroup(h.ip, ranges)
@@ -172,6 +182,38 @@ func (in *flowInput) linkElsewhereCandidate(r flowResult, at time.Time, window, 
 		out.usable, out.rejected = nil, linkRejectCrowded
 	}
 	return out
+}
+
+// readEnd は、再設定の分 at の後ろの窓の終わり want を、C を読めている所までに縮めた分 (両端を含む) を返す。
+// 時は日の 0 時から順に読む前提で、読めているのは [日の始まり, 日の始まり + 読んだ時の数) (15 分の部品が 1 つでもある時も 1 時と数える。Parts)。
+// at の時を読んでいない、または want が次の日で、その次の時まで読んでいなければ false (日の境の再設定は、後の実行が評価し直さない)。
+// 同じ日の中では、読めている所まで縮める (後の実行が同じ日の再設定を評価し直す)。15 分の部品では時の中の読めていない部品も読めたとみなしうるが、同じく後の実行が直す。
+func (in *flowInput) readEnd(at, want time.Time) (time.Time, bool) {
+	day := at.Truncate(24 * time.Hour)
+	until := day.Add(time.Duration(in.hours[day.Format(record.DateLayout)]) * time.Hour)
+	if !until.After(at) {
+		return time.Time{}, false
+	}
+	if want.Before(until) {
+		return want, true
+	}
+	if want.Truncate(24 * time.Hour).After(day) {
+		next := day.AddDate(0, 0, 1)
+		// 次の日は、want の時の次の時まで読めていることを求める (15 分の部品が 1 つでもある時を 1 時と数えるので、want の時が読み途中でないと言えるように)。
+		// 日の境の再設定は、後の実行が評価し直さないため
+		if next.Add(time.Duration(in.hours[next.Format(record.DateLayout)]-1)*time.Hour).After(want) && !until.Before(next) {
+			return want, true
+		}
+		return time.Time{}, false
+	}
+	return until.Add(-time.Minute), true
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 // hasLink はまとまり g からのリンクが [from, to] にあるか。
@@ -207,7 +249,7 @@ func resolveLinkElsewhere(cands map[string]linkCandidate) map[string]linkOutcome
 		}
 		switch {
 		case best.ip.IsValid():
-			o.rescued, o.rejected, o.lag = true, "", c.anchor.Sub(best.t).Seconds()
+			o.rescued, o.rejected, o.lag, o.partial = true, "", c.anchor.Sub(best.t).Seconds(), c.partial
 		case len(c.usable) > 0:
 			o.rejected = linkRejectCrowded
 		}
@@ -228,6 +270,9 @@ func applyLinkElsewhere(r *flowResult, o linkOutcome, flowData map[string]any) {
 	if o.rescued {
 		flowData["link_elsewhere"] = true
 		flowData["link_elsewhere_lag_seconds"] = o.lag
+		if o.partial {
+			flowData["link_elsewhere_partial"] = true
+		}
 		return
 	}
 	flowData["link_elsewhere_rejected"] = o.rejected

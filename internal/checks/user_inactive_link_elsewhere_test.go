@@ -203,7 +203,7 @@ func TestResetFlowLinkElsewhere(t *testing.T) {
 	}
 }
 
-// 材料が欠けたら救わない (ADR 0125): 日の上限で捨てた行のある日 (dropped)、窓の後ろを読んでいない日 (unread)。値は架空。
+// 材料が欠けたら救わない (ADR 0125): 日の上限で捨てた行のある日 (dropped)、再設定の時を読んでいない (unread)。値は架空。
 func TestResetFlowLinkElsewhereIncomplete(t *testing.T) {
 	st := newStore(t)
 	m := metricSeed{st, t}
@@ -219,8 +219,8 @@ func TestResetFlowLinkElsewhereIncomplete(t *testing.T) {
 	m.put("2026-10-22", "app", cwlogs.MetricResetFlowHours, "", 10) // 10:00 までしか読んでいない
 	putCand(m, "2026-10-21", "user:91", "R", at(21, 3, 3), "", "reset", "192.0.2.221", "use", "192.0.2.221")
 	switched("192.0.2.221", 21, 3, 3)
-	putCand(m, "2026-10-22", "user:92", "R", at(22, 9, 50), "", "reset", "192.0.2.222", "use", "192.0.2.222")
-	switched("192.0.2.222", 22, 9, 50)
+	putCand(m, "2026-10-22", "user:92", "R", at(22, 10, 3), "", "reset", "192.0.2.222", "use", "192.0.2.222")
+	switched("192.0.2.222", 22, 10, 3)
 	putCand(m, "2026-10-22", "user:93", "R", at(22, 3, 3), "", "reset", "192.0.2.223", "use", "192.0.2.223")
 	switched("192.0.2.223", 22, 3, 3)
 
@@ -283,18 +283,21 @@ func (s *metricSpy) Metrics(ctx context.Context, f store.MetricFilter) ([]record
 // 規則: link_near が 0 なら何もしない。使えるリンクは、再設定と別のまとまり・起点の直前 link_near の中・その前に U か L の申し込み・その後 window に L の更新が無い。
 // 救ったら理由は空で、間隔は 0 以上 link_near 以下。リンクのまとまりに更新を足しても、混む更新を足しても、救わない形が救う形に変わらない。
 // 段の並び順で結果が変わらない。救ったかで update_repeat は変わらない。
+// 読み途中 (ADR 0125 の追記): 再設定の時を読んでいなければ救わない。partial は後ろの窓を読めている所まで縮めたときだけ。読めていない所の段は結果を変えない。
 func FuzzLinkElsewhere(f *testing.F) {
-	f.Add([]byte{3, 10, 0, 2, 200, 1, 1, 10, 2, 0, 10, 2}, uint8(2))
-	f.Add([]byte{3, 10, 0, 2, 200, 1, 1, 201, 2, 0, 10, 2}, uint8(1))
-	f.Add([]byte{5, 255, 0, 2, 17, 1, 0, 3, 2}, uint8(0))
-	f.Add([]byte{3, 0, 0, 2, 1, 1, 1, 4, 2}, uint8(2)) // 救う形: 申し込み U、リンク L、更新 U
+	f.Add([]byte{33, 10, 0, 32, 200, 1, 31, 10, 2, 30, 10, 2}, uint8(2), uint8(24))
+	f.Add([]byte{33, 10, 0, 32, 200, 1, 31, 201, 2, 30, 10, 2}, uint8(1), uint8(4))
+	f.Add([]byte{35, 255, 0, 32, 17, 1, 30, 3, 2}, uint8(0), uint8(24))
+	f.Add([]byte{33, 0, 0, 32, 1, 1, 31, 4, 2}, uint8(2), uint8(24))          // 救う形: 申し込み U、リンク L、更新 U
+	f.Add([]byte{33, 0, 0, 32, 1, 1, 31, 4, 2, 38, 5, 2}, uint8(2), uint8(4)) // 読み途中: 後ろの窓の読めていない所に L の更新
 	ranges := strengthTable(f)
-	f.Fuzz(func(t *testing.T, raw []byte, nearRaw uint8) {
+	f.Fuzz(func(t *testing.T, raw []byte, nearRaw, hoursRaw uint8) {
 		near := time.Duration(nearRaw%11) * time.Minute
 		window, linkWindow := 15*time.Minute, 30*time.Minute
-		at := time.Date(2026, 10, 21, 3, 0, 0, 0, time.UTC)
+		at := time.Date(2026, 10, 21, 3, 50, 0, 0, time.UTC)
+		hours := float64(hoursRaw % 25)
 		mk := func() *flowInput {
-			return &flowInput{known: map[string]bool{"2026-10-20": true, "2026-10-21": true}, hours: map[string]float64{"2026-10-20": 24, "2026-10-21": 24}, dropped: map[string]bool{}}
+			return &flowInput{known: map[string]bool{"2026-10-20": true, "2026-10-21": true}, hours: map[string]float64{"2026-10-20": 24, "2026-10-21": hours}, dropped: map[string]bool{}}
 		}
 		in := mk()
 		ip := netip.MustParseAddr("192.0.2.200")
@@ -311,7 +314,8 @@ func FuzzLinkElsewhere(f *testing.F) {
 			return netip.AddrFrom4([4]byte{10, 9, 0, b})
 		}
 		for i := 0; i+2 < len(raw); i += 3 {
-			in.hits = append(in.hits, flowHit{t: at.Add(-time.Duration(raw[i]%40) * time.Minute), ip: addr(raw[i+1]), step: config.FlowSteps[int(raw[i+2])%3], n: 1})
+			// 再設定の分の 30 分前から 9 分後まで (後ろの窓の段も作る)
+			in.hits = append(in.hits, flowHit{t: at.Add(time.Duration(int(raw[i]%40)-30) * time.Minute), ip: addr(raw[i+1]), step: config.FlowSteps[int(raw[i+2])%3], n: 1})
 		}
 		eval := func(in *flowInput) (flowResult, linkCandidate, linkOutcome) {
 			r := in.evalFlow(ip, at, window, linkWindow, ranges)
@@ -321,6 +325,17 @@ func FuzzLinkElsewhere(f *testing.F) {
 		r, c, o := eval(in)
 		if near == 0 && c.applies {
 			t.Fatalf("link_near 0 で候補")
+		}
+		until := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC).Add(time.Duration(hours) * time.Hour)
+		if !until.After(at) && (o.rescued || c.applies && c.rejected != linkRejectUnread) {
+			t.Fatalf("再設定の時を読んでいないのに救った: %+v %+v", c, o)
+		}
+		end := c.anchor.Add(window)
+		if c.partial != (c.applies && len(c.usable) > 0 && !end.Before(until)) && c.rejected == "" {
+			t.Fatalf("partial %v: anchor %v until %v", c.partial, c.anchor, until)
+		}
+		if c.partial {
+			end = until.Add(-time.Minute)
 		}
 		if c.applies && r.link > 0 {
 			t.Fatalf("同じまとまりのリンクがあるのに候補")
@@ -336,7 +351,7 @@ func FuzzLinkElsewhere(f *testing.F) {
 				if h.step == "request" && !h.t.After(k.t) && (g == r.group || g == lg) {
 					req = true
 				}
-				if h.step == "update" && g == lg && !h.t.Before(k.t) && !h.t.After(k.t.Add(window)) {
+				if h.step == "update" && g == lg && !h.t.Before(k.t) && !h.t.After(minTime(k.t.Add(window), end)) {
 					t.Fatalf("横取りされたリンクを使った: %+v", k)
 				}
 			}
@@ -373,6 +388,18 @@ func FuzzLinkElsewhere(f *testing.F) {
 				t.Fatalf("リンクのまとまりの更新を足しても救った")
 			}
 		}
+		// 読めていない所 (until 以後) の段は結果を変えない
+		if hours < 24 {
+			late := mk()
+			late.hits = append(late.hits, in.hits...)
+			for _, k := range c.usable {
+				late.hits = append(late.hits, flowHit{t: until, ip: k.ip, step: "update", n: 1})
+			}
+			late.hits = append(late.hits, flowHit{t: until, ip: netip.MustParseAddr("2001:db8:fb::1"), step: "update", n: 1})
+			if _, _, o4 := eval(late); o4 != o {
+				t.Fatalf("読めていない所の段で変わった: %+v %+v", o, o4)
+			}
+		}
 		// 救ったかで update_repeat は変わらない
 		r.linkElsewhere = false
 		before := flowMarks(r, 5)[markUpdateRepeat]
@@ -381,4 +408,152 @@ func FuzzLinkElsewhere(f *testing.F) {
 			t.Fatalf("update_repeat が変わった")
 		}
 	})
+}
+
+// 毎時の実行は、時の終わりの再設定を、後ろの窓 (横取りと混み具合を見る分) が読み途中のまま評価する (ADR 0125 の追記)。
+// 再設定の時まで読めていれば、後ろの窓は読めている所までで見て救い、data に link_elsewhere_partial を残す。
+// 読めている所の横取りは claimed のまま。再設定の時を読んでいない、または後ろの窓が日をまたいで次の日を読んでいなければ unread。
+// 後の実行が読み直すと、読めていなかった所の横取りで claimed (high) になる。値は架空。
+func TestResetFlowLinkElsewherePartial(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	at := func(d, h, mi int) time.Time { return time.Date(2026, 10, d, h, mi, 0, 0, time.UTC) }
+	m.put("2026-10-20", "app", cwlogs.MetricResetFlowHours, "", 24)
+	m.put("2026-10-21", "app", cwlogs.MetricResetFlowHours, "", 24)
+	m.put("2026-10-22", "app", cwlogs.MetricResetFlowHours, "", 12) // 0〜11 時を読み終えた毎時の実行
+	// switched は、申し込み・リンク (別のまとまり)・最初の更新を、再設定の分の 3・2・1 分前に置く
+	switched := func(ip, linkIP string, r time.Time) {
+		putStep(m, "request", ip, r.Add(-3*time.Minute), 1)
+		putStep(m, "link", linkIP, r.Add(-2*time.Minute), 1)
+		putStep(m, "update", ip, r.Add(-time.Minute), 1)
+	}
+	cand := func(user, ip string, r time.Time) {
+		putCand(m, r.Format("2006-01-02"), user, "R", r, "", "reset", ip, "use", ip)
+		putAfter(m, r.Format("2006-01-02"), user, map[string]float64{"writes": 1, "outbound": 1, "email_change": 0})
+	}
+	// 時の終わりの再設定 (11:56)。後ろの窓の終わり (12:10) は読んでいない: 救い、partial
+	cand("user:101", "192.0.2.201", at(22, 11, 56))
+	switched("192.0.2.201", "198.51.100.7", at(22, 11, 56))
+	// 読めている所 (11:58) に、リンクのまとまりからの更新: claimed のまま
+	cand("user:102", "192.0.2.202", at(22, 10, 56))
+	switched("192.0.2.202", "198.51.100.17", at(22, 10, 56))
+	putStep(m, "update", "198.51.100.18", at(22, 10, 58), 1)
+	// 後ろの窓を全部読めている (9:10): 救い、partial にしない
+	cand("user:103", "192.0.2.203", at(22, 9, 10))
+	switched("192.0.2.203", "198.51.100.27", at(22, 9, 10))
+	// 日の境 (10-21 の 23:56)。後ろの窓は 10-22 の 0:10 までで、10-22 の 0 時は読んである: 救う
+	cand("user:104", "192.0.2.204", at(21, 23, 56))
+	switched("192.0.2.204", "198.51.100.37", at(21, 23, 56))
+
+	ck := flowCheck(t, st, "2026-10-21")
+	ck.Config.Flow.LinkNear = "2m"
+	eval := func() map[string]Observation {
+		t.Helper()
+		obs, _, err := ck.EvaluateWithNotes(t.Context(), st, flowWindow, strengthAllowlist(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]Observation{}
+		for _, o := range obs {
+			got[o.Key] = o
+		}
+		return got
+	}
+	got := eval()
+	_, notes0, _ := ck.EvaluateWithNotes(t.Context(), st, flowWindow, strengthAllowlist(t))
+	type want struct {
+		key     string
+		sev     Severity
+		marks   string
+		partial any
+		reject  any
+	}
+	check := func(got map[string]Observation, ws []want) {
+		t.Helper()
+		for _, w := range ws {
+			o := got[w.key]
+			f, _ := o.Data["flow"].(map[string]any)
+			if o.Severity != w.sev || marksOf(o) != w.marks || f["link_elsewhere_partial"] != w.partial || f["link_elsewhere_rejected"] != w.reject {
+				t.Errorf("%s: %v %s %#v", w.key, o.Severity, marksOf(o), f)
+			}
+		}
+	}
+	check(got, []want{
+		{"user:101|2026-10-22", Medium, "sensitive_after=weak", true, nil},
+		{"user:102|2026-10-22", High, "no_link=strong,sensitive_after=strong", nil, "claimed"},
+		{"user:103|2026-10-22", Medium, "sensitive_after=weak", nil, nil},
+		{"user:104|2026-10-21", Medium, "sensitive_after=weak", nil, nil},
+	})
+
+	if !containsNote(notes0, "別のまとまりのリンク (link_elsewhere) 3 人") || !containsNote(notes0, "そのうち後ろの窓が読み途中 (link_elsewhere_partial) 1 人") {
+		t.Errorf("notes: %v", notes0)
+	}
+	// 後の実行: 12 時を読み、読めていなかった所 (12:05) にリンクのまとまりからの更新があった。同じ Key が claimed の high になる
+	m.put("2026-10-22", "app", cwlogs.MetricResetFlowHours, "", 13)
+	putStep(m, "update", "198.51.100.8", at(22, 12, 5), 1)
+	check(eval(), []want{{"user:101|2026-10-22", High, "no_link=strong,sensitive_after=strong", nil, "claimed"}})
+}
+
+// 再設定の時そのものを読んでいない、または後ろの窓が日をまたいで次の日を読んでいなければ、unread で救わない。値は架空。
+func TestResetFlowLinkElsewhereUnread(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	at := func(d, h, mi int) time.Time { return time.Date(2026, 10, d, h, mi, 0, 0, time.UTC) }
+	m.put("2026-10-20", "app", cwlogs.MetricResetFlowHours, "", 24)
+	m.put("2026-10-21", "app", cwlogs.MetricResetFlowHours, "", 24)
+	m.put("2026-10-22", "app", cwlogs.MetricResetFlowHours, "", 11) // 11 時を読んでいない
+	for _, c := range []struct {
+		user, ip string
+		r        time.Time
+	}{
+		{"user:111", "192.0.2.211", at(22, 11, 56)}, // 再設定の時 (11 時) を読んでいない
+		{"user:112", "192.0.2.212", at(21, 23, 56)}, // 後ろの窓は 10-22 の 0:10 まで。10-22 は 11 時まで読んであるので救う
+	} {
+		putCand(m, c.r.Format("2006-01-02"), c.user, "R", c.r, "", "reset", c.ip, "use", c.ip)
+		putStep(m, "request", c.ip, c.r.Add(-3*time.Minute), 1)
+		putStep(m, "link", "198.51.100.7", c.r.Add(-2*time.Minute), 1)
+		putStep(m, "update", c.ip, c.r.Add(-time.Minute), 1)
+	}
+	ck := flowCheck(t, st, "2026-10-21")
+	ck.Config.Flow.LinkNear = "2m"
+	got := evaluate2(t, ck, st)
+	if o := got["user:111|2026-10-22"]; o.Severity != High || o.Data["flow"].(map[string]any)["link_elsewhere_rejected"] != "unread" {
+		t.Errorf("user:111: %v %s %#v", o.Severity, marksOf(o), o.Data["flow"])
+	}
+	if o, ok := got["user:112|2026-10-21"]; ok {
+		t.Errorf("user:112: %v %s %#v", o.Severity, marksOf(o), o.Data["flow"])
+	}
+	// 次の日を読んでいない (10-22 の日の値が無い)、または 0 時だけ (15 分の部品なら読み途中でありうる): 日の境の再設定は unread
+	for _, next := range []float64{0, 1} {
+		st2 := newStore(t)
+		m2 := metricSeed{st2, t}
+		m2.put("2026-10-20", "app", cwlogs.MetricResetFlowHours, "", 24)
+		m2.put("2026-10-21", "app", cwlogs.MetricResetFlowHours, "", 24)
+		if next > 0 {
+			m2.put("2026-10-22", "app", cwlogs.MetricResetFlowHours, "", next)
+		}
+		r := at(21, 23, 56)
+		putCand(m2, "2026-10-21", "user:113", "R", r, "", "reset", "192.0.2.213", "use", "192.0.2.213")
+		putStep(m2, "request", "192.0.2.213", r.Add(-3*time.Minute), 1)
+		putStep(m2, "link", "198.51.100.7", r.Add(-2*time.Minute), 1)
+		putStep(m2, "update", "192.0.2.213", r.Add(-time.Minute), 1)
+		ck2 := flowCheck(t, st2, "2026-10-21")
+		ck2.Config.Flow.LinkNear = "2m"
+		if o := evaluate2(t, ck2, st2)["user:113|2026-10-21"]; o.Severity != High || o.Data["flow"].(map[string]any)["link_elsewhere_rejected"] != "unread" {
+			t.Errorf("user:113 (次の日 %v 時): %v %s %#v", next, o.Severity, marksOf(o), o.Data["flow"])
+		}
+	}
+}
+
+func evaluate2(t *testing.T, ck UserInactiveAccess, st *store.Dir) map[string]Observation {
+	t.Helper()
+	obs, _, err := ck.EvaluateWithNotes(t.Context(), st, flowWindow, strengthAllowlist(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Observation{}
+	for _, o := range obs {
+		got[o.Key] = o
+	}
+	return got
 }
