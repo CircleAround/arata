@@ -44,7 +44,7 @@ type UserInactiveAccess struct {
 }
 
 // flowNoteLabels は本人の形の値の、注記の言葉。
-var flowNoteLabels = map[string]string{ownerShapeYes: "本人の形", ownerShapeNo: "本人の形でない", ownerShapeUnknown: "流れを見ていない"}
+var flowNoteLabels = map[string]string{ownerShapeYes: "本人の形", ownerShapeNo: "本人の形でない", ownerShapeUnknown: "流れを見ていない", markLinkElsewhere: "別のまとまりのリンク (link_elsewhere)", linkElsewherePartialNote: "そのうち後ろの窓が読み途中 (link_elsewhere_partial)"}
 
 const (
 	userInactiveAccessName = "user_inactive_access"

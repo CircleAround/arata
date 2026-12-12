@@ -65,7 +65,7 @@ const (
 )
 
 var markLabels = map[string]string{markX: "怪しい送り元", markInactiveState: "有効でない状態のアカウント", markDormant: "休眠",
-	markNoLink: "メールのリンクを開かない再設定", markUpdateRepeat: "更新の繰り返し", markRequestElsewhere: "別の送り元からの申し込み", markSensitiveAfter: "再設定の後の危ない書き込み"}
+	markNoLink: "メールのリンクを開かない再設定", markUpdateRepeat: "更新の繰り返し", markRequestElsewhere: "別の送り元からの申し込み", markLinkElsewhere: "別のまとまりのリンク", markSensitiveAfter: "再設定の後の危ない書き込み"}
 
 // signalCandidate は候補 1 人の、ある日の値 (ソースをまたいで足したもの)。
 type signalCandidate struct {
@@ -299,6 +299,7 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 	for i, o := range obs {
 		byKey[o.Key] = i
 	}
+	links := c.linkElsewheres(flowIn, cands, dates) // 別のまとまりのリンク (ADR 0125。link_near を書かなければ空)
 	combos := map[string]map[string]float64{}
 	marked := map[string]map[string]float64{} // ソース → 印=強さ → 報告した組の数 (coverage.notes)
 	for _, date := range dates {
@@ -380,6 +381,8 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 							r.shared = true
 						}
 					}
+					lo := links[user+"|"+date]
+					applyLinkElsewhere(&r, lo, nil)
 					fm := flowMarks(r, maxU)
 					// 印にしない別の送り元からの申し込み (ADR 0119)。本人の形の条件 2 は満たさないまま (ownerShape は r で決める)
 					unmarked := requestElsewhereUnmarked(r)
@@ -399,6 +402,7 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 						if r.linkLag >= 0 {
 							flowData["link_lag_seconds"] = r.linkLag
 						}
+						applyLinkElsewhere(&r, lo, flowData)
 						if r.link > 0 && !r.requestBeforeLink {
 							flowData["request_elsewhere"] = true
 							if unmarked != "" {
@@ -421,6 +425,12 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 					combos[v.source] = map[string]float64{}
 				}
 				combos[v.source][flowNotePrefix+owner]++
+				if lo := links[user+"|"+date]; lo.rescued {
+					combos[v.source][flowNotePrefix+markLinkElsewhere]++ // 救った数 (報告しないものを含む。ADR 0125)
+					if lo.partial {
+						combos[v.source][flowNotePrefix+linkElsewherePartialNote]++ // そのうち後ろの窓が読み途中
+					}
+				}
 			}
 			var rSev, sev Severity
 			if flags["R"] {
@@ -500,6 +510,31 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 
 // marksNotePrefix は combos の中で、報告した組の印ごとの数を表す key の頭 (EvaluateWithNotes が別の注記に分ける)。
 const marksNotePrefix = "mark:"
+
+// linkElsewheres は R の候補の再設定ごと (利用者|日) に、別のまとまりのリンクで救ったかを決める (ADR 0125)。
+// 同じリンクを 2 人以上で使わないよう、先に全員の候補を集めてから決める。link_near を書かなければ空。
+func (c UserInactiveAccess) linkElsewheres(flowIn *flowInput, cands map[string]map[string]*signalCandidate, dates []string) map[string]linkOutcome {
+	near := c.Config.Flow.LinkNearDuration()
+	if flowIn == nil || near <= 0 {
+		return nil
+	}
+	found := map[string]linkCandidate{}
+	for _, date := range dates {
+		for user, v := range cands[date] {
+			if !v.flags["R"] {
+				continue
+			}
+			rip, rat := earliestIP(v.ips["reset"])
+			addr, _ := netip.ParseAddr(rip)
+			at := time.Unix(int64(rat), 0)
+			r := flowIn.evalFlow(addr, at, c.Config.Flow.WindowDuration(), c.Config.Flow.LinkWindowDuration(), c.Ranges)
+			if lc := flowIn.linkElsewhereCandidate(r, at, c.Config.Flow.WindowDuration(), c.Config.Flow.LinkWindowDuration(), near, c.Ranges); lc.applies {
+				found[user+"|"+date] = lc
+			}
+		}
+	}
+	return resolveLinkElsewhere(found)
+}
 
 // flowNotePrefix は combos の中で、R の候補の本人の形 (yes・no・unknown) ごとの数を表す key の頭 (ADR 0107 の 3 節)。
 const flowNotePrefix = "flow:"
