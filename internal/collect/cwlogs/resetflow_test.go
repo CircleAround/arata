@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,6 +76,12 @@ func TestResetFlowQuery(t *testing.T) {
 	}
 	(&cwlogstest.Sim{}).Rows(q.Query, resetFlowNow, resetFlowNow, nil) // 同じ一時フィールドを 2 度定義していない・concat の引数の数
 	checkGolden(t, "reset_flow_query.golden", q.Query+"\n")
+	// link_window・link_near (ADR 0113・0125) は評価だけで使い、クエリは変わらない
+	f := resetFlowChecks().UserInactiveAccess.Flow
+	f.LinkWindow, f.LinkNear = "1h", "2m"
+	if q2, err := ResetFlowQuery(p, f); err != nil || !reflect.DeepEqual(q2, q) {
+		t.Fatalf("link_window・link_near でクエリが変わった: %v", err)
+	}
 	if q.Name != ResetFlowPartsQuery || len(q.Query) > UserQueryLen {
 		t.Fatalf("name %q, len %d", q.Name, len(q.Query))
 	}

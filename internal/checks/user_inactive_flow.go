@@ -48,6 +48,7 @@ const (
 	markUpdateRepeat     = "update_repeat"
 	markRequestElsewhere = "request_elsewhere"
 	markSensitiveAfter   = "sensitive_after"
+	markLinkElsewhere    = "link_elsewhere"
 
 	ownerShapeYes     = "yes"
 	ownerShapeNo      = "no"
@@ -64,8 +65,10 @@ type flowHit struct {
 
 // flowInput は評価の窓の C の材料。
 type flowInput struct {
-	hits  []flowHit
-	known map[string]bool // C を読んだ日 (reset_flow_hours のある日)
+	hits    []flowHit
+	known   map[string]bool    // C を読んだ日 (reset_flow_hours のある日)
+	hours   map[string]float64 // 日 → C を読んだ時の数 (link_elsewhere の後ろの窓を読んだか。ADR 0125)
+	dropped map[string]bool    // 日の上限で (段, 送り元, 分) を捨てた日 (link_near を書いたときだけ読む。ADR 0125)
 }
 
 // flowDates は窓の日と、その前の日 (窓が日をまたぐ再設定のため)。
@@ -83,9 +86,13 @@ func (c UserInactiveAccess) flowSteps(ctx context.Context, q store.Query, dates 
 	if !c.Config.Flow.Enabled() {
 		return nil, nil
 	}
-	in := &flowInput{known: map[string]bool{}}
+	in := &flowInput{known: map[string]bool{}, hours: map[string]float64{}, dropped: map[string]bool{}}
 	from, to := flowDates(dates)
-	for _, name := range []string{cwlogs.MetricResetFlowHours, cwlogs.MetricResetFlowSteps} {
+	names := []string{cwlogs.MetricResetFlowHours, cwlogs.MetricResetFlowSteps}
+	if c.Config.Flow.LinkNearDuration() > 0 {
+		names = append(names, cwlogs.MetricResetFlowDropped) // 書かなければ読まない (読むものも今のまま)
+	}
+	for _, name := range names {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: from, To: to})
 		if err != nil {
 			return nil, err
@@ -97,6 +104,13 @@ func (c UserInactiveAccess) flowSteps(ctx context.Context, q store.Query, dates 
 			if name == cwlogs.MetricResetFlowHours {
 				if m.Value > 0 {
 					in.known[m.Date] = true
+					in.hours[m.Date] += m.Value
+				}
+				continue
+			}
+			if name == cwlogs.MetricResetFlowDropped {
+				if m.Value > 0 {
+					in.dropped[m.Date] = true
 				}
 				continue
 			}
@@ -145,6 +159,7 @@ type flowResult struct {
 	request, link, update float64
 	requestBeforeLink     bool
 	linkLag               float64 // 最後の link の分から再設定の分までの秒 (link が無ければ -1)
+	linkElsewhere         bool    // 同じまとまりのリンクは無いが、別のまとまりのリンクで救った (ADR 0125。applyLinkElsewhere が付ける)
 }
 
 // evalFlow は再設定 (分 at、送り元 ip) の前の、同じまとまりからの段の数を数える。
@@ -195,7 +210,11 @@ func flowMarks(r flowResult, maxUpdates int) map[string]string {
 		return out
 	}
 	if r.link == 0 {
-		out[markNoLink] = strengthStrong
+		if !r.linkElsewhere {
+			out[markNoLink] = strengthStrong
+		} else if mark, _ := linkElsewhereTreatment(); mark != "" {
+			out[markLinkElsewhere] = mark
+		}
 	} else if !r.requestBeforeLink {
 		out[markRequestElsewhere] = strengthWeak
 	}
@@ -226,7 +245,11 @@ func ownerShape(r flowResult, maxUpdates int, marks map[string]string) string {
 	if !r.known {
 		return ownerShapeUnknown
 	}
-	if r.link == 0 || !r.requestBeforeLink || r.update >= float64(maxUpdates) && !r.shared {
+	linked := r.link > 0 && r.requestBeforeLink // 条件 1・2
+	if r.link == 0 && r.linkElsewhere {
+		_, linked = linkElsewhereTreatment() // 別のまとまりのリンク (ADR 0125)
+	}
+	if !linked || r.update >= float64(maxUpdates) && !r.shared {
 		return ownerShapeNo
 	}
 	for name, st := range marks {

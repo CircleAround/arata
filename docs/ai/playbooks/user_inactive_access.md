@@ -29,7 +29,7 @@
   - coverage.notes に、報告しない組 (R だけ・N+D など) の数、「X を足した組」、報告した組の印ごとの数 (`x=strong` など)、再設定の流れの形ごとの数が出る (強弱を実データで見直す材料)
   - **再設定の流れ** (`flow`): 再設定の前の窓の中の、再設定の送り元と同じまとまり (/24・/64・中継の同じ事業者) からの段 (`request` 申し込み・`link` メールのリンク・`update` 更新。失敗も数える) の数。更新は `flow.window` の中、申し込みとリンクは `flow.link_window` の中を数える (書かなければ `window` と同じ。ADR 0113)。
     申し込みとリンクは actor の行が無いので送り元と時刻で結ぶ。本人の形は「リンクがあり、その前に申し込みがあり、更新が `max_update_attempts` 未満で、X と `sensitive_after` を除く強い印が無い」。
-    **本人の形では送り元の疑い (X) を 1 段下げ**(強い X は弱い X に、弱い X は無しに)、`sensitive_after` を弱くする (上の例外を除く)。D・状態・流れの印は下げない。
+    **本人の形では送り元の疑い (X) を 1 段下げ**(強い X は弱い X に、弱い X は無しに)、`sensitive_after` を弱くする (上の例外を除く)。D・状態・流れの印は下げない。**別のまとまりのリンク** (`link_elsewhere`。`flow.link_near` を書いたときだけ。ADR 0125): 同じまとまりのリンクが無くても、別のまとまりのリンクが最初の更新の直前 `link_near` の中にあり (分の箱なので本当の間隔は最大で `link_near` + 59 秒)、その前に更新かリンクのまとまりからの申し込みがあり、そのリンクを別の流れ (リンクのまとまりの後の更新、近くのリンクの無い更新、ほかの再設定) が使っていなければ、`no_link` にせず本人の形にする (端末が回線を切り替えた本人。印にせず `flow.link_elsewhere: true`・`link_elsewhere_lag_seconds` に残す)。救わなかったときは `flow.link_elsewhere_rejected` (`claimed`・`no_request`・`crowded`・`dropped`・`unread`) が残り `no_link` のまま
     窓の日に段のクエリ (`reset_flow`) を読んでいない時があれば `owner_shape: unknown` (流れの印にせず X も下げない)
   - 同じ利用者・同じ日に S (有効でない状態の要求) があれば 1 つの finding にまとめる (重大度は重い方。`signals` に `S` も並ぶ)
   - R・N は、auth の相手 (`auth_kind`・`auth_id`) を読むソースでだけ決まる。auth の行を出さない経路 (再設定の API など) の再設定は見えない (`arata help ai user_id`)
@@ -63,7 +63,7 @@
 6. 印の組 (high・medium) なら、まず `marks` と `r_severity` を見る (どの印で上がったか)。`reset_at` の前後のその利用者の要求を引く。再設定のメールの宛先 (メールアドレスの変更が先にあったか) をアプリの管理者に確かめてもらう。
    `reset_many` があれば同じ送り元が再設定したほかの id を、`multi_source` があれば同じ利用者・同じ日の user_multi_source の `sources` と `block_hint` を見る。
    `relay` があれば、その送り元は中継の出口 (止めると、同じ出口の正規の利用者も止まる)。`not_x` の理由は弱い材料として見る。
-   `anonymous` は匿名のネットワーク (Tor の出口) からの再設定か利用。`no_link` は、メールのリンクを開かずに更新が通っている (token を別の手で得たか、再設定の API の穴を疑う)。
+   `anonymous` は匿名のネットワーク (Tor の出口) からの再設定か利用。`no_link` は、メールのリンクを開かずに更新が通っている (token を別の手で得たか、再設定の API の穴を疑う)。`flow.link_elsewhere: true` は、別のまとまりのリンクの直後の更新を本人の形とみなした形。他人に届く書き込みや、`sensitive_after` の送り先を見て、本人かを確かめてもらう。`flow.link_elsewhere_rejected` は、別のまとまりのリンクはあったが、別の流れのものか材料が欠けていたので救わなかった形。
    `sensitive_after` があれば、`after_reset.kinds` のどの種類かを見て、送った宛先・変えたメールアドレスをアプリの側で確かめてもらう (arata は値を持たない。`after_reset` は時の単位の概数で、同じ時の再設定の前の書き込みも数えうるので、2. のクエリで前後を見る)。`owner_shape: yes` で `sensitive_after=strong` は、メール・パスワード・連携の変更が再設定と別の場所から来た形 (再設定のメールを開いた端末と、奪い切る端末が別)。変えたメールアドレスが本人のものかを先に確かめてもらう。`account_update` (アカウントの情報の更新) は、どの項目を変えたかを示さない。メールやパスワードを変えたかは、アプリの側の記録で確かめてもらう
    `owner_shape: unknown` の medium は、同じ送り元から数分で申し込み → リンク → 更新と進んだかを 2. のクエリで見る (そうなら本人のことが多い)
    N があれば、その利用者に token を出した経路で auth の行の無いもの (再設定の API、メールの確認のリンク、モバイルの token の出し直しなど) を探す (`arata help ai user_id`)
@@ -91,7 +91,7 @@
 4. **片付け**: 片付けは下の「片付け」の節
 5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states`、通す作りの入口は `passed_exempt` (overrides では変えられない。
    変えた後に読んだ時から効く)。再設定の流れと書き込みの入口 (`flow`・`after_reset`。既定なし) は、アプリのルーティングから**画面と API の両方**の入口
-   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、名前・メール・パスワードなどを 1 つの入口でまとめて更新するアプリは、その入口を `email_change` でなく `account_update` に書き、自分の再設定が当たるかを 2. のクエリで確かめる。`after_reset` と `flow.update` は、`/account.json` や PUT と PATCH の違いで見張りから外れないよう `{ methods: [PUT, PATCH], path: /account, any_extension: true }` と書ける (ADR 0124)。`_method=put` で更新を送るアプリ (Rails など) は、nginx の行では申し込みと同じ POST に見えるので、`flow.sources` にアプリの行のソース (`request_lines`) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする。本人の遅い更新の `no_link` は `link_window` で直し、`window` は広げない (ADR 0113)
+   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、名前・メール・パスワードなどを 1 つの入口でまとめて更新するアプリは、その入口を `email_change` でなく `account_update` に書き、自分の再設定が当たるかを 2. のクエリで確かめる。`after_reset` と `flow.update` は、`/account.json` や PUT と PATCH の違いで見張りから外れないよう `{ methods: [PUT, PATCH], path: /account, any_extension: true }` と書ける (ADR 0124)。`_method=put` で更新を送るアプリ (Rails など) は、nginx の行では申し込みと同じ POST に見えるので、`flow.sources` にアプリの行のソース (`request_lines`) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする。本人の遅い更新の `no_link` は `link_window` で直し、`window` は広げない (ADR 0113)。リンクを開いた直後に別のネットワークから更新する本人の `no_link` は `flow.link_near` (1m〜10m、`window` 以下。値の例 `2m`) で直す。日の値は分の箱なので、本当の間隔は最大で `link_near` + 59 秒。長くするほど、リンクを踏まずに更新だけを送る攻撃が、他人のリンクの直後に偶然に当たって本人の形になる機会が増える (ADR 0125)
 
 ## 片付け
 

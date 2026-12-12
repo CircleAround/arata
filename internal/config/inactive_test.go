@@ -337,6 +337,60 @@ func TestUserInactiveAccessFlowLinkWindow(t *testing.T) {
 	}
 }
 
+// flow.link_near (ADR 0125): 別のまとまりのリンクを、最初の更新の直前に探す近さ。分の単位で 1m〜10m、window 以下。書かなければ見ない。
+func TestUserInactiveAccessFlowLinkNear(t *testing.T) {
+	src := railsRequest + actorStateBlock
+	flow := "    flow:\n      sources: [web]\n" +
+		"      request: [{ method: POST, path: /password/reset }]\n" +
+		"      link: [{ method: GET, path: /password/reset/edit }]\n" +
+		"      update: [{ method: PUT, path: /password/reset }]\n" +
+		"      max_update_attempts: 5\n"
+	load := func(extra string) (ResetFlow, error) {
+		cfg, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+flow+extra))
+		if err != nil {
+			return ResetFlow{}, err
+		}
+		return cfg.Checks.UserInactiveAccess.Flow, nil
+	}
+	// 決定 (ADR 0125): 書かなければ 0 (見ない。暗黙の既定を持たない。ADR 0014)
+	f, err := load("      window: 15m\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.LinkNearDuration() != 0 {
+		t.Fatalf("link_near を書かなければ 0: %v", f.LinkNearDuration())
+	}
+	for _, c := range []struct {
+		extra string
+		want  time.Duration
+	}{
+		{"      window: 15m\n      link_near: 2m\n", 2 * time.Minute},
+		{"      window: 15m\n      link_near: 1m\n", time.Minute},
+		{"      window: 15m\n      link_near: 10m\n", MaxFlowLinkNear},
+		{"      window: 3m\n      link_near: 3m\n", 3 * time.Minute},
+	} {
+		f, err := load(c.extra)
+		if err != nil || f.LinkNearDuration() != c.want {
+			t.Errorf("%q: %v %v", c.extra, f.LinkNearDuration(), err)
+		}
+	}
+	for _, c := range []struct{ name, extra string }{
+		{"上限を超える", "      window: 15m\n      link_near: 11m\n"},
+		{"分の単位でない", "      window: 15m\n      link_near: 90s\n"},
+		{"0", "      window: 15m\n      link_near: 0m\n"},
+		{"window より長い", "      window: 2m\n      link_near: 3m\n"},
+		{"解釈できない", "      window: 15m\n      link_near: soon\n"},
+	} {
+		if _, err := load(c.extra); err == nil || !strings.Contains(err.Error(), "flow: link_near") {
+			t.Errorf("%s: got %v, want error containing flow: link_near", c.name, err)
+		}
+	}
+	// link_near だけを書いても flow を書いたことになる (sources が要る)
+	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+"    flow:\n      link_near: 2m\n")); err == nil || !strings.Contains(err.Error(), "flow: sources is required") {
+		t.Errorf("link_near だけ: %v", err)
+	}
+}
+
 // after_reset.account_update (ADR 0107 の追記): 1 つの入口で名前・メール・パスワードなどをまとめて更新するアプリの、項目を問わない種類。
 // アカウントの変更として扱い、種類の並びの最後に足す (既存の順は変えない)。合計の上限にも数える。パスは架空。
 func TestUserInactiveAccessAfterResetAccountUpdate(t *testing.T) {

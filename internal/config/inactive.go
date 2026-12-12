@@ -82,13 +82,16 @@ type ResetFlow struct {
 	// LinkWindow は再設定の成功の前に、申し込み (request) とリンク (link) を遡って探す窓 (ADR 0113。分の単位で window〜24h)。
 	// 書かなければ window と同じ (ADR 0113 の 2 節。今の動きのまま)。アプリの再設定トークンの有効時間に合わせる (それより前のリンクは同じトークンではあり得ない)
 	LinkWindow string `yaml:"link_window,omitempty"`
+	// LinkNear は、再設定と同じまとまりにリンクが無いとき、別のまとまりのリンクを、最初の更新の直前に探す近さ (ADR 0125。分の単位で 1m〜10m、window 以下)。
+	// 書かなければ見ない (今の動きのまま。no_link)。日の値は分の箱なので、本当の間隔は最大で link_near + 59 秒
+	LinkNear string `yaml:"link_near,omitempty"`
 	// MaxUpdateAttempts は、窓の中の update がこの数以上なら update_repeat (本人の入力の誤りは数回)。
 	MaxUpdateAttempts int `yaml:"max_update_attempts,omitempty"`
 }
 
 // IsZero は flow を書いていないか。
 func (f ResetFlow) IsZero() bool {
-	return len(f.Sources) == 0 && len(f.Request) == 0 && len(f.Link) == 0 && len(f.Update) == 0 && f.Window == "" && f.LinkWindow == "" && f.MaxUpdateAttempts == 0
+	return len(f.Sources) == 0 && len(f.Request) == 0 && len(f.Link) == 0 && len(f.Update) == 0 && f.Window == "" && f.LinkWindow == "" && f.LinkNear == "" && f.MaxUpdateAttempts == 0
 }
 
 // Enabled は flow を書いたか (検証済みなら、書いたときは sources がある)。
@@ -119,6 +122,16 @@ func (f ResetFlow) LinkWindowString() string {
 	}
 	return f.LinkWindow
 }
+
+// LinkNearDuration は link_near の期間。書かなければ 0 (見ない。ADR 0125)。
+func (f ResetFlow) LinkNearDuration() time.Duration {
+	d, _ := ParseDuration(f.LinkNear)
+	return d
+}
+
+// MaxFlowLinkNear は flow.link_near の上限 (ADR 0125)。
+// 決定: 回線の切り替えでリンクと更新の送り元が変わるのは数十秒の間。近さを長くするほど、他人のリンクが偶然に当たる機会が増える
+const MaxFlowLinkNear = 10 * time.Minute
 
 // MaxFlowWindow は flow.window の上限。
 const MaxFlowWindow = time.Hour
@@ -159,6 +172,15 @@ func (f ResetFlow) validate() error {
 		}
 		if lw < f.WindowDuration() {
 			return fmt.Errorf("flow: link_window %q must not be shorter than window %q (leave it out to use window)", f.LinkWindow, f.Window)
+		}
+	}
+	if f.LinkNear != "" {
+		ln, err := ParseDuration(f.LinkNear)
+		if err != nil || ln < time.Minute || ln%time.Minute != 0 || ln > MaxFlowLinkNear {
+			return fmt.Errorf("flow: link_near %q must be whole minutes between 1m and 10m (e.g. 2m)", f.LinkNear)
+		}
+		if ln > f.WindowDuration() {
+			return fmt.Errorf("flow: link_near %q must not be longer than window %q", f.LinkNear, f.Window)
 		}
 	}
 	if f.MaxUpdateAttempts < 1 || f.MaxUpdateAttempts > 100 {
