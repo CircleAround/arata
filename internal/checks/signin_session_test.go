@@ -335,3 +335,149 @@ func TestSigninSessionLoginThenRefreshInWindow(t *testing.T) {
 		})
 	}
 }
+
+// near_prefix (ADR 0126): 新しい /24・/48 が主体の平常帯に無くても、平常帯の送り元と同じ広い帯 (/16・/32) の中なら high でなく medium。
+// 書かなければ今までどおり high。alice の平常帯は会社 (203.0.113.0/24)・携帯の回線 (10.20.30.0/24)・IPv6 (2001:db8:1::/48)。
+const (
+	siMobile   = "10.20.30.0/24"
+	siMobileV6 = "2001:db8:1::/48"
+)
+
+// days は、平常帯の値のある日数と、収集し終えた日数 (min_baseline_days の 7 未満なら平常帯が短い)。
+func seedNearScenario(t *testing.T, days int) *store.Dir {
+	st := newStore(t)
+	s := &signinSeed{t: t, st: st}
+	s.baseline(siAlice, days, 2, siOffice, siMobile, siMobileV6)
+	s.baseline(siBob, days, 2, "10.99.1.0/24") // ほかの主体の平常帯は使わない
+	coverage(t, st, days)
+	login := func(id string) {
+		s.token(at(19, 8), siAlice, siSession(id), record.GrantAuthorizationCode, "203.0.113.10", "true", "")
+	}
+	refresh := func(hour int, id, ip string) {
+		s.token(at(20, hour), siAlice, siSession(id), record.GrantRefreshToken, ip, "true", "")
+	}
+	// G: 平常帯に無い /24 だが、平常帯の携帯の回線と同じ /16
+	login("11111111")
+	refresh(10, "11111111", "10.20.99.5")
+	// H: 平常帯のどの /16 にも無い (bob の平常帯にはある)
+	login("22222222")
+	refresh(11, "22222222", "10.99.1.1")
+	// I: 同じ /16 の /24 と、広い帯の外の /24 の両方 → 重い側
+	login("33333333")
+	refresh(12, "33333333", "10.20.98.5")
+	refresh(13, "33333333", "10.99.1.1")
+	// J: 平常帯にある /24 (今の low のまま)
+	login("44444444")
+	refresh(14, "44444444", "10.20.30.200")
+	// K: IPv6。平常帯と同じ /32 の別の /48
+	login("55555555")
+	refresh(15, "55555555", "2001:db8:2::1")
+	// L: IPv6。平常帯の /32 の外
+	login("66666666")
+	refresh(16, "66666666", "fd12:3456:1::1")
+	// M: セッションの始まりが lookback の外 (平常帯だけと比べる形) で、同じ /16
+	refresh(17, "77777777", "10.20.97.1")
+	return st
+}
+
+func nearKey(id string) string { return siAlice + "|" + siUUID(id) + "|" + signinFormNewPrefix }
+
+func nearCheck(on bool) SigninSession {
+	c := signinCheck("3d")
+	c.Config.NearPrefix = on
+	return c
+}
+
+func TestSigninSessionNearPrefix(t *testing.T) {
+	eval := func(on bool, collected int) map[string]Observation {
+		t.Helper()
+		obs, err := nearCheck(on).Evaluate(context.Background(), seedNearScenario(t, collected), appWindow, &allowlist.List{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return obsByKey(obs)
+	}
+	sevs := func(by map[string]Observation) map[string]Severity {
+		got := map[string]Severity{}
+		for k, o := range by {
+			if o.Data["form"] == signinFormNewPrefix {
+				got[strings.TrimPrefix(strings.TrimSuffix(k, "-2222-3333-4444-555555555555|new_prefix"), siAlice+"|")] = o.Severity
+			}
+		}
+		return got
+	}
+
+	// 書かなければ今の動きのまま (ADR 0014)。data にも足さない
+	off := eval(false, 14)
+	if got, want := sevs(off), (map[string]Severity{"11111111": High, "22222222": High, "33333333": High, "44444444": Low, "55555555": High, "66666666": High, "77777777": High}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("near_prefix off:\n got  %v\n want %v", got, want)
+	}
+	for k, o := range off {
+		if _, has := o.Data["in_principal_baseline_wide"]; has {
+			t.Errorf("near_prefix off: %s has in_principal_baseline_wide", k)
+		}
+	}
+
+	on := eval(true, 14)
+	if got, want := sevs(on), (map[string]Severity{"11111111": Medium, "22222222": High, "33333333": High, "44444444": Low, "55555555": Medium, "66666666": High, "77777777": Medium}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("near_prefix on:\n got  %v\n want %v", got, want)
+	}
+	for id, want := range map[string][2]bool{ // in_principal_baseline, in_principal_baseline_wide
+		"11111111": {false, true}, "22222222": {false, false}, "33333333": {false, false}, "44444444": {true, true},
+		"55555555": {false, true}, "66666666": {false, false}, "77777777": {false, true},
+	} {
+		d := on[nearKey(id)].Data
+		if d["in_principal_baseline"] != want[0] || d["in_principal_baseline_wide"] != want[1] || d["baseline_short"] != false {
+			t.Errorf("%s data: in_principal_baseline %v, in_principal_baseline_wide %v, baseline_short %v", id, d["in_principal_baseline"], d["in_principal_baseline_wide"], d["baseline_short"])
+		}
+	}
+	g := on[nearKey("11111111")]
+	if !reflect.DeepEqual(g.Data["new_prefixes"], []string{"10.20.99.0/24"}) || !strings.Contains(g.Summary, "広い帯") || strings.Contains(on[nearKey("22222222")].Summary, "広い帯") {
+		t.Errorf("G: %v %q / H: %q", g.Data["new_prefixes"], g.Summary, on[nearKey("22222222")].Summary)
+	}
+	if m := on[nearKey("77777777")].Data; m["first_outside_lookback"] != true {
+		t.Errorf("M data: %v", m)
+	}
+	// 重大度が違えば Fingerprint も違う (下げた物が後で high になれば出直す)
+	if g.Fingerprint == off[nearKey("11111111")].Fingerprint {
+		t.Error("medium and high must not share a fingerprint")
+	}
+
+	// baseline_short との重なり: どちらも medium が底 (2 段は下げない)。広い帯の外も medium (今までどおり)
+	short := eval(true, 3)
+	if got, want := sevs(short), (map[string]Severity{"11111111": Medium, "22222222": Medium, "33333333": Medium, "44444444": Low, "55555555": Medium, "66666666": Medium, "77777777": Medium}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("near_prefix on, baseline short:\n got  %v\n want %v", got, want)
+	}
+	if d := short[nearKey("11111111")].Data; d["baseline_short"] != true || d["in_principal_baseline_wide"] != true {
+		t.Errorf("short G data: %v", d)
+	}
+	if d := short[nearKey("22222222")].Data; d["baseline_short"] != true || d["in_principal_baseline_wide"] != false {
+		t.Errorf("short H data: %v", d)
+	}
+}
+
+// near_prefix で下げた medium は、同じ Key のまま、後から広い帯の外の送り元が増えれば high になる (ADR 0126 の 4 節)。
+// 片付けの表は medium を「上がる余地なし」のままにする (平常帯が短い間の medium は上がらない。一部の Key だけ上がる行は守りの側に倒す)。
+// high になった観測は重大度と Fingerprint が違うので、resolve・snooze の後でも出直す (ADR 0103)。
+func TestSigninSessionNearPrefixThenOutside(t *testing.T) {
+	st := seedNearScenario(t, 14)
+	c := nearCheck(true)
+	before, err := c.Evaluate(context.Background(), st, appWindow, &allowlist.List{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &signinSeed{t: t, st: st, n: 100}
+	s.token(at(21, 1), siAlice, siSession("11111111"), record.GrantRefreshToken, "10.99.1.1", "true", "")
+	after, err := c.Evaluate(context.Background(), st, appWindow, &allowlist.List{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := nearKey("11111111")
+	b, a := obsByKey(before)[key], obsByKey(after)[key]
+	if b.Severity != Medium || a.Severity != High || a.Data["in_principal_baseline_wide"] != false || a.Fingerprint == b.Fingerprint {
+		t.Fatalf("before %s %q, after %s %q (%v)", b.Severity, b.Fingerprint, a.Severity, a.Fingerprint, a.Data)
+	}
+	if r, ok := TriageRowOf("signin_session", key, Medium); !ok || r.Escalates || contains(r.Allowed, TriageAck) {
+		t.Fatalf("medium must stay without ack: %+v", r)
+	}
+}

@@ -216,6 +216,7 @@ checks:
 		"missing_param checks.probe_paths.min_baseline_days |7",
 		"missing_param checks.probe_paths.top_ip_min_count |5",
 		"missing_param checks.signin_session.session_lookback |3d", // 既定が無いので節ごと無くても出す (ADR 0092)
+		"missing_param checks.signin_session.near_prefix |false",   // 書くまで使わない (ADR 0126)
 		"missing_key audit_account |\"<12 桁のアカウント ID>\" か none",
 		"missing_key ip_list |active: 7d, reasons: waf_block / probe / sign_in_failure",
 		"unknown_key profiles.daily.overide |",
@@ -496,17 +497,29 @@ func TestDiffNoDefaultParam(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var found bool
+	var found, foundNear bool
 	for _, it := range items {
 		if it.Kind == DiffMissingParam {
-			if it.Path != "checks.signin_session.session_lookback" || it.Template != "3d" || !strings.Contains(it.Detail, "skip") {
+			switch {
+			case it.Path == "checks.signin_session.session_lookback" && it.Template == "3d" && strings.Contains(it.Detail, "skip"):
+				found = true
+			// near_prefix (ADR 0126) も既定を持たない。書かなくてもチェックは動き、下げないだけ。雛形は false を書く
+			case it.Path == "checks.signin_session.near_prefix" && it.Template == "false" && strings.Contains(it.Detail, "書くまで使わない") && strings.Contains(it.Detail, "/16"):
+				foundNear = true
+			default:
 				t.Errorf("unexpected missing_param: %+v", it)
 			}
-			found = true
 		}
 	}
-	if !found {
-		t.Fatalf("missing session_lookback is not reported: %+v", items)
+	if !found || !foundNear {
+		t.Fatalf("missing session_lookback / near_prefix is not reported: %+v", items)
+	}
+	if !strings.Contains(full, "    near_prefix: false ") {
+		t.Fatal("the template must write near_prefix: false")
+	}
+	on := strings.Replace(full, "    near_prefix: false ", "    near_prefix: true ", 1)
+	if items, err := Diff([]byte(on), reg); err != nil || len(items) != 0 {
+		t.Fatalf("near_prefix: true must not be reported as changed: %+v %v", items, err)
 	}
 	// どのプロファイルでも動かないなら出さない
 	items, _ = Diff([]byte("profiles:\n  daily:\n    checks: [root_usage]\naudit_account: none\nip_list: {}\n"), reg)

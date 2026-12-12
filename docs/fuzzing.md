@@ -104,6 +104,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/collect/cloudtrail` | `FuzzNormalizeEvent` `FuzzRoleARNFromSession` `FuzzReadTrailFile` | イベントの本文 (JSON)、ARN、trail の S3 のファイル (gzip の JSON) | 取り出す値の型と上限。セッション名を主体に残さない。キーのハッシュは決まった記録 (発行の 3 種類と AssumedRole の記録) にだけ付き、キーそのものは残さない (ADR 0076・0081)。ファイルの誤りは中身の誤りだけで、解いた大きさの上限を超えて読まず、管理イベント以外を管理イベントにしない |
 | | `FuzzPublicStatements` | バケットポリシー、CIDR | 公開の判定が見逃す側に倒れない (条件を外す・公開のステートメントを足す・広い CIDR・否定の演算子) |
 | `internal/record` `internal/report` | `FuzzMask` `FuzzFindingMasksIdentity` | 任意の文字列の間に置いたメールアドレス・セッション名 | レポートに元の形で残らない。冪等 |
+| `internal/record` | `FuzzSourceWidePrefix` | 平常帯の送信元 (ストアの集計のキー。元はログの IP) とログの IP (signin_session の `near_prefix`。ADR 0126) | 通すのは `SourcePrefix` の形 (端数の無い /24・/48) だけ。出す帯は /16・/32 で元の範囲を含み、それより広げない。IP として読める値は必ず広い帯にでき、その IP を含む |
 | `internal/report/schema` | `FuzzParse` `FuzzMarkdownLogValues` | report.json、ログ由来の値 | 読めたものは書き直しても同じ。report.md の行を増やせない (run と期間レポート) |
 | `internal/ja4` | `FuzzParse` | WAF のログの JA4 (`ja4Fingerprint`。ADR 0100) | 形に合う値だけを読む (`Valid` と一致)。読んだ値の proto は 3 つ、数は 0〜99、ALPN は 2 文字、a 部と b 部は元の頭の 23 文字 |
 | | `FuzzMatchPattern` | 設定の `client_mismatch.families[].ja4`・allowlist の `client_fingerprints` の書き方と、WAF のログの JA4 (ADR 0100 の追記) | 当たるのは、形の正しい JA4 と書き方 (`ValidPattern`) だけ。全体は完全一致、a 部と b 部は頭の 23 文字、b 部だけは 12〜23 文字目の一致 (c 部の同じ値では当たらない) |
