@@ -16,7 +16,7 @@
   - **high**: R と**強い印** 1 つ以上、または R と**弱い印** 2 つ以上。**medium**: R と弱い印 1 つ (hourly では鳴らず daily に残る。同じ日に印が増えれば high に上がる)
   - **N+D** (休眠のアカウントが、`return_gap` (既定 1 日) 以上空けて、直前の `reset_window` に auth の成功の行なしに戻った): 強い X と重なれば high、弱い X と重なれば medium
   - 強い印: **強い X** (下)、**有効でない状態のアカウント** (`inactive_state`。同じ日に `states` の状態の actor の行を持つ)、**リンクを開かない再設定** (`no_link`)・**更新の繰り返し** (`update_repeat`。中継・共有のまとまりでは見ない) (この 2 つは `flow` を書いたときだけ)、
-    **再設定の後の危ない書き込み** (`sensitive_after`。`after_reset` に書いた入口への、再設定の後 `reset_window` の中の通った要求。本人の形 (`owner_shape: yes`) なら**弱い**。ただしアカウントの変更 (`email_change`・`password_change`・`link_change`) が再設定と**別のまとまり** (/24・/64・中継の事業者) から来たら強いまま。ADR 0115)
+    **再設定の後の危ない書き込み** (`sensitive_after`。`after_reset` に書いた入口への、再設定の後 `reset_window` の中の通った要求。本人の形 (`owner_shape: yes`) なら**弱い**。ただしアカウントの変更 (`email_change`・`password_change`・`link_change`・`account_update`) が再設定と**別のまとまり** (/24・/64・中継の事業者) から来たら強いまま。ADR 0115)
   - 弱い印: **弱い X**、**休眠** (`dormant`。休眠の後に戻る本人は再設定から戻ることが多い)、**別の送り元からの申し込み** (`request_elsewhere`。リンクはあるが同じまとまりからの申し込みが無い。別の端末でメールを開く本人も多い)。再設定の送り元が中継の出口 (`icloud_relay`) なら印にしない (メールのアプリから中継を使うブラウザに移れば送り元が変わる。ADR 0119)。そのときも `flow.request_elsewhere: true` と `flow.request_elsewhere_unmarked: relay` が残り、本人の形にはならない (中継の弱い X は残る)
   - **X (怪しい送り元)** は、再設定か利用の送り元が、次のどれかに当たるとき。allowlist の `source_ips` の送り元は X にしない
     - 匿名のネットワークの出口 (`anonymous`。`ip_ranges` の `tor_exit`): `checks.user_inactive_access.anonymous: true` (雛形の値) なら**強い**、書かなければ弱い。中継・共有でも強い
@@ -64,7 +64,7 @@
    `reset_many` があれば同じ送り元が再設定したほかの id を、`multi_source` があれば同じ利用者・同じ日の user_multi_source の `sources` と `block_hint` を見る。
    `relay` があれば、その送り元は中継の出口 (止めると、同じ出口の正規の利用者も止まる)。`not_x` の理由は弱い材料として見る。
    `anonymous` は匿名のネットワーク (Tor の出口) からの再設定か利用。`no_link` は、メールのリンクを開かずに更新が通っている (token を別の手で得たか、再設定の API の穴を疑う)。
-   `sensitive_after` があれば、`after_reset.kinds` のどの種類かを見て、送った宛先・変えたメールアドレスをアプリの側で確かめてもらう (arata は値を持たない。`after_reset` は時の単位の概数で、同じ時の再設定の前の書き込みも数えうるので、2. のクエリで前後を見る)。`owner_shape: yes` で `sensitive_after=strong` は、メール・パスワード・連携の変更が再設定と別の場所から来た形 (再設定のメールを開いた端末と、奪い切る端末が別)。変えたメールアドレスが本人のものかを先に確かめてもらう
+   `sensitive_after` があれば、`after_reset.kinds` のどの種類かを見て、送った宛先・変えたメールアドレスをアプリの側で確かめてもらう (arata は値を持たない。`after_reset` は時の単位の概数で、同じ時の再設定の前の書き込みも数えうるので、2. のクエリで前後を見る)。`owner_shape: yes` で `sensitive_after=strong` は、メール・パスワード・連携の変更が再設定と別の場所から来た形 (再設定のメールを開いた端末と、奪い切る端末が別)。変えたメールアドレスが本人のものかを先に確かめてもらう。`account_update` (アカウントの情報の更新) は、どの項目を変えたかを示さない。メールやパスワードを変えたかは、アプリの側の記録で確かめてもらう
    `owner_shape: unknown` の medium は、同じ送り元から数分で申し込み → リンク → 更新と進んだかを 2. のクエリで見る (そうなら本人のことが多い)
    N があれば、その利用者に token を出した経路で auth の行の無いもの (再設定の API、メールの確認のリンク、モバイルの token の出し直しなど) を探す (`arata help ai user_id`)
 
@@ -91,7 +91,7 @@
 4. **片付け**: 片付けは下の「片付け」の節
 5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states`、通す作りの入口は `passed_exempt` (overrides では変えられない。
    変えた後に読んだ時から効く)。再設定の流れと書き込みの入口 (`flow`・`after_reset`。既定なし) は、アプリのルーティングから**画面と API の両方**の入口
-   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、自分の再設定が当たるかを 2. のクエリで確かめる。`after_reset` と `flow.update` は、`/account.json` や PUT と PATCH の違いで見張りから外れないよう `{ methods: [PUT, PATCH], path: /account, any_extension: true }` と書ける (ADR 0124)。`_method=put` で更新を送るアプリ (Rails など) は、nginx の行では申し込みと同じ POST に見えるので、`flow.sources` にアプリの行のソース (`request_lines`) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする。本人の遅い更新の `no_link` は `link_window` で直し、`window` は広げない (ADR 0113)
+   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、名前・メール・パスワードなどを 1 つの入口でまとめて更新するアプリは、その入口を `email_change` でなく `account_update` に書き、自分の再設定が当たるかを 2. のクエリで確かめる。`after_reset` と `flow.update` は、`/account.json` や PUT と PATCH の違いで見張りから外れないよう `{ methods: [PUT, PATCH], path: /account, any_extension: true }` と書ける (ADR 0124)。`_method=put` で更新を送るアプリ (Rails など) は、nginx の行では申し込みと同じ POST に見えるので、`flow.sources` にアプリの行のソース (`request_lines`) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする。本人の遅い更新の `no_link` は `link_window` で直し、`window` は広げない (ADR 0113)
 
 ## 片付け
 

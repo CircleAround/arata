@@ -394,6 +394,7 @@ func FuzzParseAfterGroupKey(f *testing.F) {
 	f.Add("user:1|password_change|192.0.2.7/24", 1.0)
 	f.Add("user:1|link_change|2001:db8::/64|x", 1e308)
 	f.Add("|email_change|192.0.2.0/24", math.Inf(1))
+	f.Add("user:1|account_update|198.51.100.0/24", 1.0)
 	kinds := config.AccountChangeKinds
 	f.Fuzz(func(t *testing.T, key string, v float64) {
 		user, kind, group, n, ok := parseAfterGroupKey(key, v, kinds)
@@ -653,4 +654,55 @@ func FuzzRequestElsewhereUnmarked(f *testing.F) {
 			t.Fatalf("印にしないことで本人の形が変わった")
 		}
 	})
+}
+
+// after_reset.account_update (ADR 0107 の追記): 項目を問わない更新の入口。通知の言葉は「アカウントの情報の更新」。
+// アカウントの変更として、本人の形でも別のまとまりから来たら強いまま (ADR 0115 の決まりと同じ)。値は架空。
+func TestResetFlowAccountUpdate(t *testing.T) {
+	for _, k := range config.AfterResetKinds {
+		if afterKindLabels[k] == "" {
+			t.Errorf("%s の通知の言葉が無い", k)
+		}
+	}
+	if afterKindLabels["account_update"] != "アカウントの情報の更新" {
+		t.Fatalf("label: %q", afterKindLabels["account_update"])
+	}
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	at := func(h, mi int) time.Time { return time.Date(2026, 10, 21, h, mi, 0, 0, time.UTC) }
+	m.put("2026-10-20", "app", cwlogs.MetricResetFlowHours, "", 24)
+	m.put(d, "app", cwlogs.MetricResetFlowHours, "", 24)
+	owner := func(ip string, h int) {
+		putStep(m, "request", ip, at(h, 0), 1)
+		putStep(m, "link", ip, at(h, 2), 1)
+		putStep(m, "update", ip, at(h, 3), 1)
+	}
+	// 本人の形 + 同じまとまりからの更新: medium (弱い)
+	putCand(m, d, "user:61", "R", at(1, 3), "", "reset", "192.0.2.61", "use", "192.0.2.61")
+	owner("192.0.2.61", 1)
+	putAfter(m, d, "user:61", map[string]float64{"writes": 1, "outbound": 0, "account_update": 1})
+	putAfterGroup(m, d, "user:61", "account_update", "192.0.2.0/24", 1)
+	// 本人の形 + 別のまとまりからの更新: high (強いまま)
+	putCand(m, d, "user:62", "R", at(2, 3), "", "reset", "192.0.2.62", "use", "192.0.2.62")
+	owner("192.0.2.62", 2)
+	putAfter(m, d, "user:62", map[string]float64{"writes": 2, "outbound": 0, "account_update": 2})
+	putAfterGroup(m, d, "user:62", "account_update", "192.0.2.0/24", 1)
+	putAfterGroup(m, d, "user:62", "account_update", "203.0.113.0/24", 1)
+	ck := flowCheck(t, st, d)
+	ck.Config.AfterReset = config.AfterReset{Outbound: []config.Endpoint{{Method: "POST", Path: "/messages"}}, AccountUpdate: []config.Endpoint{{Method: "PUT", Path: "/account"}}}
+	got := evaluate(t, ck, st, strengthAllowlist(t))
+	o := got["user:61|"+d]
+	if o.Severity != Medium || marksOf(o) != "sensitive_after=weak" || o.Data["owner_shape"] != "yes" {
+		t.Errorf("同じまとまり: %v %s %v\n%s", o.Severity, marksOf(o), o.Data["owner_shape"], o.Summary)
+	}
+	if !strings.Contains(o.Summary, "再設定の後の書き込み 1 件 (アカウントの情報の更新 1)") {
+		t.Errorf("summary: %s", o.Summary)
+	}
+	if a, _ := o.Data["after_reset"].(map[string]any); a == nil || fmt.Sprint(a["kinds"]) != "map[account_update:1 outbound:0]" {
+		t.Errorf("after_reset: %#v", o.Data["after_reset"])
+	}
+	if o := got["user:62|"+d]; o.Severity != High || marksOf(o) != "sensitive_after=strong" || o.Data["owner_shape"] != "yes" {
+		t.Errorf("別のまとまり: %v %s %v\n%s", o.Severity, marksOf(o), o.Data["owner_shape"], o.Summary)
+	}
 }

@@ -123,7 +123,7 @@ func TestCollectActivityAfterReset(t *testing.T) {
 		}
 	}
 	for k := range m {
-		if strings.Contains(k, "password_change") || strings.Contains(k, "link_change") {
+		if strings.Contains(k, "password_change") || strings.Contains(k, "link_change") || strings.Contains(k, "account_update") {
 			t.Errorf("書いていない種類を出した: %s", k)
 		}
 	}
@@ -235,6 +235,79 @@ func TestCollectAfterResetGroups(t *testing.T) {
 			if strings.Contains(k, ip) {
 				t.Errorf("key に IP をそのまま入れた: %s", k)
 			}
+		}
+	}
+}
+
+// after_reset.account_update (ADR 0107 の追記): 項目を問わない更新の入口も、ほかの種類と同じ形で数え、送り元のまとまりごとにも出す (アカウントの変更)。
+// 書かない設定では、クエリと日の値に何も足さない (今のゴールデンが変わらないことと合わせて固定する)。値はすべて架空。
+func TestActivityAfterResetAccountUpdate(t *testing.T) {
+	c := activityChecks()
+	c.UserInactiveAccess.AfterReset = config.AfterReset{
+		Outbound:      []config.Endpoint{{Method: "POST", Path: "/messages"}},
+		AccountUpdate: []config.Endpoint{{Methods: []string{"PUT", "PATCH"}, Path: "/account", AnyExtension: true}},
+	}
+	col, err := New(signalSource(), c, &cwlogstest.Fake{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := col.activityQuery()
+	if err != nil {
+		t.Fatal(err)
+	}
+	(&cwlogstest.Sim{}).Rows(q.Query, now, now, nil)
+	checkGolden(t, "activity_after_account_update_query.golden", q.Query+"\n")
+	if !strings.Contains(q.Query, "count(a_r_account_update) as "+AfterCol("account_update")) {
+		t.Fatalf("account_update の列が無い:\n%s", q.Query)
+	}
+	// 書かない設定のクエリには、この種類の名前が 1 つも無い
+	for _, a := range []config.AfterReset{{}, afterChecks().UserInactiveAccess.AfterReset} {
+		p, err := ActivityQueryWith(col.prof, nil, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(p.Query, "account_update") {
+			t.Fatalf("account_update を書かない A に列がある:\n%s", p.Query)
+		}
+	}
+
+	var ev []cwlogstest.Event
+	n := 0
+	add := func(at time.Time, method, uri, ip string, status int, extra ...string) {
+		n++
+		ev = append(ev, userReq(at, rid(n), method, uri, ip, status, extra...)...)
+	}
+	add(day21(2, 10, 0), "PUT", "/password/reset", "198.51.100.30", 302, "auth result=success kind=user id=90 via=reset")
+	add(day21(2, 12, 0), "PATCH", "/account", "198.51.100.31", 200, "actor kind=user id=90")
+	add(day21(2, 13, 0), "PUT", "/account.json", "203.0.113.40", 200, "actor kind=user id=90")
+	add(day21(2, 14, 0), "PUT", "/account", "203.0.113.40", 422, "actor kind=user id=90") // 拒まれた更新は数えない
+	sim := &cwlogstest.Sim{Events: ev}
+	f := &cwlogstest.Fake{}
+	f.On("as "+activityHits, sim.Response(nil))
+	col, err = New(signalSource(), c, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col.Now = func() time.Time { return activityNow }
+	col.Parts = &memParts{}
+	col.LastSeenRetentionDays = 400
+	col.Select(map[record.Kind]bool{record.KindHTTPUserActivity: true})
+	col.LastSeen = &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{"user:90": "2026-10-20"}}
+	sink := &sinkRecorder{}
+	if err := col.Collect(t.Context(), collect.Window{From: activityNow.Add(-time.Hour), To: activityNow}, sink); err != nil {
+		t.Fatal(err)
+	}
+	m := sink.metrics()
+	day := "2026-10-21|"
+	for k, want := range map[string]float64{
+		day + MetricSignalAfter + "|user:90|writes":                              2,
+		day + MetricSignalAfter + "|user:90|outbound":                            0,
+		day + MetricSignalAfter + "|user:90|account_update":                      2,
+		day + MetricSignalAfterGroup + "|user:90|account_update|198.51.100.0/24": 1,
+		day + MetricSignalAfterGroup + "|user:90|account_update|203.0.113.0/24":  1,
+	} {
+		if got, ok := m[k]; !ok || got != want {
+			t.Errorf("%s = %v (ok %v), want %v", k, got, ok, want)
 		}
 	}
 }
