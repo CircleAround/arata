@@ -84,6 +84,7 @@ type StoredNeeder interface {
 //     ただし不審な観測は observation (提案なし) として、提案しなかった理由と根拠の数字を添えて残す (不審な事実は必ず伝える)
 //   - 異なり IP 数は日ごとの値の最大 (日をまたいで足せないので下限の見積もり)
 //   - 前提で止めるルール (国・IP セット・Host 名・レートベース・IP の評判) と intended_block_rules に書いたルールの BLOCK は誤検知の候補にしない。
+//     intended_block_paths に書いたルール × パス (× メソッド) の BLOCK も同じ (ADR 0084 の追記)。
 //     パスの照合だけで止める自作のルールは review に下げ、finding にしない (ADR 0084)
 //   - 攻撃そのものの検知は waf_block_trend・probe_paths・login_bruteforce の finding が担う。ここは WAF の設定の観点に限る
 type WAFReview struct {
@@ -268,6 +269,22 @@ func blockBasis(rule record.SnapshotItem) string {
 	return rule.String("block_basis")
 }
 
+// intendedBlockPath は、BLOCK (ルール group とその中の inner・method・path) が intended_block_paths のどれかに当たるか (ADR 0084 の追記)。
+//
+// 決定: パスとメソッドは完全一致 (大小文字も区別する。接頭辞・glob にしない)。path は候補に出るパス (正規化した形) で、設定もその形で書く。
+// ルールは intended_block_rules と同じ当て方 (グループの名前だけの項目は中のルールすべて)。method と path はログ由来の値なので、比べるだけで解釈しない。
+func intendedBlockPath(items []config.IntendedBlockPath, group, inner, method, path string) bool {
+	for _, e := range items {
+		if e.Path != path || e.Method != "" && e.Method != method {
+			continue
+		}
+		if e.Rule == group || inner != "" && e.Rule == group+"/"+inner {
+			return true
+		}
+	}
+	return false
+}
+
 // falsePositives は「誤検知の疑い」: 探索パスではない正規化パスで、ルールの BLOCK が多数の異なる IP から来ている。
 func (r *reviewer) falsePositives(ctx context.Context) error {
 	cfg := r.c.Config
@@ -344,6 +361,8 @@ func (r *reviewer) falsePositives(ctx context.Context) error {
 			note(ReasonUndetermined, "ルールが WebACL の設定に無い")
 		case contains(cfg.IntendedBlockRules, group) || inner != "" && contains(cfg.IntendedBlockRules, group+"/"+inner):
 			note(ReasonExcludedByConfig, "intended_block_rules に書いたルール (多数の IP を止めるのが意図)")
+		case intendedBlockPath(cfg.IntendedBlockPaths, group, inner, method, path):
+			note(ReasonExcludedByConfig, "intended_block_paths に書いたルールとパスの組 (このパスを止めるのが意図)")
 		case rc.String("type") == account.WAFRuleRateBased:
 			note(ReasonExcludedByRule, "レートベースのルールの BLOCK は多数の IP からでも正常なことがある (レート制限の候補で扱う)")
 		case isIPSourceGroup(rc):
@@ -369,7 +388,7 @@ func (r *reviewer) falsePositives(ctx context.Context) error {
 			// COUNT を勧めず見直しにとどめ (review)、finding にもしない
 			p.Stage = StageReview
 			p.Summary = fmt.Sprintf("%s: パスで止める自作のルール %s が %s %s を直近 %d 日で %.0f 件 BLOCK (日ごとの異なり IP 最大 %.0f)。"+
-				"このパスを止めるのが意図かを見直す (意図なら intended_block_rules に書く。正規の画面ならルールのパスの条件を見直す)",
+				"このパスを止めるのが意図かを見直す (意図なら、このパスだけを intended_block_paths に書く。ルールの止めるパスすべてが意図なら intended_block_rules。正規の画面ならルールのパスの条件を見直す)",
 				acl, label, method, path, cfg.Days, n, maxIPs)
 			props = append(props, p)
 		default:

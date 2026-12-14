@@ -56,6 +56,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (account_suspension) | `FuzzAccountSuspension` | 凍結の日の値の key と値 (時・操作者。ログ由来。ADR 0106 の 2 節) | Key は `spike\|<admin・api_key・system>\|<日>` か `api_key\|<ID の形>\|<日>` で日は窓の日。急増は medium、API の鍵は high。data の時は 00〜23 の 2 桁だけ。証拠の段 `count` は 1 以上 |
 | `internal/checks` (waf_label_spike) | `FuzzWAFLabelSpike` | ラベルの時の値の key と値 (WebACL の名前は WAF の設定から。ADR 0106 の 3 節) | Key は `<labels のラベル>\|<日>` で日は窓の日、重大度は medium。data の時は 00〜23 の 2 桁だけで、by_hour の値はしきい値を超え、しきい値は min_count 以上 |
 | `internal/checks` (waf_review) | `FuzzLabelMatches` | WAF の設定のラベル・ルール名・LabelMatchStatement の鍵 | 前の名前空間を省いた鍵は、マネージドのグループのラベルにも WebACL の外のラベルにも一致しない (ADR 0070) |
+| `internal/checks` (waf_review) | `FuzzIntendedBlockPath` | 設定の `intended_block_paths` の項目と、日の値の key のルール・メソッド・パス (ログ由来。ADR 0084 の追記) | 設定が空なら当たらない。当たるのは完全一致だけ (パスの前後に足す・削ると当たらない、別のルール・別のメソッドに当たらない)。グループの項目は中のルールに当たり、中のルールの項目はほかに当たらない。検証を通ったパスは候補のパスの形 (`NormalizePath` で変わらない) |
 | | `FuzzQueryLiterals` | 設定の glob・接頭辞・正規表現 | Insights の `/.../` と `"..."` を抜け出さない。Go の regexp でも同じ意味 |
 | | `FuzzParseValues` | Insights の結果の値 | 時刻・日・件数 (有限で負でない)・IP の範囲 |
 | | `FuzzListedQueries` | 怪しい IP の一覧の IP (ストアから読む値。count_rule_status の listed。ADR 0069) | 文は 10,000 文字以内で、IP の並びの外は固定の部品と同じ。並びの要素はすべて `"<正規の形の IP>"`。数えた IP の数と要素の数が同じ |
@@ -71,6 +72,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzActivitySignals` | A の auth の列 (成功の auth の相手・手段・最後の分) と、R・N・D の組み立て (ADR 0098 の 2 節) | 最後の分は最初の分より前にならず同じ時の中。auth の相手は形に合い `none` でないときだけ、手段は相手のあるときだけ。印の組の key は R・N・D の決まった並びだけ (X は付けない)。候補は R のある組か N+D だけ。送り元は netip の正規の形。再設定の多い送り元の数は 2 以上。値は有限で負でない |
 | | `FuzzWAFManagedLabel` | 数える WAF のラベルの名前 (`checks.waf_managed_labels.labels`。ADR 0106 の 3 節) | 通った名前は `awswaf:` で始まり 200 文字の後ろまでで、引用符・逆斜線・空白・`\|`・`,` を含まない (クエリの文字列 `'…'` から抜け出せない) |
 | | `FuzzWAFPath` | 作成のパス・罠の入口のパス (`checks.signup_waf.creation_paths`・`trap_hit.waf_paths`。ADR 0106 の 4 節) | 通ったパスは `/` で始まり 201 文字までで、英数字と `/_.~%:@*-` だけ (クエリの `/…/` と `'…'` から抜け出せない) |
+| | `FuzzIntendedBlockPathValidate` | 意図した BLOCK のルールとパスの組 (`checks.waf_review.intended_block_paths`。ADR 0084 の追記) | 通った項目は、ルール名の形で、パスは `/` で始まり 512 バイト以内、glob (`*`)・クエリ・空白・制御文字・`\|`・ASCII でない文字を含まない。メソッドは空か大文字の英字 |
 | | `FuzzWAFLabelColumn` | 同じ名前を入れた waf_lines の列 (Sim で流す) | 文を Sim が読め、名前の項目 `"name":"<名前>"` のある要求だけを数え、要求の側の値 (JSON の中で `\"` になった同じ文字列) は数えない。件数は行の数を超えない |
 | | `FuzzSignupWAFPathRegex` | 作成のパス (`checks.signup_waf.creation_paths`。ADR 0106 の追記) | クエリの正規表現は Go でも読める。`*` と `:id` の無いパスはそれ自身と問い合わせ付きに当たり、`**` の無いパスは後ろに区間を足したもの (`<パス>/zz`) に当たらない (前方一致にしない) |
 | | `FuzzMatchGlob` | 設定の glob とログの要求のパス (endpoint_abuse・signup_burst・signup_waf・trap_hit・passed_exempt など。ADR 0112 の追記 2 節) | Go の照合 (`MatchGlob`) と、クエリに入れる 4 つの正規表現 (`EndpointPathRegex`・印の `flagRegex` と短い形の `flagRegexShort`・signup_waf の選択) が同じ答え。末尾の `**` を除いた最後の区間が空になれない glob では、`/` で始まるパスとその末尾に `/` を 1 つ足したものは同じ答えで、`/` を 2 つ足したものには当たらない |
