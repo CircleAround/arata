@@ -53,11 +53,14 @@ var observationReasonLabels = map[string]string{
 	"position_limit":     "数え漏れの可能性",
 }
 
+// kindLabel は種類の日本語の名前。対応表に無い種類は、その文字列を 1 行にしたもの。
+// 決定 (ADR 0041): 種類と段階は report.json の値なので、制御文字・改行を除いてから出す (知らない種類に改行を入れると、
+// waf-proposals.md に見出しを足せた。ファズ FuzzRankProposals で見つけた)。
 func kindLabel(kind string) string {
 	if l, ok := proposalKindLabels[kind]; ok {
 		return l
 	}
-	return kind
+	return oneLine(kind)
 }
 
 // evNum は evidence の数値 (無ければ空)。
@@ -318,8 +321,8 @@ func ProposalsMarkdown(in *Input, writeups map[string]Writeup, notice string) st
 		if stage == "" {
 			stage = p.Stage
 		}
-		fmt.Fprintf(&b, "\n## %s. %s (%s)\n\n", proposalID(i), kindLabel(p.Kind), stage)
-		fmt.Fprintf(&b, "- 種類: %s\n- 対象: %s\n- 概要: %s\n", p.Kind, oneLine(joinNonEmptyWith(" / ", p.WebACL, p.Rule, p.RuleInGroup, strings.TrimSpace(p.Method+" "+p.Path))), oneLine(p.Summary))
+		fmt.Fprintf(&b, "\n## %s. %s (%s)\n\n", proposalID(i), kindLabel(p.Kind), oneLine(stage))
+		fmt.Fprintf(&b, "- 種類: %s\n- 対象: %s\n- 概要: %s\n", oneLine(p.Kind), oneLine(joinNonEmptyWith(" / ", p.WebACL, p.Rule, p.RuleInGroup, strings.TrimSpace(p.Method+" "+p.Path))), oneLine(p.Summary))
 		fmt.Fprintf(&b, "- 根拠: %s\n", rawEvidence(p))
 		w, ok := writeups[proposalID(i)]
 		next := ""
@@ -348,7 +351,7 @@ func ProposalsMarkdown(in *Input, writeups map[string]Writeup, notice string) st
 	if len(obs) > 0 {
 		b.WriteString("\n## 観察 (提案はしないが気づいたこと)\n\n")
 		for _, p := range obs {
-			fmt.Fprintf(&b, "- [%s / %s] %s\n", p.About, p.Reason, oneLine(p.Summary))
+			fmt.Fprintf(&b, "- [%s / %s] %s\n", oneLine(p.About), oneLine(p.Reason), oneLine(p.Summary))
 		}
 	}
 	if len(status) > 0 {

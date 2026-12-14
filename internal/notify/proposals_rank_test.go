@@ -429,6 +429,8 @@ func FuzzRankProposals(f *testing.F) {
 {"kind":"observation","about":"challenge_impact"},{"kind":"observation","reason":"below_threshold"},{"kind":"rate_limit_tight","evidence":{"max_per_5min":[1]}}]`))
 	f.Add([]byte(`[{"kind":"probe_allowed","evidence":{"count":1}},{"kind":"probe_allowed","evidence":{"count":1}},{"kind":"probe_allowed"},{"kind":"probe_allowed","evidence":{"count":2}}]`))
 	f.Add([]byte(`[]`))
+	// 種類・段階・理由に改行と制御文字 (waf-proposals.md に見出しを足そうとする形)
+	f.Add([]byte(`[{"kind":"x\n## p9. 偽の見出し","stage":"s\n## p8. 偽","summary":"a"},{"kind":"observation","about":"a\n## p7. 偽","reason":"r\b\n- 次の一手: 偽","summary":"b"}]`))
 	base := fuzzGoldenInput(f, false)
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		var ps []schema.Proposal
@@ -539,6 +541,16 @@ func FuzzRankProposals(f *testing.F) {
 		md := ProposalsMarkdown(in, nil, "")
 		if n := strings.Count(md, "\n- 次の一手: "); n != len(props) {
 			t.Errorf("waf-proposals.md の提案が %d 件 (全部で %d 件)", n, len(props))
+		}
+		// report.json の値 (種類・段階・理由) で、waf-proposals.md に見出しや制御文字を足せない
+		if n := strings.Count(md, "\n## p"); n != len(props) {
+			t.Errorf("waf-proposals.md の提案の見出しが %d 個 (提案は %d 件)", n, len(props))
+		}
+		for _, r := range md {
+			if invisible(r, true) {
+				t.Errorf("waf-proposals.md に目に見えない文字 %U がある", r)
+				break
+			}
 		}
 	})
 }

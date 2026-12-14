@@ -320,7 +320,7 @@ func proposalBody(props []schema.Proposal, writeups map[string]Writeup, level in
 		if stage == "" {
 			stage = p.Stage
 		}
-		out = append(out, "", fmt.Sprintf("• *[%s / %s]* %s", Escape(p.Kind), Escape(stage), Escape(oneLine(p.Summary))))
+		out = append(out, "", fmt.Sprintf("• *[%s / %s]* %s", Escape(oneLine(p.Kind)), Escape(oneLine(stage)), Escape(oneLine(p.Summary))))
 		if ev := evidenceText(p); ev != "" {
 			out = append(out, "    根拠: "+ev)
 		}
