@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -83,11 +84,16 @@ func TestBedrockErrors(t *testing.T) {
 	b = fakeBedrock(t, func(w http.ResponseWriter, _ *http.Request) { reply(w, "max_tokens", `{"headline": "途中`) })
 	if _, err := b.Summarize(context.Background(), "s", []byte("{}")); err == nil || !strings.Contains(err.Error(), "cut at 4096 tokens") {
 		t.Fatalf("max_tokens: %v", err)
+	} else if !errors.Is(err, ErrTruncated) {
+		// 決定 (ADR 0024 の追記): 長さの上限で切れた応答は、文の照合でなく sentinel で見分ける
+		t.Fatalf("max_tokens must be ErrTruncated: %v", err)
 	}
 
 	b = fakeBedrock(t, func(w http.ResponseWriter, _ *http.Request) { reply(w, "end_turn", "  ") })
 	if _, err := b.Summarize(context.Background(), "s", []byte("{}")); err == nil || !strings.Contains(err.Error(), "empty response") {
 		t.Fatalf("empty: %v", err)
+	} else if errors.Is(err, ErrTruncated) {
+		t.Fatalf("an empty response is not a truncated one: %v", err)
 	}
 }
 
@@ -133,5 +139,18 @@ func TestMarketplaceAccessDenied(t *testing.T) {
 	}
 	if MarketplaceAccessDenied(nil) {
 		t.Fatal("nil")
+	}
+}
+
+// notify は internal/llm を import しない。切れた応答は Truncated() を持つエラーとして読む (SlackErrorCode() と同じ方式)。
+// その約束を、ErrTruncated を包んだエラーで確かめる。
+func TestErrTruncatedIsReadableWithoutThisPackage(t *testing.T) {
+	err := fmt.Errorf("bedrock: %w", ErrTruncated)
+	var tr interface{ Truncated() bool }
+	if !errors.As(err, &tr) || !tr.Truncated() {
+		t.Fatalf("%v", err)
+	}
+	if errors.As(errors.New("bedrock: empty response"), &tr) {
+		t.Fatal("a plain error must not be truncated")
 	}
 }

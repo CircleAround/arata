@@ -170,6 +170,11 @@ LLM に求める出力:
 決定 (実装順 2〜3):
 - 再試行: エラー・時間切れに加え、形が合わない出力も 1 回だけ再試行する (2 回目は契約どおりに返すことが多いため)。`timeout` は 1 回ごとにかける。
   再試行は `LLM_RETRY`、最終的な失敗は `LLM_FAILED` (標準エラー) で、原文を送って終了コード 3。
+- 決定 (ADR 0054 の追記): 失敗した呼び出し 1 回ごとに、理由を code にした WARN を 1 行出す。`LLM_RESPONSE_TRUNCATED` (応答が長さの上限で切れた)・
+  `LLM_TIMEOUT` (時間切れ)・`LLM_OUTPUT_INVALID` (出力の形が合わない)・`LLM_CALL_FAILED` (それ以外の呼び出しのエラー)。要約と提案の書き起こしで同じ語。
+  監査のワークフローは level・code・source だけを出すので、理由は `error` の文でなく code で表す。理由の行の属性は `code` と `attempt` だけで、
+  エラーの本文や LLM の出力は写さない。`LLM_RETRY`・`LLM_FAILED`・`LLM_PROPOSALS_FAILED` は今までどおり出る。
+  プロバイダのエラーは文を照合せず、`internal/llm` の `ErrTruncated` (notify からは `Truncated()` を持つエラー) で見分ける。
 - 出力の検証: 前後の文やコードフェンスが付いていたら最初の `{` から最後の `}` までを取り出す。`headline` が空なら形が不正。
   report.json に無い `finding_id`、`class` が action / confirm / info 以外の item、同じ `finding_id` の 2 件目以降は捨てる
   (捨てた finding が new / changed / recurred なら「要約に含まれていなかった指摘 (規則で追加)」として末尾に足される)。
@@ -240,6 +245,7 @@ LLM に求める出力:
     捨てたものは `LLM_PROPOSAL_REJECTED` の WARN。文字数は各文 200 字、設定例 800 字・20 行まで。文中の数字が evidence にあるかは検査しない
   - 縮退: 書き起こしだけが失敗したら、候補を規則の書式で載せて節の冒頭に「(提案の書き起こしに失敗したため、候補をそのまま載せます)」と書き、
     `LLM_PROPOSALS_FAILED` の WARN を出す。終了コードは変えない。本文の要約が失敗したら書き起こしは呼ばない (終了コード 3 のまま)
+    失敗の理由は、要約と同じ code (`LLM_RESPONSE_TRUNCATED` など。3-1) で、呼び出しごとに出る
 - 生の値: LLM にも Slack にも report.json の proposals の値だけを使う (ヘッダー・クエリ・Cookie は report.json にも無い)
 
 ### 3-3. 対処手順 (playbook)
@@ -724,6 +730,10 @@ aratam test-notify [-c aratam.yaml] # Slack に試験メッセージを 1 通送
 | `MARK_FAILED` | 通知済みの印を書けなかった (次回は再送になる。警告) |
 | `DRY_RUN_REPORT` | arata の試しの実行の報告なので送らなかった (警告) |
 | `LLM_RETRY` | LLM の呼び出しを再試行する (警告) |
+| `LLM_RESPONSE_TRUNCATED` | LLM の呼び出し 1 回の失敗の理由: 応答が長さの上限で切れた (警告) |
+| `LLM_TIMEOUT` | LLM の呼び出し 1 回の失敗の理由: 時間切れ (llm.timeout。警告) |
+| `LLM_OUTPUT_INVALID` | LLM の呼び出し 1 回の失敗の理由: 出力の形が契約に合わない (警告) |
+| `LLM_CALL_FAILED` | LLM の呼び出し 1 回の失敗の理由: 呼び出しのエラー (認証・権限・接続など、上の 3 つ以外。警告) |
 | `LLM_FAILED` | LLM が使えず、規則で組み立てた文か原文 (report.md) を送った |
 | `LLM_OUTPUT_REJECTED` | LLM の出力の項目を検査で捨てた (警告) |
 | `LLM_PROPOSALS_FAILED` | WAF の提案の書き起こしに失敗し、候補をそのまま載せた (警告) |

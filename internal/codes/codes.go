@@ -82,29 +82,34 @@ const (
 
 // aratam (要約と通知) の code。
 const (
-	SendFailed          = "SEND_FAILED"
-	AlreadyNotified     = "ALREADY_NOTIFIED"
-	NameMismatch        = "NAME_MISMATCH"
-	MarkFailed          = "MARK_FAILED"
-	LLMRetry            = "LLM_RETRY"
-	LLMFailed           = "LLM_FAILED"
-	LLMOutputRejected   = "LLM_OUTPUT_REJECTED"
-	LLMProposalsFailed  = "LLM_PROPOSALS_FAILED"
-	LLMProposalRejected = "LLM_PROPOSAL_REJECTED"
-	LLMUnavailable      = "LLM_UNAVAILABLE"
-	DryRunReport        = "DRY_RUN_REPORT"
-	ProposalsFileFailed = "PROPOSALS_FILE_FAILED"
-	PlaybooksOmitted    = "PLAYBOOKS_OMITTED"
-	ContextUnreadable   = "CONTEXT_UNREADABLE"
-	ContextTooLarge     = "CONTEXT_TOO_LARGE"
-	InputMissing        = "INPUT_MISSING"
-	InputInvalid        = "INPUT_INVALID"
-	InputStale          = "INPUT_STALE"
-	WebhookUnset        = "WEBHOOK_UNSET"
-	UrgentWebhookUnset  = "URGENT_WEBHOOK_UNSET"
-	BotTokenUnset       = "BOT_TOKEN_UNSET" // #nosec G101 -- ログの code の名前で、秘密の値ではない
-	SlackAuthFailed     = "SLACK_AUTH_FAILED"
-	SlackScopeMissing   = "SLACK_SCOPE_MISSING"
+	SendFailed      = "SEND_FAILED"
+	AlreadyNotified = "ALREADY_NOTIFIED"
+	NameMismatch    = "NAME_MISMATCH"
+	MarkFailed      = "MARK_FAILED"
+	LLMRetry        = "LLM_RETRY"
+	LLMFailed       = "LLM_FAILED"
+	// LLM の呼び出し 1 回の失敗の理由 (失敗した回ごとに 1 行。ADR 0054 の追記)。
+	LLMResponseTruncated = "LLM_RESPONSE_TRUNCATED"
+	LLMTimeout           = "LLM_TIMEOUT"
+	LLMOutputInvalid     = "LLM_OUTPUT_INVALID"
+	LLMCallFailed        = "LLM_CALL_FAILED"
+	LLMOutputRejected    = "LLM_OUTPUT_REJECTED"
+	LLMProposalsFailed   = "LLM_PROPOSALS_FAILED"
+	LLMProposalRejected  = "LLM_PROPOSAL_REJECTED"
+	LLMUnavailable       = "LLM_UNAVAILABLE"
+	DryRunReport         = "DRY_RUN_REPORT"
+	ProposalsFileFailed  = "PROPOSALS_FILE_FAILED"
+	PlaybooksOmitted     = "PLAYBOOKS_OMITTED"
+	ContextUnreadable    = "CONTEXT_UNREADABLE"
+	ContextTooLarge      = "CONTEXT_TOO_LARGE"
+	InputMissing         = "INPUT_MISSING"
+	InputInvalid         = "INPUT_INVALID"
+	InputStale           = "INPUT_STALE"
+	WebhookUnset         = "WEBHOOK_UNSET"
+	UrgentWebhookUnset   = "URGENT_WEBHOOK_UNSET"
+	BotTokenUnset        = "BOT_TOKEN_UNSET" // #nosec G101 -- ログの code の名前で、秘密の値ではない
+	SlackAuthFailed      = "SLACK_AUTH_FAILED"
+	SlackScopeMissing    = "SLACK_SCOPE_MISSING"
 	// 非推奨の設定 (動き続ける。設定を直す必要がある)
 	SlackWebhookDeprecated = "SLACK_WEBHOOK_DEPRECATED"
 )
@@ -195,6 +200,10 @@ var All = []Code{
 	{MarkFailed, aratamOnly, "通知済みの印を書けなかった (次回は再送になる。警告)"},
 	{DryRunReport, aratamOnly, "arata の試しの実行の報告なので送らなかった (警告)"},
 	{LLMRetry, aratamOnly, "LLM の呼び出しを再試行する (警告)"},
+	{LLMResponseTruncated, aratamOnly, "LLM の呼び出し 1 回の失敗の理由: 応答が長さの上限で切れた (警告)"},
+	{LLMTimeout, aratamOnly, "LLM の呼び出し 1 回の失敗の理由: 時間切れ (llm.timeout。警告)"},
+	{LLMOutputInvalid, aratamOnly, "LLM の呼び出し 1 回の失敗の理由: 出力の形が契約に合わない (警告)"},
+	{LLMCallFailed, aratamOnly, "LLM の呼び出し 1 回の失敗の理由: 呼び出しのエラー (認証・権限・接続など、上の 3 つ以外。警告)"},
 	{LLMFailed, aratamOnly, "LLM が使えず、規則で組み立てた文か原文 (report.md) を送った"},
 	{LLMOutputRejected, aratamOnly, "LLM の出力の項目を検査で捨てた (警告)"},
 	{LLMProposalsFailed, aratamOnly, "WAF の提案の書き起こしに失敗し、候補をそのまま載せた (警告)"},

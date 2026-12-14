@@ -74,7 +74,7 @@ func (b *Bedrock) Summarize(ctx context.Context, system string, reportJSON []byt
 		}
 	}
 	if out.StopReason == types.StopReasonMaxTokens {
-		return nil, fmt.Errorf("bedrock: the response was cut at %d tokens", maxTokens)
+		return nil, fmt.Errorf("bedrock: the response was cut at %d tokens: %w", maxTokens, ErrTruncated)
 	}
 	if strings.TrimSpace(sb.String()) == "" {
 		return nil, errors.New("bedrock: empty response")

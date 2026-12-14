@@ -50,7 +50,16 @@ type claudeResult struct {
 	Subtype string `json:"subtype"`
 	IsError bool   `json:"is_error"`
 	Result  string `json:"result"`
+	// StopReason は最後の応答が終わった理由。公式の文書 (Agent SDK の SDKResultMessage) に項目はあるが、値の一覧は書かれていない。
+	StopReason string `json:"stop_reason"`
 }
+
+// stopReasonMaxTokens は、応答が出力トークンの上限で切れたときの stop_reason (Messages API の値)。
+//
+// 決定 (ADR 0054 の追記): claude の結果の JSON が、上限で切れたときにこの値を載せるかは、公式の文書では確かめられなかった
+// (実物でも確かめていない)。載っていれば bedrock と同じ ErrTruncated にし、載っていなければ今までどおり
+// (is_error ならエラー、そうでなければ本文を返して notify の形の検査に任せる)。人向けのエラーの文は照合しない。
+const stopReasonMaxTokens = "max_tokens"
 
 // Summarize は claude -p を 1 回起動する。作業ディレクトリは空の一時ディレクトリにし、終わったら消す。
 // ctx が終わったら子プロセスを止める (時間切れは呼び出し側が ctx で与える)。
@@ -92,6 +101,9 @@ func (c *ClaudeCLI) Summarize(ctx context.Context, system string, reportJSON []b
 	var res claudeResult
 	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
 		return nil, fmt.Errorf("claude-cli: unexpected output (not --output-format json): %s", clip(stdout.String(), 200))
+	}
+	if res.StopReason == stopReasonMaxTokens {
+		return nil, fmt.Errorf("claude-cli: %w", ErrTruncated)
 	}
 	if res.IsError {
 		return nil, fmt.Errorf("claude-cli: %s: %s", res.Subtype, clip(res.Result, 300))
