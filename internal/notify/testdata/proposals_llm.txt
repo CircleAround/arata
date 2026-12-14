@@ -33,24 +33,6 @@
 new wafv2.CfnWebACL(this, 'Acl', { rules: [{ name: 'rate-api', action: { count: {} } }] })
 ```
 
-• *[rate_limit_loose / 見直す]* prod-waf: rate-login の limit (5 分あたり 1000) が、パスの群 /login の観測の最大 9 の 10 倍より高い。limit 100 への見直しを検討する
-    根拠: path_group /login · current_limit_per_5min 1000 · max_per_5min 9 · p99_per_5min 4 · proposed_limit 100
-    何を: rate-login の limit を見直す
-    なぜ: limit 1000 に対し観測の最大は 9
-    進め方: 値を下げるかを見直す
-
-• *[unused_rule / 見直す]* prod-waf: ルール block-legacy-admin (BLOCK, ByteMatch) は直近 30 日、一度も一致していない。見直しの候補 (守りとして残す価値があることも多い。削除は勧めない)
-    根拠: days_without_match 30
-    何を: block-legacy-admin が今も要るかを確かめる
-    なぜ: 30 日一致が無い
-    進め方: 守りとして残すかを人が判断する
-
-*観察* (提案はしないが気づいたこと)
-• [false_positive / excluded_by_config] prod-waf: AWS-AWSManagedRulesSQLiRuleSet が POST /checkout/pay を 30 件 BLOCK (日ごとの異なり IP 最大 12)。expected_high_rate_paths に一致するため誤検知の提案はしない
-
-*COUNT のルールの状況* (提案ではない。COUNT → BLOCK の切り替えは人が計画して決める。目印のルールは BLOCK の候補ではない)
-• prod-waf: COUNT の AWS-AWSManagedRulesKnownBadInputsRuleSet: 直近 7 日で 140 件一致、うち怪しい通信 100%、一致した日 7 / 7 日
-• prod-waf: COUNT の count-geo: 直近 7 日で 12 件一致、うち怪しい通信 25%、一致した日 3 / 7 日
-• prod-waf: 目印のルール: COUNT の bot の CategoryHttpLibrary: 直近 7 日でラベル awswaf:managed:aws:bot-control:bot:category:http_library を 70 件付けた。使っているルール: block-libs
-
-全文: <dir>/report.md  |  要約と → は LLM による (ログの文字列に影響され得る)
+ほか 2 件: レート制限が緩い 1 ・ 一致していないルール 1
+観察 4 件: COUNT のルール 2 ・ 除外設定に一致 1 ・ 目印のルール 1
+全文: <dir>/waf-proposals.md  |  要約と → は LLM による (ログの文字列に影響され得る)

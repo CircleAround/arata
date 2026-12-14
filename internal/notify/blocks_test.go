@@ -340,15 +340,29 @@ func TestBlocksProposals(t *testing.T) {
 			"→ WebACL `prod-waf` に、`/.env`・`/.git/config` を URI で照合するルールを COUNT で追加し、1〜2 週間、正規の通信が一致しないかを見る",
 		"→ WebACL `prod-waf` のルール `CrossSiteScripting_BODY` を、`POST /posts/:id` に限って COUNT にする",
 		"→ WebACL `prod-waf` に、`/api/*` を対象とする limit 100 / 5 分 (IP 単位) のレートベースのルールを COUNT で追加し",
-		"→ WebACL `prod-waf` のルール `rate-login` の limit を 1000 から 100 / 5 分に変えるかを、`/login` の観測 (最大 9・p99 4) と照らして見直す",
 		"/.env 13・/.git/config 1",
 		"🛡️ *誤検知の疑い* — `CrossSiteScripting_BODY` が POST /posts/:id で 250 件 / 7 日",
-		"• `AWS-AWSManagedRulesKnownBadInputsRuleSet` 140 件・怪しい 100%・7/7 日",
-		"• 一致なし: `SizeRestrictions_BODY`",
+		// 4 件目からの提案と観察は、件数の 1 行ずつ (ADR 0128)
+		"ほか 2 件: レート制限が緩い 1 ・ 一致していないルール 1\n観察 5 件: COUNT のルール 3 ・ 除外設定に一致 1 ・ 目印のルール 1",
 		"設定例と詳しい説明: `" + filepath.Join(dir, ProposalsMD) + "`",
 	} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q\n%s", want, txt)
+		}
+	}
+	// 4 件目からの提案の行、観察・COUNT のルールごとの行、「一致なし」の行は Slack に出さない (waf-proposals.md に載る)
+	for _, no := range []string{"rate-login", "block-legacy-admin", "*観察*", "*COUNT のルール*", "KnownBadInputsRuleSet", "一致なし", "SizeRestrictions_BODY"} {
+		if strings.Contains(txt, no) {
+			t.Errorf("must not be listed in slack: %q\n%s", no, txt)
+		}
+	}
+	md, err := os.ReadFile(filepath.Join(dir, ProposalsMD))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"## p4. レート制限が緩い", "## p5. 一致していないルール", "rate-login", "block-legacy-admin", "KnownBadInputsRuleSet", "- 一致なし\n"} {
+		if !strings.Contains(string(md), want) {
+			t.Errorf("%s must keep %q\n%s", ProposalsMD, want, md)
 		}
 	}
 	// 規則の長い summary は出さない
@@ -371,9 +385,8 @@ func TestBlocksProposals(t *testing.T) {
 	if !strings.Contains(allText(s.got[0].msg), "WAF の改善提案は別のメッセージ") {
 		t.Error("the first message should point to the proposals message")
 	}
-	md, err := os.ReadFile(filepath.Join(dir, ProposalsMD))
-	if err != nil || !strings.Contains(string(md), "## p1. 誤検知の疑い") || !strings.Contains(string(md), "RuleActionOverrides") {
-		t.Fatalf("waf-proposals.md: %v\n%s", err, md)
+	if !strings.Contains(string(md), "## p1. 誤検知の疑い") || !strings.Contains(string(md), "RuleActionOverrides") {
+		t.Fatalf("waf-proposals.md:\n%s", md)
 	}
 }
 
@@ -467,12 +480,16 @@ func TestBlocksProposalsChallenge(t *testing.T) {
 			"正規の画面で多くの人が Challenge を解かされている (解かれた 80%)\n" +
 			"→ ルール `CategoryHttpLibrary` の対象から `GET /products/:id` を外す (scope-down) か、条件を Accept-Language などで絞る",
 		"IP 最大 30/日・ACL prod-waf",
-		"• 正規の画面に Challenge / CAPTCHA (閾値未満) — `captcha-login` が GET /login で CAPTCHA 12 件 / 7 日・解かれた 50%",
-		"*Challenge / CAPTCHA*",
-		"• `challenge-all` Challenge 900 件・解かれた 5%・GET 以外 40",
+		// 観察は分け方ごとの件数の 1 行 (ADR 0128)。Challenge / CAPTCHA の状況は about で数える
+		"観察 2 件: 閾値未満 1 ・ Challenge / CAPTCHA の状況 1",
 	} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q\n%s", want, txt)
+		}
+	}
+	for _, no := range []string{"captcha-login", "challenge-all", "*Challenge / CAPTCHA*"} {
+		if strings.Contains(txt, no) {
+			t.Errorf("%q must not be listed in slack (it is in %s)\n%s", no, ProposalsMD, txt)
 		}
 	}
 	if strings.Contains(txt, "長い概要") {

@@ -294,17 +294,18 @@ func Run(ctx context.Context, o Options) Result {
 			notice = ProposalsFallbackNotice
 		}
 	}
-	pm := Message{Text: ProposalsText(in, warnings, writeups, notice)}
+	// 決定 (ADR 0029・0128): Slack には短い形だけを載せ、全部の提案 (上位は何を・なぜ・進め方・設定例つき) と全部の観察は入力ディレクトリの
+	// waf-proposals.md に書く。text でも書く (Slack から消える行の行き先)。
+	// --dry-run では書かない (パスだけ出す)。書けなくても通知は続け、report.md を案内する
+	file := filepath.Join(o.Dir, ProposalsMD)
+	if o.DryRun {
+		log.Info("--dry-run のため "+ProposalsMD+" は書きません", "path", file)
+	} else if _, err := writeProposalsFile(o.Dir, ProposalsMarkdown(in, writeups, notice)); err != nil {
+		log.Warn(ProposalsMD+" を書けませんでした (通知は続けます)", "code", CodeProposalsFileFailed, "error", err.Error())
+		file = ""
+	}
+	pm := Message{Text: ProposalsText(in, warnings, writeups, notice, file)}
 	if blocks {
-		// 決定 (ADR 0029): Slack には短い形だけを載せ、何を・なぜ・進め方・設定例の全文は入力ディレクトリの waf-proposals.md に書く。
-		// --dry-run では書かない (パスだけ出す)。書けなくても通知は続け、report.md を案内する
-		file := filepath.Join(o.Dir, ProposalsMD)
-		if o.DryRun {
-			log.Info("--dry-run のため "+ProposalsMD+" は書きません", "path", file)
-		} else if _, err := writeProposalsFile(o.Dir, ProposalsMarkdown(in, writeups, notice)); err != nil {
-			log.Warn(ProposalsMD+" を書けませんでした (通知は続けます)", "code", CodeProposalsFileFailed, "error", err.Error())
-			file = ""
-		}
 		pm = ProposalsBlocks(in, warnings, writeups, notice, file)
 	}
 	if _, ok := send(ctx, o, log, RouteNormal, pm); !ok {
@@ -319,8 +320,10 @@ func Run(ctx context.Context, o Options) Result {
 }
 
 // writeUp は提案の候補だけを LLM に渡して書き起こさせる (要約とは別の呼び出し。再試行は要約と同じく 1 回まで)。
+// 決定 (ADR 0128): 渡すのは優先の順の上位 topProposals 件だけ (id は p1 から。呼び出しは 1 回のまま)。残りは規則の行で載せる。
 func writeUp(ctx context.Context, o Options, log *slog.Logger, in *Input) (map[string]Writeup, error) {
-	props, _, _ := splitProposals(in.Run.Proposals)
+	all, _, _ := splitProposals(in.Run.Proposals)
+	props, _ := splitTop(all)
 	if len(props) == 0 {
 		return nil, nil // observation だけなら LLM に渡すものが無い (observation は規則の書式で載せる)
 	}

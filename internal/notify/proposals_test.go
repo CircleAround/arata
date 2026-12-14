@@ -72,7 +72,8 @@ func TestProposalsNone(t *testing.T) {
 	if strings.Contains(text, "<!channel>") {
 		t.Fatal("the proposals message is not urgent and must not mention")
 	}
-	order := []string{"[false_positive", "[probe_allowed", "[rate_limit_missing", "[rate_limit_loose", "[unused_rule", "excluded_by_config", "KnownBadInputsRuleSet: 直近", "count-geo"}
+	// 上位 3 件、残りの提案の 1 行、観察の 1 行、全文の場所の順 (ADR 0128)
+	order := []string{"[false_positive", "[probe_allowed", "[rate_limit_missing", "ほか 2 件: レート制限が緩い 1 ・ 一致していないルール 1", "観察 4 件: COUNT のルール 2 ・ 除外設定に一致 1 ・ 目印のルール 1", "全文: <dir>/" + ProposalsMD}
 	last := -1
 	for _, o := range order {
 		i := strings.Index(text, o)
@@ -80,6 +81,11 @@ func TestProposalsNone(t *testing.T) {
 			t.Fatalf("%q must come after the previous item:\n%s", o, text)
 		}
 		last = i
+	}
+	for _, no := range []string{"[rate_limit_loose", "[unused_rule", "excluded_by_config", "KnownBadInputsRuleSet: 直近", "count-geo"} {
+		if strings.Contains(text, no) {
+			t.Fatalf("%q must not be listed in Slack (it is in %s):\n%s", no, ProposalsMD, text)
+		}
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, NotifiedFile)); string(b) != "run-1\n" {
 		t.Fatalf(".aratam-notified: %q", b)
@@ -162,7 +168,7 @@ func TestProposalsSendFailure(t *testing.T) {
 	}
 }
 
-// observation が多ければ 10 行までにして、残りは件数だけ (全部は report.json)。
+// observation は何件あっても Slack では 1 行 (分け方ごとの件数)。全部は waf-proposals.md に載る (ADR 0128)。
 func TestProposalsManyObservations(t *testing.T) {
 	ps := testProposals(t)
 	for i := range 15 {
@@ -170,14 +176,23 @@ func TestProposalsManyObservations(t *testing.T) {
 			Rule: fmt.Sprintf("count-%02d", i), Summary: fmt.Sprintf("prod-waf: COUNT の count-%02d: 直近 7 日で一致なし", i), Evidence: map[string]any{"matches": 0}})
 	}
 	s := &fakeSender{}
-	run(t, inputDir(t, withProposals(t, goldenRun(t), ps), ""), s)
+	dir := inputDir(t, withProposals(t, goldenRun(t), ps), "")
+	run(t, dir, s)
 	text := s.got[1].text
-	// テストのデータの観察 4 件 (目印のルールを含む) の後に、10 行まで
-	if !strings.Contains(text, "count-05") || strings.Contains(text, "count-06") || !strings.Contains(text, "ほか 9 件は report.json") {
-		t.Fatalf("observations must be capped at 10 lines:\n%s", text)
+	if strings.Contains(text, "count-0") || !strings.Contains(text, "\n観察 19 件: COUNT のルール 17 ・ 除外設定に一致 1 ・ 目印のルール 1\n") {
+		t.Fatalf("observations must be one line of counts:\n%s", text)
 	}
-	if !strings.Contains(text, "観察 19 件") {
+	if !strings.Contains(text, "提案 5 件 / 観察 19 件") {
 		t.Fatalf("the header must count all observations:\n%s", text)
+	}
+	md, err := os.ReadFile(filepath.Join(dir, ProposalsMD))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 15 {
+		if !strings.Contains(string(md), fmt.Sprintf("COUNT の count-%02d: ", i)) {
+			t.Fatalf("%s must list every observation (count-%02d):\n%s", ProposalsMD, i, md)
+		}
 	}
 }
 
@@ -194,7 +209,7 @@ func TestProposalsEscaped(t *testing.T) {
 	}
 }
 
-// LLM: 要約とは別の呼び出しで、提案の候補だけ (observation を除き id p1.. を振ったもの) を渡して書き起こさせる。
+// LLM: 要約とは別の呼び出しで、提案の候補の上位 3 件だけ (observation を除き id p1.. を振ったもの。ADR 0128) を渡して書き起こさせる。
 // 表示する種類・段階・概要・根拠の数字は report.json の値で、LLM の文字列は何を・なぜ・進め方・設定例だけ。
 func TestProposalsLLM(t *testing.T) {
 	dir := inputDir(t, withProposals(t, goldenRun(t), testProposals(t)), string(golden(t, "report.md")))
@@ -208,7 +223,7 @@ func TestProposalsLLM(t *testing.T) {
 	if err := json.Unmarshal(l.inputs[1], &got); err != nil {
 		t.Fatalf("the proposals input must be a JSON array: %v\n%s", err, l.inputs[1])
 	}
-	if len(got) != 5 || got[0]["id"] != "p1" || got[4]["id"] != "p5" || got[0]["kind"] != "false_positive" {
+	if len(got) != topProposals || got[0]["id"] != "p1" || got[2]["id"] != "p3" || got[0]["kind"] != "false_positive" {
 		t.Fatalf("only proposals (not observations) with ids: %s", l.inputs[1])
 	}
 	in := string(l.inputs[1])
@@ -245,16 +260,16 @@ func TestProposalsLLMOutputIsChecked(t *testing.T) {
 			t.Fatalf("must not contain %q:\n%s", no, text)
 		}
 	}
-	for _, want := range []string{"何を: レート制限を足す &lt;!channel&gt;", "何を: rate-login の limit を見直す"} {
+	for _, want := range []string{"何を: レート制限を足す &lt;!channel&gt;"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("must contain %q:\n%s", want, text)
 		}
 	}
-	if n := strings.Count(text, "何を:"); n != 2 {
-		t.Fatalf("only p3 and p4 are written up by the LLM, got %d:\n%s", n, text)
+	if n := strings.Count(text, "何を:"); n != 1 {
+		t.Fatalf("only p3 is written up by the LLM (p4 was not given: ADR 0128), got %d:\n%s", n, text)
 	}
-	// 規則の行は全候補ぶんある (LLM の書き起こしが捨てられても候補は消えない)
-	for _, k := range []string{"*[false_positive", "*[probe_allowed", "*[rate_limit_missing", "*[rate_limit_loose", "*[unused_rule"} {
+	// 規則の行は上位の候補の全部にある (LLM の書き起こしが捨てられても候補は消えない)。残りは件数の行
+	for _, k := range []string{"*[false_positive", "*[probe_allowed", "*[rate_limit_missing", "ほか 2 件: "} {
 		if strings.Count(text, k) != 1 {
 			t.Fatalf("%s must appear once:\n%s", k, text)
 		}
@@ -337,8 +352,8 @@ func TestProposalsLongTextIsTrimmed(t *testing.T) {
 	ps := testProposals(t)
 	var writeups []string
 	for i := range 5 {
-		long := strings.Repeat("長い説明。", 30)
-		writeups = append(writeups, fmt.Sprintf(`{"id":"p%d","what":%q,"why":%q,"how":%q,"example":%q}`, i+1, long, long, long, strings.Repeat("{\"Count\": {}}\n", 19)))
+		long := strings.Repeat("長い説明。", 50)
+		writeups = append(writeups, fmt.Sprintf(`{"id":"p%d","what":%q,"why":%q,"how":%q,"example":%q}`, i+1, long, long, long, strings.Repeat("{\"Name\": \"example-rule\", \"Action\": {\"Count\": {}}}\n", 19)))
 	}
 	resp := `{"proposals":[` + strings.Join(writeups, ",") + `]}`
 	l := &fakeLLM{responses: []string{fixture(t, "ok.json"), resp}}
@@ -351,7 +366,7 @@ func TestProposalsLongTextIsTrimmed(t *testing.T) {
 	if strings.Contains(text, "設定例") {
 		t.Fatalf("examples are trimmed first:\n%s", text)
 	}
-	for _, k := range []string{"*[false_positive", "*[probe_allowed", "*[rate_limit_missing", "*[rate_limit_loose", "*[unused_rule"} {
+	for _, k := range []string{"*[false_positive", "*[probe_allowed", "*[rate_limit_missing", "何を: 長い説明。", "ほか 2 件: ", "観察 4 件: ", "全文: "} {
 		if !strings.Contains(text, k) {
 			t.Fatalf("%s must remain:\n%s", k, text)
 		}

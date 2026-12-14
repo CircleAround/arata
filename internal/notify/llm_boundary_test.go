@@ -263,7 +263,7 @@ func TestLLMNotice(t *testing.T) {
 	if m := ProposalsBlocks(in, nil, nil, "", "f"); strings.Contains(allText(m), LLMNotice) {
 		t.Fatal("LLM を使っていない提案に注記が出た")
 	}
-	if text := ProposalsText(in, nil, w, ""); !strings.Contains(text, LLMNotice) {
+	if text := ProposalsText(in, nil, w, "", ""); !strings.Contains(text, LLMNotice) {
 		t.Fatal("提案の text に注記が無い")
 	}
 }

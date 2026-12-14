@@ -25,6 +25,7 @@ func (truncatedErr) Truncated() bool { return true }
 type writeupLLM struct {
 	summary string
 	script  func(ctx context.Context) (string, error)
+	inputs  [][]byte // 書き起こしの呼び出しに渡った入力
 }
 
 func (f *writeupLLM) Summarize(ctx context.Context, _ string, input []byte) ([]byte, error) {
@@ -32,6 +33,7 @@ func (f *writeupLLM) Summarize(ctx context.Context, _ string, input []byte) ([]b
 	if err := json.Unmarshal(input, &items); err != nil { // 要約の入力は report.json (配列ではない)
 		return []byte(f.summary), nil
 	}
+	f.inputs = append(f.inputs, input)
 	out, err := f.script(ctx)
 	if err != nil {
 		return nil, err

@@ -58,3 +58,11 @@ aratam は判定を LLM に任せない (docs/aratam.md 2 章)。まとめ方・
 - 引き受けるコスト: 通知には finding の id・主要キーの全部は出ない。詳細は `arata review` と report.md で見る
 - 引き受けるコスト: v0.3.0 の設定は `slack.format` を足すまで設定エラーになる
 - 引き受けるコスト: aratam が入力ディレクトリに書くファイルが `.aratam-notified` に加えて `waf-proposals.md` になる (書けなくても通知は続ける)
+
+## 追記 (2026-12-14): WAF の改善提案の Block Kit を短くした (ADR 0128)
+
+- WAF の改善提案の Block Kit のうち、次の点は ADR 0128 が置き換える。提案 1 件の形 (見出し・なぜ困るか・「→」・根拠) と、
+  全文を waf-proposals.md に書く決まりは変えていない。
+  - 提案を入るだけ並べ、入らなければ「ほか N 件の提案は waf-proposals.md」→ 規則で決めた優先の順の上位 3 件だけを載せ、残りは種類ごとの件数の 1 行。
+  - 観察・Challenge / CAPTCHA の状況・COUNT のルールを合わせて 10 行まで (1 ルール 1 行、「一致なし」の 1 行) → 分け方ごとの件数の 1 行。
+  - waf-proposals.md は slack.format: text でも書く。
