@@ -378,7 +378,29 @@ func logRejected(log *slog.Logger, rejected []string) {
 	}
 }
 
+// llmFailureCode は LLM の呼び出し 1 回の失敗の理由を、決まった語 (code) にする。invalid は、応答は返ったが形の検査 (parse) で落ちたこと。
+//
+// 決定 (ADR 0054 の追記):
+//   - 監査のワークフローは level・code・source だけを出すので、理由は error の文でなく code で表す。語は 4 つ:
+//     出力の形が合わない / 時間切れ / 応答が長さの上限で切れた / それ以外の呼び出しのエラー。
+//   - プロバイダのエラーは文を照合せず、型で見分ける。notify は internal/llm を import しないので、Truncated() を持つエラーを errors.As で読む。
+//   - 時間切れを先に見る (callLLM が ctx の期限で判定した値で、プロバイダの返すエラーの形によらない)。
+func llmFailureCode(err error, invalid bool) string {
+	var tr interface{ Truncated() bool }
+	switch {
+	case invalid:
+		return codes.LLMOutputInvalid
+	case errors.Is(err, context.DeadlineExceeded):
+		return codes.LLMTimeout
+	case errors.As(err, &tr) && tr.Truncated():
+		return codes.LLMResponseTruncated
+	}
+	return codes.LLMCallFailed
+}
+
 // callLLM は LLM を呼び、parse で検証する。失敗 (エラー・時間切れ・形が合わない) なら 1 回だけ再試行する。timeout は 1 回ごと。
+// 失敗した回ごとに、理由の code (llmFailureCode) の WARN を 1 行出す。要約・blocks の要約・提案の書き起こしで同じ語になる。
+// 決定 (ADR 0054 の追記): 理由の行には code と何回目か (attempt) だけを書く。エラーの本文や LLM の出力は写さない (攻撃者の文を足さない)。
 func callLLM(ctx context.Context, o Options, log *slog.Logger, system string, input []byte, parse func([]byte) error) error {
 	var last error
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -388,12 +410,15 @@ func callLLM(ctx context.Context, o Options, log *slog.Logger, system string, in
 			err = fmt.Errorf("timed out after %s: %w", o.LLMTimeout, context.DeadlineExceeded)
 		}
 		cancel()
+		invalid := false
 		if err == nil {
 			if err = parse(raw); err == nil {
 				return nil
 			}
+			invalid = true
 		}
 		last = err
+		log.Warn("LLM の呼び出しが失敗しました (理由は code)", "code", llmFailureCode(err, invalid), "attempt", attempt)
 		if ctx.Err() != nil {
 			break
 		}

@@ -247,3 +247,34 @@ Release の本文に書く (版 1 は新しい形から始める)。`payload` �
 - `aratam notify --dry-run --format json` の形が 1 度変わる (互換を壊す変更として Release の本文に書く)
 - スキーマは開いた形なので、読む側がスキーマで検証しても「余計な項目が無いこと」は確かめられない (それは arata のテストの役目)
 - `data`・`evidence`・Slack の payload の中身はスキーマで縛らない。チェックごとのキーは、今までどおり文書 (`arata help ai report`、playbook) が頼り
+
+## 追記 (2026-12-14): LLM の呼び出しの失敗の理由を code で出す
+
+- 事実: aratam の LLM の呼び出しが失敗したときの理由 (時間切れか、応答が長さの上限で切れたか、形が合わないか) は、`LLM_RETRY` と `LLM_FAILED` /
+  `LLM_PROPOSALS_FAILED` の行の `error` (人向けの文) にしか無かった。見本のワークフローは 6 節のとおり `{level, code, source}` だけを出すので、
+  公開されるログからは「失敗した」ことしか分からず、原因を確かめるには手元で流し直すしかなかった。
+- 決定: **失敗した呼び出し 1 回ごとに、理由を code にした WARN を 1 行出す。** 語は 4 つ。要約・blocks の要約・WAF の提案の書き起こしで同じ語を使う。
+
+  | code | 理由 |
+  |---|---|
+  | `LLM_RESPONSE_TRUNCATED` | 応答が長さの上限 (出力トークンの上限) で切れた |
+  | `LLM_TIMEOUT` | 時間切れ (`llm.timeout`) |
+  | `LLM_OUTPUT_INVALID` | 応答は返ったが、出力の形が契約に合わない |
+  | `LLM_CALL_FAILED` | 呼び出しのエラー (認証・権限・接続など、上の 3 つ以外) |
+
+- 決定: 今ある code は消さず、意味も変えない。`LLM_RETRY` (再試行する)・`LLM_FAILED`・`LLM_PROPOSALS_FAILED` (最終的な結果) は今までどおり出る。
+  理由の行は、その前に足される行。1 回目も 2 回目も失敗した呼び出しでは、理由の行が 2 行出る (1 回目と 2 回目で理由が違うこともある)。足すだけなので互換。
+- 決定: 理由の行に書く属性は `code` と `attempt` (何回目か。1 か 2) だけ。エラーの本文や LLM の出力は、新しい項目に写さない
+  (ログ由来の値や攻撃者の文を、公開されるログへ運ぶ道を増やさない。ADR 0037)。
+- 決定: プロバイダのエラーは、文の照合でなく型で見分ける。`internal/llm` に sentinel (`ErrTruncated`) を置き、プロバイダは包んで返す。
+  `internal/notify` は `internal/llm` を import しないので (LLM とネットワークに依存しない)、`Truncated() bool` を持つエラーを `errors.As` で読む
+  (`SEND_FAILED` の `SlackErrorCode()` と同じ方式)。時間切れは、notify が呼び出しごとの期限で判定する (プロバイダのエラーの形によらない)。
+- プロバイダごとの見分け方:
+  - bedrock: Converse の応答の `stopReason` が `max_tokens` のとき `ErrTruncated`。
+  - claude-cli: 結果の JSON の `stop_reason` が `max_tokens` のとき `ErrTruncated`。公式の文書には `stop_reason` の項目はあるが、値の一覧と、
+    上限で切れたときの結果の形は書かれていない (実物でも確かめていない)。この値が載らない版では、今までどおり `is_error` ならば `LLM_CALL_FAILED`、
+    途中までの本文が返れば形の検査で `LLM_OUTPUT_INVALID` になる。人向けのエラーの文は照合しない。
+- 却下した案:
+  - **`LLM_RETRY`・`LLM_FAILED` の行に `reason` の属性を足す**: 見本のワークフローは属性を足しても出さない。利用者がワークフローを作り直さないと見えない。
+  - **`LLM_FAILED` を理由ごとの code に分ける**: 今ある code の意味を変える (互換を壊す)。
+  - **`error` の文を見本のワークフローで出す**: 文にはプロバイダの応答や LLM の出力の断片が入り得る (6 節)。

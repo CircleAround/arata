@@ -45,3 +45,9 @@ aratam は判定を LLM に任せない (docs/aratam.md 2 章)。候補を作る
 
 - 良い点: 提案の数字と段階は規則で再現でき、テストで固定できる。LLM が壊れても候補は必ず届く。アプリの事情を設定ファイルの外に書ける
 - コスト: weekly の run は LLM の呼び出しが 1 回増える。Slack に 2 通届く。BLOCK の検査は正規表現なので、言い回しで抜ける・誤って捨てることがある (捨てる側に倒している)
+
+## 追記 (2026-12-14): 書き起こしの失敗の理由
+
+- 書き起こしが失敗して候補を規則の書式で載せるとき、`LLM_PROPOSALS_FAILED` の前に、失敗した呼び出しごとの理由が code で出る
+  (`LLM_RESPONSE_TRUNCATED`・`LLM_TIMEOUT`・`LLM_OUTPUT_INVALID`・`LLM_CALL_FAILED`。語と決まりは ADR 0054 の追記)。
+- 縮退の動き (注記の文、終了コード、`LLM_PROPOSALS_FAILED`) は変えていない。

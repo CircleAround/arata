@@ -26,6 +26,7 @@ done
 case "$FAKE_MODE" in
 ok) printf '%s' '{"type":"result","subtype":"success","is_error":false,"result":"{\"headline\":\"ok\"}"}' ;;
 is_error) printf '%s' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Not logged in"}' ;;
+max_tokens) printf '%s' '{"type":"result","subtype":"success","is_error":false,"stop_reason":"max_tokens","result":"{\"headline\":\"cut"}' ;;
 text) printf 'plain text' ;;
 fail) echo "boom" >&2; exit 3 ;;
 sleep) exec sleep 10 ;;
@@ -112,6 +113,17 @@ func TestClaudeCLIErrors(t *testing.T) {
 	c := &ClaudeCLI{Command: filepath.Join(t.TempDir(), "missing")}
 	if _, err := c.Summarize(context.Background(), "s", []byte("{}")); err == nil {
 		t.Error("missing command must fail")
+	}
+	// 長さの上限で切れた結果 (stop_reason が max_tokens) は、途中までの本文を返さず ErrTruncated にする (bedrock と同じ見分け方)
+	c, _ = setup(t, "max_tokens")
+	if out, err := c.Summarize(context.Background(), "s", []byte("{}")); !errors.Is(err, ErrTruncated) || out != nil {
+		t.Errorf("max_tokens: %q %v", out, err)
+	}
+	for _, mode := range []string{"is_error", "text", "fail"} {
+		c, _ := setup(t, mode)
+		if _, err := c.Summarize(context.Background(), "s", []byte("{}")); errors.Is(err, ErrTruncated) {
+			t.Errorf("%s must not be ErrTruncated: %v", mode, err)
+		}
 	}
 }
 
