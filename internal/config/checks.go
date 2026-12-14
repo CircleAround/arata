@@ -158,6 +158,9 @@ type WAFReview struct {
 	// IntendedBlockRules は、多数の IP を止めるのが意図のルールの名前 (ADR 0084)。WebACL のルール名 (グループなら中のルール全部) か、
 	// `<グループのルール名>/<グループの中のルール名>`。誤検知の候補と finding にせず、observation (excluded_by_config) に残す。既定は空。
 	IntendedBlockRules []string `yaml:"intended_block_rules"`
+	// IntendedBlockPaths は、あるルールがあるパスを止めるのは意図、と書く一覧 (ADR 0084 の追記)。ルール全体でなく、ルール × パス (× メソッド) だけを
+	// 誤検知の候補と finding から外し、observation (excluded_by_config) に残す。同じルールが止めたほかのパスは候補のまま。既定は空。判定のパラメータ。
+	IntendedBlockPaths []IntendedBlockPath `yaml:"intended_block_paths"`
 	// Days は候補を作るのに見る直近の日数 (保存済みの metrics を読む)。
 	Days int `yaml:"days"`
 	// MinDistinctIPs は「誤検知の疑い」に要る異なり IP 数 (日ごとの値の最大。下限の見積もり)。
@@ -852,6 +855,9 @@ func (w WAFReview) validate() error {
 			return fmt.Errorf("intended_block_rules: %q is listed twice", r)
 		}
 		seen[r] = true
+	}
+	if err := validateIntendedBlockPaths(w.IntendedBlockPaths, w.IntendedBlockRules); err != nil {
+		return err
 	}
 	for _, c := range w.TrustedCIDRs {
 		if _, err := netip.ParsePrefix(c); err != nil {

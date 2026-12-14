@@ -11,7 +11,7 @@ finding になるのは、正規の画面で多数の IP が BLOCK された誤�
 - `observation` (`stage: none`): 提案に至らなかったが不審な観測。`about` (関わる候補の種類) と `reason` (提案しなかった理由: `below_threshold`・`undetermined`・`excluded_by_config`・`excluded_by_rule`・`position_limit`)
   - `about: false_positive` で `reason: excluded_by_rule` かつ `evidence.block_basis: premise` は、前提で止めるルール (国・IP セット・Host 名の照合。`statement_kinds` に種類)。多数の IP を止めるのが意図で、誤検知ではない (ADR 0084)
   - `evidence.block_basis: premise_partial` (Or の一部だけが前提) と `unknown` (文を読めない) は `undetermined`。どの条件で止めたか分からない
-  - `reason: excluded_by_config` は、設定 `intended_block_rules` に書いた、意図して止めるルール
+  - `reason: excluded_by_config` は、設定 `intended_block_rules` に書いた、意図して止めるルールか、`intended_block_paths` に書いた、ルールとパスの組 (summary の文で見分けられる)
 - `about: label_rule` (`reason: informational`): 目印のルール。後ろのルール (`consumers`) が使うラベル (`labels`) を付けるための COUNT で、BLOCK にする候補ではない。COUNT のままが正しい (ADR 0070)
 - `about: label_config_drift` (`reason: informational`): 守りの設定のずれ (ADR 0106 の 3 節)。`checks.waf_managed_labels` で数えている ATP・ACFP の
   `signal:missing_credential` が、その名前空間の要求の**ほぼ全部** (`missing_credential_share` 以上、分母が `missing_credential_min` 以上) に付いた日がある
@@ -42,7 +42,11 @@ finding になるのは、正規の画面で多数の IP が BLOCK された誤�
 
 - **候補どおり進めてよい**: 根拠の数字が十分で、利用者の事情 (正規の送信元・リクエストの多い画面) と矛盾しない。`count_first` はまず COUNT で様子を見る
 - **見送る・事情を確かめる**: リクエストが多いのが仕様の画面 (決済など)、正規の送信元 (監視・開発会社) が混ざる。設定 `trusted_cidrs`・`expected_high_rate_paths` に書くよう人に提案する
-- **意図した BLOCK**: `false_positive` のルールが、止めるのが狙いのもの (国・ASN・使っていない入口・管理画面など) だと人が確かめたら、設定 `checks.waf_review.intended_block_rules` にルール名 (グループの中は `<グループ>/<中のルール>`) を書くよう人に提案する。以後は observation (`excluded_by_config`) にだけ出る
+- **意図した BLOCK**: `false_positive` のルールが、止めるのが狙いのもの (国・ASN・使っていない入口・管理画面など) だと人が確かめたら、設定に書くよう人に提案する。以後は observation (`excluded_by_config`) にだけ出る。使い分け:
+  - **あるパスだけが意図** (使っていない入口など。パスで止める自作のルールの `review` はこちらが多い): `checks.waf_review.intended_block_paths` に `{ rule: <ルール>, path: <パス> }` を書く (例 `{ rule: block-unused-paths, path: /old-admin }`)。
+    同じルールが止めたほかのパス (後からルールに足したパスも) は候補に出続ける。`path` は完全一致で、候補の `path` をそのまま写す (数字・UUID の区間は `:id` のまま。glob・接頭辞は書けない)。メソッドも絞るなら `method: GET` を足す (無ければ全メソッド)
+  - **ルールの止めるものすべてが意図** (国・ASN で止めるルールなど): `checks.waf_review.intended_block_rules` にルール名 (グループの中は `<グループ>/<中のルール>`) を書く。そのルールが止めるパスは、後から足したものも含めてすべて候補から外れる
+  - 同じルールを両方に書くと読み込みで誤りになる (ルール全体が外れ、パスの項目が意味を失うため)。理由は設定のコメントに書く
 - `challenge_on_app_path` は緩める提案。進めるならまず対象のパスを scope-down で外すか条件を絞り、Challenge / CAPTCHA の数と、BLOCK・不審な通信が増えないかを 1〜2 週間見る
 - `observation` は事実として伝えるだけ。提案に格上げしない。`count_rule_status` の `suspect_ratio` が高くても「BLOCK に上げるべき」とは書かない
 
@@ -64,7 +68,7 @@ finding になるのは、正規の画面で多数の IP が BLOCK された誤�
 
 上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは state 型 (観測されなくなれば解消になる)。 証拠 (ADR 0103): state 型なので今までどおり (解消・resolve の後に再び観測されれば新規として出直す)。
 
-- `false_positive` の finding は、直す予定の日まで snooze。意図した BLOCK なら、`intended_block_rules` に書けば次の weekly で解消になる。書くまでの間は見直す日を決めて snooze
+- `false_positive` の finding は、直す予定の日まで snooze。意図した BLOCK なら、`intended_block_paths` (そのパスだけ) か `intended_block_rules` (ルール全体) に書けば次の weekly で解消になる。書くまでの間は見直す日を決めて snooze
 - resolve: 直したとき。proposals 自体は状態を持たないので操作は無い
 - 表で許さない ack は arata が止める (`ACK_REFUSED`)。終わった出来事だと確かめたうえでどうしても ack するなら、人が `--force --reason "<理由>"` を付ける (記録に force が残り、週次の報告に出る)。LLM は `--force` を提案しない
 

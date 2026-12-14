@@ -2169,6 +2169,9 @@ arata は LLM を使わず候補だけを作り、aratam の LLM は候補を文
 - 決定 (ADR 0084): 前提で止める自作のルール (waf-config の `block_basis: premise`。国・IP セット・Host 名の照合を、止める条件に必ず含む) も外し、observation (`excluded_by_rule`) に残す。
   Or の一部だけが前提のもの (`premise_partial`) と文を読めないもの (`unknown`) は、どの条件で止めたか分からないので提案せず observation (`undetermined`)。
   `checks.waf_review.intended_block_rules` (ルール名か `<グループ>/<中のルール>`。既定は空) に書いたルールも外し、observation (`excluded_by_config`)。
+  決定 (ADR 0084 の追記): あるパスだけが意図なら `checks.waf_review.intended_block_paths` (`[{ rule, path, method }]`。既定は空) に書く。当たった BLOCK (ルール × パス、method があればそれも) だけを外し、
+  observation (`excluded_by_config`) に残す。同じルールが止めたほかのパスは候補のまま。`path` は完全一致で、候補に出るパスの形 (`strip_path_prefix` を外し、クエリを落とし、数字・UUID の区間を `:id` にした形) で書く
+  (glob・接頭辞・クエリ・数字の区間は読み込みで誤り)。`method` は任意 (無ければ全メソッド)。100 件まで。ほかの項目や `intended_block_rules` に含まれて意味を失う項目は誤り。判定のパラメータ (overrides でも書ける)。
   パスの照合だけで止める自作のルール (`block_basis: path`) は提案を `review` に下げ (「止めるのが意図かを見直す」。COUNT は勧めない)、low の finding にしない。
   evidence に `block_basis`・`statement_kinds` を添える。前の版の snapshot (項目が無い) は今までどおり。2xx / 3xx を返したパスだけを正規らしいとする案は別の ADR で扱う
 - 決定 (不審な事実は必ず伝える): 規則が提案に至らなかったが不審な観測があれば、`kind: observation` で理由 (`below_threshold` 閾値未満 / `undetermined` 判断できない /

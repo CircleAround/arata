@@ -577,3 +577,28 @@ func TestGenerateFastProfile(t *testing.T) {
 		}
 	}
 }
+
+// intended_block_paths (ADR 0084 の追記) は雛形に空の一覧で書く。この項目より前の版で作った設定では、差分に missing_param で出る (ADR 0014)。
+func TestDiffIntendedBlockPaths(t *testing.T) {
+	reg := checks.NewRegistry()
+	full := string(Generate(reg, config.AuditAccountNone))
+	var kept []string
+	n := 0
+	for _, l := range strings.Split(full, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "intended_block_paths: []") {
+			n++
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if n != 1 {
+		t.Fatalf("the template must write intended_block_paths: [] once (got %d)", n)
+	}
+	items, err := Diff([]byte(strings.Join(kept, "\n")), reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Kind != DiffMissingParam || items[0].Path != "checks.waf_review.intended_block_paths" || items[0].Template != "[]" {
+		t.Fatalf("items: %+v", items)
+	}
+}

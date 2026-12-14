@@ -106,7 +106,7 @@
 | [0081](0081-oidc-chained-assume-origin.md) | OIDC で入ったセッションから先の引き受けと操作の finding に、1 段目の GitHub の実行の手がかりを、発行されたキーのハッシュの突き合わせで付ける (判定には使わない) | 採用 |
 | [0082](0082-hourly-urgent-notify.md) | 取得の回に `hourly` を重大度の下限 (`min_severity: high`) 付きで判定し、high 以上だけを通知する (`arata repo init --flash`。下限より下は記録せず daily に残す) | 採用 |
 | [0083](0083-service-role-runtime-writes.md) | サービスが引き受けるロールでは、実行環境の下回りの書き込み (`logs:CreateLogGroup`・`logs:CreateLogStream` の固定の一覧) を `principal_new_source` の新しい送信元の書き込みに数えない | 採用 |
-| [0084](0084-waf-intended-block-rules.md) | 前提で止めるルール (国・IP セット・Host 名・レートベース・IP の評判) の BLOCK を誤検知の候補から外し、意図して止めるルールを `intended_block_rules` で書けるようにする。パスだけで止める自作のルールは review | 採用 |
+| [0084](0084-waf-intended-block-rules.md) | 前提で止めるルール (国・IP セット・Host 名・レートベース・IP の評判) の BLOCK を誤検知の候補から外し、意図して止めるルールを `intended_block_rules` で書けるようにする。パスだけで止める自作のルールは review | 採用 (2026-12-14 の追記: ルール + パスで書く `intended_block_paths`) |
 | [0085](0085-ecs-workload-changes.md) | ECS の負荷を変える操作 (タスク定義の登録・タスクの起動・サービスの更新) を、デプロイする主体の外からのものと、ロール・秘匿値の参照の変化で報告する (`ecs_workload_changes`) | 提案 |
 | [0086](0086-public-access-block-prior-state.md) | Public Access Block の変更を前の状態 (posture の snapshot か前の Put / Delete の記録) と比べ、開けた (high)・締めた (info)・前が分からない (medium) に分ける。何も変わらない変更は報告しない | 採用 |
 | [0087](0087-user-checks-daily-first.md) | ログインした利用者の総当たりのチェック (ADR 0071) を、利用者ごとのチェックの土台より先に、日の単位のクエリで実装する。U1・U2 は 0071 の実装が持ち、土台の後も判定と日の値の key・意味 (異なりは日の正確な値) を変えない。パスの型に `:any` と末尾の拡張子の一覧 (`formats`) を足し、`denied_statuses` に GET の 3xx を書けるようにする | 採用 |
