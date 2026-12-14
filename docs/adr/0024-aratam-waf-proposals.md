@@ -51,3 +51,12 @@ aratam は判定を LLM に任せない (docs/aratam.md 2 章)。候補を作る
 - 書き起こしが失敗して候補を規則の書式で載せるとき、`LLM_PROPOSALS_FAILED` の前に、失敗した呼び出しごとの理由が code で出る
   (`LLM_RESPONSE_TRUNCATED`・`LLM_TIMEOUT`・`LLM_OUTPUT_INVALID`・`LLM_CALL_FAILED`。語と決まりは ADR 0054 の追記)。
 - 縮退の動き (注記の文、終了コード、`LLM_PROPOSALS_FAILED`) は変えていない。
+
+## 追記 (2026-12-14): 通知を短くした (ADR 0128)
+
+- 候補が多い run で通知が長くなり、書き起こしも長さの上限に当たるので、通知の形と書き起こしの範囲を ADR 0128 で変えた。
+  この ADR の次の点は、0128 が置き換える。ほか (送り先、検査、縮退、終了コード) は変えていない。
+  - 「提案を先に、observation を後ろに 1 行ずつ。observation は合わせて 10 行まで」→ 今の形で載せる提案は、規則で決めた優先の順の上位 3 件だけ。
+    残りの提案と observation は、件数の 1 行ずつ。
+  - 「提案の候補を LLM に渡して書き起こす」→ 渡すのは上位 3 件だけ。id (`p1`..) は並べ替えた後の通し番号。
+  - 全文の場所は、text でも waf-proposals.md (書けなければ report.md)。

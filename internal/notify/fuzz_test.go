@@ -419,7 +419,7 @@ func FuzzParseWriteups(f *testing.F) {
 		}
 		report(t, logProblems(rejected))
 
-		text := ProposalsText(in, nil, ws, "")
+		text := ProposalsText(in, nil, ws, "", "")
 		report(t, inertProblems("ProposalsText", text, true))
 		if n := utf8.RuneCountInString(text); n > MaxTextRunes {
 			t.Errorf("本文が %d 文字 (上限 %d)", n, MaxTextRunes)
@@ -430,10 +430,17 @@ func FuzzParseWriteups(f *testing.F) {
 		m := ProposalsBlocks(in, nil, ws, "", "/tmp/in/"+ProposalsMD)
 		bt := allText(m)
 		report(t, limitProblems("ProposalsBlocks", m), inertProblems("ProposalsBlocks", bt, false), inertProblems("text", m.Text, false), llmTextProblems("ProposalsBlocks", bt))
-		// 規則の行 (種類・数字) は LLM の文に依らず全部の提案について残る
-		for _, p := range props {
+		// 規則の行 (種類・数字) は LLM の文に依らず、上位の提案の全部について残る。残りの提案と観察の件数の行も残る (ADR 0128)
+		top, rest := splitTop(props)
+		for _, p := range top {
 			if want := "*" + Escape(kindLabel(p.Kind)) + "*"; !strings.Contains(bt, want) {
 				t.Errorf("提案 %s の行が無い:\n%s", p.Kind, bt)
+			}
+		}
+		_, obs, status := splitProposals(in.Run.Proposals)
+		for _, line := range []string{restLine(rest), observationLine(obs, status)} {
+			if !strings.Contains(bt, line) || !strings.Contains(text, line) {
+				t.Errorf("件数の行 %q が無い:\n%s\n%s", line, bt, text)
 			}
 		}
 		// waf-proposals.md: LLM の文で見出しを足せない。端末を操作する制御文字を書かない
@@ -606,7 +613,7 @@ func FuzzLogValuesStayInert(f *testing.F) {
 			"SummaryText":       SummaryText(in, d, fuzzRules, nil, &Summary{Headline: "h"}),
 			"RunBlocks":         allText(blocks),
 			"RunBlocks.text":    blocks.Text,
-			"ProposalsText":     ProposalsText(in, nil, nil, ""),
+			"ProposalsText":     ProposalsText(in, nil, nil, "", ""),
 			"ProposalsBlocks":   allText(pblocks),
 			"ProposalsMarkdown": ProposalsMarkdown(in, nil, ""),
 		}

@@ -18,7 +18,11 @@ import (
 //   - 「→」は「どこに (WebACL・ルール)・何を (パス・条件)・どうする」を具体的に書く (LLM の next、無ければ種類ごとのテンプレート。140 字まで)。
 //   - 規則の長い summary・LLM の何を・なぜ・進め方・設定例は Slack に出さない。全文は入力ディレクトリの waf-proposals.md に書き出し、最後の context にパスを書く。
 //   - LLM が Slack 用に書くのは「→」の 1 行 (Writeup.Next) だけ。候補に無いことを書かない・BLOCK に強めないの検査は書き起こし全体と同じ。
-//   - COUNT のルールの状況は 1 ルール 1 行 (「`名前` 140 件・怪しい 100%・7/7 日」)。一致なしは「一致なし: `a` `b`」の 1 行にまとめる。
+//
+// 決定 (ADR 0128。上の一部を置き換える):
+//   - 今の形 (見出し・なぜ困るか・「→」・根拠) で載せるのは、優先の順の上位 topProposals 件だけ。残りの提案は種類ごとの件数の 1 行。
+//   - 観察 (COUNT のルールの状況、Challenge / CAPTCHA の状況を含む) は、分け方ごとの件数の 1 行。ルールごとの行と「一致なし」の行は Slack に出さない。
+//   - 全部の提案と全部の観察は waf-proposals.md に載せる。
 
 // ProposalsMD は提案の全文 (何を・なぜ・進め方・設定例) を書き出すファイル名 (入力ディレクトリの中)。
 const ProposalsMD = "waf-proposals.md"
@@ -38,7 +42,7 @@ var proposalKindLabels = map[string]string{
 	"challenge_impact":      "Challenge / CAPTCHA の状況",
 }
 
-// aboutChallengeImpact は Challenge / CAPTCHA の状況 (observation の about。ADR 0028)。COUNT のルールの状況と同じく 1 ルール 1 行で出す。
+// aboutChallengeImpact は Challenge / CAPTCHA の状況 (observation の about。ADR 0028)。観察の件数の行で、about で数える (ADR 0128)。
 const aboutChallengeImpact = "challenge_impact"
 
 var observationReasonLabels = map[string]string{
@@ -62,31 +66,6 @@ func evNum(p schema.Proposal, key string) string {
 		return fmt.Sprintf("%g", v)
 	}
 	return ""
-}
-
-// evList は evidence の文字列の並び (report.json から読むと []any、arata の型では []string) を、code の書式で maxListItems 個までつなぐ。
-// 値は WAF の設定から来る名前 (信用できない) なので code() でエスケープする。
-func evList(p schema.Proposal, key string) string {
-	var items []string
-	switch v := p.Evidence[key].(type) {
-	case []string:
-		items = v
-	case []any:
-		for _, x := range v {
-			if s, ok := x.(string); ok {
-				items = append(items, s)
-			}
-		}
-	}
-	var out []string
-	for i, s := range items {
-		if i == maxListItems {
-			out = append(out, fmt.Sprintf("ほか %d", len(items)-maxListItems))
-			break
-		}
-		out = append(out, code(s))
-	}
-	return strings.Join(out, "・")
 }
 
 func ruleName(p schema.Proposal) string {
@@ -153,19 +132,6 @@ func proposalNumbers(kind string, p schema.Proposal) (head, basis string) {
 		}
 		head = joinNonEmptyWith("・", joinNonEmptyWith(" ", target, challengeKind(p)+withUnit(evNum(p, "issued"), " %s 件")+withUnit(days, " / %s 日")), solveRatio(p))
 		basis = joinNonEmptyWith("・", withUnit(evNum(p, "distinct_ips_max_per_day"), "IP 最大 %s/日"), withUnit(Escape(oneLine(p.WebACL)), "ACL %s"))
-	case aboutChallengeImpact:
-		head = joinNonEmptyWith("・", code(ruleName(p))+" "+challengeKind(p)+withUnit(evNum(p, "issued"), " %s 件"), solveRatio(p),
-			withUnit(evNum(p, "issued_non_get"), "GET 以外 %s"))
-		paths, _ := p.Evidence["paths"].([]any)
-		var ps []string
-		for i, x := range paths {
-			if i == maxListItems {
-				ps = append(ps, fmt.Sprintf("ほか %d", len(paths)-maxListItems))
-				break
-			}
-			ps = append(ps, Escape(oneLine(fmt.Sprint(x))))
-		}
-		basis = strings.Join(ps, "・")
 	case "unused_rule":
 		head = joinNonEmptyWith(" ", code(ruleName(p)), withUnit(evNum(p, "days_without_match"), "%s 日一致なし"))
 		action, _ := p.Evidence["action"].(string)
@@ -283,89 +249,13 @@ func proposalWhy(p schema.Proposal) string {
 	return ""
 }
 
-// observationShortLines は観察と COUNT のルールの状況の短い行 (合わせて maxObservationLines まで)。
-func observationShortLines(obs, status []schema.Proposal) []string {
-	var lines []string
-	n, shown := len(obs)+len(status), 0
-	var challenge []schema.Proposal
-	var others []schema.Proposal
-	for _, p := range obs {
-		if p.About == aboutChallengeImpact {
-			challenge = append(challenge, p)
-		} else {
-			others = append(others, p)
-		}
-	}
-	obs = others
-	if len(obs) > 0 {
-		lines = append(lines, "*観察* (提案はしないが気づいたこと)")
-		for _, p := range obs {
-			if shown == maxObservationLines {
-				break
-			}
-			head, _ := proposalNumbers(p.About, p)
-			reason := observationReasonLabels[p.Reason]
-			if reason == "" {
-				reason = p.Reason
-			}
-			lines = append(lines, fmt.Sprintf("• %s (%s)%s", Escape(kindLabel(p.About)), Escape(reason), withUnit(head, " — %s")))
-			shown++
-		}
-	}
-	if len(challenge) > 0 && shown < maxObservationLines {
-		lines = append(lines, "*Challenge / CAPTCHA* (提案ではない。解かれた割合は解釈せず数字だけ)")
-		for _, p := range challenge {
-			if shown == maxObservationLines {
-				break
-			}
-			head, _ := proposalNumbers(aboutChallengeImpact, p)
-			lines = append(lines, "• "+head)
-			shown++
-		}
-	}
-	if len(status) > 0 && shown < maxObservationLines {
-		lines = append(lines, "*COUNT のルール* (提案ではない。BLOCK への切り替えは人が計画して決める。目印のルールは BLOCK の候補ではない)")
-		var none []string
-		for _, p := range status {
-			if evNum(p, "matches") == "0" {
-				none = append(none, code(ruleName(p)))
-				shown++
-				continue
-			}
-			if shown == maxObservationLines {
-				continue
-			}
-			if p.About == aboutLabelRule {
-				// 目印のルール (ADR 0070): ラベル・件数・使っているルール。BLOCK にするかの材料ではないので「怪しい」は出さない
-				lines = append(lines, "• 目印 "+joinNonEmptyWith(" ", code(ruleName(p))+withUnit(evNum(p, "matches"), " %s 件"),
-					withUnit(evList(p, "labels"), "ラベル %s"), withUnit(evList(p, "consumers"), "→ 使っている %s")))
-				shown++
-				continue
-			}
-			ratio := ""
-			if v, ok := p.Evidence["suspect_ratio"].(float64); ok {
-				ratio = fmt.Sprintf("怪しい %.0f%%", v*100)
-			}
-			lines = append(lines, "• "+joinNonEmptyWith("・", code(ruleName(p))+withUnit(evNum(p, "matches"), " %s 件"), ratio,
-				withUnit(evNum(p, "matching_days"), "%s")+withUnit(evNum(p, "days"), "/%s 日")))
-			shown++
-		}
-		if len(none) > 0 {
-			lines = append(lines, "• 一致なし: "+strings.Join(none, " "))
-		}
-	}
-	if n > shown {
-		lines = append(lines, fmt.Sprintf("ほか %d 件は %s", n-shown, ProposalsMD))
-	}
-	return lines
-}
-
 // ProposalsBlocks は WAF の改善提案 (2 通目) の Block Kit。file は waf-proposals.md のパス (書けなかったら空。report.md を案内する)。
 func ProposalsBlocks(in *Input, warnings []string, writeups map[string]Writeup, notice, file string) Message {
 	if in.Run == nil || len(in.Run.Proposals) == 0 {
 		return Message{}
 	}
 	props, obs, status := splitProposals(in.Run.Proposals)
+	top, rest := splitTop(props)
 	var head []Block
 	head = append(head, topSection(RouteNormal, Rules{}, notice, warnings)...)
 	head = append(head,
@@ -381,16 +271,12 @@ func ProposalsBlocks(in *Input, warnings []string, writeups map[string]Writeup, 
 		guide += "  |  " + LLMNotice
 	}
 	tail := []Block{contextBlock(detail, guide)}
-	var obsBlocks []Block
-	if ls := observationShortLines(obs, status); len(ls) > 0 {
-		obsBlocks = []Block{dividerBlock(), sectionBlock(strings.Join(ls, "\n"))}
-	}
-	budget := MaxBlocks - len(head) - len(tail) - len(obsBlocks)
 	body := []Block{dividerBlock()}
 	if len(props) == 0 {
 		body = append(body, sectionBlock("提案はありません。"))
 	}
-	for i, p := range props {
+	// 決定 (ADR 0128): 今の形で載せるのは上位 topProposals 件だけ。ブロックの数は決まった上限に収まる (MaxBlocks に当たらない)
+	for i, p := range top {
 		nums, basis := proposalNumbers(p.Kind, p)
 		next := ruleNext(p)
 		if w, ok := writeups[proposalID(i)]; ok && oneLine(w.Next) != "" {
@@ -401,17 +287,16 @@ func ProposalsBlocks(in *Input, warnings []string, writeups map[string]Writeup, 
 			lines = append(lines, why)
 		}
 		lines = append(lines, "→ "+next)
-		bs := []Block{sectionBlock(strings.Join(lines, "\n"))}
+		body = append(body, sectionBlock(strings.Join(lines, "\n")))
 		if basis != "" {
-			bs = append(bs, contextBlock(basis))
+			body = append(body, contextBlock(basis))
 		}
-		if len(body)+len(bs)+1 > budget {
-			body = append(body, sectionBlock(fmt.Sprintf("ほか %d 件の提案は %s", len(props)-i, ProposalsMD)))
-			break
-		}
-		body = append(body, bs...)
 	}
-	blocks := append(append(append(head, body...), obsBlocks...), tail...)
+	// 残りの提案と観察は 1 行ずつ (決まった名前と件数だけ。一覧は waf-proposals.md)
+	if counts := joinNonEmpty(restLine(rest), observationLine(obs, status)); counts != "" {
+		body = append(body, dividerBlock(), sectionBlock(counts))
+	}
+	blocks := append(append(head, body...), tail...)
 	return Message{Text: clipRunes(Escape(fmt.Sprintf("%s: WAF の改善提案 %d 件 (観察 %d 件)", title(in), len(props), len(obs)+len(status))), maxNotifyRunes), Blocks: blocks}
 }
 
@@ -423,6 +308,10 @@ func ProposalsMarkdown(in *Input, writeups map[string]Writeup, notice string) st
 	fmt.Fprintf(&b, "- 期間: %s\n- run: %s\n- arata が規則で作った候補です。適用するかは人が判断します (aratam は WAF の設定を変えません)。\n", period(in), in.Run.RunID)
 	if notice != "" {
 		fmt.Fprintf(&b, "- %s\n", notice)
+	}
+	if len(props) > topProposals {
+		// 決定 (ADR 0128): 4 件目からは規則の行 (概要・根拠・なぜ困るか・次の一手) だけ。LLM に渡していないので、何を・なぜ・進め方・設定例は無い
+		fmt.Fprintf(&b, "- 並びは規則で決めた優先の順です。設定例と詳しい説明 (何を・なぜ・進め方) は上位 %d 件だけに付けています。\n", topProposals)
 	}
 	for i, p := range props {
 		stage := stageLabels[p.Stage]

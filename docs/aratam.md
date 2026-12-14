@@ -206,7 +206,7 @@ LLM に求める出力:
 
 ### 3-2. WAF の改善提案 (proposals)
 
-経緯は ADR 0024。
+経緯は ADR 0024。通知を短くした経緯 (上位 3 件だけを今の形で載せ、残りの提案と観察は件数の 1 行ずつ) は ADR 0128。
 
 - 送り方: 本文とは別の 2 通目として、**常に通常用の Webhook (bot トークンの方式なら通常用のチャンネル)** に送る (proposals だけでは緊急にしない。本文が緊急用でも提案は通常用)。
   `on_quiet: short` なら静かな 1 行の後に、`silent` なら 2 通目だけを送る。proposals が無い (waf_review が走らない) run では送らない。
@@ -217,25 +217,34 @@ LLM に求める出力:
   *WAF の改善提案* arata weekly (acme) <期間>
   提案 N 件 / 観察 M 件 (arata が規則で作った候補。適用するかは人が判断する。aratam は WAF の設定を変えない)
 
-  • *[false_positive / まず COUNT で様子を見る]* <summary>
+  • *[false_positive / まず COUNT で様子を見る]* <summary>          (上位 3 件まで)
       根拠: count 250 · distinct_ips_max_per_day 60 · days 7 · matching_days 7
       何を: … / なぜ: … / 進め方: …   (LLM のときだけ)
       設定例: (コードブロック。LLM のときだけ)
 
-  *観察* (提案はしないが気づいたこと)
-  • [false_positive / excluded_by_config] <summary>
-
-  *COUNT のルールの状況* (提案ではない。COUNT → BLOCK の切り替えは人が計画して決める)
-  • <summary>
+  ほか 16 件: レート制限が無い 9 ・ 一致していないルール 5 ・ 探索パスが WAF を通過 2
+  観察 49 件: 閾値未満 30 ・ COUNT のルール 12 ・ 判断できない 7
+  全文: <dir>/waf-proposals.md
   ```
 
-  - 提案 (kind が observation 以外) → observation → count_rule_status の順。observation は合わせて 10 行までで、残りは「ほか N 件は report.json」
+  - 決定 (ADR 0128): **今の形で載せるのは、優先の順の上位 3 件だけ** (`topProposals`。定数で、設定の項目にしない)。残りの提案は種類ごとの件数の 1 行、
+    観察 (COUNT のルールの状況・目印のルール・Challenge / CAPTCHA の状況を含む) は分け方ごとの件数の 1 行。件数の多い順で、合計は見出しの数と一致する。
+    知らない種類・理由は「その他」にまとめる (report.json の文字列を出さない)。提案が 3 件以下・観察が 0 件なら、その行は出さない
+  - 決定 (ADR 0128): 上位は規則で決める (`internal/notify/proposals_rank.go`)。種類の段 (false_positive・challenge_on_app_path → rate_limit_tight →
+    probe_allowed → rate_limit_missing → rate_limit_loose → unused_rule → 知らない種類) → 巻き込まれた規模の数字の大きい順
+    (false_positive・challenge_on_app_path は distinct_ips_max_per_day、無ければ count / issued。rate_limit_* は max_per_5min。probe_allowed は count。
+    unused_rule は days_without_match。数字が無い・型が違う物は後ろ) → report.json の順。false_positive と challenge_on_app_path は 1 つの段として
+    数字で混ぜ、同じなら false_positive が先
+  - 決定 (ADR 0128): 提案の id (`p1`..) は並べ替えた後の通し番号。LLM の入力・書き起こしの検査・Slack・waf-proposals.md が同じ並びを使う
+  - 最後の行は全文の場所 (`waf-proposals.md`。書けなければ report.md)。text でも `waf-proposals.md` を書く (3-4 の「書き出し」と同じ決まり)
   - 段階は `count_first` = 「まず COUNT で様子を見る」、`review` = 「見直す」。根拠の行は kind ごとの evidence の主なキー (対応表に無い kind は全キー)。リストは 3 個まで
   - 決定: **数字は規則の行に必ず出す**。種類・段階・概要・根拠は report.json の値で、エスケープする。LLM の文字列は何を・なぜ・進め方・設定例だけ
   - 3,800 文字を超えたら、設定例 → LLM の文 の順に削り、それでも収まらなければ末尾 (observation の側) から行の境目で切る
   - 決定 (ADR 0041): 設定例は複数行のまま載せるので、検査 (Block の action・コードフェンス) の前に目に見えない文字 (制御文字・向きの制御・ゼロ幅) を除く。
     改行とタブは残す。除かないと `"Bl<ゼロ幅>ock":` のような書き方が検査を通り、Slack と waf-proposals.md にそのまま出る
 - LLM (`claude-cli` / `bedrock`): 要約とは別の 1 回の呼び出し (再試行は 1 回まで。`timeout` も同じ)。
+  - 決定 (ADR 0128): 書き起こすのは上位 3 件だけ (入力も 3 件だけ)。4 件目からは規則の行で載せる。候補の全部を書かせると、候補が多い run で
+    応答が長さの上限に当たる。応答の上限 (`maxTokens`) は変えない
   - 入力は提案の候補だけの JSON 配列 (id `p1`.. を振り、kind・stage・web_acl・scope・rule・rule_in_group・method・path・summary・evidence)。
     決定: **observation は LLM に渡さない** (規則の書式だけで出すので、提案への格上げが構造上起きない)。提案が 0 件なら呼ばない
   - system: 出力の契約 `{"proposals": [{"id", "what", "why", "how", "example"}]}`、縛り (候補に無い提案を作らない・BLOCK に強めない・設定例の action は Count か変更点だけ・
@@ -340,7 +349,8 @@ LLM に求める出力:
                                                               (section 3 行目: 次の一手。140 字まで)
   /.env 13・/.git/config 1                                    (context: 根拠 1 行)
   ──
-  *観察* / *COUNT のルール*                                    (1 ルール 1 行。「`名前` 140 件・怪しい 100%・7/7 日」、一致なしは「一致なし: `a` `b`」の 1 行)
+  ほか 2 件: レート制限が緩い 1 ・ 一致していないルール 1        (section: 4 件目からの提案は種類ごとの件数。ADR 0128)
+  観察 5 件: COUNT のルール 3 ・ 除外設定に一致 1 ・ 目印のルール 1   (同じ section の 2 行目: 観察は分け方ごとの件数)
   設定例と詳しい説明: `<dir>/waf-proposals.md` | 対処手順: `arata help ai playbook waf_review`   (context)
   ```
 
@@ -351,13 +361,16 @@ LLM に求める出力:
     どこに (WebACL 名・ルール名)・何を (対象のパス・条件の種類 (URI の照合・scope-down など))・どうする (COUNT で追加して何日・何を見る / 対象から外す など) を書く。
     上限は 140 字 (80 字では抜け落ちた)。LLM の system でも「様子を見る・検討する だけで終わる抽象的な言い回しを避け、具体的な対象と確認方法を書く」と求め、例を示す
   - なぜ困るか (`proposalWhy`): 種類ごとの固定文 + 数字 (例: challenge_on_app_path =「正規の画面で多くの人が Challenge を解かされている (解かれた 80%)」)。1 件は見出し / なぜ / → / 根拠 の 4 行まで
-  - **`waf-proposals.md` の書き出し (notify の副作用)**: slack.format: blocks で提案があるとき、入力ディレクトリ (`--in`) に書く (一時ファイルから置き換え、0640)。
-    提案ごとの種類・対象・概要・根拠・次の一手・何を・なぜ・進め方・設定例の全文と、観察・COUNT のルールの状況。`--dry-run` では書かない (パスは出す)。
+  - **`waf-proposals.md` の書き出し (notify の副作用)**: 提案があるとき、入力ディレクトリ (`--in`) に書く (一時ファイルから置き換え、0640。
+    決定 (ADR 0128): slack.format: text でも書く)。全部の提案を優先の順で載せる: 種類・対象・概要・根拠・なぜ困るか・次の一手。
+    上位 3 件には、何を・なぜ・進め方・設定例の全文が付く (4 件目からは LLM に渡していないので、規則の行だけ)。
+    観察・COUNT のルールの状況は全部載せる (Slack から外した行の行き先)。`--dry-run` では書かない (パスは出す)。
     書けなければ WARN `PROPOSALS_FILE_FAILED` を出し、context は report.md を案内する (通知は続ける。終了コードは変えない)
-  - 提案が入らなければ「ほか N 件の提案は waf-proposals.md」。観察・Challenge / CAPTCHA の状況・COUNT のルールは合わせて 10 行まで
+  - 決定 (ADR 0128): 今の形で載せる提案は上位 3 件まで。4 件目からは「ほか N 件: 種類 件数 ・ …」の 1 行、観察・Challenge / CAPTCHA の状況・
+    COUNT のルールは「観察 N 件: 分け方 件数 ・ …」の 1 行にする (上位の決め方と数え方は 3-2)。ルールごとの行と「一致なし」の行は Slack に出さない
   - ADR 0028 の種類: `challenge_on_app_path` = 「正規の画面に Challenge / CAPTCHA — `ルール` が GET /x で Challenge 160 件 / 7 日・解かれた 80%」、
     「→ このパスを `ルール` の対象から外す (scope-down) か条件を絞る」(BLOCK に変えることは勧めない)。
-    `challenge_impact` (observation) は「*Challenge / CAPTCHA*」の節に 1 ルール 1 行 (「`ルール` Challenge 900 件・解かれた 5%・GET 以外 40」。割合は解釈しない)
+    `challenge_impact` (observation) は、観察の件数の行に「Challenge / CAPTCHA の状況 N」として数える (ADR 0128。ルールごとの数字は waf-proposals.md)
 - **1 通目とスレッドへの返信 (`slack.details: thread`。ADR 0093)**: 1 通目に一番伝えたいことと「確認推奨」の概要を、1 通目のスレッドへの返信に詳細を送る。組み立ては `internal/notify/thread.go`。
 
   ```

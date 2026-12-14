@@ -41,7 +41,7 @@ func TestLogValuesStayInert(t *testing.T) {
 	d, r := Decision{Route: RouteNormal}, Rules{Name: "n", UrgentSeverity: "high"}
 	checkInert(t, "ReportText", ReportText(in, d, r, nil, ""))
 	checkInert(t, "blocks", allText(RunBlocks(in, d, r, nil, nil, "")))
-	checkInert(t, "ProposalsText", ProposalsText(in, nil, nil, ""))
+	checkInert(t, "ProposalsText", ProposalsText(in, nil, nil, "", ""))
 	checkInert(t, "ProposalsBlocks", allText(ProposalsBlocks(in, nil, nil, "", "/tmp/in/waf-proposals.md")))
 	for _, l := range strings.Split(ProposalsMarkdown(in, nil, ""), "\n") {
 		if strings.HasPrefix(l, "*偽の見出し*") {

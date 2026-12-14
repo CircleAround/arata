@@ -21,7 +21,8 @@ import (
 //
 // 決定 (ADR 0024):
 //   - 本文とは別の 2 通目として、常に通常用の Webhook に送る (proposals だけでは緊急にしない。本文が緊急用でも提案は通常用)。
-//   - 提案 (kind が observation 以外) を先に、observation を後ろに、count_rule_status を最後に 1 行ずつ。observation は合わせて 10 行まで。
+//   - 提案 (kind が observation 以外) を先に、observation を後ろに。
+//     (ADR 0128 で置き換え: 提案は優先の順の上位 topProposals 件だけを載せ、残りの提案と observation は件数の 1 行ずつ。proposals_rank.go)
 //   - 種類・段階・概要・根拠の数字は report.json の値を規則で書く。LLM の文字列は「何を・なぜ・進め方・設定例」だけ。
 //   - observation は LLM に渡さない (提案への格上げが構造上起きない)。
 
@@ -38,8 +39,7 @@ const (
 	kindObservation = "observation"
 	aboutCountRule  = "count_rule_status"
 	// aboutLabelRule は目印のルール (後ろのルールが使うラベルを付ける COUNT。BLOCK の候補ではない。ADR 0070)。COUNT のルールの組に並べる
-	aboutLabelRule      = "label_rule"
-	maxObservationLines = 10
+	aboutLabelRule = "label_rule"
 )
 
 // LLM の文字列の上限 (rune 数)。
@@ -47,7 +47,7 @@ const (
 	maxWriteupRunes      = 200
 	maxExampleRunes      = 800
 	maxExampleLines      = 20
-	proposalCutNotice    = "…(長いため省略。全文は report.md)"
+	proposalCutNotice    = "…(長いため省略)" // 全文の場所は、すぐ下の「全文:」の行に出る
 	proposalsSectionHead = "*WAF の改善提案*"
 )
 
@@ -76,8 +76,12 @@ type Writeup struct {
 	Next string `json:"next"`
 }
 
-// splitProposals は提案・observation (COUNT のルールの組以外)・COUNT のルールの組 (count_rule_status と label_rule) に分ける (report.json の順)。
+// splitProposals は提案・observation (COUNT のルールの組以外)・COUNT のルールの組 (count_rule_status と label_rule) に分ける。
+// 提案は優先の順 (rankProposals。ADR 0128)、observation は report.json の順。
+// 決定 (ADR 0128): 提案の id (proposalID) は、ここが返す並びの通し番号。LLM の入力・書き起こしの検査・Slack・waf-proposals.md は
+// どれもこの並びを使うので、並べ替えても対応が崩れない。
 func splitProposals(ps []schema.Proposal) (props, obs, status []schema.Proposal) {
+	defer func() { props = rankProposals(props) }()
 	for _, p := range ps {
 		switch {
 		case p.Kind != kindObservation:
@@ -260,12 +264,16 @@ const (
 	propTrimWriteup // LLM の文を削る
 )
 
-// ProposalsText は 2 通目の本文。proposals が無ければ空。writeups は LLM の書き起こし (none なら nil)、notice は節の冒頭の注記。
-func ProposalsText(in *Input, warnings []string, writeups map[string]Writeup, notice string) string {
+// ProposalsText は 2 通目の本文 (slack.format: text)。proposals が無ければ空。writeups は LLM の書き起こし (none なら nil)、notice は節の冒頭の注記、
+// file は waf-proposals.md のパス (書けなかったら空。report.md を案内する)。
+//
+// 決定 (ADR 0128): 上位 topProposals 件だけを今の書式で載せ、残りの提案は 1 行 (restLine)、観察は 1 行 (observationLine)、最後に全文の場所。
+func ProposalsText(in *Input, warnings []string, writeups map[string]Writeup, notice, file string) string {
 	if in.Run == nil || len(in.Run.Proposals) == 0 {
 		return ""
 	}
 	props, obs, status := splitProposals(in.Run.Proposals)
+	top, rest := splitTop(props)
 	var head []string
 	for _, w := range warnings {
 		head = append(head, ":warning: "+Escape(w))
@@ -277,21 +285,28 @@ func ProposalsText(in *Input, warnings []string, writeups map[string]Writeup, no
 		head = append(head, notice)
 	}
 	headText := strings.Join(head, "\n")
-	obsText := strings.Join(observationLines(obs, status), "\n")
-	footer := "\n全文: " + Escape(filepath.Join(in.Dir, ReportMD))
+	// 件数の行は決まった文字列と数だけ。削るときも残す (末尾の側に置く)
+	tail := joinNonEmpty(restLine(rest), observationLine(obs, status))
+	if tail != "" {
+		tail = "\n" + tail
+	}
+	if file == "" {
+		file = filepath.Join(in.Dir, ReportMD)
+	}
+	footer := tail + "\n全文: " + Escape(file)
 	if len(writeups) > 0 {
 		footer += "  |  " + LLMNotice
 	}
 
 	var body string
 	for level := propTrimNone; level <= propTrimWriteup; level++ {
-		body = proposalBody(props, writeups, level)
-		if text := joinNonEmpty(headText, body, obsText, footer); utf8.RuneCountInString(text) <= MaxTextRunes {
+		body = proposalBody(top, writeups, level)
+		if text := joinNonEmpty(headText, body, footer); utf8.RuneCountInString(text) <= MaxTextRunes {
 			return text
 		}
 	}
-	// それでも収まらなければ末尾 (observation の側) から行の境目で切る。提案の規則の行を優先して残す
-	return fit(headText, joinNonEmpty(body, obsText), footer, proposalCutNotice)
+	// それでも収まらなければ、提案の行を末尾から行の境目で切る
+	return fit(headText, body, footer, proposalCutNotice)
 }
 
 // proposalBody は提案の行。規則の行 (種類・段階・概要・根拠) に、LLM の書き起こしを足す。
@@ -382,36 +397,6 @@ func evidenceValue(v any) string {
 	default:
 		return fmt.Sprint(x)
 	}
-}
-
-// observationLines は observation (提案しなかった観測) と COUNT のルールの状況。合わせて 10 行まで。
-func observationLines(obs, status []schema.Proposal) []string {
-	var out []string
-	n, shown := len(obs)+len(status), 0
-	if len(obs) > 0 {
-		out = append(out, "", "*観察* (提案はしないが気づいたこと)")
-		for _, p := range obs {
-			if shown == maxObservationLines {
-				break
-			}
-			out = append(out, fmt.Sprintf("• [%s / %s] %s", Escape(p.About), Escape(p.Reason), Escape(oneLine(p.Summary))))
-			shown++
-		}
-	}
-	if len(status) > 0 && shown < maxObservationLines {
-		out = append(out, "", "*COUNT のルールの状況* (提案ではない。COUNT → BLOCK の切り替えは人が計画して決める。目印のルールは BLOCK の候補ではない)")
-		for _, p := range status {
-			if shown == maxObservationLines {
-				break
-			}
-			out = append(out, "• "+Escape(oneLine(p.Summary)))
-			shown++
-		}
-	}
-	if n > shown {
-		out = append(out, fmt.Sprintf("ほか %d 件は report.json", n-shown))
-	}
-	return out
 }
 
 // proposalsSection は docs/ai/report.md の「WAF の修正提案の候補」の節 (次の ## 見出しの手前まで)。

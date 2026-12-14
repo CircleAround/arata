@@ -33,6 +33,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzNotifyTextByCheck` | report.json のチェック名・重大度 (通知用の text の内訳) | 1 行で、`<` `>`・コード・太字の記号が残らない。チェック名は英数字と `_ . / -` だけ。並ぶのは上限の種類まで。上限以内なら件数の合計は新規 (info を除く) の数 |
 | | `FuzzLLMInput` | report.json (LLM に渡す前) | 読める JSON は読める JSON のまま。silenced と、finding の配列の各要素の triage・evidence (ADR 0103) が残らない。finding の数と id は変わらない |
 | | `FuzzParseWriteups` | LLM の出力 (WAF の提案の書き起こし) | BLOCK に強める記述・Block の action・コードフェンスが残らない (目に見えない文字を挟んでも)。規則の行が残る。waf-proposals.md の見出しを増やせない |
+| | `FuzzRankProposals` | report.json の proposals | 並べ替えと件数の行 (ADR 0128) がパニックしない。件数が保たれる。同じ入力で同じ順。種類の段と規模の数字の順。上位は 3 件を超えない。件数の行の合計が見出しの数と一致し、入力の文字列が出ない |
 | | `FuzzRunWithReport` | report.json | 通知の流れ全体 (provider: none、text と blocks、timezone は UTC と夏時間のあるゾーン) がパニックしない。Slack の上限。`<` `>` のエスケープ |
 | | `FuzzLogValuesStayInert` | ログ由来の値 (summary・key・data・path) | どの書式でも行を増やせない。目に見えない文字と `<` `>` が残らない (run と期間レポート) |
 | | `FuzzOneLineAndEscape` | 任意の文字列 | `oneLine` と `Escape` の性質 (冪等、元に戻せる)、切り詰めの上限 |
