@@ -61,7 +61,7 @@
 - access_denied の data の `expected_denied_excluded` は、allowlist の `expected_denied` (想定済みの拒否) に一致して数えなかった件数。
   数に含まれていない分があることを書き添える。想定内の拒否が多い主体なら `expected_denied` を提案する (`arata help ai approve`)
 - defense_evasion (監査・検知を止める・弱める操作) は侵入者が最初にやることの 1 つ。同じ主体の access_denied・iam_changes・unknown_assume_role と近い時刻なら、
-  侵害が進んでいる疑いとして最初に書く。`known_deploy_principal: true` で 1 段下がっていても、監査の無効化そのものは見逃さない
+  侵害が進んでいる疑いとして最初に書く。`known_deploy_principal: true` で 1 段下がっていても、監査の無効化そのものは見逃さない。`expected_retention: true` の low は、設定 `expected_log_retention` に書いた想定済みの短い保持期間 (当たった項目は data の `expected_log_retention`)。対処を求めず、事実として短く書く
 - public_exposure (外部に開く設定変更) は deploy タグの主体でも重大度を下げていない (`known_deploy_principal` は事実として添える)。
   `exposure` (開いた中身) と `target` を根拠にし、weekly の access_analyzer・posture の同じ資源の指摘とまとめる
 - principal_new_source (既知の主体の初めての送信元・リージョン) はアクセスキー・セッションの漏洩の典型。`new_sources` の `ips` と `new_regions` を根拠にし、

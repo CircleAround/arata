@@ -213,6 +213,9 @@ type DefenseEvasion struct {
 	// TrailBuckets は CloudTrail の証跡の宛先の S3 バケット名。バケットポリシーの削除・ライフサイクルの設定を報告する。
 	// 保存済みの CreateTrail / UpdateTrail の宛先 (s3BucketName) も自動で加える。
 	TrailBuckets []string `yaml:"trail_buckets"`
+	// ExpectedLogRetention は想定済みの短い保持期間の一覧 (ADR 0026 の追記)。ロググループ・主体・日数の下限が全部合う PutRetentionPolicy だけを
+	// low に下げる (消さない)。arata の監査対象のロググループは下げない。既定は空。判定のパラメータ。
+	ExpectedLogRetention []ExpectedLogRetention `yaml:"expected_log_retention"`
 }
 
 // PublicExposure は public_exposure (外部に開く設定変更) の設定 (ADR 0026)。
@@ -722,6 +725,9 @@ func (c *Checks) validate() error {
 	}
 	if c.DefenseEvasion.MinLogRetentionDays < 1 {
 		return fmt.Errorf("defense_evasion: min_log_retention_days >= 1")
+	}
+	if err := validateExpectedLogRetention(c.DefenseEvasion.ExpectedLogRetention, c.DefenseEvasion.MinLogRetentionDays); err != nil {
+		return fmt.Errorf("defense_evasion: %w", err)
 	}
 	for _, b := range c.DefenseEvasion.TrailBuckets {
 		if b == "" {

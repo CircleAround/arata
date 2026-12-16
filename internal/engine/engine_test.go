@@ -829,6 +829,42 @@ func TestRunSecurityChecks(t *testing.T) {
 	}
 }
 
+// 設定の読み込みと collector の取り出しから、想定済みの保持期間 (expected_log_retention。ADR 0026 の追記) の判定と、次の run の変化までを通す。
+func TestRunExpectedLogRetention(t *testing.T) {
+	h := newHarnessWith(t, "", "  security:\n    window: 24h\n    checks: [defense_evasion]\n"+
+		"checks:\n  defense_evasion:\n    expected_log_retention:\n      - { log_group: \"/example-app/staging/*\", principal: \"arn:aws:iam::"+acct+":role/example-deploy\", min_days: 30 }\n")
+	ctx := context.Background()
+	deploy := cloudtrailtest.AssumedRole(acct, "example-deploy", "ci")
+	put := func(id, group string, days int) {
+		h.fake.Add(cloudtrailtest.Event(id, h.now.Add(-2*time.Hour), deploy, "logs.amazonaws.com", "PutRetentionPolicy", "ap-northeast-1", "198.51.100.1", false,
+			map[string]any{"logGroupName": group, "retentionInDays": days}))
+	}
+	put("r1", "/example-app/staging/web", 30)
+	put("r2", "/example-app/prod/web", 30)
+	e := h.open(t)
+	r, err := e.Run(ctx, "security")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range r.Report.Findings.New {
+		got[f.Key] = string(f.Severity)
+	}
+	prefix := "logs:PutRetentionPolicy|arn:aws:iam::" + acct + ":role/example-deploy|/example-app/"
+	if len(got) != 2 || got[prefix+"staging/web"] != "low" || got[prefix+"prod/web"] != "high" {
+		t.Fatalf("got %v", got)
+	}
+	// 次の窓で、同じ群に想定外の 1 日が付いた
+	h.now = h.now.Add(24 * time.Hour)
+	put("r3", "/example-app/staging/web", 1)
+	if r, err = e.Run(ctx, "security"); err != nil {
+		t.Fatal(err)
+	}
+	if ch := r.Report.Findings.Changed; len(ch) != 1 || ch[0].Key != prefix+"staging/web" || string(ch[0].Severity) != "high" {
+		t.Fatalf("changed: %+v", ch)
+	}
+}
+
 // collector の日次集計 (送信元・書き込みのリージョン) と秘匿値の名前の取り出しから、principal_new_source / secret_access の判定までを通す (ADR 0027)。
 // init で 30 日の平常帯を作り、run の窓で alice が初めての送信元から書き込み、app ロールが秘匿値を一括で読む。
 func TestRunNewSourceAndSecretAccess(t *testing.T) {
