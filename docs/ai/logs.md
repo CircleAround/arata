@@ -66,7 +66,7 @@ arata のチェックは、設定の `sources` に書いた記録からしか動
 - **保存期間**: アプリ層のチェックの平常帯は、過去 `baseline_days` (既定 14) 日の日次集計から作る。集計は arata のストアに残るが、`init` や作り直しはロググループから読み直すので、
   ロググループの保存期間は `baseline_days` より**長く**する。目安は 90 日以上 (調査で元の行を読める期間でもある)。「期限なし」は費用が増え続けるので、期間を決める
 - 保存期間を短くする操作 (PutRetentionPolicy) は defense_evasion が見る。`checks.defense_evasion.min_log_retention_days` (既定 90) より短くすると報告され、arata が読むロググループなら critical。
-  意図して短くするなら、この値も合わせて直す
+  意図して短くするなら、この値も合わせて直す。一部のロググループ (試験環境など) だけなら、この値は変えずに `checks.defense_evasion.expected_log_retention` に書く (low に下がる)
 - **読み取りの費用**: `cloudwatch-logs` のソースは Logs Insights の集計クエリだけを流し、課金はスキャンした量に比例する (東京で 1 GB あたり約 0.0076 USD。リージョンと改定で変わる)。
   集計は窓に重なる UTC の日の 0 時から引くので、daily の 1 回は最大で 2 日分 × クエリの本数。hourly に `http_access` / `waf_action` のチェックを入れなければ hourly では流れない。ソースの `parts: 15m` (書かなければ `1h`。ADR 0101) は時の部品 (登録・利用者・TLS の指紋のクエリ) を 15 分ずつ読む (量はほぼ同じ、本数は 4 倍。doctor の `*_cost`)
 - **`max_scan_gb`**: 1 回の収集でスキャンしてよい量の上限 (既定 0 = 無制限)。超えるとそのソースは `QUERY_LIMIT` で止まり、その日の集計は欠ける。

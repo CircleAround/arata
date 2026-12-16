@@ -74,6 +74,16 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return key, light[key], heavy[key]
 		},
 	},
+	"defense_evasion": {
+		Low: func(t *testing.T) (string, Observation, Observation) {
+			c := defenseConfig()
+			c.Config.ExpectedLogRetention = expectedItems()
+			key := retKey(expDeploy, expStaging)
+			light := evalDefense(t, c, nil, retEv("1", expDeploy, expStaging, 30)) // 想定済みの保持期間 (ADR 0026 の追記)
+			heavy := evalDefense(t, c, nil, retEv("1", expDeploy, expStaging, 1))  // 同じ群に、書いた下限より短い保持
+			return key, light[key], heavy[key]
+		},
+	},
 	"endpoint_abuse": {
 		Low: func(t *testing.T) (string, Observation, Observation) {
 			light := abuseObs(t, 1)  // 1 IP から多数 (量だけ)

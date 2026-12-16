@@ -22,6 +22,8 @@ import (
 //     弱めたか分からない変更 (UpdateTrail の SNS の変更、データイベントの追加など) は報告しない
 //   - allowlist で `tags: [deploy]` の承認済みの主体なら 1 段下げる (critical → high、high → medium)。info にはしない (IaC でも監査の無効化は人が見るべき)
 //   - 監査対象のロググループ (arata の cloudwatch-logs のソース) への削除・保持期間の短縮は critical
+//   - 想定済みの短い保持期間 (expected_log_retention。ADR 0026 の追記) は low。監査対象のロググループとほかの操作は下げない
+//   - 1 つの Key に重さの違う操作が集まったら、最も重い 1 件の重大度・理由・data にする (ADR 0026 の追記)
 type DefenseEvasion struct {
 	Config config.DefenseEvasion
 	// AuditLogGroups は arata が監査に使うロググループ (config.Config.AuditLogGroups)。
@@ -90,8 +92,7 @@ func (c DefenseEvasion) Evaluate(ctx context.Context, q store.Query, w collect.W
 		audit[g] = true
 	}
 	aggs := map[string]*eventAgg{}
-	sev := map[string]Severity{}
-	reasons := map[string]string{}
+	worst := map[string]*worstJudgement{}
 	tr := &originTracer{}
 	for _, e := range evs {
 		if e.ErrorCode != "" {
@@ -114,20 +115,15 @@ func (c DefenseEvasion) Evaluate(ctx context.Context, q store.Query, w collect.W
 			a.extra["principal"] = e.PrincipalARN
 			a.extra["principal_kind"] = string(e.PrincipalKind)
 			a.extra["target"] = j.target
-			s := j.sev
 			if knownDeploy(al, e.PrincipalARN, w.To) {
-				s = lowerOne(s)
 				a.extra["known_deploy_principal"] = true
 			}
-			sev[k] = s
-			aggs[k] = a
+			aggs[k], worst[k] = a, &worstJudgement{}
 		}
-		for dk, dv := range j.data {
-			a.extra[dk] = dv
+		if a.extra["known_deploy_principal"] == true {
+			j.sev = lowerOne(j.sev)
 		}
-		if j.reason != "" {
-			reasons[k] = j.reason
-		}
+		worst[k].add(j)
 		a.add(e.Time, e.Name, e.IP)
 		a.uses = append(a.uses, tr.note(e))
 	}
@@ -137,6 +133,10 @@ func (c DefenseEvasion) Evaluate(ctx context.Context, q store.Query, w collect.W
 	}
 	obs := map[string]Observation{}
 	for k, a := range aggs {
+		top := worst[k]
+		for dk, dv := range top.data {
+			a.extra[dk] = dv
+		}
 		tr.attach(a.extra, a.uses)
 		target := a.extra["target"].(string)
 		shown := target
@@ -144,12 +144,12 @@ func (c DefenseEvasion) Evaluate(ctx context.Context, q store.Query, w collect.W
 			shown = "(アカウント)"
 		}
 		summary := fmt.Sprintf("監査・検知の無効化 %s: %s → %s (%d 件)", a.extra["api"], record.PrincipalLabel(a.extra["principal"].(string), record.PrincipalKind(a.extra["principal_kind"].(string))), shown, a.count)
-		if r := reasons[k]; r != "" {
-			summary += "。" + r
-			a.extra["reason"] = r
+		if top.reason != "" {
+			summary += "。" + top.reason
+			a.extra["reason"] = top.reason
 		}
-		obs[k] = Observation{Check: c.Name(), Key: k, Severity: sev[k], Summary: summary, Data: a.data(),
-			Fingerprint: fingerprint(sev[k], a.ips, target, reasons[k])}
+		obs[k] = Observation{Check: c.Name(), Key: k, Severity: top.sev, Summary: summary, Data: a.data(),
+			Fingerprint: fingerprint(top.sev, a.ips, target, top.reason)}
 	}
 	return sortedObs(obs), nil
 }
@@ -159,6 +159,48 @@ type judgement struct {
 	target string
 	reason string
 	data   map[string]any
+}
+
+// worstJudgement は 1 つの Key に集まった操作のうち、最も重い 1 件の重大度・理由・data。
+//
+// 決定 (ADR 0026 の追記): 最初の 1 件で決めると、想定済みの 30 日の後に付いた 1 日が low に隠れる。重い物が来たら理由と data ごと置き換え、
+// 軽い物は捨てる (件数・時刻・IP は Key の全件のまま)。同じ重さなら今までどおり、後の 1 件の値を上から書く。
+type worstJudgement struct {
+	sev    Severity
+	reason string
+	data   map[string]any
+}
+
+func (w *worstJudgement) add(j judgement) {
+	switch d := j.sev.Rank() - w.sev.Rank(); {
+	case d < 0:
+		return
+	case d > 0:
+		*w = worstJudgement{sev: j.sev, data: map[string]any{}}
+	}
+	for k, v := range j.data {
+		w.data[k] = v
+	}
+	if j.reason != "" {
+		w.reason = j.reason
+	}
+}
+
+// expectedRetention は、主体 principal がロググループ group に days 日の保持を付けるのが想定済みか (expected_log_retention)。
+// 先に書いた項目を返す。照合は allowlist の arn_pattern と同じ glob。読めない glob は当たらない (設定の読み込みで誤りになる)。
+func (c DefenseEvasion) expectedRetention(group, principal string, days int) (config.ExpectedLogRetention, bool) {
+	for _, x := range c.Config.ExpectedLogRetention {
+		if days < x.MinDays {
+			continue
+		}
+		if ok, err := allowlist.MatchPattern(x.LogGroup, group); err != nil || !ok {
+			continue
+		}
+		if ok, err := allowlist.MatchPattern(x.Principal, principal); err == nil && ok {
+			return x, true
+		}
+	}
+	return config.ExpectedLogRetention{}, false
 }
 
 // judge は 1 件の操作の重大度・対象・理由を決める。sev が空なら報告しない。
@@ -251,6 +293,15 @@ func (c DefenseEvasion) judge(api API, e record.TrailEvent, audit, trailBuckets 
 			if audit[g] && c.LogBaselineDays > 0 && days < c.LogBaselineDays {
 				j.data["shorter_than_baseline_days"] = true
 				j.reason += fmt.Sprintf("。arata の平常帯の日数 (%d 日) より短い", c.LogBaselineDays)
+			}
+			// 決定 (ADR 0026 の追記): 監査対象のロググループは一覧に当たっても下げない
+			if !audit[g] {
+				if x, ok := c.expectedRetention(g, e.PrincipalARN, days); ok {
+					j.sev = Low
+					j.data["expected_retention"] = true
+					j.data["expected_log_retention"] = map[string]any{"log_group": x.LogGroup, "principal": x.Principal, "min_days": x.MinDays}
+					j.reason += fmt.Sprintf("。想定済み (expected_log_retention の %s、%d 日以上)", x.LogGroup, x.MinDays)
+				}
 			}
 		default:
 			j.sev = base

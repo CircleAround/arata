@@ -67,6 +67,7 @@ profile daily (window 24h, max_catchup 7d)
   access_denied.min_baseline_days              既定値     7
   defense_evasion.min_log_retention_days       既定値     90
   defense_evasion.trail_buckets                既定値     []
+  defense_evasion.expected_log_retention       既定値     []
   public_exposure.sensitive_ports              既定値     [22, 3389, 3306, 5432, 1433, 1521, 6379, 11211, 27017, 9200, 5601, 2375]
   principal_new_source.baseline_days           既定値     30
   principal_new_source.min_baseline_days       既定値     15

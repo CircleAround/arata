@@ -161,6 +161,8 @@ checks:
   defense_evasion:                             # 監査・検知を止める・弱める操作 (ADR 0026)
     min_log_retention_days: 90                 # これより短い保持期間の設定を報告 (監査対象のロググループなら critical)
     trail_buckets: [example-trail-bucket]      # CloudTrail の証跡の宛先バケット (ポリシーの削除・ライフサイクルを報告)
+    expected_log_retention:                    # 想定済みの短い保持期間。3 つが全部合う PutRetentionPolicy だけを low に下げる (ADR 0026 の追記)
+      - { log_group: "/example-app/staging/*", principal: "arn:aws:iam::123456789012:role/example-deploy", min_days: 30 }
   public_exposure:                             # 外部に開く設定変更 (ADR 0026)
     sensitive_ports: [22, 3389, 3306, 5432, 1433, 1521, 6379, 11211, 27017, 9200, 5601, 2375]   # 0.0.0.0/0 に開けたら high
   principal_new_source:                        # 既知の主体の初めての送信元 (/24・/48)・リージョン (ADR 0027)

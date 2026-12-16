@@ -123,6 +123,27 @@ func FormatExpectedDenied(globs []string) string {
 	return "[" + strings.Join(q, ", ") + "]"
 }
 
+// CheckARNPattern は arn_pattern に書ける形か (設定の checks.defense_evasion.expected_log_retention の principal も同じ形で書く。ADR 0026 の追記)。
+func CheckARNPattern(p string) error {
+	_, err := compileARNPattern(p)
+	return err
+}
+
+func compileARNPattern(p string) (*regexp.Regexp, error) {
+	if !strings.HasPrefix(p, "arn:") {
+		return nil, fmt.Errorf("arn_pattern %q must start with \"arn:\"", p)
+	}
+	// 決定 (ADR 0037): アカウントの欄は固定する。`arn:*` のようなパターンは new_principal などを全部止めてしまう
+	if parts := strings.SplitN(p, ":", 6); len(parts) < 6 || !accountRe.MatchString(parts[4]) {
+		return nil, fmt.Errorf("arn_pattern %q must name a 12-digit account (arn:aws:iam::123456789012:role/ci-*)", p)
+	}
+	re, err := globToRegexp(p)
+	if err != nil {
+		return nil, fmt.Errorf("arn_pattern: %w", err)
+	}
+	return re, nil
+}
+
 // MatchPattern は arn_pattern (glob) が arn に一致するか。
 func MatchPattern(pattern, arn string) (bool, error) {
 	re, err := globToRegexp(pattern)
@@ -257,16 +278,9 @@ func Parse(b []byte) (*List, error) {
 			return nil, entryErr("principals", i, "account %q: want a 12-digit account ID", e.Account)
 		}
 		if e.ARNPattern != "" {
-			if !strings.HasPrefix(e.ARNPattern, "arn:") {
-				return nil, entryErr("principals", i, "arn_pattern %q must start with \"arn:\"", e.ARNPattern)
-			}
-			// 決定 (ADR 0037): アカウントの欄は固定する。`arn:*` のようなパターンは new_principal などを全部止めてしまう
-			if parts := strings.SplitN(e.ARNPattern, ":", 6); len(parts) < 6 || !accountRe.MatchString(parts[4]) {
-				return nil, entryErr("principals", i, "arn_pattern %q must name a 12-digit account (arn:aws:iam::123456789012:role/ci-*)", e.ARNPattern)
-			}
-			re, err := globToRegexp(e.ARNPattern)
+			re, err := compileARNPattern(e.ARNPattern)
 			if err != nil {
-				return nil, entryErr("principals", i, "arn_pattern: %w", err)
+				return nil, entryErr("principals", i, "%w", err)
 			}
 			e.pattern = re
 		}

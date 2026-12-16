@@ -106,6 +106,7 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"access_denied.min_baseline_days":             "平常帯を使うのに要る、拒否のある過去日数 (それ未満は平常帯 0 として絶対の閾値だけで判定)",
 	"defense_evasion.min_log_retention_days":      "ロググループの保持期間の下限。PutRetentionPolicy でこれより短くしたら報告 (arata の監査対象のロググループなら critical)",
 	"defense_evasion.trail_buckets":               "CloudTrail の証跡の宛先バケット (例 [example-trail-bucket])。バケットポリシーの削除・ライフサイクルの設定を報告する。保存済みの CreateTrail / UpdateTrail の宛先も自動で加わる",
+	"defense_evasion.expected_log_retention":      "想定済みの短い保持期間の一覧 (例 [{ log_group: /example-app/staging/*, principal: \"arn:aws:iam::123456789012:role/example-deploy\", min_days: 30 }])。作り直すたびに短い保持が付く試験環境など。3 つとも必須で、全部合う PutRetentionPolicy だけを low に下げる (消さない)。log_group は glob、principal は ARN か allowlist の arn_pattern と同じ形、min_days は想定する日数の下限 (min_log_retention_days より小さく)。arata の監査対象のロググループとほかの操作は下げない。理由はコメントに書く。100 件まで (ADR 0026 の追記)",
 	"public_exposure.sensitive_ports":             "0.0.0.0/0・::/0 に開けたら high にするポート (範囲が重なれば該当。全ポートは常に high、他のポートは low)",
 	"principal_new_source.baseline_days":          "「初めて」とみなすために比べる過去の日数 (送信元は /24・/48、リージョンは書き込みのあったもの)",
 	"principal_new_source.min_baseline_days":      "判定に要る、CloudTrail を収集し終えた過去日数 (活動の無い日も数える (導入直後は報告しない。既定は baseline_days の半分)",

@@ -602,3 +602,27 @@ func TestDiffIntendedBlockPaths(t *testing.T) {
 		t.Fatalf("items: %+v", items)
 	}
 }
+
+// expected_log_retention (ADR 0026 の追記) は雛形に空の一覧で書く。この項目より前の版で作った設定では、差分に missing_param で出る (ADR 0014)。
+func TestDiffExpectedLogRetention(t *testing.T) {
+	reg := checks.NewRegistry()
+	var kept []string
+	n := 0
+	for _, l := range strings.Split(string(Generate(reg, config.AuditAccountNone)), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "expected_log_retention: []") {
+			n++
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if n != 1 {
+		t.Fatalf("the template must write expected_log_retention: [] once (got %d)", n)
+	}
+	items, err := Diff([]byte(strings.Join(kept, "\n")), reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Kind != DiffMissingParam || items[0].Path != "checks.defense_evasion.expected_log_retention" || items[0].Template != "[]" {
+		t.Fatalf("items: %+v", items)
+	}
+}

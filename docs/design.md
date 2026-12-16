@@ -1994,7 +1994,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | guardduty: CreateFilter / UpdateFilter | action=ARCHIVE (自動アーカイブ) | high |
 | access-analyzer: DeleteAnalyzer / CreateArchiveRule | 常に | high |
 | logs: DeleteLogGroup / DeleteSubscriptionFilter | 常に | high (監査対象のロググループなら critical) |
-| logs: PutRetentionPolicy | retentionInDays < `min_log_retention_days` (既定 90) | 同上。監査対象で arata の平常帯の日数 (login_bruteforce / probe_paths の baseline_days の大きい方) より短ければ Data に `shorter_than_baseline_days` |
+| logs: PutRetentionPolicy | retentionInDays < `min_log_retention_days` (既定 90) | 同上。監査対象で arata の平常帯の日数 (login_bruteforce / probe_paths の baseline_days の大きい方) より短ければ Data に `shorter_than_baseline_days`。監査対象でなく `expected_log_retention` に当たれば low |
 | logs: DeleteLogStream | 監査対象のロググループだけ (アプリのストリームの整理はノイズ) | critical |
 | ec2: DeleteFlowLogs / config: Stop・DeleteConfigurationRecorder・DeleteDeliveryChannel / securityhub: DisableSecurityHub・BatchDisableStandards / wafv2: DeleteLoggingConfiguration | 常に | high |
 | wafv2: PutLoggingConfiguration | LoggingFilter がある (記録を減らせる) | high |
@@ -2003,6 +2003,12 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 - 決定: CloudTrail には前の値が残らないので、「弱めた」かは要求の内容だけで判断し、判断できない変更は報告しない (状態は weekly の posture が見る)。保持期間は前の値の代わりに下限と比べる
 - 決定: 監査対象のロググループは cloudwatch-logs のソースの log_group から自動で作る (`Config.AuditLogGroups`。checks: のパラメータにしない。Registry に `SetAuditLogGroups` で渡す)
 - 決定: allowlist で `tags: [deploy]` の承認済み主体なら 1 段下げる (critical → high、high → medium)。info にはしない。Data に `known_deploy_principal`
+- 決定 (ADR 0026 の追記): 想定済みの短い保持期間は `checks.defense_evasion.expected_log_retention` (`[{ log_group, principal, min_days }]`。既定は空) に書く。3 つとも必須で、全部合う PutRetentionPolicy だけを
+  low に下げる (消さない。Data に `expected_retention: true` と当たった項目 `expected_log_retention`)。deploy タグと重なっても low のまま。監査対象のロググループ・ほかの操作・`min_days` より短い保持は下げない。
+  `log_group` は glob、`principal` は ARN か allowlist の `arn_pattern` と同じ形 (どちらも `allowlist.MatchPattern`)。固定の部分の無い glob (`*`・`/*`・`role/*`)・重複・`min_log_retention_days` 以上の `min_days`・100 件超は読み込みで誤り。
+  判定のパラメータ (overrides でも書ける)
+- 決定 (ADR 0026 の追記): 1 つの Key に重さの違う操作が集まったら、最も重い 1 件の重大度・理由・Data にする (想定済みの 30 日の後に付いた 1 日を low に隠さない)。同じ重さなら後の 1 件。件数・時刻・IP は全件
+- 片付けの表: critical・high・medium は snooze・resolve、low は ack も許す (low は、書いた下限より短い保持が同じ Key に来れば重くなって出直す)
 
 | public_exposure の変更 | 条件 | 重大度 |
 |---|---|---|
