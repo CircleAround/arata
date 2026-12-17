@@ -251,6 +251,24 @@ func TestUserIPsBeforeTheLimitAreNotWritten(t *testing.T) {
 	}
 }
 
+// clearFindings は指摘の表を空にする。既にある指摘が「継続中」になると、差分判定は前回の重大度と data をそのまま返すので、
+// 空にしないと、判定が軽くなっても同じに見える。
+func clearFindings(t *testing.T, st store.Store) {
+	t.Helper()
+	var dir *store.Dir
+	switch s := st.(type) {
+	case *store.Dir:
+		dir = s
+	case *store.S3:
+		dir = s.Dir
+	default:
+		t.Fatalf("%T", st)
+	}
+	if err := storetest.ClearFindings(dir.Path()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // toOldStore は、h のストアを前の版 (schema 15) の形に戻す: 組は metrics と raw にあり、組の表と印が無い。
 func toOldStore(t *testing.T, h *harness) {
 	t.Helper()
@@ -315,6 +333,7 @@ func TestUserIPMigrationKeepsFindings(t *testing.T) {
 				}
 			}
 			e = h.open(t)
+			clearFindings(t, e.st)
 			r, err = e.EvaluateWith(ctx, "sdaily", nil)
 			if err != nil {
 				t.Fatal(err)
@@ -484,6 +503,7 @@ func TestUserIPDaysExtendedAfterMigration(t *testing.T) {
 							t.Fatal(err)
 						}
 						defer e.Close()
+						clearFindings(t, e.st)
 						r, err := e.EvaluateWith(ctx, "sdaily", nil)
 						if err != nil {
 							t.Fatal(err)
@@ -526,7 +546,7 @@ func TestUserIPDaysExtendedAfterMigration(t *testing.T) {
 }
 
 // dirToS3 は h の dir:// のストアの中身を偽の S3 に置き、設定をそちらへ向ける。
-func dirToS3(t *testing.T, h *harness) {
+func dirToS3(t *testing.T, h *harness) *storetest.FakeS3 {
 	t.Helper()
 	dir := h.cfg.Store.Dir
 	db := h.sql(t)
@@ -562,5 +582,214 @@ func dirToS3(t *testing.T, h *harness) {
 			t.Fatal(err)
 		}
 		f.Put("acme/"+filepath.ToSlash(rel), b)
+	}
+	return f
+}
+
+// 消すコマンド (ADR 0131 の 7 節) の通し: 数えるだけなら何も変えず、消した後の判定は消す前と同じで、戻すと元に戻る。
+func TestPurgeUserIPsKeepsFindings(t *testing.T) {
+	for _, s3 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("s3=%v", s3), func(t *testing.T) {
+			h := userIPHarness(t)
+			ctx := context.Background()
+			e := h.open(t)
+			r, err := e.Run(ctx, "sdaily")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := appChecks(r.Report)
+			e.Close()
+			toOldStore(t, h)
+			dir := h.cfg.Store.Dir
+			if s3 {
+				dirToS3(t, h).Versioning = "Enabled"
+			}
+			h.stderr.Reset()
+			p, err := PurgeUserIPs(ctx, h.cfg, h.deps, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Applied || p.Metrics.Rows() == 0 || p.Raw.Rows() == 0 || p.Compare == nil || !p.Compare.Same() || h.stderr.Len() != 0 {
+				t.Fatalf("%+v %+v\n%s", p.UserIPPurge, p.Compare, h.stderr)
+			}
+			same := map[string]int{}
+			for _, c := range p.Compare.Checks {
+				same[c.Check] = c.Same
+			}
+			for _, c := range []string{"user_inactive_access", "user_multi_source", "signup_burst", "trap_hit"} {
+				if same[c] == 0 {
+					t.Errorf("%s の指摘を比べていない: %v", c, same)
+				}
+			}
+			if p, err = PurgeUserIPs(ctx, h.cfg, h.deps, true); err != nil || !p.Applied {
+				t.Fatalf("%+v %v", p, err)
+			}
+			evaluate := func(label string) {
+				t.Helper()
+				h.stderr.Reset()
+				e, err := Open(h.cfg, h.deps)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer e.Close()
+				clearFindings(t, e.st)
+				r, err := e.EvaluateWith(ctx, "sdaily", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sameChecks(t, label, appChecks(r.Report), want)
+				if hasCode(h.logCodes(t), CodeUserIPUnavailable) {
+					t.Fatalf("%s: USER_IP_UNAVAILABLE を出した", label)
+				}
+			}
+			evaluate("消した後")
+			if _, err := Rebuild(ctx, h.cfg, h.deps, store.RebuildOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			evaluate("消して rebuild した後")
+			if s3 {
+				if _, err := RestoreUserIPs(ctx, h.cfg, h.deps, "x", false); err == nil || !hasCode(h.logCodes(t), CodeUserIPPurgeFailed) {
+					t.Fatalf("s3:// のストアで --restore を断らなかった: %v", err)
+				}
+				return
+			}
+			if r, err := RestoreUserIPs(ctx, h.cfg, h.deps, p.Backup.Path, true); err != nil || !r.Applied {
+				t.Fatalf("%+v %v", r, err)
+			}
+			if n := strings.Count(string(rawFiles(t, h)), cwlogs.MetricTrapIPIDs+`"`); n == 0 {
+				t.Fatalf("%s に組が戻っていない", dir)
+			}
+			evaluate("戻した後")
+		})
+	}
+}
+
+// 比較は、片方の組が欠けた違いを見つける (違えば消さないことは store のテストが確かめる)。
+func TestCompareStoresFindsDifference(t *testing.T) {
+	h := userIPHarness(t)
+	ctx := context.Background()
+	e := h.open(t)
+	if _, err := e.Run(ctx, "sdaily"); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	db := h.sql(t)
+	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	b, err := os.ReadFile(filepath.Join(h.cfg.Store.Dir, "audit.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.deps.fill(h.cfg)
+	clone := func(query string) string { // 比較は複製を書き換えるので、毎回作る
+		t.Helper()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "audit.sqlite")
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	for _, c := range []struct {
+		label, query string
+		checks       []string // 違うはずのチェック
+		coverage     bool
+	}{
+		{"同じ", `SELECT 1`, nil, true},
+		{"1 つの値が欠けた", `DELETE FROM user_ip_metrics WHERE metric = '` + cwlogs.MetricMultiIPs + `'`, []string{"user_multi_source"}, true},
+		{"組が全部無い", `DELETE FROM user_ip_metrics`, nil, false},
+	} {
+		got, err := compareStores(ctx, h.cfg, h.deps, h.now, clone(`SELECT 1`), clone(c.query))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var differ []string
+		for _, k := range got.Checks {
+			if k.Different > 0 {
+				differ = append(differ, k.Check)
+			}
+		}
+		if got.CoverageSame != c.coverage || c.coverage && fmt.Sprint(differ) != fmt.Sprint(c.checks) || got.Same() != (c.coverage && c.checks == nil) {
+			t.Errorf("%s: 違うチェック %v、coverage が同じ %v", c.label, differ, got.CoverageSame)
+		}
+	}
+}
+
+// 控えの期日と audit.sqlite.bak の期限: run が知らせる・消す。試しの実行は消さない。doctor も知らせる。
+func TestUserIPFilesSweep(t *testing.T) {
+	h := userIPHarness(t)
+	ctx := context.Background()
+	e := h.open(t)
+	if _, err := e.Run(ctx, "sdaily"); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	toOldStore(t, h)
+	p, err := PurgeUserIPs(ctx, h.cfg, h.deps, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Rebuild(ctx, h.cfg, h.deps, store.RebuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	bak := filepath.Join(h.cfg.Store.Dir, "audit.sqlite.bak")
+	exists := func() bool { _, err := os.Stat(bak); return err == nil }
+	doctor := func() *DoctorRow {
+		return doctorRow(Doctor(ctx, h.cfg, h.deps, time.Hour), "user_ip_backup")
+	}
+	start := h.now
+	evaluate := func() {
+		t.Helper()
+		h.stderr.Reset()
+		e := h.open(t)
+		defer e.Close()
+		if _, err := e.EvaluateWith(ctx, "sdaily", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.now = start.AddDate(0, 0, config.DefaultUserIPDays)
+	evaluate()
+	if codes := h.logCodes(t); !exists() || hasCode(codes, CodeUserIPBackupOverdue) || hasCode(codes, CodeRebuildBackupExpired) {
+		t.Fatalf("期限の前に消した・知らせた: %v", codes)
+	}
+	if r := doctor(); r == nil || r.Status != DoctorOK || !strings.Contains(r.Detail, p.Backup.Path) || !strings.Contains(r.Detail, p.Backup.DeleteAfter) {
+		t.Fatalf("%+v", r)
+	}
+	h.now = start.AddDate(0, 0, config.DefaultUserIPDays+1)
+	h.stderr.Reset()
+	dry, err := OpenDryRun(ctx, h.cfg, h.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dry.RunWithOptions(ctx, "sdaily", RunOptions{DryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	dry.Close()
+	if !exists() {
+		t.Fatal("試しの実行が audit.sqlite.bak を消した")
+	}
+	evaluate()
+	if l := h.logLine(t, CodeRebuildBackupExpired); exists() || l["level"] != "INFO" || l["path"] != bak {
+		t.Fatalf("%v", l)
+	}
+	if l := h.logLine(t, CodeUserIPBackupOverdue); l["level"] != "WARN" || l["path"] != p.Backup.Path || l["delete_after"] != p.Backup.DeleteAfter {
+		t.Fatalf("%v", l)
+	}
+	h.stderr.Reset()
+	if r := doctor(); r == nil || r.Status != DoctorWarn || r.Code != CodeUserIPBackupOverdue || !strings.Contains(r.Detail, p.Backup.DeleteAfter) || !hasCode(h.logCodes(t), CodeUserIPBackupOverdue) {
+		t.Fatalf("%+v", r)
+	}
+	if _, err := os.Stat(p.Backup.Path); err != nil {
+		t.Fatal("控えは arata が消さない", err)
 	}
 }

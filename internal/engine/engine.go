@@ -254,6 +254,8 @@ type Engine struct {
 	diffFrom time.Time
 	// userIPFrom は利用者の ID と IP の組を残す最初の日 (prepareUserIPs が決める。ADR 0131)。
 	userIPFrom string
+	// observe は、チェックの観測を差分判定に渡す前に受け取る (消す前と後の判定の比較。ADR 0131)。ふだんは nil。
+	observe func(check string, obs []checks.Observation)
 }
 
 func (d *Deps) fill(cfg *config.Config) {
@@ -428,6 +430,7 @@ func Rebuild(ctx context.Context, cfg *config.Config, deps Deps, o store.Rebuild
 	if cfg.Retention.UserIPKeepDays() > 0 {
 		o.UserIPKeepFrom = userIPKeepFrom(cfg, deps.Now())
 	}
+	o.Now = deps.Now()
 	res, err := rebuildStore(ctx, cfg, deps, o)
 	if err == nil {
 		return res, nil
@@ -1091,6 +1094,9 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		}
 		if err != nil {
 			return EvalResult{}, fmt.Errorf("check %s: %w", name, err)
+		}
+		if e.observe != nil {
+			e.observe(name, obs)
 		}
 		// 決定 (ADR 0082): 下限より下の観測は差分判定に渡さない。findings に書かず (first_seen も reported_at も付かない)、報告にも出さない。
 		// 次の下限なしの run (daily) が同じ観測を新規として報告する。ack / snooze の状態も触らない

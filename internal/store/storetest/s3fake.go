@@ -43,6 +43,7 @@ type FakeS3 struct {
 
 	mu       sync.Mutex
 	objects  map[string][]byte
+	versions map[string][][]byte // バージョニングが有効なときに、上書きの前の版を積む (版の ID は v<添字>)
 	requests []S3Request
 }
 
@@ -74,6 +75,17 @@ func (f *FakeS3) Put(key string, body []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.objects[key] = append([]byte(nil), body...)
+}
+
+// Version は上書きの前の版の中身 (版の ID は GetObject が返したもの)。無ければ nil。
+func (f *FakeS3) Version(key, id string) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "v"))
+	if err != nil || n < 0 || n >= len(f.versions[key]) {
+		return nil
+	}
+	return f.versions[key][n]
 }
 
 // Delete はオブジェクトを消す。
@@ -199,6 +211,11 @@ func (f *FakeS3) get(w http.ResponseWriter, r *http.Request, key string) int {
 	}
 	w.Header().Set("ETag", ETagOf(b))
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	if f.Versioning == "Enabled" {
+		f.mu.Lock()
+		w.Header().Set("x-amz-version-id", "v"+strconv.Itoa(len(f.versions[key])))
+		f.mu.Unlock()
+	}
 	if body {
 		_, _ = w.Write(b)
 	}
@@ -235,6 +252,12 @@ func (f *FakeS3) put(w http.ResponseWriter, r *http.Request, key string) int {
 	case ifNone == "*" && exists:
 		s3Error(w, http.StatusPreconditionFailed, "PreconditionFailed", true)
 		return http.StatusPreconditionFailed
+	}
+	if f.Versioning == "Enabled" {
+		if f.versions == nil {
+			f.versions = map[string][][]byte{}
+		}
+		f.versions[key] = append(f.versions[key], cur)
 	}
 	f.objects[key] = b
 	w.Header().Set("ETag", ETagOf(b))

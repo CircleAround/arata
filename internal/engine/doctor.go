@@ -118,6 +118,7 @@ func Doctor(ctx context.Context, cfg *config.Config, deps Deps, window time.Dura
 		// 黙って延ばさない (ADR 0131)
 		d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "retention", Status: DoctorWarn, Detail: s})
 	}
+	d.userIPBackups()
 	actions := map[string]bool{}
 	for _, src := range cfg.Sources {
 		switch src.Kind {
