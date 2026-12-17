@@ -376,6 +376,7 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 	values := map[time.Time]map[string][]int{}           // 始点の日 → 単位 → 数
 	userMax := map[time.Time]map[string]map[string]int{} // 始点の日 → 単位 → 利用者 → 最大
 	best := map[time.Time]map[string]MultiDay{}          // 入れる日 → 利用者 → 窓
+	wins := map[time.Time]map[string][]*multiWindow{}    // 入れる日 → 利用者 → 残す数に届いた窓の全部 (ADR 0129 の 3 節)
 	for _, st := range g.starts {
 		if st.Before(DayStart(from)) {
 			continue
@@ -404,8 +405,9 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 				od = g.owner(w, user, chainMin)
 			}
 			if best[od] == nil {
-				best[od] = map[string]MultiDay{}
+				best[od], wins[od] = map[string]MultiDay{}, map[string][]*multiWindow{}
 			}
+			wins[od][user] = append(wins[od][user], w)
 			pick := MultiPick{Start: st, Wide: n}
 			pick.N, _ = c.MultiCount.Count(firstMultiIPs(g.ips(w, user)), cnt.ips, n)
 			created, ok := in.created[user]
@@ -474,6 +476,9 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 				return err
 			}
 			users = users[:multiStoreTop]
+		}
+		if err := c.putMultiWindows(ctx, d, users, wins[d], g); err != nil {
+			return err
 		}
 		for _, user := range users {
 			if err := c.emitMultiUser(day, d, user, bd[user], g, ms, act[day], in, inactive, emit); err != nil {

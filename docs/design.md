@@ -328,6 +328,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `REPO_FORKING_ALLOWED` | 決定 (ADR 0111): `repo check --github`。リポジトリの `allow_forking` が false でない (true なら ng、読めなければ警告)。Terraform の宣言は送らないので、ここが確かめる側 |
 | `GITHUB_API_FAILED` | 決定 (ADR 0060): `repo check --github` が GitHub の API を読めなかった (応答の本文は出さない) |
 | `LISTED_QUERY_FAILED` | 決定 (ADR 0069): 一覧の IP に絞った問い合わせ (count_rule_status の listed) が失敗した (警告)。ソースの失敗にはしない (失敗したソースは全部を引き直すので)。その日の印 (`waf_listed_ips_total`) を残さず、次の run で流し直す |
+| `IP_ORGS_UNREADABLE` | 決定 (ADR 0129 の 2 節): 設定の `ip_orgs` (組織と国の表) を読めず、`user_multi_source` の high を絞っていない (警告。run は止めず、今までの判定に倒す。`config check`・doctor は ng) |
 | `CHECK_UNUSED` | 決定: どのプロファイルにも入っていないチェックがある (警告。run / evaluate / doctor が出す。3 章、ADR 0014) |
 | `CHECK_NO_INPUT` | 決定 (ADR 0118 の 2 節): 走ったチェックの材料 (判定に使う行) が、収集した日の 7 日続けて 0 (警告。run / evaluate が `profile` と `checks` に名前。3 章) |
 | `CHECK_IDLE` | 決定 (ADR 0118): プロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。設定が空・要る記録を出すソースが無い。run / evaluate は `profile` と `checks` に名前、doctor と config check は行ごと。3 章) |
@@ -825,6 +826,13 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (止める案。ADR 0099 の 7 節): finding の data に `block_hint` (`ips`: 送り元ごとの `ip` (/32・/128)・`other_users_14d`・`days_seen_14d`、`basis: ip_user_days`、`basis_days: 14`、
   `days_with_data` (根拠の 14 日のうち ip_user_days の行のある日の数)、`truncated_days` (A が行の上限に当たった日の数))。根拠は評価する日の前の 14 日の、同じソースの `ip_user_days`。
   表は利用者と IP の組を持たないので、この利用者が前の日に同じ IP を使っていれば、その日の数に入る (多めに出る。止めない向き)
+- 決定 (会社と国で絞る。ADR 0129。`high_countries`・`high_orgs` を両方書いたときだけ。既定は無く、書かなければ判定も data も今までと同じ): 60 分の窓を 1 つずつ判定し、最も重い結果を採る
+  (`internal/checks/multi_origin.go`)。会社が `high_orgs` 以上なら high。広い送り元が `high_wide` 以上なら、クラウドか Tor があるか国が `high_countries` 以上で high、どれでもなければ medium。
+  材料が 1 つでも欠けたら high のまま、理由を `origin.fallback`・見出し・coverage.notes に出す。critical は変えない。重大度を決めた窓は証拠 (ADR 0103) にも入れる
+- 決定 (窓の IP。ADR 0129 の 3 節): 日の値は最も多い窓だけなので、ほかの窓に丸ごと含まれない窓の全部を、短い間だけ別の表 (`multi_source_windows`・`multi_source_window_ips`。5-2) に残す。使う設定のときだけ書き、使わなくなれば次の収集で空にする
+- 決定 (組織と国の表。ADR 0129 の 5〜7 節): `arata iporgs build --asn F --country F --out FILE` が、利用者の取った DB-IP Lite の一覧を 1 つの表にまとめて確かめ (形・答えの分かっている IP・前の表からの変わり方 20%)、外れたら書かない (`internal/iporgs`)。
+  設定の `ip_orgs: <パス>` で読む。読めないとき run は止めず (WARN `IP_ORGS_UNREADABLE`)、`config check` と doctor は ng。版は run の stats の `ip_orgs` と report.json の `coverage.ip_orgs` に出す。
+  doctor は 45 日を過ぎたら、期限 (`origin_max_age`。62 日) の前に warn。手順と読み方は `arata help ai ip_orgs`
 - doctor: `activity_cost` の行に user_multi_source も入る (A は 1 本のまま)
 - 未確認 (実データで確かめる): 正規の利用者の広い送り元の分布 (`multi_source_dist`)、`high_wide`・`critical_wide` の値 (仮の値)、`new_within` の長さ、IP の 256・残す利用者の 500 で足りるか
 
@@ -1428,6 +1436,8 @@ SQLite ファイルは数十 MB 程度に収まる想定 (集計のみ保存す�
 | `ip_list_days` | date, source, reason, ip, count | 決定 (ADR 0069。schema 9): 怪しい IP の一覧。収集が成功した cloudwatch-logs のソースについて、読んだ日の一覧を日の値 (`waf_block_ip_suspect`・`waf_allow_probe_ip`・`probe_hits`・`sign_in_failures`) から作り直し、(date, source) ごとに丸ごと置き換える (日の値の作り直しで二重に数えない)。IP は `netip` で読み直した正規の形だけ。allowlist の `source_ips` の IP は載せない。first_seen・last_seen・件数は読むときに組み立てる。raw には書かず、rebuild は既存の SQLite から引き継ぐ。決定: 保持の期間 (`retention.ip_list`) より前の日の行は、書くときに全部のソースについて消す (prune がまだ無いので `metric_parts` と同じく書くときに消す)。run の stats の `ip_list` に理由ごとの載った (日, ソース, IP) の数・読めなかった値の数・既知の送信元の数・sign_in_failure の日 / 窓の載り方の数を残す |
 | `user_last_seen` | source, kind, id, first_date, last_date, prev_date | 決定 (ADR 0098 の 4 節。schema 10): 利用者の最後の活動の日 (印 D の材料)。A (2-11) を時ごとに読んだとき、その時のふつうの利用者 (state なし。by の要求は外してある) で進める。持つのは種類・内部の ID・日だけ (時刻・送り元・パスは持たない)。ADR の表に `prev_date` (last_date の前の活動の日) を足した: 同じ日のほかの時を読んでも「その日より前の最後の日」を返すため。読み残した前の日を後で読んだときは last_date を戻さず、分からなければ「?」(休眠と取り違えない)。始まりの日は `meta` の `user_last_seen_since:<source>`。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.user_last_seen` より古い last_date の行は、書くときに消す |
 | `ip_user_days` | date, source, ip, users | 決定 (ADR 0099 の 7 節。schema 11): IP ごとの、通った要求をした異なる利用者の数 (`user_multi_source` の止める案の巻き添えの根拠)。`user_multi_source` のソースで、A (2-11) から日の値を作るとき、その日の行から (date, source) ごとに丸ごと置き換える。数えるのは state の無い利用者の通った要求だけ (state・`by` の付いた要求、登録・auth だけの行は数えない)。持つのは IP と数だけ (利用者と IP の組は持たない)。IP は `netip` の正規の形だけ (ストアでも確かめ直す)。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.ip_user_days` より前の日の行は、書くときに全部のソースについて消す |
+| `multi_source_windows` | date, source, user, starts, cut | 決定 (ADR 0129 の 3 節。schema 15): 利用者ごとの 60 分の窓の始点 (UNIX 秒をカンマでつなぐ。48 まで)。`user_multi_source` の会社と国の判定の材料で、使う設定のときだけ書く。`cut` は窓か IP が上限を超えて全部は残せなかった印。利用者と IP の組を持つので、書く日の 3 日前より前の行は書くときに消す (設定で延ばせない)。raw には書かず、rebuild は既存の SQLite から引き継ぐ |
+| `multi_source_window_ips` | date, source, user, ip, windows | 決定 (同上): 窓の IP (利用者・日ごとに 64 まで) と、その IP のいた窓の番号のビットの和。IP は `netip` の正規の形だけ (ストアでも確かめ直す) |
 | `suspension_open` | source, id, by_kind, locked_at, last_lock, last_release | 決定 (ADR 0106 の 2 節。schema 14): 凍結の状態。`request.suspension` を書いたソースで、解釈率のクエリの日ごとの結果から、対象の ID ごとの最初と最後の lock と最後の release を当てる (2-16)。開いている (解除されていない) のは `last_lock > last_release` の行。ADR の表に `last_lock`・`last_release` を足した: 行を消さずに最後の時刻の大きい方を残せば、同じ日の作り直しでも前の日を後から当てても結果が変わらない。`locked_at` は閉じていた行が開くときだけ決める。持つのは対象の ID・種類・時刻だけ (操作者の ID は日の値だけ)。始まりの日は `meta` の `suspension_open_since:<source>`。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.suspension_open` より前に最後の動きのある行は書くときに消し、解除されないまま消した数を日の値 `suspension_open_dropped` に残す |
 | `findings` | id, check, key, severity, first_seen, last_seen, last_changed, status (open/resolved/acked/snoozed), reported_at, fingerprint, data, suppressed_severity, evidence, settled_evidence, settled_at | 差分判定の中核。決定: `fingerprint` 列を追加 (4-2)。決定: `suppressed_severity` (ack / snooze したときの重大度。open / resolved では空) を追加 (schema 5、ADR 0022)。移行では既存の acked / snoozed の行に今の severity を入れる。決定 (ADR 0103。schema 12): `evidence` (観測した証拠の和。JSON)、`settled_evidence`・`settled_at` (resolve・snooze の時点の証拠と時刻。open・acked では空)。中身は engine が data から作る |
 | `posture` | check, resource, value, first_seen, last_changed | 姿勢チェックの現在値。決定: 作らず `snapshot_items` にまとめた (ADR 0015) |
@@ -1870,7 +1880,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | endpoint_denied_spike | hourly | http_denied (`sources` の http_access のソースで、`groups`・`statuses` を書いたとき。日の値 `endpoint_denied_window` など) | 束ごとの 60 分の窓の件数が `min_count` 以上かつ同じ UTC の時の平常帯 (直近 `baseline_days` の読んだ日の最大。超えた印のある日は外す。半分以上なら入れる) の `band_factor` 倍以上で medium、異なる送り元の数も `min_sources` 以上かつ平常帯の `sources_factor` 倍以上で high。読み終えた日の件数が `min_day_count` 以上かつ中央値の `day_factor` 倍を超えたら medium。hourly と daily の両方に入る。決定: ADR 0112 | high |
 | dest_fanout | hourly | http_dest (`sources` の request_lines のソースで、`request.dest` を書いたとき。日の値 `dest_window_max` など) | 1 つの IP の 60 分の窓の宛先の数 (アプリの dest の行の 16 ビットの値の異なり) が `min_dests` (案 3) 以上で medium、`high_dests` (案 6) 以上か、匿名のネットワークの出口 (`anonymous`)・怪しい IP の一覧の強い理由 (`strong_ip_reasons`) に当たれば high。`shared_sources` は `shared_min_dests` (案 15) で medium (上げない)。/24・/64 のまとまり (IP が 2 つ以上、中継の出口・shared_sources を除く) は `group_min_dests` (案 8) で medium (まとまりの IP が IP の finding なら出さない)。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0117 | high |
 | user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口と、入り直しの後 (`relogin`) だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105・0123 | critical |
-| user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。hourly と daily の両方に入る。決定: ADR 0099 | critical |
+| user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。`high_countries`・`high_orgs` を書けば、クラウド・Tor・国・会社のどれにも当たらない high を medium にする (ADR 0129)。hourly と daily の両方に入る。決定: ADR 0099 | critical |
 | trap_hit | hourly | http_user_activity (`sources` のソース) | アプリの罠に当たった送り元。`lock` があれば high、`record` か知らない結果があれば medium。`skip` は報告しない。`names` で数える罠を絞れる。hourly と daily の両方に入る。決定: ADR 0106 の 1 節 | high |
 | account_suspension | hourly | http_user (`sources` の request_lines のソースで、`request.suspension` を書いたもの) | 凍結の急増 (by の種類ごとの時の数が、同じ時の平常帯 (凍結の行を読んだ日の中央値 × `factor`、下限 `min_count`) を超えた) は medium。API の鍵の凍結 (鍵ごとの日・時の平常帯を超えた、平常の無い鍵は `api_key_min_count` 以上) は high。hourly と daily の両方に入る。決定: ADR 0106 の 2 節・追記 | high |
 | account_suspension_open | daily | http_user (表 `suspension_open`) | `open_days` を過ぎて解除されていない凍結が、種類ごとの `max_open` を超えた (state 型)。low、`system` は medium。設定は `checks.account_suspension` を読む。決定: ADR 0106 の 2 節・追記 | medium |
@@ -1927,7 +1937,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | endpoint_denied_spike | event | `<ソース>:<束>\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | 材料は 2-18 の日の値。日をまたぐ一続きは最初の窓の日の Key。超えた印は日の値から日の順に作り直す (finding・片付けに依らない。`retention.metrics` は 2 × `baseline_days` + 2 日以上を config check が確かめる)。件数だけの medium は同じ Key のまま high に上がる |
 | dest_fanout | event | `<ip>\|<日>`、`group=<まとまり>\|<日>` | 重大度 + 理由 (`reasons`。数は入れない) | 材料は 2-19 の日の値。複数のソースは足さずに大きい方。`source_ips` は対象外。決定: まとまりの Key は `via=`・`ja4=` と同じ `<種類>=` の形にする (片付けの表の Key の接頭辞に `\|` を書けないため)。同じ日の同じ送り元の signup_burst と `related` で指し合う。IP の medium は同じ日に `high_dests` に届けば同じ Key のまま high に上がる |
 | user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
-| user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば同じ Key のまま critical に上がる |
+| user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば同じ Key のまま critical に上がる。会社と国で絞った medium も、同じ日に重い窓が加われば同じ Key のまま high に上がる (ADR 0129) |
 | trap_hit | event | `ip\|<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-14 の日の値。複数のソースは足す。`source_ips` は対象外、`shared_sources` は数えて印を付ける。同じ /24・/48 の別の送り元の当たりを `related`・`same_prefix_ips` で指す。record の後に lock が来れば同じ Key のまま high に上がる。証拠の集合 (`names`・`kinds`・`results`・`ids`) を data に置く (ADR 0106 の 6 節) |
 | account_suspension | event | `spike\|<種類>\|<日>`、`api_key\|<鍵の ID>\|<日>` | 重大度だけ (数は入れない) | 材料は 2-16 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める)。証拠は時 (`hours`) と、API の鍵の日の数の段 (`count`) |
 | account_suspension_open | state | `open\|<種類>` | 重大度だけ (数・ID の出入りで changed にしない) | 材料は表 `suspension_open` (5-2)。複数のソースは足す。数が `max_open` 以下に戻れば resolved |
@@ -2320,6 +2330,8 @@ arata help ai [report|approve|runtime|onboarding|logs|playbook [check]|threats [
 arata schema [名前]            # 機械が読む出力の JSON Schema (引数なしで名前の一覧。arata help schema も同じ。ADR 0054)
 arata prune     [--dry-run]
 arata rebuild   [--from-scratch [--baseline]] [--format text|json]   # raw JSONL から SQLite を再構築 (5-4、ADR 0033)
+arata iporgs build --asn dbip-asn-lite-YYYY-MM.csv.gz --country dbip-country-lite-YYYY-MM.csv.gz --out FILE [--force]
+                               # 手元に取った DB-IP Lite の 2 つの一覧を、設定の ip_orgs が読む 1 つの表にまとめて確かめる (2-12、ADR 0129。取りには行かない)
 arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.json] [--oci F] --out FILE
                                # 手元に取ったクラウドの事業者の一覧を、設定の ip_ranges が読む 1 つのファイルにまとめる (2-9、ADR 0095。取りには行かない)
                 # --format json のある出力 (doctor・profiles・rebuild・help ai・ack / snooze / resolve) は、最上位に schema / schema_version を持つ (arata schema <名前>)
@@ -2600,6 +2612,8 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   secrets の渡し方・バイナリの取得と照合・版は監査の見本と同じにし、テストで固定する。
   ログは監査と同じ方針 (`level`・`code`・`source` だけ) に、bot トークンの方式の Slack の error コード (`not_in_channel` など) だけを足す。
   このコードは aratam が形を確かめた値 (`[a-z0-9_]` で 64 字まで。`docs/aratam.md` 4-1 章) で、何を直せばよいかがこれで決まる。エラーの文・チャンネル ID・Webhook の応答の本文は出さない
+- 決定 (組織と国の表の取り直し。ADR 0129 の 7 節): 一式に `arata-iporgs.yml` も、いつも書き出す (毎月 3 日と 10 日。`arata-ipranges.yml` と分けるのは、片方の取得の失敗でもう片方を止めないため)。
+  その月の版が無ければ (404) 前の月に戻して警告、10 日以降は失敗。build の確かめの結果を Issue の本文に書く。表の差分を GitHub の画面で畳む `.gitattributes` は、無いときだけ作る (既にあれば触らず、足す行を README で示す)
 - 決定 (クラウドの事業者の範囲の取り直し。ADR 0095 の 7 節): 一式に `arata-ipranges.yml` を、いつも書き出す (月に 1 度・数分で、AWS の認証も秘密も使わない)。
   毎月 1 日の 03:17 UTC と `workflow_dispatch` で、4 つの公開の一覧を curl で取り (https だけ・TLS 1.2 以上・64MB まで。Azure は頁から URL を 1 つだけ拾う)、
   `arata ipranges build --out ip-ranges.tsv` (リポジトリの直下。各 `arata.yaml` から `../../ip-ranges.tsv`) を流す。差分があれば枝 `arata-ipranges/update` に上書きで push し、

@@ -80,6 +80,7 @@
             "REPO_FORKING_ALLOWED",
             "GITHUB_API_FAILED",
             "LISTED_QUERY_FAILED",
+            "IP_ORGS_UNREADABLE",
             "INPUT_MISSING",
             "INPUT_INVALID",
             "INPUT_STALE",

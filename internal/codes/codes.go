@@ -60,6 +60,7 @@ const (
 	RebuiltFromScratch          = "REBUILT_FROM_SCRATCH"
 	RolePolicyLarge             = "ROLE_POLICY_LARGE"
 	ListedQueryFailed           = "LISTED_QUERY_FAILED"
+	IPOrgsUnreadable            = "IP_ORGS_UNREADABLE"
 	StreamPrefixOutside         = "STREAM_PREFIX_OUTSIDE"
 	// arata repo check (監査を回すリポジトリの一式と、GitHub の設定。ADR 0060)
 	RepoSetDiffers               = "REPO_SET_DIFFERS"
@@ -190,6 +191,7 @@ var All = []Code{
 	{RepoForkingAllowed, arataOnly, "リポジトリの allow_forking が false でない (非公開の fork を許している。読めなければ警告。repo check --github。ADR 0111)"},
 	{GitHubAPIFailed, arataOnly, "GitHub の API を読めなかった (認証・権限・リポジトリの名前。repo check --github)"},
 	{ListedQueryFailed, arataOnly, "一覧の IP に絞った問い合わせ (count_rule_status の listed。ADR 0069) が失敗し、その日の listed を作っていない (次の run で流し直す。警告)"},
+	{IPOrgsUnreadable, arataOnly, "組織と国の表 (ip_orgs) を読めず、user_multi_source の high を絞っていない (今までの判定のまま。警告。ADR 0129)"},
 
 	{InputMissing, aratamOnly, "report.json が無い・読めない (その旨を緊急用に送る)"},
 	{InputInvalid, aratamOnly, "report.json を解釈できない・知らない版 (その旨を緊急用に送る)"},

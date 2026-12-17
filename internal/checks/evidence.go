@@ -202,6 +202,11 @@ var evidenceSpecs = map[string]evidenceSpec{
 			}
 			addSet(e, "sources", evStr(s, "wide"))
 		}
+		// 重大度を決めた窓は、見出しの窓と違うことがある (隠れた時間。ADR 0129 の 4 節)
+		if o, ok := d["origin"].(map[string]any); ok {
+			addSet(e, "hours", evStr(o, "hour"))
+			addSet(e, "sources", evStrings(o["sources"])...)
+		}
 		addSet(e, "reasons", evStrings(d["reasons"])...)
 	}},
 	// state・印 (R・N・D・X・S)・送り元・X の理由。通ったか (すべて拒まれた 0 / 通った 1。ADR 0098)

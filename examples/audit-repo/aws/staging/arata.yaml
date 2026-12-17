@@ -457,6 +457,9 @@ checks:
     critical_wide: 4                             # これ以上で、id に印 (state・作ってから new_within 以内・user_inactive_access の R・N・D) があれば critical (3〜high_wide)
     new_within: 24h                              # 作ったばかりの id (登録の時刻からの長さ。1h〜7d)。集計条件
     relay_ranges: true                           # 同じ中継の事業者の出口 (ip_ranges の icloud_relay) を、まとめて 1 つの広い送り元として数える (data の relay_sources)。中継の一覧が無ければ何もしない (coverage に出す)
+    high_countries: 3                            # high_wide 以上を high にするのを、クラウド・Tor の出口があるか、国がこれ以上のときに絞る (ほかは medium。組織と国の表 ip_orgs と ip_ranges が要る。材料が欠けたら high のまま)。high_orgs と一緒に書く。消せば絞らない。2〜64
+    high_orgs: 8                                 # 1 時間の送り元の組織 (会社名) がこれ以上で high (広い送り元が high_wide 未満でも)。high_countries と一緒に書く。3〜64
+    origin_max_age: 62d                          # 組織と国の表の月の 1 日 (と Tor の一覧を取った日) からの期限。過ぎたら絞らず、今までの判定 (high) に戻す。31d〜92d
   trap_hit:
     sources: []                                  # 罠の当たりの行 (request.trap) を読むソースの id (request_lines で request.user_id と request.trap を書いたもの)。空なら読まない。集計条件
     names: []                                    # 数える罠の名前 (小文字・数字・_・- の 64 文字まで。50 個まで)。空なら形に合う全部
@@ -527,6 +530,10 @@ checks:
 # クラウドの事業者の IP の範囲 (ADR 0095)。書けば rate_limited_ip・login_bruteforce の data に cloud (事業者とリージョン) を添える (重大度は変えない)。
 # 一覧は arata に同梱しない。書かなければ引かない。arata-ipranges.yml が月に 1 度このリポジトリの直下の ip-ranges.tsv を取り直し、Issue で知らせる。最初の PR をマージした後に、次の行のコメントを外す (手順: arata help ai ip_ranges)。
 # ip_ranges: ../../ip-ranges.tsv
+
+# IP の組織 (会社名) と国の表 (ADR 0129)。user_multi_source の high_countries・high_orgs が使う。書かない・古い・引けないときは、絞らずに今までの判定 (high) のまま。
+# 表は arata に同梱しない。arata-iporgs.yml が月に 1 度このリポジトリの直下の ip-orgs.tsv を取り直し、Issue で知らせる。最初の PR をマージした後に、次の行のコメントを外す (手順: arata help ai ip_orgs)。
+# ip_orgs: ../../ip-orgs.tsv
 
 # 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ (報告・通知には IP を出さない)。消せば作らない。
 # 書いた理由だけで載せる。allowlist の source_ips の IP は載せない。下の値はこの版の既定値。

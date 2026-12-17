@@ -93,6 +93,8 @@ type Collector struct {
 	IPUsersRetentionDays int
 	// MultiCount は user_multi_source の広い送り元の数え方 (allowlist の source_ips と中継。engine がチェックと同じ物を渡す)。日の値に残す窓を選ぶのに使う。
 	MultiCount MultiCounter
+	// MultiWindows は利用者ごとの 60 分の窓と IP の置き場所 (ADR 0129 の 3 節)。engine は組織と国の判定を使う設定のときだけ渡す。nil なら残さない。
+	MultiWindows MultiWindowStore
 	// readFrom は時の単位で読む収集の、読んでいる範囲の始まりの日 (部分の行をその日より前だけ消す)。
 	readFrom time.Time
 	// coveredTo は時の単位で読んだ終わり (CoveredTo)。limited は max_collect で止めたか (Limited)。

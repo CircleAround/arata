@@ -39,6 +39,7 @@ func wideOf(ips []string) int {
 type memQuery struct {
 	store.Query
 	metrics []record.Metric
+	windows []store.MultiWindowUser
 }
 
 func (q memQuery) Metrics(_ context.Context, f store.MetricFilter) ([]record.Metric, error) {
@@ -49,6 +50,10 @@ func (q memQuery) Metrics(_ context.Context, f store.MetricFilter) ([]record.Met
 		}
 	}
 	return out, nil
+}
+
+func (q memQuery) MultiWindows(context.Context, string, string) ([]store.MultiWindowUser, error) {
+	return q.windows, nil
 }
 
 func (q memQuery) IPUserDays(context.Context, string, string) ([]store.IPUserRow, error) {
