@@ -148,3 +148,4 @@
 | [0126](0126-signin-near-prefix.md) | `signin_session` の新しい送信元が、主体の平常帯に無くても、平常帯の送信元と同じ広い帯 (IPv4 は /16、IPv6 は /32) の中なら、`near_prefix: true` を書いた設定だけ high でなく medium にする (`in_principal_baseline_wide`)。書かなければ変わらない。幅は設定にしない (/12・ASN は却下)。同じ /16 からの悪用は medium になり、`min_severity: high` の回には出ない。片付けの表は変えない | 採用 |
 | [0128](0128-short-waf-proposals.md) | WAF の改善提案の通知は、規則で決めた優先の順の上位 3 件だけを今の形で載せ (書き起こすのも 3 件だけ)、残りの提案と観察は件数の 1 行ずつにする。全部は waf-proposals.md に載せる | 採用 |
 | [0129](0129-source-orgs-and-countries.md) | `user_multi_source` の high を、`high_countries`・`high_orgs` を書いた設定だけ、送り元の組織 (AS の会社名) と国で絞る (クラウド・Tor・3 か国・8 組織のどれにも当たらなければ medium)。表は DB-IP Lite から利用者が `arata iporgs build` で作って監査のリポジトリに置く。材料が 1 つでも欠けたら high のまま理由を出す | 採用 |
+| [0130](0130-hosting-asn.md) | `user_multi_source` で、`high_hosting` を書いた設定だけ、ホスティングの事業者 (VPS・レンタルサーバー) の IP を 1 つでも含む窓を medium に下げず high に残す。事業者は AS 番号だけで見分け、一覧 (公開の一覧に、確かめた国内の番号を足し、通信会社と中継を外した物) を arata に埋め込む。一覧が読めなければ high のまま | 採用 |

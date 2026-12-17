@@ -498,6 +498,7 @@ internal/store/         Store インターフェース、SQLite + JSONL の dir 
 internal/collect/       Collector インターフェース、cloudtrail/ (LookupEvents)、cwlogs/ (Logs Insights・形式プロファイル)、account/ (認証情報レポート・GuardDuty・Access Analyzer・姿勢)
 internal/record/        正規化レコード (trail_event, principal_seen, metric)
 internal/checks/        Check インターフェース、差分判定、各チェック (1 ファイル 1 チェック)
+internal/hosting/       ホスティングの事業者の AS 番号の一覧 (埋め込み。ADR 0130)
 internal/allowlist/     既知リストの読み込みと approve の追記
 internal/report/        report.json / report.md (型は schema/ に置き、aratam と共有)
 internal/notify/        aratam の設定・入力の検査・振り分け・LLM 出力の検証と組み立て
@@ -514,4 +515,6 @@ deploy/sandbox/          試験環境 (sandbox。開発用アカウントに CDK
 
 ## ライセンスと脆弱性の報告
 
-MIT License (`LICENSE`)。脆弱性は公開の Issue ではなく、非公開の報告で知らせてください (`SECURITY.md`)。
+MIT License (`LICENSE`)。埋め込んだホスティングの事業者の一覧の元は [brianhama/bad-asn-list](https://github.com/brianhama/bad-asn-list) (MIT。`internal/hosting/data/bad-asn-list.LICENSE`)。
+
+脆弱性は公開の Issue ではなく、非公開の報告で知らせてください (`SECURITY.md`)。

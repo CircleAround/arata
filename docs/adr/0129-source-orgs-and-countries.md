@@ -255,3 +255,8 @@ checks:
 - 設定なしで今のゴールデンと同じ。隠れた窓。medium → high が open・ack・snooze・resolve の後のそれぞれで出る
 - ファズ: 表の読み取り (読めた表は書き直すと同じバイト)、会社名の直し、判定 (材料を 1 つ欠いても軽くならない、IP を足しても high・medium が軽くならない、critical は変わらない、含まれる窓を除いても同じ)
 - 表はすべて架空。外のサイトに繋がない
+
+## 追記
+
+- 2026-12-17 (ADR 0130): `high_hosting` も書いた設定では、1 節の表に「n ≥ `high_wide` で、ホスティングの事業者の AS 番号の IP が 1 つでもある → high」を足す。国内の VPS だけを渡り歩く使い回しが medium に下がるのを塞ぐ。
+  一覧が読めないときの符号 `hosting_unreadable` を 2 節の表に、`hosting`・`hosting_asns` を 9 節の data に足す。書かなければ、この ADR のまま

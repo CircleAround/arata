@@ -1,4 +1,4 @@
-この版の雛形との差分: 27 件
+この版の雛形との差分: 28 件
   [missing_profile] profiles.fast (雛形では root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk) — 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
   [missing_key] profiles.weekly.silenced (雛形では true) — 雛形は silenced: true を書く。報告に「黙らせているもの」(ack・snooze 中の finding、7 日以内に期日の snooze、30 日以内に期限の allowlist の項目) の節を出す。aratam の通知にも件数の 1 行が出る (ADR 0068)。出したくなければ silenced: false を書く
   [missing_key] profiles.hourly.min_severity (雛形では high) — 雛形は min_severity: high を書く。この重大度より下の観測は、この run では記録も報告もしない (次の daily が新規として報告する。ADR 0082)。event 型のチェックだけを入れられる。書かなければ下限なし (medium 以下もこの run で記録・報告し、daily では本日報告済みに回る)
@@ -22,6 +22,7 @@
   [missing_param] checks.user_multi_source.relay_ranges (雛形では true) — 既定が無いので、書くまで使わない (チェックは動く)。同じ中継の事業者の出口 (ip_ranges の icloud_relay) を、まとめて 1 つの広い送り元として数える (data の relay_sources)。中継の一覧が無ければ何もしない (coverage に出す)
   [missing_param] checks.user_multi_source.high_countries (雛形では 3) — 既定が無いので、書くまで使わない (チェックは動く)。high_wide 以上を high にするのを、クラウド・Tor の出口があるか、国がこれ以上のときに絞る (ほかは medium。組織と国の表 ip_orgs と ip_ranges が要る。材料が欠けたら high のまま)。high_orgs と一緒に書く。消せば絞らない。2〜64
   [missing_param] checks.user_multi_source.high_orgs (雛形では 8) — 既定が無いので、書くまで使わない (チェックは動く)。1 時間の送り元の組織 (会社名) がこれ以上で high (広い送り元が high_wide 未満でも)。high_countries と一緒に書く。3〜64
+  [missing_param] checks.user_multi_source.high_hosting (雛形では true) — 既定が無いので、書くまで使わない (チェックは動く)。high_wide 以上で、ホスティング (VPS・レンタルサーバー) の事業者の IP を 1 つでも含めば high に残す (arata に埋め込んだ AS 番号の一覧。high_countries・high_orgs と一緒のときだけ書ける)。消せば見ない
   [missing_param] checks.dest_fanout.strong_ip_reasons (雛形では [waf_block, probe]) — 既定が無いので、書くまで使わない (チェックは動く)。min_dests 以上の IP を high に上げる、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない
   [missing_param] checks.dest_fanout.anonymous (雛形では true) — 既定が無いので、書くまで使わない (チェックは動く)。匿名のネットワークの出口 (ip_ranges の tor_exit) の min_dests 以上の IP を high に上げる。中継の出口は上げない。一覧が無ければ使わない (coverage に出す)
   [missing_key] ip_list (雛形では active: 7d, reasons: waf_block / probe / sign_in_failure) — 怪しい IP の一覧を作らない (ADR 0069)。作るなら雛形の ip_list: を写す (書いた理由だけが効く)

@@ -13,6 +13,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/hosting"
 	"github.com/CircleAround/arata/internal/iporgs"
 	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/record"
@@ -37,6 +38,7 @@ import (
 //     この利用者が前の日に同じ IP を使っていれば、その日の数に入る (多めに出る。止めない向き)
 //   - 組織と国 (ADR 0129): high_countries と high_orgs を書けば、high を送り元の組織・国・クラウド・Tor で絞り、どれにも当たらなければ medium にする。
 //     材料が 1 つでも欠けたら high のまま (multi_origin.go)。書かなければ、判定も data も今までと同じ
+//   - ホスティング (ADR 0130): high_hosting も書けば、ホスティングの事業者の AS 番号の IP を含むときも high に残す
 //   - 片付け: high 以上は ack できない (ADR 0068。triage.go)
 //   - hourly と daily の両方に入る
 type UserMultiSource struct {
@@ -47,6 +49,8 @@ type UserMultiSource struct {
 	// Orgs は組織と国の表 (ADR 0129。nil なら無い)、OrgsUnreadable は書いてあるのに読めなかった印。組織と国の判定 (Config.OriginEnabled) だけが使う。
 	Orgs           *iporgs.Table
 	OrgsUnreadable bool
+	// Hosting はホスティングの事業者の AS 番号の一覧 (ADR 0130)。Config.HighHosting だけが使う。nil なら読めなかった (high のままにする)。
+	Hosting *hosting.List
 }
 
 const userMultiSourceName = "user_multi_source"

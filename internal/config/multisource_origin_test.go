@@ -15,14 +15,14 @@ func TestUserMultiSourceOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u := cfg.Checks.UserMultiSource; u.OriginEnabled() || u.HighCountries != 0 || u.HighOrgs != 0 || u.OriginMaxAgeDays() != 62 || cfg.MultiWindowsWanted() {
+	if u := cfg.Checks.UserMultiSource; u.OriginEnabled() || u.HighHosting || u.HighCountries != 0 || u.HighOrgs != 0 || u.OriginMaxAgeDays() != 62 || cfg.MultiWindowsWanted() {
 		t.Fatalf("%+v", u)
 	}
-	cfg, err = load("ip_orgs: ip-orgs.tsv\nchecks:\n  user_multi_source: {sources: [web], high_countries: 3, high_orgs: 8, origin_max_age: 40d}\n")
+	cfg, err = load("ip_orgs: ip-orgs.tsv\nchecks:\n  user_multi_source: {sources: [web], high_countries: 3, high_orgs: 8, high_hosting: true, origin_max_age: 40d}\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u := cfg.Checks.UserMultiSource; !u.OriginEnabled() || u.OriginMaxAgeDays() != 40 || !cfg.MultiWindowsWanted() || !strings.HasSuffix(cfg.IPOrgs, "/ip-orgs.tsv") {
+	if u := cfg.Checks.UserMultiSource; !u.OriginEnabled() || !u.HighHosting || u.OriginMaxAgeDays() != 40 || !cfg.MultiWindowsWanted() || !strings.HasSuffix(cfg.IPOrgs, "/ip-orgs.tsv") {
 		t.Fatalf("%+v %q", u, cfg.IPOrgs)
 	}
 	for _, c := range []struct{ name, set, want string }{
@@ -32,6 +32,7 @@ func TestUserMultiSourceOrigin(t *testing.T) {
 		{"組織が小さい", "high_countries: 3, high_orgs: 2", "high_orgs"},
 		{"組織が大きい", "high_countries: 3, high_orgs: 65", "high_orgs"},
 		{"負", "high_countries: -1, high_orgs: 8", "high_countries"},
+		{"ホスティングだけ", "high_hosting: true", "high_hosting"},
 		{"期限が短い", "high_countries: 3, high_orgs: 8, origin_max_age: 30d", "origin_max_age"},
 		{"期限が長い", "high_countries: 3, high_orgs: 8, origin_max_age: 93d", "origin_max_age"},
 		{"期限が日でない", "origin_max_age: 1000h", "origin_max_age"},

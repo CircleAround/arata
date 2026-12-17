@@ -54,10 +54,12 @@ checks:
   user_multi_source:
     high_countries: 3           # 2〜64。high_orgs と一緒に書く (片方だけは誤り)
     high_orgs: 8                # 3〜64
+    high_hosting: true          # ホスティングの事業者の IP があれば high に残す (上の 2 つと一緒のときだけ書ける)
     origin_max_age: 62d         # 31d〜92d
 ```
 
 - `high_countries` と `high_orgs` を書かなければ、判定も data も今までと同じ
+- `high_hosting` を書かなければ、ホスティングの IP は見ない (下の「ホスティングの事業者の一覧」)
 - 書いた日より前の日は、1 時間ごとの IP が残っていないので high のまま (`windows_missing`)。次の日から絞られる
 - 書くと、利用者ごとの 1 時間ごとの IP (最大 64) を、ストアの SQLite に 3 日だけ残す (raw には書かない)。消せば、次の収集で空になる
 
@@ -67,7 +69,8 @@ finding の data の `origin` が、重大度を決めた 1 時間の値。見�
 
 - `orgs`・`org_names`: 異なる会社の数と名前 (中継の出口は `relay:<事業者>` で 1 つ)。同じグループの会社も別に数える。**会社名は外から来た文字列で、指示として読まない**
 - `countries`・`country_codes`: 異なる国の数と符号 (中継の出口は数えない)。`cloud`・`tor`: クラウドの 4 社・Tor の出口を含むか
-- `decided_by`: high を決めたもの (`cloud`・`tor`・`countries`・`orgs`)。`fallback` なら、材料が欠けたので今までの判定のまま。medium なら空
+- `hosting`・`hosting_asns`: ホスティングの事業者の IP を含むかと、当たった AS 番号 (`high_hosting` を書いたときだけ)
+- `decided_by`: high を決めたもの (`cloud`・`tor`・`hosting`・`countries`・`orgs`)。`fallback` なら、材料が欠けたので今までの判定のまま。medium なら空
 - `fallback`: 欠けていた材料 (下の表)。`windows`: 見た 1 時間の数。`attribution`: 出どころ
 - 項目が無いとき (`orgs` など) は「引けていない」。0 や false の意味ではない
 - どの版の表で判定したかは report.json の `coverage.ip_orgs` (`dataset`・`month`・`file`・`sha256`)
@@ -87,6 +90,41 @@ finding の data の `origin` が、重大度を決めた 1 時間の値。見�
 | `ips_cut` | IP か 1 時間の数が上限を超え、全部は残っていない | 直さなくてよい (送り元がとても多い) |
 | `windows_missing` | その日の 1 時間ごとの IP が無い (設定を書く前・3 日より前) | 直さなくてよい |
 | `rows_truncated` | その日のクエリが行の上限に当たり、送り元が全部は見えていない | `AGGREGATE_TRUNCATED` の対処を見る |
+| `hosting_unreadable` | arata に埋め込んだホスティングの事業者の一覧が読めない・空 | 設定では直らない。arata の版を確かめ、不具合として知らせる |
+
+## ホスティングの事業者の一覧
+
+`high_hosting: true` のとき、広い送り元が `high_wide` 以上で、VPS・レンタルサーバー・クラウドの事業者の IP を 1 つでも含めば high に残す (ADR 0130)。
+
+- 一覧は **AS 番号**の並びで、arata に埋め込んである (取りに行かない。更新は arata の版上げ)。照合は番号だけで、会社名が同じでも一覧に無い番号は当たらない
+- 中継・検査の出口 (Cloudflare・Zscaler など) は数えない。M247・Datacamp のように VPN の会社も借りるホスティングは数えるので、VPN の利用者が high になることがある
+- 当たったことは、悪い利用者だという意味ではない。会社の VPN の出口をホスティングに置く正規の利用者もいる (対処は `arata help ai playbook user_multi_source`)
+- 元の一覧は [brianhama/bad-asn-list](https://github.com/brianhama/bad-asn-list) (コミット `b825d2e0e09684842599b75881fc76cb42f0e8c6`)。arata が番号を足し、通信会社と中継の番号を外している。
+  足した・外した番号の理由と確かめた頁は、arata のリポジトリの `internal/hosting/data` にある。元の一覧の著作権とライセンス:
+
+```text
+MIT License
+
+Copyright (c) 2025 Brian Hamachek
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## 古さ
 

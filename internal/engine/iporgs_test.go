@@ -225,3 +225,21 @@ func TestDoctorIPOrgs(t *testing.T) {
 		t.Errorf("使わない設定では行を出さない: %+v", r)
 	}
 }
+
+// high_hosting を書けば、埋め込んだ一覧がチェックに渡る (渡らなければ hosting_unreadable で high に倒れる。ADR 0130)。
+func TestRunOriginHosting(t *testing.T) {
+	h := originHarness(t, originHits("90", 2, 0, 1, 2, 3, 4))
+	writeOrgs(t, h, "2026-10")
+	h.cfg.Checks.UserMultiSource.HighHosting = true
+	r, err := h.open(t).Run(context.Background(), "sdaily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := findingOf(r.Report, "user:90|2026-10-21")
+	if f == nil || f.Severity != "medium" {
+		t.Fatalf("%+v", f)
+	}
+	if o, _ := f.Data["origin"].(map[string]any); o["hosting"] != false {
+		t.Fatalf("%+v", f.Data["origin"])
+	}
+}

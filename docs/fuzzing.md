@@ -130,6 +130,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/engine` | `FuzzValidateTriageInput` | 片付けの `--by` と `--reason` (ワークフローの入力・実行した人を含む) | 受け付けた `--by` は空でなく 64 バイト以内の ASCII で、`@`・空白・改行を含まない。受け付けた `--reason` は正しい UTF-8・300 文字以内で、制御文字 (Cc)・書式の文字 (Cf)・行と段落の区切りを含まない (ADR 0068) |
 | `internal/engine` | `FuzzParseFindingIDs` | ack / snooze / resolve の ID の並び (ワークフローの入力をそのまま渡すこともある) | 受け付けた並びは 1〜100 件で、どれも 12 桁の小文字の 16 進・重複なし・入力に現れた順。書き直して読み直しても同じ。止めたときの文は 1 行で、上限の長さ以内 (ADR 0080) |
 | `internal/report/schema` | `FuzzSilencedReasonStaysInCode` | 「黙らせているもの」の節に出す片付けの理由 | report.md で理由は 1 つのコードの中に収まり (バッククォートで閉じさせない)、改行で行を増やさない (ADR 0068) |
+| `internal/hosting` | `FuzzParse` | ホスティングの事業者の AS 番号の一覧 (埋め込む 4 つのファイル。ADR 0130) | 読めた一覧は空でない。AS 0・外した番号・中継の番号は当たらず、足した番号は当たる |
 | `internal/iporgs` | `FuzzParse` `FuzzBuild` | まとめた組織と国の表 (設定の `ip_orgs`)、DB-IP Lite の CSV (利用者が取ったファイル。ADR 0129) | 読めた表は書き直すと同じバイト列で、会社名に Slack・Markdown・端末で意味を持つ文字が無い。元の行の最初と最後の IP を引くとその行の AS と国になり、違う会社名は直した後も違う |
 | `internal/ipranges` | `FuzzParse` `FuzzBuild` | まとめたクラウドの事業者の範囲と中継の出口の一覧 (設定の `ip_ranges`)、事業者の公開の一覧 (利用者が取ったファイル。ADR 0095・0104) | 読めた・作れた一覧の事業者はクラウドの 4 つか中継のどれかで版の行があり、クラウドの引き方は中継を、中継の引き方はクラウドを返さず、リージョンは決まった字だけ、範囲は正規の形 (ホスト部 0、IPv4 に写した IPv6 でない)。書き出して読み直すと同じバイト列。引いた範囲は引いた IP を含み、範囲の先頭を引くとその範囲以下の広さが返る。まとめた範囲は同じ事業者・同じリージョンで重ならず、まとめられる隣どうしが残らない |
 | `internal/iplist` | `FuzzBuild` | 日の値の key (ログ由来の IP。怪しい IP の一覧。ADR 0069) | 一覧の行の IP はすべて正規の形 (`netip.Addr.String()` で読み直した値と同じ) で、既知の送信元を含まない。理由は 3 つのどれか、件数は正、日とソースは渡したもの (後で Logs Insights の問い合わせの文に入れる値) |

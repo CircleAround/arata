@@ -27,6 +27,9 @@ type UserMultiSource struct {
 	// 広い送り元が high_wide 以上でも、クラウド・Tor の出口が無く、国が HighCountries 未満、組織が HighOrgs 未満なら medium。組織が HighOrgs 以上なら、広い送り元の数によらず high
 	HighCountries int `yaml:"high_countries"`
 	HighOrgs      int `yaml:"high_orgs"`
+	// HighHosting は、ホスティングの事業者 (arata に埋め込んだ AS 番号の一覧) の IP が 1 つでもあれば、広い送り元が high_wide 以上を high に残すか (ADR 0130)。
+	// HighCountries と HighOrgs を書いたときだけ書ける (既定を持たない。雛形が true を書く)。判定だけ
+	HighHosting bool `yaml:"high_hosting"`
 	// OriginMaxAge は、組織と国の表 (ip_orgs) の月の 1 日と、ip_ranges の Tor の一覧を取った日からの期限。過ぎたら絞らない (今までの判定に戻す)
 	OriginMaxAge string `yaml:"origin_max_age"`
 }
@@ -116,6 +119,9 @@ func (u UserMultiSource) validate() error {
 	}
 	if (u.HighCountries == 0) != (u.HighOrgs == 0) {
 		return fmt.Errorf("high_countries and high_orgs go together (write both to narrow high by the country and the company of the sources, or neither; ADR 0129)")
+	}
+	if u.HighHosting && !u.OriginEnabled() {
+		return fmt.Errorf("high_hosting needs high_countries and high_orgs (without them, high_wide is high for every source; ADR 0130)")
 	}
 	if d, err := ParseDuration(u.OriginMaxAge); err != nil || d%(24*time.Hour) != 0 || d < originMaxAgeMin*24*time.Hour || d > originMaxAgeMax*24*time.Hour {
 		return fmt.Errorf("origin_max_age %q must be whole days between %dd and %dd (e.g. %s)", u.OriginMaxAge, originMaxAgeMin, originMaxAgeMax, originMaxAgeDefault)

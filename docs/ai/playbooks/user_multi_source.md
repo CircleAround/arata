@@ -6,7 +6,7 @@
 ログインの cookie や token を、数分ごとに別の回線 (別の国・別の事業者) から使い回す形の疑いとして扱う。IP ごとの要求は少なく、IP 単位の閾値 (login_bruteforce・rate_limited_ip) には届かない形 (ADR 0099)。
 
 - **high**: その日の最も多い窓の広い送り元の数が `checks.user_multi_source.high_wide` (既定 5) 以上。`high_countries`・`high_orgs` を書いた設定では、下の「会社と国で絞る」
-- **medium** (`high_countries`・`high_orgs` を書いた設定だけ): 広い送り元は `high_wide` 以上だが、クラウド・Tor の出口が無く、国も会社も少ない。hourly には出ず、daily に残る
+- **medium** (`high_countries`・`high_orgs` を書いた設定だけ): 広い送り元は `high_wide` 以上だが、クラウド・Tor の出口 (`high_hosting` を書いた設定ではホスティングの IP も) が無く、国も会社も少ない。hourly には出ず、daily に残る
 - **critical**: `critical_wide` (既定 4) 以上で、その id に次の印のどれかがある (`reasons`)
   - `state`: その日に、アプリが actor の行に `state=` を付けた要求がある (退会済み・停止など。user_inactive_access の S)
   - `new_id`: 広い送り元が `critical_wide` 以上の窓のどれかで、窓の終わりから `new_within` (既定 24h) の中に登録 (signup の行) がある。signup の行を読まないソースでは使わない
@@ -15,6 +15,8 @@
 - 会社と国で絞る (ADR 0129。`high_countries`・`high_orgs` を両方書いたときだけ。雛形は 3 と 8): その日の 60 分の窓を 1 つずつ見て、最も重い結果を採る
   - 会社が `high_orgs` 以上なら high (広い送り元が `high_wide` 未満でも)
   - 広い送り元が `high_wide` 以上で、クラウドの 4 社か Tor の出口が 1 つでもある、または国が `high_countries` 以上なら high。どれでもなければ medium
+  - `high_hosting: true` (ADR 0130。雛形の値) なら、広い送り元が `high_wide` 以上で、ホスティング (VPS・レンタルサーバー) の事業者の IP を 1 つでも含むときも high。
+    arata に埋め込んだ AS 番号の一覧で見る。中継・検査の出口 (Cloudflare・Zscaler など) は数えない
   - 材料 (組織と国の表 `ip_orgs`・`ip_ranges`・その日の窓の IP) が 1 つでも欠けたら high のまま。理由は見出し・data の `origin.fallback`・coverage.notes に出る (`arata help ai ip_orgs`)
   - 中継の出口は全部で 1 つの会社とし、国にもクラウドにも数えない。critical の条件は変わらない
 - 下限より下は報告しない。平常帯は持たない (利用者ごとの送り元の履歴を持たない)。閾値は全体の分布から決める (下の「閾値の見直し」)
@@ -39,7 +41,7 @@
   `relay` (中継の出口のときだけ `{provider, region}`。region は国)・`ip_list` (当たるときだけ一覧に載った理由))。
   中継の出口をまとめたときは `relay_sources` (事業者ごとの `ips` (残した IP のうち中継の出口の数)・`wide` (その広い送り元の数)) と `wide_sources_raw` (まとめる前の数)。
   critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`created_at` (`new_id` のとき。登録の時刻。当たる窓が `hour` と違えば、その始まりと数の `new_id_hour`・`new_id_wide_sources` も)、
-  会社と国で絞る設定では `origin` (重大度を決めた窓の `source`・`hour`・`wide_sources`・`sources`・`orgs`・`countries`・`cloud`・`tor`・`org_names`・`country_codes`・`decided_by`・`fallback`・`windows`・`attribution`。
+  会社と国で絞る設定では `origin` (重大度を決めた窓の `source`・`hour`・`wide_sources`・`sources`・`orgs`・`countries`・`cloud`・`tor`・`hosting`・`hosting_asns`・`org_names`・`country_codes`・`decided_by`・`fallback`・`windows`・`attribution`。
   `hour`・`wide_sources` は上の最も多い窓の値と違うことがある。読み方は `arata help ai ip_orgs`)。
   `state` があれば `related: [user_inactive_access]`。送り元の IP が、同じ日に client_mismatch が止める案のために引いた IP にあれば `related` に `client_mismatch`。
   `block_hint` (止める案の材料): `ips` (送り元ごとの `ip` (/32・/128)・`other_users_14d` (評価する日の前の 14 日に、その IP から通った要求をした利用者の数の日ごとの和)・`days_seen_14d` (その IP を見た日の数))、
@@ -59,7 +61,8 @@
    `relay_sources` があれば、中継をまとめても数が残った (中継のほかに多くの送り元がある) ことを意味する。中継の外の送り元を先に見る
 
 7. `origin` があれば `decided_by` を見る。`fallback` だけなら材料が欠けて絞れなかっただけで、high に新しい根拠は無い (`fallback` の理由を先に直す)。
-   `cloud`・`tor`・`countries`・`orgs` なら `origin.hour` の 1 時間を見る (見出しの時間と違うことがある)
+   `cloud`・`tor`・`hosting`・`countries`・`orgs` なら `origin.hour` の 1 時間を見る (見出しの時間と違うことがある)
+   `hosting` だけなら、まず `hosting_asns` の事業者に自分たちの VPN の出口やサーバーを置いていないかを、ネットワークの管理者に確かめる (続けて同じ IP から来ているなら固定の出口のことが多い)
 
 ## 判断の分かれ目
 
@@ -67,6 +70,7 @@
 - **medium**: 国内の数社の回線を 1 時間に渡り歩いた形。移動中の正規の利用者が多い。国内の会社だけを使う使い回しもここに入るので、続けて出る利用者と、送信・変更の要求が通っているものは確かめる
 - **正規の利用の可能性**: VPN の出口の国を何度も替える利用者、社内のバッチが同じ身元を多くの実行環境から使う、など。要求の中身と時間帯で判断する。
   続けて同じ利用者が出るなら、その利用者の使い方をアプリの側で確かめる
+- **ホスティングに置いた会社の VPN の出口**: 番号だけでは使い回しと分けられず、high になりうる。下の「対処の選択肢」の設定の修正で、確かめた IP だけを除く
 - **閾値の見直し**: report の日の値 `multi_source_dist` (`arata metrics` で読める。単位 `ip`・`p24`・`wide4`・`wide6`・`wide` ごとの p50・p99・p999・max と、その数以上の時がある利用者の数 `ge3`〜`ge8`) を見て、
   正規の利用者が 1 日に何人 high に当たるかを確かめてから `high_wide`・`critical_wide` を決める。
   `high_countries`・`high_orgs` は、medium と high の `origin` の値を並べて見直す
@@ -82,7 +86,9 @@
 2. **承認**: 対象外
 3. **expected_denied**: 対象外
 4. **片付け**: 片付けは下の「片付け」の節
-5. **設定の修正**: 閾値は `checks.user_multi_source.high_wide`・`critical_wide`・`high_countries`・`high_orgs`・`origin_max_age` (判定だけ。overrides で変えられる)。`sources`・`new_within` は全体の checks: でだけ変えられる
+5. **設定の修正**: 閾値は `checks.user_multi_source.high_wide`・`critical_wide`・`high_countries`・`high_orgs`・`high_hosting`・`origin_max_age` (判定だけ。overrides で変えられる)。`sources`・`new_within` は全体の checks: でだけ変えられる
+   - 自分たちだけが使う固定の出口 (会社の VPN の出口・自社のサーバー) だと確かめた IP は、allowlist の `source_ips` に **1 つずつ** (/32・/128) 書く。広い送り元にもホスティングにも数えなくなる。
+     `source_ips` はほかのチェックでも数えなくなるので、事業者の範囲や /24 ごと書かない。ほかの人も借りられる IP や、共有の VPN の出口は書かない
 
 ## 片付け
 

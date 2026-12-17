@@ -389,9 +389,13 @@ func TestOriginKeepsCriticalAndDefault(t *testing.T) {
 //   - 今までの判定が critical なら critical のまま。high なら high か medium で、medium は材料が全部そろったときだけ
 //   - 材料を 1 つ欠くと、軽くならない (広い送り元が high_wide 以上なら high)
 //   - IP を 1 つ足しても、軽くならない
+//   - high_hosting を足しても軽くならず、その一覧を欠けば medium にしない (ADR 0130)
 func FuzzOriginVerdict(f *testing.F) {
 	f.Add([]byte{0, 1, 2, 3, 4}, byte(0), byte(5), false, byte(0))
 	f.Add([]byte{0, 1, 2, 3, 4, 5, 6, 64, 65, 76, 77, 78}, byte(3), byte(12), true, byte(30))
+	f.Add([]byte{0, 1, 2, 3, 5}, byte(0x40), byte(6), false, byte(0)) // ホスティングを含む
+	f.Add([]byte{0, 1, 2, 5, 6}, byte(0x40+1), byte(3), false, byte(0))
+	list := hostingList(f)
 	rank := map[Severity]int{"": 0, Medium: 1, High: 2, Critical: 3}
 	base := originCheck(f)
 	pool := orgIPs(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
@@ -429,8 +433,9 @@ func FuzzOriginVerdict(f *testing.F) {
 		run := func(u UserMultiSource, in []byte, cut bool) Severity { return runIn(u, in, cut, -1) }
 		base := base
 		base.Config.RelayRanges = drop&0x80 != 0
+		base.Config.HighHosting, base.Hosting = drop&0x40 != 0, list
 		off := base
-		off.Config.HighCountries, off.Config.HighOrgs = 0, 0
+		off.Config.HighCountries, off.Config.HighOrgs, off.Config.HighHosting = 0, 0, false
 		old, got := run(off, b, false), run(base, b, false)
 		if old == Critical && got != Critical || old == High && rank[got] < rank[Medium] || got == Critical && old != Critical {
 			t.Fatalf("今までの判定 %q が %q になった", old, got)
@@ -450,6 +455,19 @@ func FuzzOriginVerdict(f *testing.F) {
 		}
 		if s := run(less, b, cut); rank[s] < rank[old] || got == Medium && s != High {
 			t.Fatalf("材料 %d を欠くと %q (そろえば %q、今までは %q)", drop%5, s, got, old)
+		}
+		if base.Config.HighHosting {
+			// ホスティングの判定は、足しても軽くしない。一覧が読めなければ medium にしない
+			u := base
+			u.Config.HighHosting = false
+			if s := run(u, b, false); rank[got] < rank[s] {
+				t.Fatalf("high_hosting を足すと %q が %q になった", s, got)
+			}
+			u = base
+			u.Hosting = nil
+			if s := run(u, b, false); rank[s] < rank[old] || got == Medium && s != High {
+				t.Fatalf("ホスティングの一覧を欠くと %q (そろえば %q、今までは %q)", s, got, old)
+			}
 		}
 		more := append(slices.Clone(b), add)
 		if s := run(base, more, false); rank[s] < rank[got] {
