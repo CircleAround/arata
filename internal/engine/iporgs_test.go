@@ -125,7 +125,7 @@ func TestRunOriginNarrowsHigh(t *testing.T) {
 	}
 	h.cfg.Checks.UserMultiSource.HighCountries, h.cfg.Checks.UserMultiSource.HighOrgs = 0, 0
 	h.now = h.now.Add(time.Hour)
-	if r, err = e.Run(context.Background(), "hourly"); err != nil {
+	if _, err = e.Run(context.Background(), "hourly"); err != nil {
 		t.Fatal(err)
 	}
 	if rows, _ := e.Store().MultiWindows(t.Context(), "", ""); len(rows) != 0 {

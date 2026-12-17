@@ -92,18 +92,9 @@ func (s *Dir) ClearMultiWindows(ctx context.Context) error {
 
 // MultiWindows は date が [from, to] の行を (date, source, user) の順に返す。空の from / to は条件にしない。読めない始点があれば Cut を立てる。
 func (s *Dir) MultiWindows(ctx context.Context, from, to string) ([]MultiWindowUser, error) {
-	where, args := ` WHERE 1=1`, []any{}
-	if from != "" {
-		where += ` AND date >= ?`
-		args = append(args, from)
-	}
-	if to != "" {
-		where += ` AND date <= ?`
-		args = append(args, to)
-	}
 	type key struct{ date, source, user string }
 	ips := map[key][]MultiWindowIP{}
-	rows, err := s.db.QueryContext(ctx, `SELECT date, source, user, ip, windows FROM multi_source_window_ips`+where+` ORDER BY date, source, user, ip`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT date, source, user, ip, windows FROM multi_source_window_ips WHERE (?1 = '' OR date >= ?1) AND (?2 = '' OR date <= ?2) ORDER BY date, source, user, ip`, from, to)
 	if err != nil {
 		return nil, wrap(err)
 	}
@@ -124,7 +115,7 @@ func (s *Dir) MultiWindows(ctx context.Context, from, to string) ([]MultiWindowU
 	if err := rows.Err(); err != nil {
 		return nil, wrap(err)
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT date, source, user, starts, cut FROM multi_source_windows`+where+` ORDER BY date, source, user`, args...)
+	rows, err = s.db.QueryContext(ctx, `SELECT date, source, user, starts, cut FROM multi_source_windows WHERE (?1 = '' OR date >= ?1) AND (?2 = '' OR date <= ?2) ORDER BY date, source, user`, from, to)
 	if err != nil {
 		return nil, wrap(err)
 	}
