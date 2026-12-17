@@ -82,6 +82,38 @@ func TestIncrementalScanStats(t *testing.T) {
 	}
 }
 
+// 窓を指定する収集 (collect --window) も、クエリごとの費用と読み取りの量を、ほかの run と同じ形で stats に残す (ADR 0132)。
+// 決定: FORMAT_DRIFT の平均には、この run の解釈率を入れない (人が過去の日を引くと、その日の崩れが今の判定に混ざる)。
+func TestCollectWindowQueryStats(t *testing.T) {
+	h := newHarnessWith(t, nginxSource, "")
+	h.logs.On("as lines_total", cwlogstest.Response{Rows: []map[string]string{cwlogstest.Rows("day", "2026-10-21 00:00:00.000", "lines_total", "10", "lines_matched", "9")}, BytesScanned: 2e6})
+	e := h.open(t)
+	h.now = day0
+	ctx := context.Background()
+	if _, err := e.CollectOnly(ctx, 24*time.Hour, []string{"web"}); err != nil {
+		t.Fatal(err)
+	}
+	runs, _ := e.Store().RecentRuns(ctx, 1)
+	st := runs[0].Stats
+	if b, _ := st["bytes_scanned"].(map[string]any); b["web"] != 2e6 {
+		t.Fatalf("bytes_scanned: %+v", st)
+	}
+	if r, _ := st["match_rates"].(map[string]any); r["web"] != 0.9 {
+		t.Fatalf("match_rates: %+v", st)
+	}
+	qs, _ := st["queries"].(map[string]any)
+	l, _ := qs["web"].([]any)
+	if len(l) == 0 {
+		t.Fatalf("queries: %+v", st)
+	}
+	if q := l[0].(map[string]any); q["query"] != "http_lines" || q["runs"] != 1.0 || q["bytes_scanned"] != 2e6 {
+		t.Fatalf("queries[0]: %+v", q)
+	}
+	if _, n, err := e.recentMatchRate(ctx, "web"); err != nil || n != 0 {
+		t.Fatalf("collect --window must not feed FORMAT_DRIFT: n = %d, %v", n, err)
+	}
+}
+
 // hoursRows は day の 0〜23 時に、時ごとに total 行のうち matched 行を読めた解釈率の行。
 func hoursRows(day time.Time, total, matched int) cwlogstest.Response {
 	var rows []map[string]string

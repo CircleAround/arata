@@ -250,6 +250,7 @@ func addRequestCoverage(t, q *report.RequestCoverage) *report.RequestCoverage {
 }
 
 // recentMatchRate は直近 driftRuns 回 (このソースの解釈率を記録した run) の平均。
+// 決定 (ADR 0132): 窓を指定する収集 (collect --window) は入れない。人が過去の日を引くと、その日の崩れが今の判定に混ざる。
 func (e *Engine) recentMatchRate(ctx context.Context, source string) (float64, int, error) {
 	runs, err := e.st.RecentRuns(ctx, driftScanRuns)
 	if err != nil {
@@ -257,6 +258,9 @@ func (e *Engine) recentMatchRate(ctx context.Context, source string) (float64, i
 	}
 	sum, n := 0.0, 0
 	for _, r := range runs {
+		if r.Profile == collectRunProfile {
+			continue
+		}
 		rates, _ := r.Stats["match_rates"].(map[string]any)
 		v, ok := rates[source].(float64)
 		if !ok {

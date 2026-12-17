@@ -1697,6 +1697,8 @@ func (e *Engine) CollectOnly(ctx context.Context, window time.Duration, sourceID
 		status = "partial"
 	}
 	stats := map[string]any{collectResultStat: collectSummary{OK: cr.SourcesOK, Failed: cr.SourcesFailed, Errors: cr.Errors}}
+	// 解釈率・読み取りの量・クエリごとの費用を、ほかの run と同じ形で残す (ADR 0132。過去の 1 日を引いて費用を測るときに読む)
+	addFormatStats(stats, cr.Formats)
 	cr.addIPListStats(stats)
 	if err := e.st.FinishRun(ctx, runID, status, stats); err != nil {
 		return nil, err

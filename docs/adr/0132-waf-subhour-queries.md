@@ -19,7 +19,8 @@
 ### 1. 切れた量とクエリごとの費用を出す
 
 - `coverage.formats[].queries[]` に、クエリごとの本数・範囲の分数・引き直した分数・読み取りの量 (Insights が返した値のまま)・秒数・同時実行の上限で待った回数・
-  上限に当たった分数と時の数を出す。収集だけの run は報告を出さないので、run の stats にも同じ形で残す
+  上限に当たった分数と時の数を出す。収集だけの run (`collect --incremental` と `collect --window`) は報告を出さないので、
+  run の stats の `queries` にも同じ形で残す。`collect --window` の解釈率も残すが、FORMAT_DRIFT の平均には入れない (人が過去の日を引くと、その日の崩れが今の判定に混ざる)
 - wafv2 の集計には、Insights の `recordsMatched` の和と、受け取った行の件数の和を並べる。差が切れて落ちた件数の目安になる
 - 切れた分数を部分の行に書き添え、日の値 `waf_blocks_truncated`・`waf_challenges_truncated` にする。報告は窓に重なる日の分を `coverage.truncated_days[]` に出す
 - WARN `AGGREGATE_TRUNCATED` は、1 回の収集でクエリごとに 1 行にまとめ、`waf_blocks` を先に出す。範囲ごとの内訳は INFO にする
