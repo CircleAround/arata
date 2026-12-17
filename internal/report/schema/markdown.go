@@ -99,6 +99,11 @@ func (r *Report) Markdown() string {
 				}
 				b.WriteString("\n")
 			}
+			for _, q := range f.Queries {
+				if q.TruncatedMinutes > 0 {
+					fmt.Fprintf(&b, "    - %s\n", q.TruncatedSummary())
+				}
+			}
 			if f.WAFLabels != nil {
 				fmt.Fprintf(&b, "    - %s\n", f.WAFLabels.Summary())
 			}
@@ -135,6 +140,12 @@ func (r *Report) Markdown() string {
 			fmt.Fprintf(&b, "  - %s: %s\n", s.Check, s.Reason)
 		}
 	}
+	if len(r.Coverage.TruncatedDays) > 0 {
+		b.WriteString("- 行の上限に当たった日 (UTC。そのクエリから作る値は下限):\n")
+		for _, d := range r.Coverage.TruncatedDays {
+			fmt.Fprintf(&b, "  - %s: %s %s (%d 分ぶん)\n", d.Source, d.Query, d.Date, d.Minutes)
+		}
+	}
 	// 材料の数 (ADR 0118 の 2 節)。指摘が 0 でも、材料が 0 なら何も見ていない
 	if len(r.Coverage.Inputs) > 0 {
 		b.WriteString("- 材料の数 (窓の日の和。収集した日の数。続けて 0 の日):\n")
@@ -143,6 +154,15 @@ func (r *Report) Markdown() string {
 		}
 	}
 	return b.String()
+}
+
+// TruncatedSummary は、行の上限に当たったクエリの、人が読む 1 行。
+func (q QueryCoverage) TruncatedSummary() string {
+	s := fmt.Sprintf("行の上限に当たったクエリ %s: 読んだ %d 分のうち %d 分 (%d 時間に分布)", q.Query, q.RangeMinutes, q.TruncatedMinutes, q.TruncatedHours)
+	if q.RecordsMatched != nil && q.RecordsKept != nil {
+		s += fmt.Sprintf("、当たった行 %.0f のうち数えた行 %.0f", *q.RecordsMatched, *q.RecordsKept)
+	}
+	return s
 }
 
 // proposals は WAF の修正提案の候補 (waf_review) の節。候補が無い run (waf_review が走らない run) では出さない。

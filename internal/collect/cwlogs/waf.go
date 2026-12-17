@@ -153,11 +153,11 @@ func WAFQueries(p Profile, c config.Checks) []MergedQuery {
 	if mergeCount {
 		lines := head + probeParse + "\n| stats count(*) as " + MetricLinesTotal + ", count(" + p.MatchField + ") as " + MetricLinesMatched +
 			" by bin(1d) as day, acl, rule, action, " + countAxes + p.streamGroup() + tail(MetricLinesTotal)
-		qs = append(qs, MergedQuery{Name: wafLines, Query: lines, Metrics: []string{MetricLinesTotal, MetricWAFRuleAction, MetricWAFBlock, MetricWAFCountMatch}})
+		qs = append(qs, MergedQuery{Name: wafLines, Query: lines, Metrics: []string{MetricLinesTotal, MetricWAFRuleAction, MetricWAFBlock, MetricWAFCountMatch}, Count: MetricLinesTotal})
 	} else {
 		lines := head + "\n| stats count(*) as " + MetricLinesTotal + ", count(" + p.MatchField + ") as " + MetricLinesMatched +
 			" by bin(1d) as day, acl, rule, action" + p.streamGroup() + tail(MetricLinesTotal)
-		qs = append(qs, MergedQuery{Name: wafLines, Query: lines, Metrics: []string{MetricLinesTotal, MetricWAFRuleAction, MetricWAFBlock}})
+		qs = append(qs, MergedQuery{Name: wafLines, Query: lines, Metrics: []string{MetricLinesTotal, MetricWAFRuleAction, MetricWAFBlock}, Count: MetricLinesTotal})
 	}
 
 	// 2': BLOCK と許可された探索 (正規の送信元でない)。カウントのルールの位置も軸に入れる (suspect の「BLOCK されたリクエストでの一致」。ADR 0067 の (i))
@@ -168,7 +168,7 @@ func WAFQueries(p Profile, c config.Checks) []MergedQuery {
 	blocks := head + "\n| filter " + blockCond +
 		"\n| stats count(*) as " + wafActions + " by bin(1d) as day, acl, rule, action, terminatingRuleType, " + strings.Join(terms, ", ") + ", " + groupSentinel +
 		", method, path, ip, " + strings.Join(fields, ", ") + ", " + topSentinel + tail(wafActions)
-	qs = append(qs, MergedQuery{Name: wafBlocks, Query: blocks, Metrics: []string{MetricWAFBlockIP, MetricWAFBlockPath, MetricWAFAllowProbe, suspectBlockIP, MetricWAFCountMatchSuspect}})
+	qs = append(qs, MergedQuery{Name: wafBlocks, Query: blocks, Metrics: []string{MetricWAFBlockIP, MetricWAFBlockPath, MetricWAFAllowProbe, suspectBlockIP, MetricWAFCountMatchSuspect}, Count: wafActions})
 
 	// 3': Challenge / CAPTCHA (出した・受理)。ADR 0028。
 	// 決定: 受理の形は公式文書の説明 (トップレベルの challengeResponse / captchaResponse に solveTimestamp があり failureReason が無い) と
@@ -187,13 +187,13 @@ func WAFQueries(p Profile, c config.Checks) []MergedQuery {
 		"\n| stats count(*) as " + wafActions + " by bin(1d) as day, acl, rule, action, terminatingRuleType, " + strings.Join(terms, ", ") + ", " + groupSentinel +
 		", method, path, ip, challengeResponse.solveTimestamp, challengeResponse.failureReason, captchaResponse.solveTimestamp, captchaResponse.failureReason, " +
 		strings.Join(accepted, ", ") + tail(wafActions)
-	qs = append(qs, MergedQuery{Name: wafChallenges, Query: challenges, Metrics: []string{MetricWAFChallengeIssued, challengeSolved}})
+	qs = append(qs, MergedQuery{Name: wafChallenges, Query: challenges, Metrics: []string{MetricWAFChallengeIssued, challengeSolved}, Count: wafActions})
 
 	if !mergeCount {
 		// カウントの一致の合計と、探索パスへの一致 (ip の軸なし)
 		count := head + filter("("+strings.Join(present, " or ")+")", trusted) + probeParse +
 			"\n| stats count(*) as " + MetricWAFCountMatch + " by bin(1d) as day, acl, " + countAxes + tail(MetricWAFCountMatch)
-		qs = append(qs, MergedQuery{Name: MetricWAFCountMatch, Query: count, Metrics: []string{MetricWAFCountMatch}})
+		qs = append(qs, MergedQuery{Name: MetricWAFCountMatch, Query: count, Metrics: []string{MetricWAFCountMatch}, Count: MetricWAFCountMatch})
 	}
 	return qs
 }
@@ -410,6 +410,9 @@ func (c *Collector) collectWAF(ctx context.Context, qs []MergedQuery, lines []ma
 	if err := c.emitActions(ctx, blockRows, chRows, limits, sink); err != nil {
 		return err
 	}
+	if err := c.emitWAFTruncated(ctx, from, to, sink); err != nil {
+		return err
+	}
 	// カウントの一致の合計は、全行のクエリか (trusted_cidrs が無いとき)、ip の軸の無い別の 1 本 (ADR 0067)
 	countRows, nField := lines, MetricLinesTotal
 	if len(qs) > 3 {
@@ -433,8 +436,7 @@ func (c *Collector) collectWAF(ctx context.Context, qs []MergedQuery, lines []ma
 		if end.After(to) {
 			end = to
 		}
-		rows, err := c.Query(ctx, rate, d, end)
-		c.stats.BytesScanned = c.scanned
+		rows, err := c.query(ctx, MergedQuery{Name: wafRate, Query: rate}, d, end)
 		if err != nil {
 			return err
 		}

@@ -114,6 +114,65 @@ func TestWAFTruncatedStats(t *testing.T) {
 	if fmt.Sprint(tr["waf"]) != "[waf_block_ip waf_block_path waf_allow_probe waf_suspect_block_ip waf_rule_count_match_suspect]" {
 		t.Fatalf("stats: %+v", runs[0].Stats)
 	}
+	// 決定 (ADR 0132): どのクエリが・どの日に・どれだけ切れたかを機械が読む値で出す。切れていないクエリ (Challenge) は出さない
+	if d := res.Report.Coverage.TruncatedDays; len(d) == 0 || d[0].Source != "waf" || d[0].Query != "waf_blocks" || d[0].Minutes <= 0 {
+		t.Fatalf("truncated_days: %+v", d)
+	}
+	for _, d := range res.Report.Coverage.TruncatedDays {
+		if d.Query != "waf_blocks" {
+			t.Fatalf("only waf_blocks hit the limit: %+v", d)
+		}
+	}
+	var seen bool
+	for _, q := range res.Report.Coverage.Formats[0].Queries {
+		if q.Query == "waf_blocks" {
+			seen = true
+			if q.TruncatedMinutes == 0 || q.Runs == 0 || q.RecordsMatched == nil || q.RecordsKept == nil || *q.RecordsKept == 0 {
+				t.Fatalf("queries: %+v", q)
+			}
+		} else if q.TruncatedMinutes != 0 {
+			t.Fatalf("queries: %+v", q)
+		}
+	}
+	if qs, _ := runs[0].Stats["queries"].(map[string]any); !seen || len(qs) != 1 {
+		t.Fatalf("queries in the report %v, in the stats %+v", seen, runs[0].Stats["queries"])
+	}
+}
+
+// 時ごとの収集だけの run (報告を出さない) で切れた日も、後の報告の coverage.truncated_days に出る (ADR 0132)。
+func TestWAFTruncatedDaysFromEarlierRun(t *testing.T) {
+	h := newHarnessWith(t, strings.Replace(wafSources, "    format: wafv2\n", "    format: wafv2\n    collect: hourly\n", 1), "")
+	at := day0.Add(-2 * time.Hour).UTC() // 読み終えた最後の時 (ingest_delay があるので、1 時間前の時はまだ読まない)
+	stamp := at.Format("2006-01-02 15:04:05.000")
+	h.logs.On("as lines_total", cwlogstest.Response{Rows: []map[string]string{cwlogstest.Rows("day", stamp, "acl", "prod-waf", "rule", "r", "action", "BLOCK", "lines_total", "10", "lines_matched", "10")}})
+	rows := make([]map[string]string, cwlogs.MaxRows)
+	for i := range rows {
+		rows[i] = cwlogstest.Rows("day", stamp, "acl", "prod-waf", "action", "BLOCK", "rule", "r", "path", "/", "ip", fmt.Sprintf("10.0.%d.%d", i/256, i%256), "waf_actions", "1")
+	}
+	h.logs.On(`filter action = "BLOCK" or`, cwlogstest.Response{Rows: rows})
+	e := h.open(t)
+	h.now = day0
+	if _, err := e.CollectIncremental(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.logs.On(`filter action = "BLOCK" or`, cwlogstest.Response{})
+	h.now = day0.Add(time.Hour)
+	res, err := e.Run(context.Background(), "daily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range res.Report.Coverage.Formats[0].Queries {
+		if q.TruncatedMinutes != 0 {
+			t.Fatalf("this run was not truncated: %+v", q)
+		}
+	}
+	var found bool
+	for _, d := range res.Report.Coverage.TruncatedDays {
+		found = found || d.Query == "waf_blocks" && d.Minutes > 0
+	}
+	if !found {
+		t.Fatalf("truncated_days: %+v", res.Report.Coverage.TruncatedDays)
+	}
 }
 
 // waf_review は wafv2 のソースが無ければ skip (weekly は wafv2 を引かないので、日次集計の元が設定に要る)。

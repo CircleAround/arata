@@ -209,6 +209,41 @@ type Coverage struct {
 	// Inputs は、走ったチェックのうち材料 (判定に使う行) を数えられるものの、材料の数 (ADR 0118 の 2 節)。指摘が 0 なのは普通で、
 	// 材料が 0 なのは「何も見ていない」。数えるチェックが走らなかった報告と、古い版の報告には無い (omitempty)。
 	Inputs []CheckInput `json:"inputs,omitempty"`
+	// TruncatedDays は、窓に重なる UTC の日のうち、WAF の集計のクエリが行の上限 (10000) に当たった日 (ADR 0132)。その日の、そのクエリから作る値は下限。
+	// formats[].queries はこの run で読んだ分だけなので、前の回 (時ごとの収集) で当たった分はここに出る。止めた要求のクエリ (waf_blocks) が先。無ければ出さない。
+	TruncatedDays []TruncatedDay `json:"truncated_days,omitempty"`
+}
+
+// TruncatedDay は、クエリ 1 つが行の上限に当たった日。
+type TruncatedDay struct {
+	Source string `json:"source"`
+	// Query はクエリの名前 (waf_blocks = BLOCK と許可された探索、waf_challenges = Challenge / CAPTCHA)。
+	Query string `json:"query"`
+	Date  string `json:"date"` // UTC、YYYY-MM-DD
+	// Minutes はその日のうち、上限に当たった範囲の分数。
+	Minutes int `json:"minutes"`
+}
+
+// QueryCoverage はクエリ 1 つ (名前ごと) の、この run での読み取りの量・本数・時間と、行の上限で切れた量 (ADR 0132)。
+type QueryCoverage struct {
+	Query string `json:"query"`
+	// Runs は流した本数、RangeMinutes は問い合わせた範囲の分数の和 (引き直した分を含む)、RereadMinutes はそのうち上限に当たって分けて引き直した範囲の分数の和。
+	Runs          int `json:"runs"`
+	RangeMinutes  int `json:"range_minutes"`
+	RereadMinutes int `json:"reread_minutes"`
+	// BytesScanned は Logs Insights が返した読み取りの量の和 (そのままの値)。
+	BytesScanned float64 `json:"bytes_scanned"`
+	// Seconds は問い合わせを始めてから結果を受け取るまでの秒数の和 (待ちを含む)。
+	Seconds float64 `json:"seconds"`
+	// LimitRetries は同時実行の上限で待って流し直した回数。
+	LimitRetries int `json:"limit_retries"`
+	// TruncatedMinutes は行の上限 (10000) に当たったまま使った範囲の分数の和、TruncatedHours はその範囲のある時 (UTC) の数。
+	TruncatedMinutes int `json:"truncated_minutes"`
+	TruncatedHours   int `json:"truncated_hours"`
+	// RecordsMatched は Logs Insights の言う「クエリに当たった行の数」の和、RecordsKept は受け取った結果の件数の和。差が、切れて落ちた件数の目安。
+	// 件数を比べられるクエリ (wafv2 の集計) だけに出す。
+	RecordsMatched *float64 `json:"records_matched,omitempty"`
+	RecordsKept    *float64 `json:"records_kept,omitempty"`
 }
 
 // CheckInput はチェック 1 つの材料の数 (ADR 0118 の 2 節)。
@@ -260,6 +295,8 @@ type FormatCoverage struct {
 	Code          string   `json:"code,omitempty"`
 	// Truncated は結果が行の上限 (10000) に当たった集計の名前 (件数は少なめ)。
 	Truncated []string `json:"truncated,omitempty"`
+	// Queries はこの run で流したクエリごとの、読み取りの量・本数・時間と、行の上限で切れた量 (流した順。ADR 0132)。流していなければ出さない。
+	Queries []QueryCoverage `json:"queries,omitempty"`
 	// Yields はこの run でこのソースが出した記録の種類 (http_access・http_user・waf_action。ADR 0075)。
 	// 取れなかった種類 (ID の付いたリクエストが 0 件の run の http_user) と、失敗したソースの種類は入らない。
 	Yields []string `json:"yields,omitempty"`

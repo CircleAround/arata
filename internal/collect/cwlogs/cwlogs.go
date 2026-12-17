@@ -64,6 +64,11 @@ type Collector struct {
 
 	stats   *collect.FormatStats
 	scanned float64
+	// uses はこの収集で流したクエリの名前ごとの記録 (流した順。querystats.go)。current はいま流しているクエリの記録 (無ければ nil)。
+	uses    []*queryUse
+	current *queryUse
+	// clock はクエリにかかった時間を測る時計 (Now は保持期間の判定に使うので分ける)。
+	clock func() time.Time
 	// group はロググループの作成時刻と保持期間 (DescribeLogGroups から 1 回だけ引く。取れなければ nil で範囲を判定しない)。
 	group       *types.LogGroup
 	groupLoaded bool
@@ -143,7 +148,7 @@ func New(src config.Source, checks config.Checks, api API) (*Collector, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Collector{src: src, prof: p, checks: checks, api: api, Sleep: sleepFor, Now: time.Now,
+	return &Collector{src: src, prof: p, checks: checks, api: api, Sleep: sleepFor, Now: time.Now, clock: time.Now,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MaxWait: DefaultMaxWait}, nil
 }
 
@@ -436,7 +441,8 @@ func DayStart(t time.Time) time.Time {
 // 決定 (ADR 0050): log_hygiene を求められていれば (Select)、最後に衛生のクエリを 1 本流す (hygiene.go)。どちらかが失敗すればソースの失敗。
 func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.RecordSink) error {
 	c.scanned = 0
-	c.stats = nil
+	c.stats, c.uses = nil, nil
+	defer c.finishQueries()
 	if c.formatSelected() {
 		if err := c.collectFormat(ctx, w, sink); err != nil {
 			return err
@@ -873,12 +879,13 @@ func (c *Collector) splitQuery(ctx context.Context, q MergedQuery, from, to time
 }
 
 func (c *Collector) splitRange(ctx context.Context, q MergedQuery, from, to time.Time, align time.Duration) ([]map[string]string, error) {
-	rows, err := c.Query(ctx, q.Query, from, c.queryEnd(to))
+	rows, err := c.query(ctx, q, from, c.queryEnd(to))
 	c.stats.BytesScanned = c.scanned
 	if err != nil {
 		return nil, err
 	}
 	if len(rows) < MaxRows {
+		c.accept(q, from, to, rows)
 		return inRange(rows, q.Bin, to), nil
 	}
 	span := to.Sub(from)
@@ -890,6 +897,7 @@ func (c *Collector) splitRange(ctx context.Context, q MergedQuery, from, to time
 	if span > minSplit && mid.After(from) && mid.Before(to) {
 		c.Logger.Info("aggregate hit row limit; splitting the range", "source", c.src.ID, "query", q.Name,
 			"from", from.Format(time.RFC3339), "to", to.Format(time.RFC3339))
+		c.use(q).stat.RereadMinutes += readSpan{from, to}.minutes()
 		a, err := c.splitRange(ctx, q, from, mid, align)
 		if err != nil {
 			return nil, err
@@ -900,8 +908,7 @@ func (c *Collector) splitRange(ctx context.Context, q MergedQuery, from, to time
 		}
 		return append(a, b...), nil
 	}
-	c.Logger.Warn("aggregate truncated at row limit; counts are lower bounds", "code", codes.AggregateTruncated, "source", c.src.ID, "query", q.Name, "metrics", strings.Join(q.Metrics, ","), "limit", MaxRows,
-		"rows_by_action", rowsByAction(rows))
+	c.accept(q, from, to, rows)
 	for _, m := range q.Metrics {
 		c.stats.AddTruncated(m)
 	}
@@ -971,7 +978,7 @@ func (c *Collector) mismatch(ctx context.Context, from, to, held time.Time) erro
 	}
 	if c.src.SampleLines {
 		samples := []string{}
-		rows, err := c.Query(ctx, SampleQuery(c.prof, SampleLines), from, to)
+		rows, err := c.query(ctx, MergedQuery{Name: "sample_lines", Query: SampleQuery(c.prof, SampleLines)}, from, to)
 		c.stats.BytesScanned = c.scanned
 		if err != nil {
 			c.Logger.Info("failed to fetch sample lines", "source", c.src.ID, "error", err.Error())
@@ -993,6 +1000,18 @@ func (c *Collector) mismatch(ctx context.Context, from, to, held time.Time) erro
 //
 // 範囲がロググループの作成前 / 保持期間外なら問い合わせず ErrOutOfRange を返す (queryRange)。
 func (c *Collector) Query(ctx context.Context, query string, from, to time.Time) ([]map[string]string, error) {
+	return c.query(ctx, MergedQuery{Query: query}, from, to)
+}
+
+// query は Query と同じで、読み取りの量・本数・時間を q.Name ごとに数える (querystats.go)。
+func (c *Collector) query(ctx context.Context, q MergedQuery, from, to time.Time) ([]map[string]string, error) {
+	u, began := c.use(q), c.clock()
+	c.current, u.matched = u, 0
+	defer func() {
+		u.stat.Seconds += c.clock().Sub(began).Seconds()
+		c.current = nil
+	}()
+	query := q.Query
 	from, reason := c.queryRange(ctx, from, to)
 	if reason != "" {
 		return nil, fmt.Errorf("%w (%s)", ErrOutOfRange, reason)
@@ -1001,6 +1020,8 @@ func (c *Collector) Query(ctx context.Context, query string, from, to time.Time)
 	if err != nil {
 		return nil, err
 	}
+	u.stat.Runs++
+	u.stat.RangeMinutes += readSpan{from, to}.minutes()
 	wait, waited := time.Second, time.Duration(0)
 	for {
 		out, err := c.api.GetQueryResults(ctx, &cwl.GetQueryResultsInput{QueryId: aws.String(id)})
@@ -1009,30 +1030,30 @@ func (c *Collector) Query(ctx context.Context, query string, from, to time.Time)
 		}
 		bytes := 0.0
 		if out.Statistics != nil {
-			bytes = out.Statistics.BytesScanned
+			bytes, u.matched = out.Statistics.BytesScanned, out.Statistics.RecordsMatched
 		}
 		switch out.Status {
 		case types.QueryStatusComplete:
-			c.scanned += bytes
+			c.addScanned(bytes)
 			if err := c.checkScan(0); err != nil {
 				return nil, err
 			}
 			return rowsOf(out.Results), nil
 		case types.QueryStatusFailed, types.QueryStatusCancelled, types.QueryStatusUnknown:
-			c.scanned += bytes
+			c.addScanned(bytes)
 			return nil, &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: fmt.Errorf("query %s ended with status %s", id, out.Status)}
 		case types.QueryStatusTimeout:
-			c.scanned += bytes
+			c.addScanned(bytes)
 			return nil, &collect.Error{Code: collect.CodeQueryLimit, Source: c.src.ID, Err: fmt.Errorf("query %s timed out in Logs Insights", id)}
 		}
 		if err := c.checkScan(bytes); err != nil {
 			c.stop(ctx, id)
-			c.scanned += bytes
+			c.addScanned(bytes)
 			return nil, err
 		}
 		if waited >= c.MaxWait {
 			c.stop(ctx, id)
-			c.scanned += bytes
+			c.addScanned(bytes)
 			return nil, &collect.Error{Code: collect.CodeQueryLimit, Source: c.src.ID, Err: fmt.Errorf("query %s did not finish within %s", id, c.MaxWait)}
 		}
 		if err := c.Sleep(ctx, wait); err != nil {
@@ -1066,11 +1087,22 @@ func (c *Collector) start(ctx context.Context, query string, from, to time.Time)
 			}
 			return "", ce
 		}
+		if c.current != nil {
+			c.current.stat.LimitRetries++
+		}
 		c.Logger.Info("insights query limit; retrying", "source", c.src.ID, "attempt", attempt+1, "wait", backoff.String())
 		if err := c.Sleep(ctx, backoff); err != nil {
 			return "", err
 		}
 		backoff *= 2
+	}
+}
+
+// addScanned は終わった (止めた) クエリの読み取りの量を、Insights が返した値のまま足す。
+func (c *Collector) addScanned(bytes float64) {
+	c.scanned += bytes
+	if c.current != nil {
+		c.current.stat.BytesScanned += bytes
 	}
 }
 

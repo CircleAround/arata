@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
@@ -207,17 +206,15 @@ func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q Merge
 // partHour は q を部品 [start, start + length) に流し、その部品の中で始まった要求の行だけを返す。範囲がロググループの外なら行なし。
 func (c *Collector) partHour(ctx context.Context, q MergedQuery, start time.Time, length time.Duration, truncated *bool) ([]map[string]string, error) {
 	end := start.Add(length)
-	rows, err := c.Query(ctx, q.Query, start, c.queryEnd(end))
+	rows, err := c.query(ctx, q, start, c.queryEnd(end))
 	if errors.Is(err, ErrOutOfRange) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) >= MaxRows {
+	if c.accept(q, start, end, rows) {
 		*truncated = true
-		c.Logger.Warn("aggregate truncated at row limit; counts are lower bounds", "code", codes.AggregateTruncated, "source", c.src.ID, "query", q.Name,
-			"metrics", strings.Join(q.Metrics, ","), "limit", MaxRows, "hour", start.Format(time.RFC3339))
 	}
 	out := rows[:0:0]
 	for _, r := range rows {

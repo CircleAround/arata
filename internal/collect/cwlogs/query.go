@@ -32,6 +32,8 @@ type MergedQuery struct {
 	// Bin は結果の行の「最初の行の時刻の区切り」の列 (request_lines だけ。空なら無い)。
 	// 区切りが範囲の終わり以降の行は、余白の中で始まったリクエストなので捨てる (request.go)。
 	Bin string
+	// Count は結果の行の件数の列 (空なら、当たった行の数と受け取った件数の和を比べない。ADR 0132)。
+	Count string
 }
 
 // http_access のまとめた集計の名前 (保存しない。クエリの列名)。

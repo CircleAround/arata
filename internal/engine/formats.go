@@ -8,9 +8,11 @@ import (
 
 	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/collect"
+	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/report"
 	"github.com/CircleAround/arata/internal/report/schema"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // FORMAT_DRIFT の判定 (設計書 2-2): 直近 driftRuns 回の解釈率の平均から driftDrop 以上落ちたら警告する。
@@ -29,6 +31,7 @@ func (e *Engine) formatCoverage(ctx context.Context, st collect.FormatStats, col
 	fc := report.FormatCoverage{Source: st.Source, Format: st.Format, LogGroup: st.LogGroup, Total: st.Total, Matched: st.Matched,
 		Expected: st.Expected, BytesScanned: st.BytesScanned, Truncated: st.Truncated}
 	fc.Requests = requestCoverage(st.Requests)
+	fc.Queries = queryCoverage(st.Queries)
 	fc.OutsideMatched = st.OutsideMatched
 	fc.WAFLabels = wafLabelCoverage(st.WAFLabels)
 	fc.ResetFlow, fc.AfterReset = resetFlowCoverage(st.ResetFlow), afterResetCoverage(st.AfterReset)
@@ -271,12 +274,86 @@ func (e *Engine) recentMatchRate(ctx context.Context, source string) (float64, i
 	return sum / float64(n), n, nil
 }
 
+// queryCoverage はクエリごとの読み取りの量・本数・時間を report の形にする (ADR 0132)。
+func queryCoverage(l []collect.QueryStat) []report.QueryCoverage {
+	var out []report.QueryCoverage
+	for _, q := range l {
+		v := report.QueryCoverage{Query: q.Name, Runs: q.Runs, RangeMinutes: q.RangeMinutes, RereadMinutes: q.RereadMinutes, BytesScanned: q.BytesScanned,
+			Seconds: round3(q.Seconds), LimitRetries: q.LimitRetries, TruncatedMinutes: q.TruncatedMinutes, TruncatedHours: q.TruncatedHours}
+		if q.HasRecords {
+			matched, kept := q.RecordsMatched, q.RecordsKept
+			v.RecordsMatched, v.RecordsKept = &matched, &kept
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// addQueryCoverage は q の数を名前ごとに t に足した複製を返す (init が日ごとの結果を合わせる)。
+func addQueryCoverage(t, q []report.QueryCoverage) []report.QueryCoverage {
+	out := append([]report.QueryCoverage(nil), t...)
+	plus := func(a, b *float64) *float64 {
+		if a == nil || b == nil {
+			if a == nil {
+				return b
+			}
+			return a
+		}
+		v := *a + *b
+		return &v
+	}
+next:
+	for _, n := range q {
+		for i := range out {
+			o := &out[i]
+			if o.Query != n.Query {
+				continue
+			}
+			o.Runs, o.RangeMinutes, o.RereadMinutes = o.Runs+n.Runs, o.RangeMinutes+n.RangeMinutes, o.RereadMinutes+n.RereadMinutes
+			o.BytesScanned, o.Seconds, o.LimitRetries = o.BytesScanned+n.BytesScanned, round3(o.Seconds+n.Seconds), o.LimitRetries+n.LimitRetries
+			o.TruncatedMinutes, o.TruncatedHours = o.TruncatedMinutes+n.TruncatedMinutes, o.TruncatedHours+n.TruncatedHours
+			o.RecordsMatched, o.RecordsKept = plus(o.RecordsMatched, n.RecordsMatched), plus(o.RecordsKept, n.RecordsKept)
+			continue next
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// truncatedDays は、窓に重なる UTC の日のうち、WAF の集計のクエリが行の上限に当たった日 (日の値から。止めた要求のクエリが先。ADR 0132)。
+// この run で読んだ分だけでなく、前の回 (時ごとの収集) で当たった分も出す。
+func (e *Engine) truncatedDays(ctx context.Context, w collect.Window) ([]report.TruncatedDay, error) {
+	days := utcDays(w)
+	if len(days) == 0 {
+		return nil, nil
+	}
+	var out []report.TruncatedDay
+	for _, m := range cwlogs.WAFTruncatedMetrics {
+		l, err := e.st.Metrics(ctx, store.MetricFilter{Metric: m.Metric, From: days[0], To: days[len(days)-1]})
+		if err != nil {
+			return nil, err
+		}
+		sort.SliceStable(l, func(i, j int) bool {
+			if l[i].Source != l[j].Source {
+				return l[i].Source < l[j].Source
+			}
+			return l[i].Date < l[j].Date
+		})
+		for _, v := range l {
+			if v.Value > 0 {
+				out = append(out, report.TruncatedDay{Source: v.Source, Query: m.Query, Date: v.Date, Minutes: int(v.Value)})
+			}
+		}
+	}
+	return out, nil
+}
+
 // addFormatStats は runs.stats に解釈率とスキャン量を残す (FORMAT_DRIFT の判定元)。
 func addFormatStats(stats map[string]any, formats []report.FormatCoverage) {
 	if len(formats) == 0 {
 		return
 	}
-	rates, scanned, truncated, requests := map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}
+	rates, scanned, truncated, requests, queries := map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}
 	for _, f := range formats {
 		if q := f.Requests; q != nil {
 			m := map[string]any{"total": q.Total, "complete": q.Complete, "with_status": q.WithStatus, "starts": q.Starts,
@@ -300,12 +377,19 @@ func addFormatStats(stats map[string]any, formats []report.FormatCoverage) {
 			rates[f.Source] = *f.MatchRate
 		}
 		scanned[f.Source] = f.BytesScanned
+		if len(f.Queries) > 0 {
+			queries[f.Source] = f.Queries
+		}
 		if len(f.Truncated) > 0 {
 			truncated[f.Source] = f.Truncated
 		}
 	}
 	stats["match_rates"] = rates
 	stats["bytes_scanned"] = scanned
+	// クエリごとの読み取りの量・本数・時間 (ADR 0132。収集だけの run は報告を出さないので、ここで見る)
+	if len(queries) > 0 {
+		stats["queries"] = queries
+	}
 	// 行の上限 (10000) に当たった集計 (件数は少なめ。ADR 0023)
 	if len(truncated) > 0 {
 		stats["truncated_aggregates"] = truncated

@@ -28,6 +28,8 @@ type (
 	// RequestCoverage は request_lines 形式のリクエスト単位の集計。
 	RequestCoverage    = schema.RequestCoverage
 	WAFLabelCoverage   = schema.WAFLabelCoverage
+	QueryCoverage      = schema.QueryCoverage
+	TruncatedDay       = schema.TruncatedDay
 	SuspensionCoverage = schema.SuspensionCoverage
 	SkippedCheck       = schema.SkippedCheck
 	CheckInput         = schema.CheckInput

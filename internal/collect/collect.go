@@ -150,6 +150,8 @@ type FormatStats struct {
 	OutOfRange string
 	// Truncated は結果が行の上限 (10000) に当たった集計の名前 (件数は少なめ。run の stats に残す)。
 	Truncated []string
+	// Queries はこの収集で流したクエリごとの、読み取りの量・本数・時間と、行の上限で切れた量 (流した順。ADR 0132)。
+	Queries []QueryStat
 	// Requests は request_lines 形式のリクエスト単位の集計 (ADR 0051)。それ以外の形式では nil。
 	Requests *RequestStats
 	// OutsideMatched は stream_prefix のあるソースで、接頭辞の外のストリーム (同じロググループのほかのソースの接頭辞を除く) に出た、
@@ -163,6 +165,27 @@ type FormatStats struct {
 	ResetFlow *ResetFlowStats
 	// AfterReset は再設定の後の書き込みの数 (checks.user_inactive_access.after_reset を書き、state を読むソースだけ。ADR 0107 の 4 節)。
 	AfterReset *AfterResetStats
+}
+
+// QueryStat はクエリ 1 つ (名前ごと) の、1 回の収集での使い方 (ADR 0132 の 1 節)。
+type QueryStat struct {
+	Name string
+	// Runs は流した本数、RangeMinutes は問い合わせた範囲の分数の和 (引き直した分と、request_lines の余白を含む)。
+	Runs, RangeMinutes int
+	// RereadMinutes は行の上限に当たって、分けて引き直した範囲の分数の和 (同じ範囲を 2 度読んだ分)。
+	RereadMinutes int
+	// BytesScanned は Insights が返した読み取りの量の和 (そのままの値)。
+	BytesScanned float64
+	// Seconds は問い合わせを始めてから結果を受け取るまでの秒数の和 (同時実行の上限での待ちと、結果を待つ間隔を含む)。
+	Seconds float64
+	// LimitRetries は同時実行の上限 (QUERY_LIMIT) で待って流し直した回数。
+	LimitRetries int
+	// TruncatedMinutes は行の上限に当たったまま使った範囲の分数の和、TruncatedHours はその範囲のある時 (UTC) の数。
+	TruncatedMinutes, TruncatedHours int
+	// HasRecords は RecordsMatched・RecordsKept を数えたか (件数の列の分かるクエリだけ)。
+	// RecordsMatched は Insights の言う「クエリに当たった行の数」の和、RecordsKept は受け取った行の件数の和 (どちらも使った結果だけ)。差が切れて落ちた件数の目安。
+	HasRecords                  bool
+	RecordsMatched, RecordsKept float64
 }
 
 // ResetFlowStats は再設定の流れの段の数 (この run が日の値を作り直した日の和。送り元・時刻は持たない)。

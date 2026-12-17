@@ -232,7 +232,38 @@
         "matched": 0,
         "match_rate": null,
         "expected": 0.8,
-        "bytes_scanned": 0
+        "bytes_scanned": 0,
+        "truncated": [
+          "waf_block_ip"
+        ],
+        "queries": [
+          {
+            "query": "waf_blocks",
+            "runs": 24,
+            "range_minutes": 1440,
+            "reread_minutes": 0,
+            "bytes_scanned": 2000000000,
+            "seconds": 48.5,
+            "limit_retries": 0,
+            "truncated_minutes": 60,
+            "truncated_hours": 1,
+            "records_matched": 52000,
+            "records_kept": 41000
+          },
+          {
+            "query": "waf_challenges",
+            "runs": 24,
+            "range_minutes": 1440,
+            "reread_minutes": 0,
+            "bytes_scanned": 2000000000,
+            "seconds": 40,
+            "limit_retries": 0,
+            "truncated_minutes": 0,
+            "truncated_hours": 0,
+            "records_matched": 900,
+            "records_kept": 900
+          }
+        ]
       }
     ]
   }

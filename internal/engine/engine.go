@@ -1558,6 +1558,10 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 		_ = e.st.FinishRun(ctx, runID, "failed", map[string]any{"error": err.Error()})
 		return nil, err
 	}
+	if rep.Coverage.TruncatedDays, err = e.truncatedDays(ctx, w); err != nil {
+		_ = e.st.FinishRun(ctx, runID, "failed", map[string]any{"error": err.Error()})
+		return nil, err
+	}
 	rep.Coverage.Notes = append(rep.Coverage.Notes, limitedNotes(cr)...)
 	rep.Coverage.Notes = append(rep.Coverage.Notes, heldNotes(cr)...)
 	if dry != nil {

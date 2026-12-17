@@ -135,6 +135,7 @@ func (e *Engine) Init(ctx context.Context, o InitOptions) (*InitResult, error) {
 				if f.OutsideCode != "" {
 					t.OutsideCode = f.OutsideCode
 				}
+				t.Queries = addQueryCoverage(t.Queries, f.Queries)
 				t.WAFLabels = addWAFLabelCoverage(t.WAFLabels, f.WAFLabels)
 				// 再設定の数は足さず、最後の日の分を残す (どちらも読んだ日とその前の日を作り直すので、足すと重なる)
 				if f.ResetFlow != nil {

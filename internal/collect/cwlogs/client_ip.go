@@ -189,7 +189,7 @@ func (c *Collector) lookupClientIPs(ctx context.Context, from, to time.Time) err
 			if err != nil {
 				return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 			}
-			res, err := c.Query(ctx, q, h, c.queryEnd(h.Add(time.Hour)))
+			res, err := c.query(ctx, MergedQuery{Name: "client_ip", Query: q}, h, c.queryEnd(h.Add(time.Hour)))
 			if err != nil && !errors.Is(err, ErrOutOfRange) {
 				return err
 			}

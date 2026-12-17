@@ -26,6 +26,8 @@ type Response struct {
 	Polls int
 	// BytesScanned は Statistics.BytesScanned。
 	BytesScanned float64
+	// RecordsMatched は Statistics.RecordsMatched (クエリに当たった行の数)。
+	RecordsMatched float64
 	// StartErr は StartQuery のエラー。StartErrTimes > 0 ならその回数だけ返して以後は成功する。
 	StartErr      error
 	StartErrTimes int
@@ -160,7 +162,7 @@ func (f *Fake) GetQueryResults(_ context.Context, in *cwl.GetQueryResultsInput, 
 	if !ok {
 		return nil, APIError{Code: "InvalidParameterException"}
 	}
-	stats := &types.QueryStatistics{BytesScanned: r.resp.BytesScanned}
+	stats := &types.QueryStatistics{BytesScanned: r.resp.BytesScanned, RecordsMatched: r.resp.RecordsMatched}
 	if r.polls < r.resp.Polls {
 		r.polls++
 		return &cwl.GetQueryResultsOutput{Status: types.QueryStatusRunning, Statistics: stats}, nil
