@@ -36,7 +36,7 @@ type rebuildOutput struct {
 	Backup          string         `json:"backup,omitempty"`
 }
 
-var carriedOver = []string{"runs", "findings", "finding_events", "meta", "principal status", "ip_list_days", "user_last_seen", "ip_user_days", "multi_source_windows", "suspension_open"}
+var carriedOver = []string{"runs", "findings", "finding_events", "meta", "principal status", "ip_list_days", "user_last_seen", "ip_user_days", "user_ip_metrics", "multi_source_windows", "suspension_open"}
 
 func newRebuildCmd(d *Deps, g *globalFlags) *subcmd.Command {
 	var o store.RebuildOptions
@@ -48,7 +48,8 @@ func newRebuildCmd(d *Deps, g *globalFlags) *subcmd.Command {
 events・principals・principal_ips・metrics・snapshot_items は記録したときと同じ規則で入れ直す。
 raw に無いもの (runs・findings・finding_events・meta・主体の状態 approved / baseline など) は、既定では既存の SQLite から引き継ぐ。
 既存の SQLite が無い・壊れているときは --from-scratch で raw だけから作る (findings は空になり、次の run で未解決のものが new として再報告される。
-主体は unknown、--baseline なら baseline)。一時ファイルに作ってから入れ替え、元のファイルは audit.sqlite.bak に 1 世代残す。`,
+主体は unknown、--baseline なら baseline)。利用者の ID と IP の組 (ADR 0131) も raw に無いので空になり、読み直すまでの日は、組を読むチェックが
+重い指摘を出さない・軽く出すことがある (run が USER_IP_UNAVAILABLE を警告する)。一時ファイルに作ってから入れ替え、元のファイルは audit.sqlite.bak に 1 世代残す。`,
 		Run: func(ctx context.Context, _ []string) error {
 			if format != "text" && format != "json" {
 				return formatErr(format, "text|json")
@@ -68,7 +69,8 @@ raw に無いもの (runs・findings・finding_events・meta・主体の状態 a
 				d.Engine.Logger.Warn("rebuild: "+w, "code", codes.RebuildWarning)
 			}
 			if o.FromScratch {
-				d.Engine.Logger.Warn("rebuilt from raw only: findings, runs, their history and the suspicious IP list start empty; every open finding is reported again as new on the next run", "code", codes.RebuiltFromScratch,
+				// 決定 (ADR 0131): 組は raw に無いので空になる。次の run までの日は、組を読むチェックの判定が軽くなりうる (USER_IP_UNAVAILABLE)
+				d.Engine.Logger.Warn("rebuilt from raw only: findings, runs, their history, the suspicious IP list and the user ID x IP pairs start empty; every open finding is reported again as new on the next run", "code", codes.RebuiltFromScratch,
 					"principal_status", principalStatus(o))
 			}
 			out := rebuildOutput{Schema: rebuildSchema, SchemaVersion: rebuildSchemaVersion, Database: res.Database, FromScratch: res.FromScratch, PrincipalStatus: principalStatus(o), CarriedOver: []string{},
@@ -114,7 +116,7 @@ func writeRebuildText(d *Deps, out rebuildOutput) {
 	w := d.Stdout
 	fmt.Fprintf(w, "rebuilt %s from %d raw files\n", out.Database, out.Files)
 	if out.FromScratch {
-		fmt.Fprintf(w, "from scratch: runs, findings and their history are empty; principals: %s\n", out.PrincipalStatus)
+		fmt.Fprintf(w, "from scratch: runs, findings and their history and the user ID x IP pairs are empty; principals: %s\n", out.PrincipalStatus)
 	} else {
 		fmt.Fprintf(w, "carried over from the existing database: %s\n", strings.Join(out.CarriedOver, ", "))
 	}

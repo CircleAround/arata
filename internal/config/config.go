@@ -183,6 +183,10 @@ type Retention struct {
 	UserLastSeen time.Duration `yaml:"-"`
 	// IPUserDays は IP ごとの利用者の数 (ip_user_days) の保持の期間 (ADR 0099 の 7 節)。これより前の日の行は書くときに消す。
 	IPUserDays time.Duration `yaml:"-"`
+	// UserIPDays は利用者の ID と IP の組を持つ日の値 (user_ip_metrics) の保持の期間 (ADR 0131)。これより前の日の行は run のたびに消す。
+	UserIPDays time.Duration `yaml:"-"`
+	// UserIPExtended は、user_ip_days を書かず、設定が要る日数が既定より長いので延ばしたときの理由 (延ばしていなければ空)。
+	UserIPExtended string `yaml:"-"`
 	// SuspensionOpen は凍結の状態 (suspension_open) の保持の期間 (ADR 0106 の 2 節)。最後の動きがこれより古い行は書くときに消す
 	// (解除されないまま消した凍結の数は日の値 suspension_open_dropped に残す)。
 	SuspensionOpen time.Duration `yaml:"-"`
@@ -195,6 +199,7 @@ type Retention struct {
 	IPListRaw         string `yaml:"ip_list"`
 	UserLastSeenRaw   string `yaml:"user_last_seen"`
 	IPUserDaysRaw     string `yaml:"ip_user_days"`
+	UserIPDaysRaw     string `yaml:"user_ip_days"`
 	SuspensionOpenRaw string `yaml:"suspension_open"`
 }
 
@@ -521,6 +526,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: retention.suspension_open must be whole days (got %q)", c.Retention.SuspensionOpenRaw)
 	}
 	if err := c.validateIPUserDays(); err != nil {
+		return err
+	}
+	if err := c.resolveUserIPDays(); err != nil {
 		return err
 	}
 	if err := c.validateSuspectIPReasons(); err != nil {

@@ -149,3 +149,4 @@
 | [0128](0128-short-waf-proposals.md) | WAF の改善提案の通知は、規則で決めた優先の順の上位 3 件だけを今の形で載せ (書き起こすのも 3 件だけ)、残りの提案と観察は件数の 1 行ずつにする。全部は waf-proposals.md に載せる | 採用 |
 | [0129](0129-source-orgs-and-countries.md) | `user_multi_source` の high を、`high_countries`・`high_orgs` を書いた設定だけ、送り元の組織 (AS の会社名) と国で絞る (クラウド・Tor・3 か国・8 組織のどれにも当たらなければ medium)。表は DB-IP Lite から利用者が `arata iporgs build` で作って監査のリポジトリに置く。材料が 1 つでも欠けたら high のまま理由を出す | 採用 |
 | [0130](0130-hosting-asn.md) | `user_multi_source` で、`high_hosting` を書いた設定だけ、ホスティングの事業者 (VPS・レンタルサーバー) の IP を 1 つでも含む窓を medium に下げず high に残す。事業者は AS 番号だけで見分け、一覧 (公開の一覧に、確かめた国内の番号を足し、通信会社と中継を外した物) を arata に埋め込む。一覧が読めなければ high のまま | 採用 |
+| [0131](0131-user-ip-retention.md) | 利用者の ID と IP の組を持つ日の値を、`metrics` と raw でなく期限のある表 `user_ip_metrics` に置き、`retention.user_ip_days` (既定 15 日。判定に要る日数より短くできない) で消す。組の無い日は「分からない」と出す。前の版で溜まった組は、数・判定の比較・控えを見てから人が消すコマンドで消す (後の PR) | 採用 |

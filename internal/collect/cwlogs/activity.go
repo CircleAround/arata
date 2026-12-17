@@ -443,7 +443,39 @@ func (c *Collector) collectActivity(ctx context.Context, w collect.Window, sink 
 	if err != nil || first.IsZero() {
 		return err
 	}
-	return c.emitActivity(ctx, DayStart(first).AddDate(0, 0, -1), to, sink)
+	from := DayStart(first).AddDate(0, 0, -1)
+	if err := c.emitActivity(ctx, from, to, sink); err != nil {
+		return err
+	}
+	return c.markUserIPs(ctx, from, to, sink)
+}
+
+// markUserIPs は、部分の行のある日ごとに、利用者の ID と IP の組を記録し終えた印を出す (ADR 0131)。
+// 組が 0 件の日にも出すので、チェックは「0 件」と「期限などで無い」を見分けられる。組を出した後に書く (途中で失敗した日には付けない)。
+func (c *Collector) markUserIPs(ctx context.Context, from, to time.Time, sink collect.RecordSink) error {
+	inactive, signup := c.activityKinds()
+	var kinds []record.Kind
+	if inactive || c.activityMulti() || c.activityTrap() {
+		kinds = append(kinds, record.KindHTTPUserActivity)
+	}
+	if signup {
+		kinds = append(kinds, record.KindHTTPSignup)
+	}
+	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
+		_, hours, err := c.Parts.Parts(ctx, c.src.ID, ActivityPartsQuery, d, d.AddDate(0, 0, 1))
+		if err != nil {
+			return err
+		}
+		if hours == 0 {
+			continue
+		}
+		for _, k := range kinds {
+			if err := sink.Emit(ctx, record.Metric{Date: d.Format(record.DateLayout), Source: c.src.ID, From: k, Metric: record.MetricUserIPRecorded, Value: 1}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // ActivityTruncated は直近の Collect で、A が行数の上限に当たった時があったか。

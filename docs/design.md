@@ -331,6 +331,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `IP_ORGS_UNREADABLE` | 決定 (ADR 0129 の 2 節): 設定の `ip_orgs` (組織と国の表) を読めず、`user_multi_source` の high を絞っていない (警告。run は止めず、今までの判定に倒す。`config check`・doctor は ng) |
 | `CHECK_UNUSED` | 決定: どのプロファイルにも入っていないチェックがある (警告。run / evaluate / doctor が出す。3 章、ADR 0014) |
 | `CHECK_NO_INPUT` | 決定 (ADR 0118 の 2 節): 走ったチェックの材料 (判定に使う行) が、収集した日の 7 日続けて 0 (警告。run / evaluate が `profile` と `checks` に名前。3 章) |
+| `USER_IP_UNAVAILABLE` | 決定 (ADR 0131): チェックの読む利用者の ID と IP の組の記録が、窓の中の日に無い (警告。run / evaluate が `profile` と `checks` に名前、日と影響は `coverage.notes`。組が 0 件の日には出さない。5-2・5-3) |
 | `CHECK_IDLE` | 決定 (ADR 0118): プロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。設定が空・要る記録を出すソースが無い。run / evaluate は `profile` と `checks` に名前、doctor と config check は行ごと。3 章) |
 
 決定 (ADR 0054): ログの行で機械が読んでよい (安定な) 項目は、`time`・`level` (`DEBUG` / `INFO` / `WARN` / `ERROR`。大文字)・`code`・`source`・`run_id` と、
@@ -764,6 +765,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 日の値 (3 段目の後半。From は `http_user_activity`): `inactive_signal_users` (key = `<kind>:<id>|<組>`、値は印の時刻)、`inactive_signal_ips` (key = `<kind>:<id>|<reset か use>|<ip>`。候補ごと・役割ごとに 5 まで)、
   `inactive_signal_prev` (key = `<kind>:<id>`。D の候補の前の日。記録なしは 0)、`inactive_signal_dropped`、`inactive_reset_ips` (key = ip。値は最大の id の数。100 まで)。候補は日ごとに時刻の順に 500 まで。
   From が `http_signup` の `signup_window_use` (key = `<ip>|<kind>:<id>|<利用の ip>`、値は時刻。残した ID の、同じ日の登録の後の最初の利用。日をまたいで追わない)
+  利用者の ID と IP の両方を持つ値 (ここと 2-12・2-14・2-17) は、`metrics` でなく `user_ip_metrics` に置き、期限で消す (5-2・5-3。ADR 0131)
 - 決定 (チェック。ADR 0107 で重さを置き換えた): 印に強い・弱いを持たせ、R と強い印 1 つ以上か弱い印 2 つ以上で high、R と弱い印 1 つで medium。N と D と強い X で high、弱い X で medium。
   強い印は強い X と `inactive_state` (同じ日の S)、弱い印は弱い X と D。X は、候補の送り元が匿名のネットワークの出口 (`tor_exit`)・怪しい IP の一覧 (`suspect_ip_reasons` の理由)・クラウドの範囲 (`cloud_ranges`)・
   `reset_many`・同じ日の signup_burst の送り元・`multi_source` のどれかに当たるとき (allowlist の `source_ips` は X にしない)。強さは、匿名なら `anonymous` で強い、
@@ -982,7 +984,7 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
   `signup_waf_risk_minute_posts` (同じ key。その分の作成の POST の全数)・`signup_waf_risk_labels` (key = `<…>|<ラベル>`)・`signup_waf_risk_ja4` (key = `<…>|<JA4>`)・`signup_waf_risk_dropped`。
   危険のラベルの付いた (送り元, 分) だけを、1 日 500 組まで (危険な数の多い順)
 - 日の値 (登録の成功のすべて。From は `http_signup`): `signup_ids` (key = `<kind>:<id>|<送り元>`。値は最初の登録の時刻)・`signup_ids_dropped`。`signup_waf_risk.labels` を書いたときだけ、
-  signup の行で数えるソースが出す。1 日 5000 件まで (早い順)。利用者の ID と送り元を持つ日の値で、保持はほかの日の値と同じ
+  signup の行で数えるソースが出す。1 日 5000 件まで (早い順)。利用者の ID と送り元を持つので、`user_ip_metrics` に置き、`retention.user_ip_days` で消える (5-2・5-3。ADR 0131)
 - 日の値 (罠の入口の要求の JA4。From は `waf_signup`。trap_hit の related の材料): `signup_waf_trap_ja4` (key = `<送り元>|<分の頭の UNIX 秒>|<JA4>`。メソッドを問わない)・`signup_waf_trap_dropped`。
   1 日 500 組まで (数の多い順)。trap_hit は、アプリの当たりの最初と最後の時刻の前後 1 分で送り元に引き当て、同じ日に同じ JA4 の別の送り元の finding を related で指す (`same_ja4_ips`。重大度は変えない)
 - 決定 (突き合わせはチェックの側): WAF と登録は別のソースで、続きから読む位置が別々に進む。収集の時にソースをまたいで結ぶと、片方だけ読み進んだ日を作り直せないので、両方を日の値にしてチェックで結ぶ
@@ -1029,7 +1031,7 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
 - 決定 (行の分け方。Insights の結果は信用しない入力): 1 つの要求に dest の行が 2 つ以上なら宛先を数えず `dest_multi`。値の形 (入口は `[a-z_]{1,32}`、宛先は 16 進の小文字 4 桁) に
   合わなければ `dest_invalid`。形に合うが `ops` に無い入口は `dest_other_op`。送り元は netip で読める値を正規の形にし、ゾーン付きは捨てる (`FuzzDestRows`)
 - 決定 (時の部品): B・C と同じく時の単位で続きから読み、`metric_parts` に (source, `dest_rows`, 部品) で置く。読んだ日と前の日を、部品の行から作り直す。
-  **宛先の値は部品の行にだけあり**、`retention.metric_parts` (雛形 3 日) で消える (raw にも日の値にも書かない)
+  **宛先の値は部品の行にだけあり**、部品の保持 (3 日。設定には無い) で消える (raw にも日の値にも書かない)
 - 決定 (窓): 60 分の窓を部品の長さ (1 時間か 15 分) の格子の上で滑らせ、窓の中の宛先の値の和集合の大きさを数える (正確。部品をまたいで足せる)。入口はまたいで 1 つに数える
   (同じ宛先への申し込みと再送は 1)。日をまたぐ窓は始まりの日に数え、同じ最大なら早い窓
 - 決定 (まとまり): IPv4 の /24・IPv6 の /64 を 2 つ目の系列にし、窓の中の IP が 2 つ以上の窓だけを見る。allowlist の `source_ips`・`shared_sources` (期限内)・中継の出口 (`ip_ranges` の表) の IP は
@@ -1324,7 +1326,7 @@ arata run --profile daily
   ├ collect   : sources ごとに AWS から取得 → 正規化レコード / 集計 → JSONL 追記 + SQLite 反映
   ├ evaluate  : checks を走らせ observations を作り、findings テーブルと突合 → new / changed / resolved / still_open
   ├ report    : report.json + report.md を出力 (stdout または --out)
-  └ prune     : retention に従い削除
+  └ prune     : retention に従い削除 (**まだ無い**。5-3)
 ```
 
 ### 4-1. Go パッケージ構成
@@ -1438,6 +1440,7 @@ SQLite ファイルは数十 MB 程度に収まる想定 (集計のみ保存す�
 | `ip_list_days` | date, source, reason, ip, count | 決定 (ADR 0069。schema 9): 怪しい IP の一覧。収集が成功した cloudwatch-logs のソースについて、読んだ日の一覧を日の値 (`waf_block_ip_suspect`・`waf_allow_probe_ip`・`probe_hits`・`sign_in_failures`) から作り直し、(date, source) ごとに丸ごと置き換える (日の値の作り直しで二重に数えない)。IP は `netip` で読み直した正規の形だけ。allowlist の `source_ips` の IP は載せない。first_seen・last_seen・件数は読むときに組み立てる。raw には書かず、rebuild は既存の SQLite から引き継ぐ。決定: 保持の期間 (`retention.ip_list`) より前の日の行は、書くときに全部のソースについて消す (prune がまだ無いので `metric_parts` と同じく書くときに消す)。run の stats の `ip_list` に理由ごとの載った (日, ソース, IP) の数・読めなかった値の数・既知の送信元の数・sign_in_failure の日 / 窓の載り方の数を残す |
 | `user_last_seen` | source, kind, id, first_date, last_date, prev_date | 決定 (ADR 0098 の 4 節。schema 10): 利用者の最後の活動の日 (印 D の材料)。A (2-11) を時ごとに読んだとき、その時のふつうの利用者 (state なし。by の要求は外してある) で進める。持つのは種類・内部の ID・日だけ (時刻・送り元・パスは持たない)。ADR の表に `prev_date` (last_date の前の活動の日) を足した: 同じ日のほかの時を読んでも「その日より前の最後の日」を返すため。読み残した前の日を後で読んだときは last_date を戻さず、分からなければ「?」(休眠と取り違えない)。始まりの日は `meta` の `user_last_seen_since:<source>`。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.user_last_seen` より古い last_date の行は、書くときに消す |
 | `ip_user_days` | date, source, ip, users | 決定 (ADR 0099 の 7 節。schema 11): IP ごとの、通った要求をした異なる利用者の数 (`user_multi_source` の止める案の巻き添えの根拠)。`user_multi_source` のソースで、A (2-11) から日の値を作るとき、その日の行から (date, source) ごとに丸ごと置き換える。数えるのは state の無い利用者の通った要求だけ (state・`by` の付いた要求、登録・auth だけの行は数えない)。持つのは IP と数だけ (利用者と IP の組は持たない)。IP は `netip` の正規の形だけ (ストアでも確かめ直す)。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.ip_user_days` より前の日の行は、書くときに全部のソースについて消す |
+| `user_ip_metrics` | date, source, from, metric, key, value | 決定 (ADR 0131。schema 16): **利用者の ID と IP の組を持つ日の値**。形は `metrics` と同じ。名前の一覧は `internal/record/userip.go` の 1 か所に持つ: `multi_source_ips`・`multi_source_ip_requests`・`multi_source_ip_passed`・`inactive_first`・`inactive_signal_ips`・`inactive_signal_ip_wide`・`inactive_signal_after_group`・`signup_window_ids`・`signup_window_use`・`signup_ids`・`trap_ip_ids`。`Metrics` は名前を指定したときだけ返す (期間レポートの推移表には出ない)。`metric` が `user_ip_recorded` の行は、その (日, ソース, from) を記録し終えた印で、組が 0 件の日と、組の無い日 (期限・作り直し) を分ける。`retention.user_ip_days` より前の日の行は、run・`evaluate`・`collect` のたびに全部のソースについて消す。raw には書かず、rebuild は既存の SQLite から引き継ぐ |
 | `multi_source_windows` | date, source, user, starts, cut | 決定 (ADR 0129 の 3 節。schema 15): 利用者ごとの 60 分の窓の始点 (UNIX 秒をカンマでつなぐ。48 まで)。`user_multi_source` の会社と国の判定の材料で、使う設定のときだけ書く。`cut` は窓か IP が上限を超えて全部は残せなかった印。利用者と IP の組を持つので、書く日の 3 日前より前の行は書くときに消す (設定で延ばせない)。raw には書かず、rebuild は既存の SQLite から引き継ぐ |
 | `multi_source_window_ips` | date, source, user, ip, windows | 決定 (同上): 窓の IP (利用者・日ごとに 64 まで) と、その IP のいた窓の番号のビットの和。IP は `netip` の正規の形だけ (ストアでも確かめ直す) |
 | `suspension_open` | source, id, by_kind, locked_at, last_lock, last_release | 決定 (ADR 0106 の 2 節。schema 14): 凍結の状態。`request.suspension` を書いたソースで、解釈率のクエリの日ごとの結果から、対象の ID ごとの最初と最後の lock と最後の release を当てる (2-16)。開いている (解除されていない) のは `last_lock > last_release` の行。ADR の表に `last_lock`・`last_release` を足した: 行を消さずに最後の時刻の大きい方を残せば、同じ日の作り直しでも前の日を後から当てても結果が変わらない。`locked_at` は閉じていた行が開くときだけ決める。持つのは対象の ID・種類・時刻だけ (操作者の ID は日の値だけ)。始まりの日は `meta` の `suspension_open_since:<source>`。raw には書かず、rebuild は既存の SQLite から引き継ぐ。`retention.suspension_open` より前に最後の動きのある行は書くときに消し、解除されないまま消した数を日の値 `suspension_open_dropped` に残す |
@@ -1461,9 +1464,18 @@ retention:
   user_last_seen: 400d # 利用者の最後の活動の日 (ADR 0098)。書くときに消す。日の単位で、user_inactive_access.dormant_days 以上
   ip_user_days: 15d    # IP ごとの利用者の数 (ADR 0099)。書くときに消す。日の単位で 15d 以上 (止める案の根拠は評価する日の前の 14 日)
   suspension_open: 400d # 凍結の状態 (ADR 0106)。最後の動きがこれより古い行は書くときに消す。日の単位
+  user_ip_days: 15d    # 利用者の ID と IP の組 (ADR 0131)。run のたびに消す。日の単位
 ```
 
-`prune` は `run` の最後に自動で走り、`arata prune --dry-run` で対象を確認できる。
+**期限で消えるもの**: `ip_list`・`user_last_seen`・`ip_user_days`・`suspension_open`・`user_ip_days` と、時の部品 (`metric_parts`。3 日)、利用者ごとの窓 (`multi_source_windows`。3 日)。書くときか、run のたびに消す。
+
+**まだ消えないもの**: `raw_jsonl`・`events`・`metrics`・`findings`・`runs`。これらを期限で消す `prune` は**まだ無い** (設定の値は読むだけで、何も消さない。`docs/roadmap.md`)。
+
+決定 (ADR 0131): `user_ip_days` は、組を読むチェックのあるプロファイルの max(`window`, `max_catchup`) (`signup_waf_risk` は `follow_days` − 1 日を足す) より短くできない (設定の誤り)。
+書かなければ 15d で、要る日数がそれより長ければ、その日数まで延ばす (延ばしたときは `config check` と doctor が、実際の日数と、決めたプロファイルと値を warn で出す)。残すのは「今日 − N 日」の日から。
+消した行の中身がファイルの空いた所に残らないように、SQLite は `secure_delete` で開く。クエリ A の時の部品 (`user_activity`。生の行に組が入る) は、設定から外したソースの分も同じ期限で消す
+(どれかのプロファイルの追いつきが読む日と、その前の 3 日は残す)。
+読む組の無い日は、チェックごとの影響を `coverage.notes` に書き、`USER_IP_UNAVAILABLE` を WARN で出す (2-2)。
 
 ### 5-4. 再構築 (`arata rebuild`)
 
@@ -1475,6 +1487,7 @@ retention:
 | `principals` / `principal_ips` | 作れる (状態を除く) | first_seen / last_seen は保存と同じ文字列の MIN / MAX。count は Count の和に、(arn, ip) の行を最初に作った記録の rescan_count を足す (ADR 0013)。「最初」は (collected_at, 設定のソースの順, 行順) |
 | `metrics` | 作れる | ソースごとに日付順・行順に置き換える |
 | `snapshot_items` | 作れる | (kind, source) ごとに、最後の `snapshot_replaced` の収集の項目 |
+| `user_ip_metrics` | **作れない** | 既存の SQLite から引き継ぐ (raw に書かない。ADR 0131)。前の版が raw に書いた組の行は読み飛ばす (期限で消した組を戻さない)。版を上げてからまだ run していないストアでは、既存の `metrics` の期限内の組を写す |
 | `user_last_seen` | **作れない** | 既存の SQLite から引き継ぐ (時の部品から作る派生の表。過ぎた日の部品は消えているので作り直せない。ADR 0098 の 4 節) |
 | `suspension_open` | **作れない** | 既存の SQLite から引き継ぐ (時の部品から作る派生の表。ADR 0106 の 2 節) |
 | `runs` / `findings` / `finding_events` / `meta` | **作れない** | 既存の SQLite から引き継ぐ (ack / snooze・`suppressed_severity`・reported_at・期間レポートの履歴を含む) |
@@ -1488,6 +1501,7 @@ retention:
 - 決定: `--from-scratch` は既存の SQLite を読まない (壊れていてもよい)。runs・findings・finding_events・meta は空から。次の run で未解決の finding が全部 new として
   再報告されるので標準エラーに警告を出す。主体は既定で unknown (監査の安全側。一度全部報告され人が片付ける)、`--baseline` なら baseline (init と同じ扱い)。
   `--baseline` は `--from-scratch` のときだけ使える
+  利用者の ID と IP の組 (`user_ip_metrics`) も空から。読み直すまでの日は `USER_IP_UNAVAILABLE` になる (標準エラーの警告にも書く。ADR 0131)
 - 決定: 一時ファイル (`audit.sqlite.rebuild-tmp`、journal は DELETE) に作り、元のファイルを `audit.sqlite.bak` にハードリンク (できなければコピー) してから
   rename で入れ替える。途中で失敗・中断しても `audit.sqlite` は元のまま。`.bak` は 1 世代 (次の rebuild で上書き)。ロック (`audit.lock`) を取ってから行う
 - 決定: rebuild の規則と記録の規則の一致は、engine を通したテスト (`internal/engine/rebuild_test.go`) で「run を重ねたストアと rebuild したストアの全テーブルが一致する」として固定する
@@ -2316,7 +2330,7 @@ arata config check [--format text|json]   # 設定と allowlist.yaml の形を�
 arata profiles  [--format table|json]   # プロファイルごとに実際に効いているチェックとパラメータ、その由来
 arata init      [--window 7d | --resume]   # ストア作成、設定検証、ベースライン収集 (findings は出さない)
 arata doctor                   # 権限・ロググループ・形式プロファイルの解釈率を検査
-arata run       --profile daily [--out dir]   # collect → evaluate → report → prune
+arata run       --profile daily [--out dir]   # collect → evaluate → report
 arata run       --profile daily --dry-run [--window 1h] [--out dir]   # 試しの実行。ストアに何も書かない (3 章、ADR 0049)
 arata collect   --window 24h [--source id]
 arata collect   --incremental                 # 全プロファイルが要る CloudTrail のソースの続きだけを、共有の位置から集める (ADR 0064)
@@ -2330,7 +2344,7 @@ arata approve   <finding-id> --destination --note "..." [--destination-role glob
 arata ack|snooze|resolve <finding-id>...     # snooze は --until date。ID は空白かカンマで区切って 100 件まで (ADR 0080)。--format text|json
 arata help ai [report|approve|runtime|onboarding|logs|playbook [check]|threats [id]] [--format json]   # LLM 向けの使い方 (arata ai と同じ)。playbook はチェックごとの対処手順、threats は攻撃の事例との対応表
 arata schema [名前]            # 機械が読む出力の JSON Schema (引数なしで名前の一覧。arata help schema も同じ。ADR 0054)
-arata prune     [--dry-run]
+# arata prune   [--dry-run]    まだ無い (5-3)
 arata rebuild   [--from-scratch [--baseline]] [--format text|json]   # raw JSONL から SQLite を再構築 (5-4、ADR 0033)
 arata iporgs build --asn dbip-asn-lite-YYYY-MM.csv.gz --country dbip-country-lite-YYYY-MM.csv.gz --out FILE [--force]
                                # 手元に取った DB-IP Lite の 2 つの一覧を、設定の ip_orgs が読む 1 つの表にまとめて確かめる (2-12、ADR 0129。取りには行かない)

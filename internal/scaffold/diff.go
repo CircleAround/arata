@@ -49,6 +49,7 @@ type rawConfig struct {
 	Checks       map[string]map[string]any `yaml:"checks"`
 	AuditAccount yaml.Node                 `yaml:"audit_account"`
 	IPList       map[string]any            `yaml:"ip_list"`
+	Retention    map[string]any            `yaml:"retention"`
 }
 
 // Diff は現在の設定 (YAML) とこの版の雛形の差分を返す。設定が Load で失敗する状態 (未知のキーなど) でも動く。
@@ -160,6 +161,11 @@ func Diff(current []byte, reg *checks.Registry) ([]DiffItem, error) {
 				"同じアカウントの中・手元から直接なら audit_account: none を書く"})
 	}
 	out = append(out, diffIPList(current, cur.IPList)...)
+	// 決定 (ADR 0131): 新しく足した保持の期間は、書いていない設定に出す (書いた値は比べない。プロファイルによって要る日数が違う)
+	if _, ok := cur.Retention["user_ip_days"]; !ok {
+		out = append(out, DiffItem{Kind: DiffMissingKey, Path: "retention.user_ip_days", Template: fmt.Sprintf("%dd", config.DefaultUserIPDays),
+			Detail: "利用者の ID と IP の組を残す日数を書いていない (この版の既定が効いている。window・max_catchup・follow_days が長ければ、その分まで延びる。実際の日数は arata config check)。期限より前の組は run のたびに消す"})
+	}
 	unknown, err := config.UnknownKeys(current)
 	if err != nil {
 		return nil, err

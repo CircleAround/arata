@@ -222,6 +222,20 @@ CREATE TABLE IF NOT EXISTS multi_source_window_ips (
   PRIMARY KEY (date, source, user, ip)
 );
 
+-- 利用者の ID と IP の組を持つ日の値 (schema 16。ADR 0131)。形は metrics と同じ。名前の一覧は record.UserIPMetrics。
+-- 保持の期間 (retention.user_ip_days) より前の日は run と collect --incremental のたびに消す。raw には書かない (rebuild は既存の SQLite から引き継ぐ)。
+-- metric が user_ip_recorded の行は、その (日, ソース, from) の組を記録し終えた印。
+CREATE TABLE IF NOT EXISTS user_ip_metrics (
+  date   TEXT NOT NULL,
+  source TEXT NOT NULL,
+  "from" TEXT NOT NULL DEFAULT '',
+  metric TEXT NOT NULL,
+  key    TEXT NOT NULL DEFAULT '',
+  value  REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (date, source, metric, "from", key)
+);
+CREATE INDEX IF NOT EXISTS user_ip_metrics_metric_date ON user_ip_metrics(metric, date);
+
 -- 凍結の状態 (ADR 0106 の 2 節)。解釈率のクエリの時の部品から作る派生の表。raw には書かない (rebuild は既存の SQLite から引き継ぐ)。
 -- 開いている (解除されていない) のは last_lock > last_release の行。時刻は UNIX 秒。持つのは対象の ID・凍結した種類・時刻だけ (操作者の ID は日の値だけに残す)。
 -- 保持の期間 (retention.suspension_open) より前に最後の動きのある行は書くときに消す。

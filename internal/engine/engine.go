@@ -252,6 +252,8 @@ type Engine struct {
 	scratch bool
 	// diffFrom は差分判定 (再発と「報告済み」) の境界。ゼロなら窓の始まり。試しの実行が定時の実行の境界に合わせるのに使う。
 	diffFrom time.Time
+	// userIPFrom は利用者の ID と IP の組を残す最初の日 (prepareUserIPs が決める。ADR 0131)。
+	userIPFrom string
 }
 
 func (d *Deps) fill(cfg *config.Config) {
@@ -422,6 +424,9 @@ func Rebuild(ctx context.Context, cfg *config.Config, deps Deps, o store.Rebuild
 	o.SourceOrder = nil
 	for _, src := range cfg.Sources {
 		o.SourceOrder = append(o.SourceOrder, src.ID)
+	}
+	if cfg.Retention.UserIPKeepDays() > 0 {
+		o.UserIPKeepFrom = userIPKeepFrom(cfg, deps.Now())
 	}
 	res, err := rebuildStore(ctx, cfg, deps, o)
 	if err == nil {
@@ -982,6 +987,9 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 }
 
 func (e *Engine) ingest(ctx context.Context, source string, rec record.Record, principalStatus string) error {
+	if m, ok := rec.(record.Metric); ok && record.IsUserIPMetric(m.Metric) {
+		return e.ingestUserIP(ctx, m)
+	}
 	if err := e.st.AppendRaw(ctx, source, rec); err != nil {
 		return err
 	}
@@ -1037,6 +1045,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 	available, failedKinds := e.availableKinds(cr)
 	configured := configuredKinds(e.cfg)
 	reg := e.registry(profileName)
+	var noPairs []string // 利用者の ID と IP の組の無い日のあったチェック (ADR 0131)
 	for _, name := range prof.ExpandChecks(reg.Defaults()) {
 		c, ok := reg.Get(name)
 		if !ok {
@@ -1061,6 +1070,14 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		}
 		var obs []checks.Observation
 		q := e.queryFor(name)
+		ipNotes, err := missingUserIPNotes(ctx, q, c, w)
+		if err != nil {
+			return EvalResult{}, fmt.Errorf("check %s: %w", name, err)
+		}
+		if len(ipNotes) > 0 {
+			res.CoverageNotes = append(res.CoverageNotes, ipNotes...)
+			noPairs = append(noPairs, name)
+		}
 		if p, ok := c.(checks.Proposer); ok {
 			var props []schema.Proposal
 			props, obs, err = p.Propose(ctx, q, w)
@@ -1110,6 +1127,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 	}
 	e.warnIdleChecks(profileName, res.ChecksSkipped)
 	e.warnNoInput(profileName, res.Inputs)
+	e.warnMissingUserIPs(profileName, noPairs)
 	return res, nil
 }
 
@@ -1512,6 +1530,9 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 	if t := cu.eventsFrom.Add(-e.cfg.MaxIngestDelay()); !cu.eventsFrom.IsZero() && t.Before(w.ScanFrom) {
 		w.ScanFrom = t
 	}
+	if err := e.prepareUserIPs(ctx, now); err != nil {
+		return nil, err
+	}
 	runID := e.deps.NewID()
 	e.runID, e.runProfile = runID, profileName
 	defer func() { e.runID, e.runProfile = "", "" }()
@@ -1603,6 +1624,9 @@ func (e *Engine) EvaluateWith(ctx context.Context, profileName string, prepare f
 	e.warnUnusedChecks()
 	now := e.deps.Now()
 	w := collect.Window{From: now.Add(-prof.Window), To: now}
+	if err := e.prepareUserIPs(ctx, now); err != nil {
+		return nil, err
+	}
 	runID := e.deps.NewID()
 	e.runID, e.runProfile = runID, profileName
 	defer func() { e.runID, e.runProfile = "", "" }()
@@ -1650,6 +1674,9 @@ func (e *Engine) CollectOnly(ctx context.Context, window time.Duration, sourceID
 	}
 	now := e.deps.Now()
 	w := collect.Window{From: now.Add(-window), To: now}
+	if err := e.prepareUserIPs(ctx, now); err != nil {
+		return nil, err
+	}
 	runID := e.deps.NewID()
 	if err := e.st.BeginRun(ctx, store.Run{ID: runID, Profile: collectRunProfile, WindowFrom: w.From, WindowTo: w.To, StartedAt: now, Status: "running"}); err != nil {
 		return nil, err

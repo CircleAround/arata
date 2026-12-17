@@ -267,3 +267,4 @@ retention:
   - 確かめ方: v0.60.0 以降で日の値を作り直した日は、落ちない。それより前の日は、送り元のログを同じ利用者で引き直さないと分からない
 - 2026-12-17 (ADR 0129): `high_countries` と `high_orgs` を書いた設定だけ、3 節の「国は使わない」、4 節の「medium・low は持たない」、6 節の「クラウドは重大度を変えない」を置き換える
   (high を送り元の会社・国・クラウド・Tor で絞り、どれにも当たらなければ medium)。書かなければ、この ADR のまま。7 節の「利用者と IP の組を持たない」は、判定の材料として 3 日だけ別の表に持つ形に広げた
+- 2026-12-17 (ADR 0131): `multi_source_ips`・`multi_source_ip_requests`・`multi_source_ip_passed` は、`metrics` と raw でなく期限のある表 `user_ip_metrics` に置く。判定は変えない

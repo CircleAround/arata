@@ -239,6 +239,9 @@ func TestCollectActivity(t *testing.T) {
 	}
 	for _, r := range sink.recs {
 		mt := r.(record.Metric)
+		if mt.Metric == record.MetricUserIPRecorded {
+			continue // 記録の印は種類ごとに出す (ADR 0131)
+		}
 		if strings.HasPrefix(mt.Metric, "signup_") != (mt.From == record.KindHTTPSignup) || !strings.HasPrefix(mt.Metric, "signup_") && mt.From != record.KindHTTPUserActivity {
 			t.Errorf("%s の From が %s", mt.Metric, mt.From)
 		}

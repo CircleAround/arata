@@ -342,6 +342,11 @@ func TestClientMismatchRelated(t *testing.T) {
 	if r := obs[0].Data["related_ips"]; fmt.Sprint(r) != "map[signup_burst:[203.0.113.7] user_multi_source:[198.51.100.23]]" {
 		t.Fatalf("%v", r)
 	}
+	// 利用者の ID と IP の組が無くても (ADR 0131)、欠けるのは user_multi_source との関連だけで、指摘と重大度は同じ
+	without, _, err := ClientMismatch{Config: clientConfig()}.EvaluateWithNotes(context.Background(), noPairs{st}, appWindow, nil)
+	if err != nil || len(without) != 1 || without[0].Key != obs[0].Key || without[0].Severity != obs[0].Severity || fmt.Sprint(without[0].Data["related"]) != "[signup_burst]" {
+		t.Fatalf("%v %+v", err, without)
+	}
 }
 
 // 逆向きの related: signup_burst と user_multi_source は、送り元が client_mismatch の引いた IP なら client_mismatch を指す。
