@@ -8,7 +8,7 @@
 - **high**: その日の最も多い窓の広い送り元の数が `checks.user_multi_source.high_wide` (既定 5) 以上
 - **critical**: `critical_wide` (既定 4) 以上で、その id に次の印のどれかがある (`reasons`)
   - `state`: その日に、アプリが actor の行に `state=` を付けた要求がある (退会済み・停止など。user_inactive_access の S)
-  - `new_id`: その窓の終わりから `new_within` (既定 24h) の中に登録 (signup の行) がある。signup の行を読まないソースでは使わない
+  - `new_id`: 広い送り元が `critical_wide` 以上の窓のどれかで、窓の終わりから `new_within` (既定 24h) の中に登録 (signup の行) がある。signup の行を読まないソースでは使わない
     (coverage.notes に出る。最後の活動の記録が無いだけの id は、久しぶりに戻った正規の利用者と区別できないので使わない)
   - `takeover_mark`: その日に user_inactive_access の印 R (再設定の後の利用)・N (認証の行なしの復帰)・D (休眠) のどれかがある (`signals`)。同じソースを user_inactive_access も読むときだけ
 - 下限より下は報告しない。平常帯は持たない (利用者ごとの送り元の履歴を持たない)。閾値は全体の分布から決める (下の「閾値の見直し」)
@@ -32,7 +32,7 @@
   `sources` (送り元の並び。最初の時刻の順に最大 20: `ip`・`wide`・`first_at`・`requests`・`passed`・`cloud` (当たるときだけ `{provider, region}`)・
   `relay` (中継の出口のときだけ `{provider, region}`。region は国)・`ip_list` (当たるときだけ一覧に載った理由))。
   中継の出口をまとめたときは `relay_sources` (事業者ごとの `ips` (残した IP のうち中継の出口の数)・`wide` (その広い送り元の数)) と `wide_sources_raw` (まとめる前の数)。
-  critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`created_at` (`new_id` のとき。登録の時刻)、
+  critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`created_at` (`new_id` のとき。登録の時刻。当たる窓が `hour` と違えば、その始まりと数の `new_id_hour`・`new_id_wide_sources` も)、
   `state` があれば `related: [user_inactive_access]`。送り元の IP が、同じ日に client_mismatch が止める案のために引いた IP にあれば `related` に `client_mismatch`。
   `block_hint` (止める案の材料): `ips` (送り元ごとの `ip` (/32・/128)・`other_users_14d` (評価する日の前の 14 日に、その IP から通った要求をした利用者の数の日ごとの和)・`days_seen_14d` (その IP を見た日の数))、
   `basis` (`ip_user_days`)、`basis_days` (14)、`days_with_data` (根拠の 14 日のうち記録のある日の数。入れたばかりでは少ない)、`truncated_days` (行の上限に当たった日の数。あれば数は少なめ)

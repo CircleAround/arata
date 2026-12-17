@@ -800,22 +800,24 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (数え方): (時, 利用者) ごとに、IP・狭い送り元 (IPv4 の /24・IPv6 の /48)・広い送り元 (IPv4 の /16・IPv6 の /32) の異なりの数。IPv4 を写した IPv6 は IPv4 に戻す。
   `by` の付いた要求は A が外している。state の付いた要求・拒まれた要求も数える。利用者・時ごとに IP は 256 まで (それより多い IP は数えない)
 - 決定 (日の値。From は `http_user_activity`): `multi_source_wide` (key = `<kind>:<id>`。その日の最も多い時の広い送り元の数)、`multi_source_detail` (key = `…|hour`・`…|ips`・`…|narrow`・`…|wide_2h`。
-  `wide_2h` は前後の時と合わせた 2 時間の多い方)、`multi_source_ips`・`multi_source_ip_requests`・`multi_source_ip_passed` (key = `…|<ip>`。その時の IP を最初の時刻の順に 20 まで)、
+  `wide_2h` は前後の時と合わせた 2 時間の多い方。`new_id` の印があれば `…|new_id_wide`・`…|new_id_hour`)、`multi_source_ips`・`multi_source_ip_requests`・`multi_source_ip_passed` (key = `…|<ip>`。その時の IP を最初の時刻の順に 20 まで)、
   `multi_source_marks` (key = `…|state`・`…|new_id`・`…|R`・`…|N`・`…|D`)、`multi_source_states`、`multi_source_dropped`、`multi_source_no_signup`。
   広い送り元が 3 以上の利用者だけを、日ごとに多い順に 500 まで残す
 - 決定 (窓。ADR 0101 の 2 節・5 節): 15 分の部品の時は、始点が UTC の 0・15・30・45 分の 60 分の窓 (続く 4 つの 15 分の箱の和。1 時間の部品の時の箱は入れない) で数える。
   1 時間の部品の時は今までどおり正時の 1 時間の箱 (1 時間の部品からは 15 分の格子を作れない)。どちらかは部品の長さ (`PartSpans`) で決める。
-  `multi_source_wide` と `…|hour` は「その日の最も多い窓 (同じ数なら早い窓) とその始点」、`wide_2h` は窓の前か後の 1 時間と合わせた 2 時間 (8 つの箱) の多い方。
+  `multi_source_wide` と `…|hour` は「その日の最も多い窓とその始点」、`wide_2h` は窓の前か後の 1 時間と合わせた 2 時間 (8 つの箱) の多い方。
   IP の上限 (256) は箱ごとと窓ごと (窓では最初の要求の早い順に 256)。窓は始点の日に属し、`critical_wide` (報告する最も低い数) 以上の窓が前の日から切れ目なく続く間は前の日の値に入れる
   (さかのぼるのは 1 日だけ)。分布は始点の日の (利用者, 窓) の数で、15 分の窓では数が 4 倍になる
 - 決定 (分布): `multi_source_dist` (key = `<単位>|<統計>`。単位は `ip`・`p24`・`wide4`・`wide6`・`wide`、統計は `p50`・`p99`・`p999`・`max` と `ge3`〜`ge8` (その数以上の時がある利用者の数))。
   閾値を実データで決め直す材料として、報告しない日も残す
+- 決定 (残す窓の選び方。ADR 0099・0104 の追記): チェックと同じ関数 (`MultiCounter`。allowlist の `source_ips` を除き、`relay_ranges` なら中継をまとめる) で数え直した数の多い窓。同じなら、まとめる前の数の多い窓、早い窓。
+  1 日のどれか 1 つの窓だけを見たときの重大度より、全部の窓を見たときの重大度は軽くならない (`FuzzMultiSourceAnyWindow`)。印のうち `new_id` だけが窓に依るので、当たる窓のうち先に選ぶものの数と始点を別に残し、チェックはその数を `critical_wide` と比べる
 - 決定 (作ったばかりの id): その時の終わりから `new_within` の中に登録 (signup の行) があれば `new_id` (値は登録の時刻)。A を `new_within` だけ前から読む。
   signup の行を読まないソースでは `new_id` を使わず、読んだ日ごとに `multi_source_no_signup` を出す (チェックが coverage.notes に出す)。
   `user_last_seen` の記録が無いだけの id は `new_id` にしない (導入から `dormant_days` の間は、久しぶりに戻った正規の利用者も記録が無い。#210 のレビュー、開発リードの判断)
 - 決定 (0098 の印): R・N・D は user_inactive_access と同じ組み立て (`userSignals`) で決める。user_inactive_access がそのソースを読まないときは付けない
 - 決定 (チェック): その日の最も多い時の広い送り元が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・new_id・R・N・D) があれば critical。
-  2 つのソースは足さずに多い方。allowlist の `source_ips` の送り元は、残した IP が全部のときだけ数え直して除く。クラウドの範囲と怪しい IP の一覧は `sources[]` に添えるだけ。
+  2 つのソースは足さずに、critical になる方、多い方の順に 1 つ。allowlist の `source_ips` の送り元は、残した IP が全部のときだけ数え直して除く。クラウドの範囲と怪しい IP の一覧は `sources[]` に添えるだけ。
   `high_wide`・`critical_wide` は判定だけのパラメータ (overrides で変えられる)、`sources`・`new_within` は集計条件
 - 決定 (X の multi_source。ADR 0099 の 6 節): 収集は R・N の候補の再設定と利用の送り元ごとに、その時のその利用者の広い送り元の数を `inactive_signal_ip_wide`
   (key = `<kind>:<id>|<reset か use>|<送り元>`。3 以上のときだけ) に出す。`user_multi_source` も同じソースを読むときだけ。

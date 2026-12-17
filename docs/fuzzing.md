@@ -46,6 +46,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/collect/cwlogs` | `FuzzNormalizePath` `FuzzMaskSample` `FuzzHistPercentiles` `FuzzBrokenDay` | パス、ログの行、レートの度数・解釈率の行 (Insights の結果) | クエリ・フラグメントとメールアドレスの形が残らない。冪等。サンプル行は伏せてから切り、制御文字を残さない。分位数は p50 ≤ p99 ≤ max で、どれも度数の値。日ごとの解釈率の判定は、閾値を下回った最初の日を返し、それより前の日の行だけを残す (ADR 0096) |
 | | `FuzzSplitStream` `FuzzOutsideStreams` | 解釈率の行の印、ストリームの名前 (Insights の結果。ADR 0097) | 印が stream_prefix と同じ行だけが中 (印の列を除く)、印の無い行だけが外。行を増やさず、元の行を書き換えない。doctor が示す接頭辞は、形式に合う行があり、自分とほかのソースの接頭辞に当たらず、制御文字を含まず 140 文字以内 |
 | `internal/checks` (user_multi_source) | `FuzzRelayWideCount` | 日の値の key の送り元の IP (ログ由来) | 中継の出口をまとめた広い送り元の数は、まとめる前の数を超えない。残した IP が全部なら、中継でない広い送り元の数 + 中継の事業者の数 (とまとめる前の数の小さい方) に等しい。relay_sources の ips の和は中継の出口の数 (ADR 0104) |
+| `internal/checks` (user_multi_source) | `FuzzMultiSourceAnyWindow` | 窓ごとの送り元の IP・印・登録の時刻 (ログ由来)、`relay_ranges`・`source_ips` の有無 | 1 日のどれか 1 つの窓だけを渡したときの重大度より、全部の窓を渡したときの重大度は軽くならない (ADR 0099・0104 の追記) |
 | `internal/checks` (証拠) | `FuzzEvidence` | finding の data・Fingerprint (ログ由来)、ストアの証拠の JSON | 切っていない証拠は自分を覆い、和は両方を覆う。重い重大度は軽い証拠に覆われない。JSON を往復しても変わらない。集合は 256 個・値は 200 バイト (正しい UTF-8) に収まり、切った証拠は何にも覆われない (ADR 0103) |
 | `internal/checks` (trap_hit) | `FuzzTrapHitJA4` | 罠の当たりと罠の入口の JA4 の日の値の key と値 (ログ由来) | JA4 は Key と重大度を変えない。ja4 は JA4 の形だけ。same_ja4_ips は自分を含まず、どれも報告した別の finding の送り元 |
 | `internal/checks` (endpoint_denied_spike) | `FuzzDeniedWindowKey` | 日の値の窓の key (`<束>\|<HH:MM>`。束の拒否の行から作る。ADR 0112 の追記 4 節) | 受けるのは設定にある束と 00:00〜23:59 の時刻だけ。窓の始まりは key の日の中で、key の時刻と一致する |

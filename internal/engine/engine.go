@@ -902,6 +902,8 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			// IP ごとの利用者の数 (ADR 0099 の 7 節)。user_multi_source の止める案の巻き添えの根拠
 			c.IPUsers = e.st
 			c.IPUsersRetentionDays = e.cfg.Retention.IPUserDaysDays()
+			// 日の値に残す窓を、チェックと同じ数え方で選ぶ (ADR 0104 の追記)。日の値は全プロファイルで共有するので、overrides でなく全体の checks: の値
+			c.MultiCount = checks.UserMultiSource{Config: e.cfg.Checks.UserMultiSource, Ranges: e.ranges}.Counter(e.al)
 		}
 		if src.Request != nil && src.Request.Suspension != nil {
 			// 凍結の状態 (ADR 0106 の 2 節)。解釈率のクエリの日ごとの結果から当てる

@@ -19,9 +19,10 @@ import (
 //   - 窓は 60 分 (15 分の部品の時は 15 分の格子の上を滑る窓、1 時間の部品の時は正時の箱。emitMulti の決定と ADR 0101 の 2 節)。利用者ごと・窓ごとに、異なる IP・送り元 (IPv4 の /24・IPv6 の /48)・広い送り元 (IPv4 の /16・IPv6 の /32) を数える
 //   - 数えるのは A の利用者の行 (state の付いた要求を含む。by の要求は A が外している)。拒まれた要求も送り元に数える (1 節)
 //   - 日の値に残すのは、その日のどれかの時の広い送り元が MultiSourceStoreMin (3) 以上の利用者だけ。数の多い順に multiStoreTop まで (超えた数は multi_source_dropped)。
-//     利用者ごとに、広い送り元の最も多い時 (同じ数なら早い時) の値を残す
+//     利用者ごとに、広い送り元の最も多い時の値を残す。比べる数は、チェックと同じ数え方で数え直した数 (MultiCounter。ADR 0104 の追記)。同じなら、まとめる前の数の多い時、早い時
 //   - 隣の時と合わせた 2 時間の数 (wide_2h) も残す (正時をまたぐ割れを見る。判定には使わない。2 節)
-//   - 印 (critical の材料。4 節): state (その日に state の付いた要求)、new_id (その時の終わりから new_within の中の登録。読んだ行の中の signup の行だけ)、
+//   - 印 (critical の材料。4 節): state (その日に state の付いた要求)、new_id (時の終わりから new_within の中の登録。読んだ行の中の signup の行だけ。印のうちこれだけが時に依るので、残す時でなく、
+//     その日の当たる時のうち広い送り元の最も多い時の数と始まりを new_id_wide・new_id_hour に添える)、
 //     R・N・D (user_inactive_access も同じソースを読むときだけ)
 //   - 決定 (new_id は signup の行だけ。#210 のレビュー、開発リードの判断): user_last_seen の記録が無いだけの id は new_id にしない。
 //     記録は導入の日から始まるので、導入から dormant_days の間は久しぶりに戻った正規の利用者も記録が無い (0098 の D の「分からない」と同じ考え)。
@@ -29,7 +30,7 @@ import (
 //   - 分布 (multi_source_dist) は、その日の (利用者, 時) の数の p50・p99・p999・最大と、その数以上の時がある利用者の数 (ge3〜ge8)。閾値を実データで決め直す材料 (8 節)
 const (
 	MetricMultiWide       = "multi_source_wide"        // key = <kind>:<id>。その日の 1 時間の広い送り元の数の最大
-	MetricMultiDetail     = "multi_source_detail"      // key = <kind>:<id>|<名前>。hour (その時の頭の UNIX 秒)・ips・narrow (/24・/48)・wide_2h
+	MetricMultiDetail     = "multi_source_detail"      // key = <kind>:<id>|<名前>。hour (その時の頭の UNIX 秒)・ips・narrow (/24・/48)・wide_2h、new_id の印があれば new_id_wide・new_id_hour
 	MetricMultiIPs        = "multi_source_ips"         // key = <kind>:<id>|<IP>。その時の送り元ごとの最初の要求の時刻 (UNIX 秒。最初の時刻の順に multiIPsTop まで)
 	MetricMultiIPRequests = "multi_source_ip_requests" // 同じ key の要求の数
 	MetricMultiIPPassed   = "multi_source_ip_passed"   // #nosec G101 -- 日の値の名前で、秘密の値ではない。同じ key の通った要求の数
@@ -301,6 +302,24 @@ func mergeMultiIPs(ms *multiInput, slots []time.Time, user string) map[netip.Add
 	return out
 }
 
+// firstMultiIPs は日の値に残す IP (最初の要求の早い順に multiIPsTop まで)。
+func firstMultiIPs(ips map[netip.Addr]*multiIP) []netip.Addr {
+	list := make([]netip.Addr, 0, len(ips))
+	for a := range ips {
+		list = append(list, a)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if !ips[list[i]].first.Equal(ips[list[j]].first) {
+			return ips[list[i]].first.Before(ips[list[j]].first)
+		}
+		return list[i].Less(list[j])
+	})
+	if len(list) > multiIPsTop {
+		list = list[:multiIPsTop]
+	}
+	return list
+}
+
 // users は窓 w に行のある利用者。
 func (g *multiGrid) users(w *multiWindow) map[string]bool {
 	out := map[string]bool{}
@@ -334,12 +353,6 @@ func (g *multiGrid) owner(w *multiWindow, user string, chainMin int) time.Time {
 	}
 }
 
-// multiBest は利用者 1 人の、その日の広い送り元の最も多い窓。
-type multiBest struct {
-	w *multiWindow
-	n int
-}
-
 // emitMulti は [from, to) の、部分の行のある日の user_multi_source の日の値を出す。
 //
 // 決定 (ADR 0101 の 2 節・5 節の実装):
@@ -362,7 +375,7 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 	units := []string{"ip", "p24", "wide4", "wide6", "wide"}
 	values := map[time.Time]map[string][]int{}           // 始点の日 → 単位 → 数
 	userMax := map[time.Time]map[string]map[string]int{} // 始点の日 → 単位 → 利用者 → 最大
-	best := map[time.Time]map[string]multiBest{}         // 入れる日 → 利用者 → 窓
+	best := map[time.Time]map[string]MultiDay{}          // 入れる日 → 利用者 → 窓
 	for _, st := range g.starts {
 		if st.Before(DayStart(from)) {
 			continue
@@ -391,11 +404,12 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 				od = g.owner(w, user, chainMin)
 			}
 			if best[od] == nil {
-				best[od] = map[string]multiBest{}
+				best[od] = map[string]MultiDay{}
 			}
-			if b, ok := best[od][user]; !ok || n > b.n || n == b.n && st.Before(b.w.start) {
-				best[od][user] = multiBest{w: w, n: n}
-			}
+			pick := MultiPick{Start: st, Wide: n}
+			pick.N, _ = c.MultiCount.Count(firstMultiIPs(g.ips(w, user)), cnt.ips, n)
+			created, ok := in.created[user]
+			best[od][user] = best[od][user].Add(pick, ok && MultiNewID(created, st, newWithin))
 		}
 	}
 	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
@@ -446,8 +460,12 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 		}
 		bd := best[d]
 		sort.Slice(users, func(i, j int) bool {
-			if bd[users[i]].n != bd[users[j]].n {
-				return bd[users[i]].n > bd[users[j]].n
+			a, b := bd[users[i]].Best, bd[users[j]].Best
+			if a.N != b.N {
+				return a.N > b.N
+			}
+			if a.Wide != b.Wide {
+				return a.Wide > b.Wide
 			}
 			return users[i] < users[j]
 		})
@@ -458,7 +476,7 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 			users = users[:multiStoreTop]
 		}
 		for _, user := range users {
-			if err := c.emitMultiUser(day, d, user, bd[user], g, ms, act[day], in, inactive, newWithin, emit); err != nil {
+			if err := c.emitMultiUser(day, d, user, bd[user], g, ms, act[day], in, inactive, emit); err != nil {
 				return err
 			}
 		}
@@ -466,26 +484,26 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 	return nil
 }
 
-func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b multiBest, g *multiGrid, ms *multiInput, a *activityDay, in *signalInput, inactive bool, newWithin time.Duration,
+func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b MultiDay, g *multiGrid, ms *multiInput, a *activityDay, in *signalInput, inactive bool,
 	emit func(day, name, key string, v float64) error) error {
-	ips := g.ips(b.w, user)
+	ips := g.ips(g.windows[b.Best.Start], user)
 	cnt := countMulti(ips)
 	// wide_2h は窓の前の 1 時間と、後の 1 時間を合わせた 2 時間 (どちらも 8 つの箱。部品の長さを問わない)
 	wide2h := len(cnt.wide)
-	for _, lo := range []time.Time{b.w.start.Add(-time.Hour), b.w.start} {
+	for _, lo := range []time.Time{b.Best.Start.Add(-time.Hour), b.Best.Start} {
 		var slots []time.Time
 		for s := lo; s.Before(lo.Add(2 * time.Hour)); s = s.Add(store.PartQuarter) {
 			slots = append(slots, s)
 		}
 		wide2h = max(wide2h, len(countMulti(mergeMultiIPs(ms, slots, user)).wide))
 	}
-	hour := b.w.start
+	hour := b.Best.Start
 	for _, m := range []struct {
 		name string
 		key  string
 		v    float64
 	}{
-		{MetricMultiWide, user, float64(b.n)},
+		{MetricMultiWide, user, float64(b.Best.Wide)},
 		{MetricMultiDetail, user + "|hour", float64(hour.Unix())},
 		{MetricMultiDetail, user + "|ips", float64(cnt.ips)},
 		{MetricMultiDetail, user + "|narrow", float64(cnt.narrow)},
@@ -495,20 +513,7 @@ func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b multi
 			return err
 		}
 	}
-	list := make([]netip.Addr, 0, len(ips))
-	for a := range ips {
-		list = append(list, a)
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if !ips[list[i]].first.Equal(ips[list[j]].first) {
-			return ips[list[i]].first.Before(ips[list[j]].first)
-		}
-		return list[i].Less(list[j])
-	})
-	if len(list) > multiIPsTop {
-		list = list[:multiIPsTop]
-	}
-	for _, a := range list {
+	for _, a := range firstMultiIPs(ips) {
 		v, k := ips[a], user+"|"+a.String()
 		for _, m := range []struct {
 			name string
@@ -533,9 +538,14 @@ func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b multi
 			return err
 		}
 	}
-	end := hour.Add(time.Hour)
-	if t, ok := in.created[user]; ok && t.Before(end) && !t.Before(end.Add(-newWithin)) {
-		if err := emit(day, MetricMultiMarks, user+"|new_id", float64(t.Unix())); err != nil {
+	if b.NewID != nil {
+		if err := emit(day, MetricMultiMarks, user+"|new_id", float64(in.created[user].Unix())); err != nil {
+			return err
+		}
+		if err := emit(day, MetricMultiDetail, user+"|new_id_wide", float64(b.NewID.N)); err != nil {
+			return err
+		}
+		if err := emit(day, MetricMultiDetail, user+"|new_id_hour", float64(b.NewID.Start.Unix())); err != nil {
 			return err
 		}
 	}

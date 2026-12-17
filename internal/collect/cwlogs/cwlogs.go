@@ -91,6 +91,8 @@ type Collector struct {
 	SuspensionRetentionDays int
 	// IPUsersRetentionDays は ip_user_days を残す日数 (retention.ip_user_days。0 なら消さない)。
 	IPUsersRetentionDays int
+	// MultiCount は user_multi_source の広い送り元の数え方 (allowlist の source_ips と中継。engine がチェックと同じ物を渡す)。日の値に残す窓を選ぶのに使う。
+	MultiCount MultiCounter
 	// readFrom は時の単位で読む収集の、読んでいる範囲の始まりの日 (部分の行をその日より前だけ消す)。
 	readFrom time.Time
 	// coveredTo は時の単位で読んだ終わり (CoveredTo)。limited は max_collect で止めたか (Limited)。
