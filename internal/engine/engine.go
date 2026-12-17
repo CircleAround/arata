@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -43,6 +44,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect/cloudtrail"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/iporgs"
 	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/report"
@@ -74,6 +76,8 @@ const (
 	CodeCheckIdle = codes.CheckIdle
 	// CodeCheckNoInput は走ったチェックの材料が、収集した日の 7 日続けて 0 (警告。ADR 0118 の 2 節)。
 	CodeCheckNoInput = codes.CheckNoInput
+	// CodeIPOrgsUnreadable は設定の ip_orgs を読めず、user_multi_source の high を絞っていない (警告。ADR 0129)。
+	CodeIPOrgsUnreadable = codes.IPOrgsUnreadable
 	// CodeReportNotFound は report で再表示するレポートが無い (そのプロファイルの run がまだ無い)。
 	CodeReportNotFound = codes.ReportNotFound
 )
@@ -237,7 +241,11 @@ type Engine struct {
 	al   *allowlist.List
 	// ranges はクラウドの事業者の範囲 (設定の ip_ranges。ADR 0095)。書いていなければ nil (引かない)。
 	ranges *ipranges.Table
-	log    *slog.Logger
+	// orgs は IP の組織と国の表 (設定の ip_orgs。ADR 0129)。使うプロファイルを評価するときに 1 度だけ読む (loadOrgs)。orgsUnreadable は読めなかった印。
+	orgs           *iporgs.Table
+	orgsUnreadable bool
+	orgsOnce       sync.Once
+	log            *slog.Logger
 	// runID / runProfile は実行中の run (finding_events に残す)。
 	runID, runProfile string
 	// scratch はストアの複製を開いている (試しの実行。ADR 0049)。書き込みは複製に対してだけで、Close で捨てる。
@@ -580,6 +588,12 @@ func (e *Engine) Collect(ctx context.Context, w collect.Window, o CollectOptions
 	for _, c := range e.cfg.Checks.AccessDenied.ErrorCodes {
 		denied[c] = true
 	}
+	if !e.cfg.MultiWindowsWanted() {
+		// 使わない設定になったら、利用者と IP の組を残さない (ADR 0129 の 3 節)
+		if err := e.st.ClearMultiWindows(ctx); err != nil {
+			e.log.Info("cannot clear the hourly sources of users (multi_source_windows); the next collection tries again", "error", err.Error())
+		}
+	}
 	want := map[string]bool{}
 	for _, id := range o.SourceIDs {
 		want[id] = true
@@ -902,6 +916,12 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			// IP ごとの利用者の数 (ADR 0099 の 7 節)。user_multi_source の止める案の巻き添えの根拠
 			c.IPUsers = e.st
 			c.IPUsersRetentionDays = e.cfg.Retention.IPUserDaysDays()
+			// 日の値に残す窓を、チェックと同じ数え方で選ぶ (ADR 0104 の追記)。日の値は全プロファイルで共有するので、overrides でなく全体の checks: の値
+			c.MultiCount = checks.UserMultiSource{Config: e.cfg.Checks.UserMultiSource, Ranges: e.ranges}.Counter(e.al)
+			if e.cfg.MultiWindowsWanted() {
+				// 利用者ごとの 60 分の窓と IP (ADR 0129 の 3 節)。組織と国の判定を使う設定のときだけ、短い間だけ残す
+				c.MultiWindows = e.st
+			}
 		}
 		if src.Request != nil && src.Request.Suspension != nil {
 			// 凍結の状態 (ADR 0106 の 2 節)。解釈率のクエリの日ごとの結果から当てる
@@ -1154,6 +1174,7 @@ func (e *Engine) registry(profileName string) *checks.Registry {
 	r.SetPathIDSources(e.cfg.PathIDSources())
 	r.SetCloudRanges(e.ranges)
 	r.SetIPList(e.cfg.IPList)
+	r.SetOrgs(e.loadOrgs(profileName))
 	return r
 }
 
@@ -1545,6 +1566,9 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 	if src := e.ipRangesSources(); src != nil {
 		stats["ip_ranges"] = src
 	}
+	if src := IPOrgsSources(e.orgs); src != nil {
+		stats["ip_orgs"] = src
+	}
 	if e.cfg.HasSourceKind(config.KindCloudTrailUnusedRegions) {
 		stats["unused_region_events"] = cr.UnusedRegionEvents
 		stats["unused_regions_scanned"] = strings.Join(cr.UnusedRegionsScanned, ",")
@@ -1744,6 +1768,7 @@ func (e *Engine) buildReport(profileName, runID string, w collect.Window, now ti
 	// 決定 (ADR 0055): チェックが判定しなかった記録 (以前の版で集めた記録など) は、黙って捨てずに coverage.notes に出す
 	rep.Coverage.Notes = append(rep.Coverage.Notes, ev.CoverageNotes...)
 	rep.Coverage.IPRanges = e.ipRangesSources()
+	rep.Coverage.IPOrgs = IPOrgsSources(e.orgs)
 	return rep
 }
 

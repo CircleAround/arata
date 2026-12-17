@@ -19,7 +19,7 @@ var appWindow = collect.Window{From: now.Add(-24 * time.Hour), To: now}
 
 type metricSeed struct {
 	st *store.Dir
-	t  *testing.T
+	t  testing.TB
 }
 
 func (m metricSeed) put(date, source, metric, key string, v float64) {

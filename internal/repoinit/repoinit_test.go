@@ -188,6 +188,7 @@ func parseWorkflow(t testing.TB, f File) workflowDoc {
 var workflowPaths = []string{
 	".github/workflows/arata-audit.yml", ".github/workflows/arata-triage.yml",
 	".github/workflows/arata-notify-test.yml", ".github/workflows/arata-check.yml", ".github/workflows/arata-ipranges.yml",
+	".github/workflows/arata-iporgs.yml",
 }
 
 // TestFilesFillInTheArguments は、引数の値が決まった場所に入ることと、印 (@@…@@) が残らないことを確かめる。
@@ -205,7 +206,8 @@ func TestFilesFillInTheArguments(t *testing.T) {
 		}
 	}
 	want := []string{
-		".github/workflows/arata-audit.yml", ".github/workflows/arata-check.yml", ".github/workflows/arata-collect.yml", ".github/workflows/arata-ipranges.yml", ".github/workflows/arata-notify-test.yml", ".github/workflows/arata-triage.yml",
+		".gitattributes",
+		".github/workflows/arata-audit.yml", ".github/workflows/arata-check.yml", ".github/workflows/arata-collect.yml", ".github/workflows/arata-iporgs.yml", ".github/workflows/arata-ipranges.yml", ".github/workflows/arata-notify-test.yml", ".github/workflows/arata-triage.yml",
 		".gitignore", "README.md",
 		"aws/prod/allowlist.yaml", "aws/prod/arata.yaml", "aws/prod/aratam.yaml",
 		"aws/staging/allowlist.yaml", "aws/staging/arata.yaml", "aws/staging/aratam.yaml",
@@ -239,7 +241,7 @@ func TestFilesFillInTheArguments(t *testing.T) {
 		if f.Mode != 0o644 {
 			t.Errorf("%s: mode %o", f.Path, f.Mode)
 		}
-		if seed := strings.HasPrefix(f.Path, "aws/"); seed != (f.Kind == Seed) {
+		if seed := strings.HasPrefix(f.Path, "aws/") || f.Path == ".gitattributes"; seed != (f.Kind == Seed) {
 			t.Errorf("%s: kind %v", f.Path, f.Kind)
 		}
 	}
@@ -916,5 +918,24 @@ func TestParseAssignmentList(t *testing.T) {
 		} else if strings.Contains(err.Error(), "C0AAAAAAAAA") {
 			t.Errorf("%s: the error carries a value: %v", name, err)
 		}
+	}
+}
+
+// 既にある .gitattributes は、--force でも書き直さない (利用者の行を消さない。ADR 0129)。
+func TestGitattributesIsKept(t *testing.T) {
+	files := mustFiles(t, exampleParams())
+	dir := t.TempDir()
+	const mine = "*.png binary\n"
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte(mine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(dir, files, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, ".gitattributes")); err != nil || string(b) != mine {
+		t.Fatalf("%q %v", b, err)
+	}
+	if b := byPath(t, files, ".gitattributes").Body; !bytes.Contains(b, []byte("\n"+IPOrgsFile+" linguist-generated\n")) {
+		t.Fatalf("%s", b)
 	}
 }

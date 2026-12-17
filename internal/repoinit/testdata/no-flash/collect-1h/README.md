@@ -16,6 +16,8 @@ arata repo init --owner example-org --repo security-audit --accounts prod,stagin
 |---|---|---|
 | `.github/workflows/` | 定時の監査、finding の片付け、試しの通知、PR の検査、クラウドの事業者の IP の範囲の取り直し (下の「クラウドの事業者の IP の範囲」。`--collect-every` を付けたときは、取得だけの定時も。下の 9) | 手で直さない (下の「版を上げる・アカウントを足す」) |
 | `ip-ranges.tsv` | クラウドの事業者の IP の範囲の一覧 (`arata-ipranges.yml` が作る。最初は無い) | 手で直さない。取り直しの PR で入れる |
+| `ip-orgs.tsv` | IP の組織 (会社名) と国の表 (`arata-iporgs.yml` が作る。最初は無い。約 25MB) | 同上 |
+| `.gitattributes` | `ip-orgs.tsv` の差分を GitHub の画面で畳む | 自由に足す (`arata repo init` は、既にあるものを書き直さない) |
 | `github/` | GitHub の設定の Terraform (非公開、main の保護、Actions の許可、environment `audit`。fork の禁止は確かめるだけ)。秘密には触れない | 同上 |
 | `aws/<アカウント>/` | アカウントごとの `arata.yaml`・`allowlist.yaml`・`aratam.yaml` | **PR で育てる** (`arata repo init` は、既にあるものを書き直さない) |
 
@@ -235,6 +237,23 @@ arata は一覧を同梱しないので、このリポジトリの直下の `ip-
 - 取れない事業者が 1 つでもあれば、何も push せずに失敗します (Actions の画面で赤になります)。Azure の頁の形が変わったときも止まります
 - 始めるときは、Actions の画面から `arata-ipranges` を手で動かし、できた PR をマージしてから、`arata.yaml` の `# ip_ranges:` の行のコメントを外して PR で入れます
 - `arata doctor` は、一覧の一番古い版が 90 日より前なら warn にします。手順と一覧の意味は `arata help ai ip_ranges` にあります
+
+## IP の組織と国の表
+
+`user_multi_source` (同じ利用者が 1 時間に多数の送り元から使われた) の high を、送り元の会社と国で絞れます (ADR 0129)。クラウド・Tor・3 か国・8 社のどれにも当たらなければ medium になり、
+毎時の通知に出ず、毎日の報告に残ります。表が無い・古い・引けないときは、絞らずに high のまま、理由を報告に出します。
+
+表は [IP Geolocation by DB-IP](https://db-ip.com) の DB-IP Lite ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) を、`arata iporgs build` でまとめ直したものです (元のデータから、形と会社名の表記を変えています)。
+arata は表を同梱しないので、このリポジトリの直下の `ip-orgs.tsv` に置き、`aws/<アカウント>/arata.yaml` の `ip_orgs: ../../ip-orgs.tsv` で読ませます。
+
+- `arata-iporgs.yml` が毎月 3 日と 10 日 (04:17 UTC) に ASN と国の一覧を取り、まとめて確かめます。差分があれば枝 `arata-iporgs/update` に push し、
+  題「[arata-iporgs] IP の組織と国の表の更新」・ラベル `arata-iporgs` の Issue に、確かめの結果と PR を作る URL を書きます (開いていればコメントを足します)
+- PR は人が作り、Issue の確かめの結果 (答えの分かっている IP・前の表からの増減) を見てマージします。差分は十数万行あり、人が中身を読む必要はありません
+- その月の版がまだ無ければ、前の月の版を使って警告を出します。10 日以降は戻さずに失敗します。確かめに外れたときも、何も push せずに失敗します (Actions の画面で赤になります)
+- 始めるときは、Actions の画面から `arata-iporgs` を手で動かし、できた PR をマージしてから、`arata.yaml` の `# ip_orgs:` の行のコメントを外して PR で入れます。`ip_ranges` (クラウドと Tor の一覧) も要ります
+- 表は版の月の 1 日から 62 日で期限が切れ、今までの判定 (high) に戻ります。45 日を過ぎると、報告と `arata doctor` が先に知らせます
+- リポジトリは年に約 7MB 増えます。前から `.gitattributes` があるリポジトリでは、`ip-orgs.tsv linguist-generated` の行を自分で足すと、差分が画面で畳まれます
+- 手順と表の意味は `arata help ai ip_orgs` にあります
 
 ## チャンネルを変える
 

@@ -272,6 +272,12 @@
             "$ref": "#/$defs/IPRangesSource"
           }
         },
+        "ip_orgs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IPOrgsSource"
+          }
+        },
         "inputs": {
           "type": "array",
           "items": {
@@ -500,6 +506,33 @@
         "match_rate",
         "expected",
         "bytes_scanned"
+      ]
+    },
+    "IPOrgsSource": {
+      "type": "object",
+      "properties": {
+        "dataset": {
+          "type": "string",
+          "enum": [
+            "dbip-asn-lite",
+            "dbip-country-lite"
+          ]
+        },
+        "month": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dataset",
+        "month",
+        "file",
+        "sha256"
       ]
     },
     "IPRangesSource": {

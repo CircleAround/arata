@@ -231,6 +231,8 @@ type Query interface {
 	IPListDays(ctx context.Context, from, to string) ([]IPListRow, error)
 	// IPUserDays は IP ごとの利用者の数の、date が [from, to] の行 (ADR 0099 の 7 節)。空の from / to は条件にしない。
 	IPUserDays(ctx context.Context, from, to string) ([]IPUserRow, error)
+	// MultiWindows は利用者ごとの 60 分の窓と窓ごとの IP の、date が [from, to] の行 (ADR 0129 の 3 節)。空の from / to は条件にしない。
+	MultiWindows(ctx context.Context, from, to string) ([]MultiWindowUser, error)
 	// OpenSuspensions はソースの開いている凍結 (ID の順) と、表の始まりの日 (まだ無ければ "") を返す (ADR 0106 の 2 節)。
 	OpenSuspensions(ctx context.Context, source string) (rows []SuspensionOpen, since string, err error)
 }
@@ -291,6 +293,10 @@ type Store interface {
 	// ReplaceIPUserDay は (source, date) の IP ごとの利用者の数を丸ごと置き換え、keepFrom より前の日の行を消す (ADR 0099 の 7 節)。
 	// rows の Date・Source は使わない。形に合わない IP・負の数の行は書かない。
 	ReplaceIPUserDay(ctx context.Context, source, date string, rows []IPUserRow, keepFrom string) error
+	// ReplaceMultiWindows は (source, date) の窓と IP を丸ごと置き換え、keepFrom より前の日の行を消す (ADR 0129 の 3 節)。users の Date・Source は使わない。
+	// ClearMultiWindows は全部消す (使わない設定になったとき)。
+	ReplaceMultiWindows(ctx context.Context, source, date string, users []MultiWindowUser, keepFrom string) error
+	ClearMultiWindows(ctx context.Context) error
 	// ApplySuspensions は日 date の凍結の材料 (ID ごと) を suspension_open に当て、keepFrom (ゼロでなければ) より前に最後の動きのある行を消す (ADR 0106 の 2 節)。
 	// 返すのは消した行のうち開いていた (解除されていない) 凍結の数。形に合わない ID・知らない種類の材料は書かない。同じ日を何度当てても、前の日を後から当てても結果は同じ。
 	ApplySuspensions(ctx context.Context, source, date string, evs []SuspensionEvent, keepFrom time.Time) (dropped int, err error)

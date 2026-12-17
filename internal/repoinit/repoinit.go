@@ -261,12 +261,16 @@ var collectWorkflow = generatedFile{"workflows/arata-collect.yml", ".github/work
 // IPRangesFile は、arata-ipranges.yml が書くクラウドの事業者の範囲の一覧 (リポジトリの直下。ADR 0095)。
 const IPRangesFile = "ip-ranges.tsv"
 
+// IPOrgsFile は、arata-iporgs.yml が書く IP の組織と国の表 (リポジトリの直下。ADR 0129)。
+const IPOrgsFile = "ip-orgs.tsv"
+
 // 生成物の一覧 (いつも書き出すもの)。
 var generated = []generatedFile{
 	{"workflows/arata-audit.yml", ".github/workflows/arata-audit.yml", 0o644},
 	{"workflows/arata-triage.yml", ".github/workflows/arata-triage.yml", 0o644},
 	{"workflows/arata-notify-test.yml", ".github/workflows/arata-notify-test.yml", 0o644},
 	{"workflows/arata-ipranges.yml", ".github/workflows/arata-ipranges.yml", 0o644},
+	{"workflows/arata-iporgs.yml", ".github/workflows/arata-iporgs.yml", 0o644},
 	{"workflows/arata-check.yml", ".github/workflows/arata-check.yml", 0o644},
 	{"github/main.tf", "github/main.tf", 0o644},
 	{"github/terraform.lock.hcl", "github/.terraform.lock.hcl", 0o644},
@@ -445,6 +449,12 @@ func Files(p Params, reg *checks.Registry, today time.Time) ([]File, error) {
 		}
 		files = append(files, File{Path: g.path, Body: []byte(body), Mode: g.mode, Kind: Generated})
 	}
+	// 決定 (ADR 0129 の 7 節): .gitattributes は利用者が自分の行を足すことのあるファイルなので、無いときだけ作る (Seed)。既にあれば触らず、足す行を README で示す
+	attrs, err := templates.ReadFile("templates/gitattributes")
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: ".gitattributes", Body: attrs, Mode: 0o644, Kind: Seed})
 	id, none, err := config.ParseAuditAccount(p.AuditAccount)
 	if err != nil {
 		return nil, err
@@ -456,6 +466,8 @@ func Files(p Params, reg *checks.Registry, today time.Time) ([]File, error) {
 				AuditAccount: p.AuditAccount, Name: a, Store: "s3://" + p.StoreBucket + "/" + a, Region: p.Region, Profile: AuditProfile,
 				IPRangesPath: "../../" + IPRangesFile,
 				IPRangesNote: "arata-ipranges.yml が月に 1 度このリポジトリの直下の " + IPRangesFile + " を取り直し、Issue で知らせる。最初の PR をマージした後に、次の行のコメントを外す (手順: arata help ai ip_ranges)。",
+				IPOrgsPath:   "../../" + IPOrgsFile,
+				IPOrgsNote:   "arata-iporgs.yml が月に 1 度このリポジトリの直下の " + IPOrgsFile + " を取り直し、Issue で知らせる。最初の PR をマージした後に、次の行のコメントを外す (手順: arata help ai ip_orgs)。",
 			})},
 			aratamSeed(p, a),
 		)

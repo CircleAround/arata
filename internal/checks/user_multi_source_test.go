@@ -193,3 +193,43 @@ func TestUserMultiSourceBlockHint(t *testing.T) {
 		}
 	}
 }
+
+// new_id は当たる窓の数 (new_id_wide) で決める。残した窓が当たらなくても critical で、その窓の始まりと数を添える。前の版の日の値 (new_id_wide が無い) は残した窓の数で決める。
+func TestUserMultiSourceNewIDWindow(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	h := func(hh int) time.Time { return time.Date(2026, 10, 21, hh, 0, 0, 0, time.UTC) }
+	ips := []string{"192.0.2.10", "198.51.100.2", "192.168.0.4", "10.1.0.5", "172.16.0.6"}
+	mark := map[string]float64{"new_id": float64(h(1).Unix())}
+	for user, n := range map[string]float64{"user:1": 4, "user:2": 3, "user:3": 0} {
+		putMulti(m, d, "app", user, multiSeed{wide: 5, hour: h(9), ips: ips, marks: mark})
+		if n > 0 {
+			m.put(d, "app", cwlogs.MetricMultiDetail, user+"|new_id_wide", n)
+			m.put(d, "app", cwlogs.MetricMultiDetail, user+"|new_id_hour", float64(h(2).Unix()))
+		}
+	}
+	obs := evaluate(t, UserMultiSource{Config: multiConfig("app")}, st, nil)
+	if o := obs["user:1|"+d]; o.Severity != Critical || o.Data["new_id_hour"] != "2026-10-21T02:00:00Z" || o.Data["new_id_wide_sources"] != 4 || !strings.Contains(o.Summary, "作ったばかりに当たる 1 時間") {
+		t.Errorf("当たる窓が 4: %+v", o)
+	}
+	if o := obs["user:2|"+d]; o.Severity != High || o.Data["created_at"] != nil || o.Data["reasons"] != nil {
+		t.Errorf("当たる窓が 3: %+v", o)
+	}
+	if o := obs["user:3|"+d]; o.Severity != Critical || o.Data["new_id_hour"] != nil {
+		t.Errorf("前の版の日の値: %+v", o)
+	}
+}
+
+// 2 つのソースに出た利用者は、印で critical になるソースを先に採る。
+func TestUserMultiSourceMarkedSourceFirst(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	at := time.Date(2026, 10, 21, 2, 0, 0, 0, time.UTC)
+	ips := []string{"192.0.2.10", "198.51.100.2", "192.168.0.4", "10.1.0.5", "172.16.0.6"}
+	putMulti(m, "2026-10-21", "app", "user:1", multiSeed{wide: 5, hour: at, ips: ips})
+	putMulti(m, "2026-10-21", "app2", "user:1", multiSeed{wide: 4, hour: at, ips: ips[:4], marks: map[string]float64{"state": 1}})
+	if o := evaluate(t, UserMultiSource{Config: multiConfig("app", "app2")}, st, nil)["user:1|2026-10-21"]; o.Severity != Critical || o.Data["source"] != "app2" {
+		t.Fatalf("%+v", o)
+	}
+}

@@ -202,6 +202,26 @@ CREATE TABLE IF NOT EXISTS ip_user_days (
 );
 CREATE INDEX IF NOT EXISTS ip_user_days_ip ON ip_user_days(ip, date);
 
+-- 利用者ごとの 60 分の窓と、窓ごとの IP (schema 15。ADR 0129 の 3 節)。組織と国の判定の材料で、使う設定のときだけ書く。
+-- 利用者と IP の組を持つので、短い間 (書く日の 3 日前まで) だけ残し、それより前の日は書くときに消す。raw には書かない (rebuild は既存の SQLite から引き継ぐ)。
+-- starts は窓の始点 (UNIX 秒) をカンマでつないだもの、windows は IP のいた窓の番号のビットの和、cut は全部は残せなかった印。
+CREATE TABLE IF NOT EXISTS multi_source_windows (
+  date   TEXT NOT NULL,
+  source TEXT NOT NULL,
+  user   TEXT NOT NULL,
+  starts TEXT NOT NULL,
+  cut    INTEGER NOT NULL,
+  PRIMARY KEY (date, source, user)
+);
+CREATE TABLE IF NOT EXISTS multi_source_window_ips (
+  date    TEXT NOT NULL,
+  source  TEXT NOT NULL,
+  user    TEXT NOT NULL,
+  ip      TEXT NOT NULL,
+  windows INTEGER NOT NULL,
+  PRIMARY KEY (date, source, user, ip)
+);
+
 -- 凍結の状態 (ADR 0106 の 2 節)。解釈率のクエリの時の部品から作る派生の表。raw には書かない (rebuild は既存の SQLite から引き継ぐ)。
 -- 開いている (解除されていない) のは last_lock > last_release の行。時刻は UNIX 秒。持つのは対象の ID・凍結した種類・時刻だけ (操作者の ID は日の値だけに残す)。
 -- 保持の期間 (retention.suspension_open) より前に最後の動きのある行は書くときに消す。

@@ -203,6 +203,9 @@ type Coverage struct {
 	// 設定に書いていなければ出さない (omitempty)。項目があるのに finding の data に cloud が無い IP は「この版の一覧に無い」。
 	// 項目が無い報告では引いていない (cloud が無いことは「クラウドではない」を意味しない)。
 	IPRanges []IPRangesSource `json:"ip_ranges,omitempty"`
+	// IPOrgs はこの run が引いた IP の組織と国の表 (設定の ip_orgs。ADR 0129) の、元の一覧ごとの版。user_multi_source が組織と国で high を絞る
+	// プロファイルでだけ引く。引いていない・読めなかったときは出さない (omitempty)。
+	IPOrgs []IPOrgsSource `json:"ip_orgs,omitempty"`
 	// Inputs は、走ったチェックのうち材料 (判定に使う行) を数えられるものの、材料の数 (ADR 0118 の 2 節)。指摘が 0 なのは普通で、
 	// 材料が 0 なのは「何も見ていない」。数えるチェックが走らなかった報告と、古い版の報告には無い (omitempty)。
 	Inputs []CheckInput `json:"inputs,omitempty"`
@@ -232,6 +235,14 @@ type IPRangesSource struct {
 	Date   string `json:"date"`
 	File   string `json:"file"`
 	SHA256 string `json:"sha256"`
+}
+
+// IPOrgsSource は、組織と国の表の元の一覧 1 つの版 (`arata iporgs build` がファイルの頭に書いたもの)。
+type IPOrgsSource struct {
+	Dataset string `json:"dataset" jsonschema:"enum=dbip-asn-lite|dbip-country-lite"`
+	Month   string `json:"month"` // YYYY-MM
+	File    string `json:"file"`
+	SHA256  string `json:"sha256"`
 }
 
 // FormatCoverage はソース 1 つの解釈率。match_rate は行が無ければ null。

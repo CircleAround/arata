@@ -104,8 +104,9 @@ var triageTable = map[string][]TriageRow{
 	// unknown_state (state の値ごと) は上がる余地が無いので ack できない (片付けは states か ignore_states に書いて resolve)。
 	// 印の組 (ADR 0107) の high も ack できない (high 以上の ack は止める。ADR 0068)。弱い印 1 つの medium は、同じ日に印が増えれば high に上がるので ack できる
 	"user_inactive_access": {row(false, noAck, Critical, High), keyRow(unknownStateKeyPrefix, noAck, Medium), row(true, withAck, Medium)},
-	// user_multi_source (ADR 0099): high と critical だけ。ack は止める (ADR 0068)
-	"user_multi_source": {row(false, noAck, Critical, High)},
+	// user_multi_source (ADR 0099): high と critical の ack は止める (ADR 0068)。medium (組織と国で絞ったとき。ADR 0129) は、同じ日に海外・クラウドの窓が増えれば
+	// 同じ Key のまま high に上がるので ack できる
+	"user_multi_source": {row(false, noAck, Critical, High), row(true, withAck, Medium)},
 	// client_mismatch (ADR 0100): A は high、B は medium (新顔) か low (常連・前の日の記録が足りない)。どれも同じ Key で上がらない (Key に日が入る) ので ack は止める。
 	// ADR 0100 の 3 節は「medium は ack できる」としたが、片付けの規則 (ack は上がる余地のある行だけ) に合わせた (ADR 0100 の追記)
 	"client_mismatch": {row(false, noAck, High, Medium, Low)},

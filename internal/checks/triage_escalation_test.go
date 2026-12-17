@@ -181,6 +181,19 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return key, destEscalationObs(t, 3)[key], destEscalationObs(t, 7)[key]
 		},
 	},
+	// 国内の会社だけの 1 時間 (medium) の後に、同じ日に複数の国の 1 時間が来れば同じ Key のまま high (ADR 0129 の 4 節)
+	"user_multi_source": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			const key = "user:1|" + originDay
+			home, abroad := originWin{originAt(2), orgIPs(0, 1, 2, 3, 4, 5, 6)}, originWin{originAt(5), orgIPs(0, 1, 12, 13, 14)}
+			obs := func(wins ...originWin) Observation {
+				st := newStore(t)
+				putOrigin(t, st, originDay, "app", "user:1", false, wins...)
+				return evaluate(t, originCheck(t), st, nil)[key]
+			}
+			return key, obs(home), obs(home, abroad)
+		},
+	},
 	"signup_waf_risk": {
 		Medium: func(t *testing.T) (string, Observation, Observation) {
 			return "user:1|2026-10-21", wafRiskObs(t, false), wafRiskObs(t, true)

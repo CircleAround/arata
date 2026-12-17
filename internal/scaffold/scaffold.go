@@ -199,6 +199,9 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"user_multi_source.high_wide":                 "1 時間の広い送り元 (/16・/32) がこれ以上で high (1 つのアプリの実データで、正規の利用者は 4 日で計 2 人。ほかのアプリでは日の値 multi_source_dist で見直す)",
 	"user_multi_source.critical_wide":             "これ以上で、id に印 (state・作ってから new_within 以内・user_inactive_access の R・N・D) があれば critical (3〜high_wide)",
 	"user_multi_source.new_within":                "作ったばかりの id (登録の時刻からの長さ。1h〜7d)。集計条件",
+	"user_multi_source.high_countries":            "high_wide 以上を high にするのを、クラウド・Tor の出口があるか、国がこれ以上のときに絞る (ほかは medium。組織と国の表 ip_orgs と ip_ranges が要る。材料が欠けたら high のまま)。high_orgs と一緒に書く。消せば絞らない。2〜64",
+	"user_multi_source.high_orgs":                 "1 時間の送り元の組織 (会社名) がこれ以上で high (広い送り元が high_wide 未満でも)。high_countries と一緒に書く。3〜64",
+	"user_multi_source.origin_max_age":            "組織と国の表の月の 1 日 (と Tor の一覧を取った日) からの期限。過ぎたら絞らず、今までの判定 (high) に戻す。31d〜92d",
 	"waf_managed_labels.sources":                  "マネージドのルールグループのラベルの件数を数える wafv2 のソースの id。空なら数えない (クエリは今の形のまま)。チェックではない (日の値 waf_label と coverage の waf_labels。ADR 0106)。集計条件",
 	"waf_managed_labels.labels":                   "数えるラベルの完全な名前 (awswaf: から。60 個まで)。雛形は ATP と ACFP の推奨 (入れていないグループのラベルは 0 のまま)。CloudFront の WebACL なら応答の検査のラベル (…:failed_login_response:high など) も足せる。集計条件",
 	"waf_managed_labels.missing_credential_share": "守りの設定のずれ: 名前空間 (ATP・ACFP) の要求のうち missing_credential の付いた割合がこれ以上の日に、doctor の warn と waf_review の observation (label_config_drift)。割合は coverage に毎回出る",
@@ -305,13 +308,14 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 // 決定 (ADR 0098 の 2 節): user_inactive_access.states も既定を持たない (アプリの状態の値はアプリが決める)。雛形には勧める値を書く。
 // suspect_ip_reasons と cloud_ranges も既定を持たない (X に何を使うかは、ip_list・ip_ranges を書いたかで変わる)。雛形には勧める値を書く。
 // 決定 (ADR 0104 の 3 節・4 節): 中継の出口の扱い (relay_ranges) も既定を持たない。雛形には true を書く。
+// 決定 (ADR 0129 の 7 節): 送り元の国と組織で high を絞る判定 (high_countries・high_orgs) も既定を持たない。雛形には 3 と 8 を書く (表を置くまでは high のまま)。
 // 決定 (ADR 0107 の 2 節): X の強さ (strong_ip_reasons・anonymous) も既定を持たない。雛形には [waf_block, probe] と true を書き、
 // strong_ip_reasons は suspect_ip_reasons の部分集合なので、suspect_ip_reasons に waf_block・probe も書く (雛形の ip_list.reasons の 3 つ)。
 // 決定 (ADR 0117 の 6 節): dest_fanout の上げ方 (strong_ip_reasons・anonymous) も同じ値を雛形に書く (user_inactive_access の強い X と同じ送り元を強いとみなす)。
 // 決定 (ADR 0126 の 1 節): signin_session.near_prefix も既定を持たない。守りを弱める側の切り替えなので、雛形には false を書く (見えるようにするだけで、勧めない)。
 var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "signin_session.near_prefix": false, "user_inactive_access.states": []string{"withdrawn", "suspended", "deleted"},
 	"user_inactive_access.suspect_ip_reasons": []string{"waf_block", "probe", "sign_in_failure"}, "user_inactive_access.cloud_ranges": true,
-	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true,
+	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": 3, "user_multi_source.high_orgs": 8,
 	"user_inactive_access.strong_ip_reasons": []string{"waf_block", "probe"}, "user_inactive_access.anonymous": true,
 	"waf_managed_labels.labels": RecommendedWAFLabels, "endpoint_denied_spike.statuses": []int{400, 401, 403, 422},
 	"dest_fanout.strong_ip_reasons": []string{"waf_block", "probe"}, "dest_fanout.anonymous": true}
@@ -335,7 +339,7 @@ var RecommendedWAFLabels = func() []string {
 
 // noDefaultOptional は既定を持たないが、書かなくてもチェックが skip しないパラメータ (書くまで、その材料を使わない)。
 var noDefaultOptional = map[string]bool{"signin_session.near_prefix": true, "user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,
-	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true,
+	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": true, "user_multi_source.high_orgs": true,
 	"user_inactive_access.strong_ip_reasons": true, "user_inactive_access.anonymous": true,
 	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true}
 
@@ -414,6 +418,9 @@ type Options struct {
 	// (監査のリポジトリでは、直下のファイルと、取り直すワークフローの案内。repo init)。ip_ranges は書かない (書かなければ引かない)
 	IPRangesPath string
 	IPRangesNote string
+	// IPOrgsPath と IPOrgsNote は、ip_orgs (ADR 0129) の同じもの。
+	IPOrgsPath string
+	IPOrgsNote string
 }
 
 // GenerateWith は Options の値を埋めた雛形を返す。値は呼び出し側が形を確かめてから渡す (ここでは引用も検査もしない)。
@@ -627,6 +634,18 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	w("\n# クラウドの事業者の IP の範囲 (ADR 0095)。書けば rate_limited_ip・login_bruteforce の data に cloud (事業者とリージョン) を添える (重大度は変えない)。\n")
 	w("# 一覧は arata に同梱しない。書かなければ引かない。%s\n", rangesNote)
 	w("# ip_ranges: %s\n", rangesPath)
+
+	// IP の組織と国の表 (ADR 0129)。同じく、コメントで手順を示す
+	orgsPath, orgsNote := o.IPOrgsPath, o.IPOrgsNote
+	if orgsPath == "" {
+		orgsPath = "ip-orgs.tsv"
+	}
+	if orgsNote == "" {
+		orgsNote = "DB-IP Lite の一覧を手元に取り、arata iporgs build --out " + orgsPath + " でまとめてから、次の行のコメントを外す (手順: arata help ai ip_orgs)。"
+	}
+	w("\n# IP の組織 (会社名) と国の表 (ADR 0129)。user_multi_source の high_countries・high_orgs が使う。書かない・古い・引けないときは、絞らずに今までの判定 (high) のまま。\n")
+	w("# 表は arata に同梱しない。%s\n", orgsNote)
+	w("# ip_orgs: %s\n", orgsPath)
 
 	// 怪しい IP の一覧 (ADR 0069)。消せば一覧を作らない
 	w("\n# 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ (報告・通知には IP を出さない)。消せば作らない。\n")

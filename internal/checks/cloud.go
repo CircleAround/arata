@@ -2,6 +2,7 @@ package checks
 
 import (
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/iporgs"
 	"github.com/CircleAround/arata/internal/ipranges"
 )
 
@@ -68,6 +69,14 @@ func (r *Registry) SetIPList(l *config.IPList) {
 	}
 	if c, ok := r.byName[destFanoutName].(DestFanout); ok {
 		c.IPList = l
+		r.byName[c.Name()] = c
+	}
+}
+
+// SetOrgs は user_multi_source に組織と国の表 (config.Config.IPOrgs を読んだもの。ADR 0129) を渡す。t が nil で unreadable なら、書いてあるのに読めなかった。
+func (r *Registry) SetOrgs(t *iporgs.Table, unreadable bool) {
+	if c, ok := r.byName[userMultiSourceName].(UserMultiSource); ok {
+		c.Orgs, c.OrgsUnreadable = t, unreadable
 		r.byName[c.Name()] = c
 	}
 }

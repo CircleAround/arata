@@ -185,7 +185,7 @@ type configCheckOutput struct {
 
 type configCheckRow struct {
 	Status   string   `json:"status" jsonschema:"enum=ok|warn|ng|skip" desc:"ng が 1 つでもあれば終了コード 2"`
-	Item     string   `json:"item" desc:"検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧、check = プロファイルのチェック)。開いた語彙"`
+	Item     string   `json:"item" desc:"検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧、ip_orgs = IP の組織と国の表、check = プロファイルのチェック)。開いた語彙"`
 	Path     string   `json:"path,omitempty" desc:"その行が指すファイル (カレントディレクトリの下なら相対パス)。検査していない行 (skip) には無い"`
 	Line     int      `json:"line,omitempty" desc:"ファイルの中の行 (分かるときだけ)"`
 	Message  string   `json:"message" desc:"人向けの文。文言は固定しない (機械で読まない)"`
@@ -300,6 +300,18 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 				} else {
 					ranges = t
 					row("ok", "ip_ranges", rp, 0, ipRangesSummary(t))
+				}
+			}
+			// 組織と国の表 (ADR 0129)。run は読めなくても止まらない (user_multi_source が今までの判定に戻る) が、書いた物が読めないのは設定の誤りなので ng
+			if cfg.IPOrgs != "" {
+				rp, orgsNow := displayPath(cfg.IPOrgs), time.Now
+				if d.Engine.Now != nil {
+					orgsNow = d.Engine.Now
+				}
+				if t, err := engine.LoadIPOrgs(cfg, orgsNow()); err != nil {
+					row("ng", "ip_orgs", rp, 0, err.Error())
+				} else {
+					row("ok", "ip_orgs", rp, 0, ipOrgsSummary(t))
 				}
 			}
 			b, err := os.ReadFile(cfg.Allowlist)

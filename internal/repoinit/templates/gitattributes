@@ -1,0 +1,3 @@
+# arata repo init が作ったファイル (ADR 0129)。このファイルは、あとから arata repo init --force を流しても書き直さない。
+# 毎月の組織と国の表の差分 (十数万行) を、GitHub の画面で畳む。
+ip-orgs.tsv linguist-generated
