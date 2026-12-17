@@ -604,3 +604,58 @@ func TestHourlyMismatchProbesOnlyNewHours(t *testing.T) {
 		t.Fatalf("covered to %v, metrics %v", c.CoveredTo(), sink.metrics())
 	}
 }
+
+// ロググループを時の途中で作った日も、時の頭から 1 時間ずつ読む (以前は作成の時刻から 1 時間ずつに区切り、部品の時と合わずに行が落ち、
+// まだ終わっていない時まで読んでいた)。作成より前の時は読まない。
+func TestHourlyLogGroupCreatedMidHour(t *testing.T) {
+	day := DayStart(now)
+	for _, tc := range []struct {
+		created   time.Duration
+		firstHour int
+	}{
+		{95 * time.Minute, 1},
+		{2 * time.Hour, 2},
+		// 時の最後の 1 秒の中に作った: その時の問い合わせの終わり (01:59:59) は作成より前で、Insights が断る
+		{2*time.Hour - 500*time.Millisecond, 2},
+	} {
+		t.Run(tc.created.String(), func(t *testing.T) {
+			created := day.Add(tc.created)
+			var ev []cwlogstest.Event
+			for at := created.Truncate(time.Minute).Add(time.Minute); at.Before(day.Add(5 * time.Hour)); at = at.Add(10 * time.Minute) {
+				e := wafEv(21, 0, "prod-waf", "BLOCK", "block-admin", "REGULAR", "GET", "/admin", "198.51.100.7", 1)
+				e.Time = at
+				ev = append(ev, e)
+			}
+			want := 0
+			for _, e := range ev {
+				if e.Time.Before(day.Add(4 * time.Hour)) {
+					want++
+				}
+			}
+			f := &cwlogstest.Fake{Groups: map[string]cwlogstest.Group{wafSource().LogGroup: {Created: created}}, Now: func() time.Time { return now }}
+			sim := &cwlogstest.Sim{Events: ev}
+			registerWAF(f, sim, wafPreds{c: wafEquivChecks()})
+			f.On("as k by acl, grp, n", sim.Response(nil))
+			parts := &memParts{}
+			c, _ := hourlyCollector(t, f, parts)
+			c.Now = func() time.Time { return now }
+			got, _ := runHourly(t, c, day, []time.Time{day.Add(4*time.Hour + 5*time.Minute)})
+			for _, k := range []string{MetricLinesTotal + "|", MetricWAFBlockIP + "|198.51.100.7"} {
+				if v := got["2026-10-21|"+k]; v != float64(want) {
+					t.Errorf("%s = %v, want %d", k, v, want)
+				}
+			}
+			for _, in := range f.Started {
+				from, to := time.Unix(aws.ToInt64(in.StartTime), 0).UTC(), time.Unix(aws.ToInt64(in.EndTime)+1, 0).UTC()
+				// 1 本は時の境目をまたがない (またぐと、部品の時と合わない)
+				if to.After(day.Add(4*time.Hour)) || !from.Truncate(time.Hour).Equal(to.Add(-time.Second).Truncate(time.Hour)) {
+					t.Errorf("a query covers %s - %s", from.Format(time.TimeOnly), to.Format(time.TimeOnly))
+				}
+			}
+			spans, _ := parts.PartSpans(t.Context(), wafSource().ID, wafLines, day, day.Add(24*time.Hour))
+			if len(spans) != 4-tc.firstHour || spans[0].Start.Hour() != tc.firstHour {
+				t.Errorf("parts = %+v", spans)
+			}
+		})
+	}
+}
