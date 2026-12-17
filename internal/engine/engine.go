@@ -744,6 +744,7 @@ func (e *Engine) Collect(ctx context.Context, w collect.Window, o CollectOptions
 					from = sw.Start()
 				}
 				err = e.updateListed(ctx, src, lc, from, sw.Start(), until, o.RunID)
+				refreshScanned(res.Formats, lc.FormatStats())
 			}
 		}
 		if err != nil {

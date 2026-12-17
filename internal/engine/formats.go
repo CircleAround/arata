@@ -293,6 +293,18 @@ func queryCoverage(l []collect.QueryStat) []report.QueryCoverage {
 	return out
 }
 
+// refreshScanned は、収集の後に流したクエリ (listed) の読み取りを、もう作ったソースの行に入れ直す (ADR 0132)。
+func refreshScanned(l []report.FormatCoverage, st *collect.FormatStats) {
+	if st == nil {
+		return
+	}
+	for i := range l {
+		if l[i].Source == st.Source {
+			l[i].BytesScanned, l[i].Queries = st.BytesScanned, queryCoverage(st.Queries)
+		}
+	}
+}
+
 // addQueryCoverage は q の数を名前ごとに t に足した複製を返す (init が日ごとの結果を合わせる)。
 func addQueryCoverage(t, q []report.QueryCoverage) []report.QueryCoverage {
 	out := append([]report.QueryCoverage(nil), t...)

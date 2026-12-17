@@ -11,6 +11,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
+	"github.com/CircleAround/arata/internal/report"
 	"github.com/CircleAround/arata/internal/store"
 )
 
@@ -123,6 +124,68 @@ func TestRunListed(t *testing.T) {
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("metrics =\n%v\nwant\n%v", got, want)
+	}
+}
+
+// 一覧の IP に絞った問い合わせ (listed) は収集の終わりの後に流す。その読み取りも、queries とソースの bytes_scanned に入る (ADR 0132)。
+// max_scan_gb を超えて途中で止めたときも、止めるまでに読んだ量を残す。
+func TestListedQueryStats(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stopped=%v", stopped), func(t *testing.T) {
+			h := newHarnessWith(t, strings.Replace(wafSources, "    format: wafv2\n", "    format: wafv2\n    max_scan_gb: 1\n", 1), listedConfig)
+			day := "2026-10-20 00:00:00.000"
+			lines := linesRows("2026-10-20", 1000, 1000)
+			lines.BytesScanned = 2e6
+			h.logs.On("as lines_total", lines)
+			h.logs.On("as waf_actions", cwlogstest.Response{Rows: []map[string]string{
+				cwlogstest.Rows("day", day, "acl", "prod-waf", "action", "BLOCK", "rule", "block-admin", "terminatingRuleType", "REGULAR", "path", "/admin", "method", "GET", "ip", "198.51.100.7", "waf_actions", "5"),
+			}, BytesScanned: 3e6})
+			listed := cwlogstest.Response{Rows: []map[string]string{
+				cwlogstest.Rows("day", day, "acl", "prod-waf", "nonTerminatingMatchingRules.0.ruleId", "count-geo", "waf_listed", "3"),
+			}, BytesScanned: 7e6, RecordsMatched: 3}
+			if stopped {
+				listed.BytesScanned, listed.Polls = 2e9, 1
+			}
+			h.logs.On("as waf_listed", listed)
+			e := h.open(t)
+			res, err := e.Run(t.Context(), "daily")
+			if err != nil || res.Exit != ExitOK {
+				t.Fatalf("daily: %v %+v", err, res)
+			}
+			if got := strings.Contains(h.stderr.String(), "LISTED_QUERY_FAILED"); got != stopped {
+				t.Fatalf("LISTED_QUERY_FAILED = %v, want %v", got, stopped)
+			}
+			var fc *report.FormatCoverage
+			for i := range res.Report.Coverage.Formats {
+				if f := &res.Report.Coverage.Formats[i]; f.Source == "waf" {
+					fc = f
+				}
+			}
+			if fc == nil {
+				t.Fatal("no coverage for waf")
+			}
+			sum, found := 0.0, false
+			for _, q := range fc.Queries {
+				sum += q.BytesScanned
+				if q.Query != "waf_listed" {
+					continue
+				}
+				found = true
+				if q.Runs != 1 || q.RangeMinutes != 24*60 || q.BytesScanned != listed.BytesScanned {
+					t.Errorf("waf_listed = %+v", q)
+				}
+				if !stopped && (q.RecordsMatched == nil || *q.RecordsMatched != 3 || *q.RecordsKept != 3) {
+					t.Errorf("waf_listed records = %+v", q)
+				}
+			}
+			if !found || fc.BytesScanned != sum {
+				t.Errorf("bytes_scanned = %v, sum of queries = %v, queries = %+v", fc.BytesScanned, sum, fc.Queries)
+			}
+			runs, _ := e.Store().RecentRuns(t.Context(), 1)
+			if b, _ := runs[0].Stats["bytes_scanned"].(map[string]any); b["waf"] != sum {
+				t.Errorf("stats bytes_scanned = %v, want %v", b, sum)
+			}
+		})
 	}
 }
 

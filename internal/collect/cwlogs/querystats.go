@@ -97,8 +97,8 @@ func (c *Collector) accept(q MergedQuery, from, to time.Time, rows []map[string]
 	return true
 }
 
-// finishQueries は収集の終わりに、クエリごとの記録を FormatStats に写し、上限に当たったクエリごとに WARN を 1 行出す。
-func (c *Collector) finishQueries() {
+// syncQueries はクエリごとの記録を FormatStats に写す。収集の終わりと、その後に流すクエリ (listed.go) の後に呼ぶ。
+func (c *Collector) syncQueries() {
 	for _, u := range c.uses {
 		hours := map[time.Time]bool{}
 		u.stat.TruncatedMinutes = 0
@@ -117,6 +117,11 @@ func (c *Collector) finishQueries() {
 			c.stats.Queries = append(c.stats.Queries, u.stat)
 		}
 	}
+}
+
+// finishQueries は収集の終わりに、クエリごとの記録を FormatStats に写し、上限に当たったクエリごとに WARN を 1 行出す。
+func (c *Collector) finishQueries() {
+	c.syncQueries()
 	// 決定 (ADR 0132): 攻撃のときに行が増えるのは waf_blocks なので、その切れを先に出す (ほかは流した順)
 	order := append([]*queryUse(nil), c.uses...)
 	sort.SliceStable(order, func(i, j int) bool { return order[i].stat.Name == wafBlocks && order[j].stat.Name != wafBlocks })
