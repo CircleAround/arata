@@ -1,0 +1,27 @@
+# arata が足したホスティングの AS 番号 (ADR 0130)。元の一覧に無い物だけ。確かめられない番号は足さない
+# AS 番号<TAB>名前<TAB>理由<TAB>番号の持ち主を確かめた頁<TAB>事業を確かめた頁<TAB>確かめた日 (UTC)
+3258	xTom Japan Corporation	専用サーバー・クラウドのホスティング (東京)	https://rdap.apnic.net/autnum/3258	https://xtom.com/	2026-12-17
+4785	xTom (XTOM-AS-JP)	専用サーバー・クラウドのホスティング (東京)	https://rdap.apnic.net/autnum/4785	https://xtom.com/	2026-12-17
+7671	NTT SmartConnect Corporation	クラウド・レンタルサーバー・ハウジング	https://rdap.apnic.net/autnum/7671	https://www.nttsmc.com/service/	2026-12-17
+7684	SAKURA Internet Inc.	さくらのクラウド・VPS・レンタルサーバ (石狩リージョン)	https://rdap.apnic.net/autnum/7684	https://www.sakura.ad.jp/peering/	2026-12-17
+9371	SAKURA Internet Inc.	さくらのクラウド・VPS・レンタルサーバ (大阪リージョン)	https://rdap.apnic.net/autnum/9371	https://www.sakura.ad.jp/peering/	2026-12-17
+9597	KDDI Web Communications Inc.	CPI レンタルサーバー	https://rdap.apnic.net/autnum/9597	https://www.cpi.ad.jp/	2026-12-17
+17707	NHN Techorus Corp.	DATAHOTEL のホスティング・VPS	https://rdap.apnic.net/autnum/17707	https://nhn-techorus.com/	2026-12-17
+23661	CLARA, Inc.	Clara Cloud の VPS・VM	https://rdap.apnic.net/autnum/23661	https://ci.clara.jp/service/	2026-12-17
+24282	KAGOYA JAPAN Inc.	KAGOYA CLOUD VPS・レンタルサーバー	https://rdap.apnic.net/autnum/24282	https://www.kagoya.jp/vps/	2026-12-17
+37907	DigiRock, Inc.	レンタルサーバー (バリュードメイン)	https://rdap.apnic.net/autnum/37907	https://www.digirock.co.jp/	2026-12-17
+37916	A.T.WORKS, Inc.	レンタルサーバー	https://rdap.apnic.net/autnum/37916	https://www.atworks.co.jp/	2026-12-17
+55374	FUJITSU LIMITED (FJcloud-East)	FJcloud の仮想サーバー	https://rdap.apnic.net/autnum/55374	https://pfs.nifcloud.com/	2026-12-17
+55386	FUJITSU LIMITED (FJcloud-West)	FJcloud の仮想サーバー	https://rdap.apnic.net/autnum/55386	https://pfs.nifcloud.com/	2026-12-17
+55388	ASJ INC.	ホスティング	https://rdap.apnic.net/autnum/55388	https://www.asj.ad.jp/	2026-12-17
+55897	SAKURA Internet Inc.	さくらのクラウド・VPS・レンタルサーバ (番号の用途は公開の頁に無い)	https://rdap.apnic.net/autnum/55897	https://www.sakura.ad.jp/services/	2026-12-17
+58791	GMO Internet, Inc.	ConoHa VPS・レンタルサーバー (番号ごとの用途は公開の頁に無い)	https://rdap.apnic.net/autnum/58791	https://vps.conoha.jp/	2026-12-17
+58793	FUJITSU LIMITED (NIFCLOUD-NET)	FJcloud の仮想サーバー	https://rdap.apnic.net/autnum/58793	https://pfs.nifcloud.com/	2026-12-17
+63997	JMF Investment & Technology PTY LTD (Tsukaeru.net)	使えるクラウド VPS	https://rdap.apnic.net/autnum/63997	https://www.tsukaeru.net/	2026-12-17
+131921	GMO GlobalSign Holdings K.K.	GMOクラウド・ALTUS の VPS とクラウド	https://rdap.apnic.net/autnum/131921	https://www.gmocloud.com/	2026-12-17
+131965	Xserver Inc.	XServer VPS・レンタルサーバー	https://rdap.apnic.net/autnum/131965	https://vps.xserver.ne.jp/	2026-12-17
+132203	Shenzhen Tencent Computer Systems Company Limited	Tencent Cloud の仮想サーバー	https://rdap.apnic.net/autnum/132203	https://cloud.tencent.com/product/lighthouse	2026-12-17
+134351	Leaseweb Japan K.K.	専用サーバー・クラウド (元の一覧にほかの国の Leaseweb がある)	https://rdap.apnic.net/autnum/134351	https://kb.leaseweb.com/	2026-12-17
+135161	GMO-Z com NetDesign Holdings Co., Ltd.	Z.com の VPS・ホスティング (タイ)	https://rdap.apnic.net/autnum/135161	https://domain.z.com/th/en/	2026-12-17
+146987	GMO GlobalSign Holdings K.K.	GMOクラウド・ALTUS の VPS とクラウド	https://rdap.apnic.net/autnum/146987	https://www.gmocloud.com/	2026-12-17
+151386	NHN Cloud Japan Corporation	NHN Cloud の仮想サーバー	https://rdap.apnic.net/autnum/151386	https://www.nhncloud.com/jp	2026-12-17
