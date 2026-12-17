@@ -45,7 +45,10 @@ func sampleInput() Input {
 		Formats: []FormatCoverage{
 			{Source: "nginx", Format: "nginx_access", LogGroup: "/app/nginx", Total: 1000, Matched: 990, MatchRate: ptr(0.99), Expected: 0.8, RecentAverage: ptr(0.98), BytesScanned: 1.5e9},
 			{Source: "app", Format: "json", LogGroup: "/app/rails", Total: 1000, Matched: 500, MatchRate: ptr(0.5), Expected: 0.4, RecentAverage: ptr(0.9), Code: "FORMAT_DRIFT"},
-			{Source: "waf", Format: "wafv2", LogGroup: "aws-waf-logs-prod", Expected: 0.8},
+			{Source: "waf", Format: "wafv2", LogGroup: "aws-waf-logs-prod", Expected: 0.8, Truncated: []string{"waf_block_ip"}, Queries: []QueryCoverage{
+				{Query: "waf_blocks", Runs: 24, RangeMinutes: 1440, BytesScanned: 2e9, Seconds: 48.5, TruncatedMinutes: 60, TruncatedHours: 1, RecordsMatched: ptr(52000), RecordsKept: ptr(41000)},
+				{Query: "waf_challenges", Runs: 24, RangeMinutes: 1440, BytesScanned: 2e9, Seconds: 40, RecordsMatched: ptr(900), RecordsKept: ptr(900)},
+			}},
 		},
 	}
 }

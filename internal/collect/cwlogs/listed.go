@@ -41,7 +41,7 @@ const (
 	MetricWAFListedCoverageLow = "waf_listed_coverage_low"
 )
 
-const wafListed = "waf_listed" // 一覧の IP に絞った問い合わせの件数の列
+const wafListed = "waf_listed" // 一覧の IP に絞った問い合わせの名前と、件数の列
 
 // ListedQueries は、一覧の IP (ips。並べた順に詰める) に絞った問い合わせの文を、maxLen 文字に収まる組ごとに最大 maxQueries 本作る。
 // 返す used は文に入れた IP の数 (ips の先頭から。読めない値は飛ばして数えない)。
@@ -133,14 +133,16 @@ func (c *Collector) collectListed(ctx context.Context, day time.Time, ips []stri
 	qs, used := ListedQueries(c.prof, c.checks, ips, maxQueries, maxLen)
 	out := map[string]float64{}
 	from := day.UTC().Truncate(24 * time.Hour)
-	for _, q := range qs {
-		rows, err := c.Query(ctx, q, from, from.Add(24*time.Hour))
-		if c.stats != nil {
-			c.stats.BytesScanned = c.scanned
-		}
+	// 収集 (Collect) の後に流すので、途中で止めたときも含めて、読み取りの記録をここで写し直す (ADR 0132)
+	defer c.syncQueries()
+	for _, query := range qs {
+		q := MergedQuery{Name: wafListed, Query: query, Count: wafListed}
+		to := from.Add(24 * time.Hour)
+		rows, err := c.query(ctx, q, from, to)
 		if err != nil {
 			return nil, 0, err
 		}
+		c.accept(q, from, to, rows)
 		for _, r := range rows {
 			if r["probe"] != "" && r["probe_ex"] == "" {
 				continue

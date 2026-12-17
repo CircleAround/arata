@@ -202,6 +202,10 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 - 決定: パスはクエリと `#` 以降を落とし、数字だけ・UUID の区間を `:id` にし、メールアドレスらしき文字列を伏せる。Insights に正規表現の置換が無いので Go 側で行う。
   そのため Insights では (パス, IP) で集計し、Go で正規化してから異なり IP を数える (生パスごとの異なり IP を足すと、1 IP が /items/1..500 を列挙したときに 500 IP と数え、攻撃を誤検知と取り違える)
 - 決定: 1 回の結果は 10000 行まで。超えたら件数の多い組だけが残る (少なめに数え、候補は出にくい側に倒れる)。WARN を出し、`coverage.formats[].truncated` と run の stats の `truncated_aggregates` (ソース → 集計の名前) に残す
+- 決定 (切れた量と費用。ADR 0132 の 1 節): クエリごとの本数・範囲の分数・引き直した分数・読み取りの量 (Insights が返した値のまま)・秒数・同時実行の上限で待った回数・
+  上限に当たった分数と時の数・当たった行と数えた行の件数を、`coverage.formats[].queries[]` と run の stats の `queries` に出す。WARN (`AGGREGATE_TRUNCATED`) は収集の終わりに
+  クエリごとに 1 行で、`waf_blocks` を先に出す (範囲ごとの内訳は INFO)。切れた分数は部分の行にも書き添え、日の値 `waf_blocks_truncated`・`waf_challenges_truncated`
+  (key なし。その日の、上限に当たった範囲の分数。当たった日だけ) にする。報告は窓に重なる日の分を `coverage.truncated_days[]` に出す (前の回の収集で切れた分も見える)
 - 決定 (カウントの一致): Insights は JSON の配列を `name.0.field` に平坦化し、group by できる (2026-11 に sandbox の実ログで確認)。トップレベルの `nonTerminatingMatchingRules` は先頭 3 個、
   `ruleGroupList` は先頭 8 グループ (各グループの中の `nonTerminatingMatchingRules` は先頭 1 個) を group by に並べて 1 回のスキャンで取り、Go で分解する。
   グループ全体を COUNT にした場合はトップレベルに WebACL 上のルール名が出て、グループの中の 1 ルールを COUNT に上書きした場合は `ruleGroupList.N.nonTerminatingMatchingRules` に中のルール名が出る (実ログで確認)。

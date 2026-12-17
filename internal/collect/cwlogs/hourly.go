@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
@@ -106,12 +105,16 @@ func (c *Collector) fetch(ctx context.Context, q MergedQuery, from, to time.Time
 // fetchHours は q を [from, to) に 1 時間ずつ流し、時ごとに部分の行として残す。
 func (c *Collector) fetchHours(ctx context.Context, q MergedQuery, from, to time.Time) error {
 	for h := from; h.Before(to); h = h.Add(time.Hour) {
-		r, err := c.queryHour(ctx, q, h)
+		r, truncated, err := c.queryHour(ctx, q, h)
 		if err != nil {
 			return err
 		}
+		var extra []map[string]string
+		if truncated {
+			extra = append(extra, truncatedMarker(60))
+		}
 		// 流した時の外の行 (時の軸が読めない・別の時) は捨てる (Insights の結果は信用できない入力。ADR 0037)
-		if err := c.putHours(ctx, q.Name, r, h, h.Add(time.Hour)); err != nil {
+		if err := c.putHours(ctx, q.Name, r, h, h.Add(time.Hour), extra...); err != nil {
 			return err
 		}
 	}
@@ -124,21 +127,18 @@ func (c *Collector) fetchHours(ctx context.Context, q MergedQuery, from, to time
 // 割ると、上限に当たるたびに同じ範囲を読み直し、読み取り量 (費用) が上がる (大きなアカウントの WAF で、36 時間を 1 本で流してから
 // 18・9・4・2 時間と割って、2 時間でも上限に当たった)。上限に当たった時は、クエリの sort desc + limit で件数の多い組が残るので、
 // その metric を truncated (下限) にする (日の頭から読むときに 1h まで割ってもなお当たったときと同じ扱い)
-func (c *Collector) queryHour(ctx context.Context, q MergedQuery, h time.Time) ([]map[string]string, error) {
+func (c *Collector) queryHour(ctx context.Context, q MergedQuery, h time.Time) (rows []map[string]string, truncated bool, err error) {
 	end := h.Add(time.Hour)
-	rows, err := c.Query(ctx, q.Query, h, c.queryEnd(end))
-	c.stats.BytesScanned = c.scanned
+	rows, err = c.query(ctx, q, h, c.queryEnd(end))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if len(rows) >= MaxRows {
-		c.Logger.Warn("aggregate truncated at row limit; counts are lower bounds", "code", codes.AggregateTruncated, "source", c.src.ID, "query", q.Name,
-			"metrics", strings.Join(q.Metrics, ","), "limit", MaxRows, "hour", h.Format(time.RFC3339), "rows_by_action", rowsByAction(rows))
+	if truncated = c.accept(q, h, end, rows); truncated {
 		for _, m := range q.Metrics {
 			c.stats.AddTruncated(m)
 		}
 	}
-	return inRange(rows, q.Bin, end), nil
+	return inRange(rows, q.Bin, end), truncated, nil
 }
 
 // rowsByAction は、上限に当たった結果の行を action ごとに数える (どの種類の行が上限を埋めたかを、軸を減らす判断に使う。人向けの属性)。
@@ -161,8 +161,8 @@ func rowsByAction(rows []map[string]string) map[string]int {
 	return out
 }
 
-// putHours は行を時ごとに分けて部分の行として書く (行の無い時も空で書く)。
-func (c *Collector) putHours(ctx context.Context, name string, rows []map[string]string, from, to time.Time) error {
+// putHours は行を時ごとに分けて部分の行として書く (行の無い時も空で書く)。extra は時の軸を持たない書き添えの行で、どの時にも足す。
+func (c *Collector) putHours(ctx context.Context, name string, rows []map[string]string, from, to time.Time, extra ...map[string]string) error {
 	byHour := map[time.Time][]map[string]string{}
 	for _, r := range rows {
 		t, ok := rowTime(r)
@@ -185,7 +185,7 @@ func (c *Collector) putHours(ctx context.Context, name string, rows []map[string
 				keep = n
 			}
 		}
-		if err := c.Parts.PutParts(ctx, c.src.ID, name, h, byHour[h], keep); err != nil {
+		if err := c.Parts.PutParts(ctx, c.src.ID, name, h, append(byHour[h], extra...), keep); err != nil {
 			return err
 		}
 	}
@@ -217,8 +217,7 @@ func WAFRateHistQuery(q string) string {
 func (c *Collector) collectRateHourly(ctx context.Context, rate string, from, to time.Time, sink collect.RecordSink) error {
 	q := WAFRateHistQuery(rate)
 	for h := from; h.Before(to); h = h.Add(time.Hour) {
-		rows, err := c.Query(ctx, q, h, c.queryEnd(h.Add(time.Hour)))
-		c.stats.BytesScanned = c.scanned
+		rows, err := c.query(ctx, MergedQuery{Name: wafRateHist, Query: q}, h, c.queryEnd(h.Add(time.Hour)))
 		if err != nil {
 			return err
 		}

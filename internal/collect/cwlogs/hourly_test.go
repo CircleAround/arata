@@ -369,7 +369,8 @@ func TestHourlyQueriesEachHourOnce(t *testing.T) {
 	if tr := c.FormatStats().Truncated; len(tr) == 0 {
 		t.Fatal("the hours at the row limit must be marked truncated")
 	}
-	// AGGREGATE_TRUNCATED の WARN は、上限に当たったクエリ (query)・その時 (hour)・truncated にした metric (metrics。カンマ区切り) を持つ
+	// AGGREGATE_TRUNCATED の WARN は、収集の終わりにクエリごとに 1 行だけ出す (ADR 0132)。当たった分数・時の数と、truncated にした metric (metrics。カンマ区切り) を持つ
+	warns := 0
 	for _, l := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
 		if !strings.Contains(l, `"AGGREGATE_TRUNCATED"`) {
 			continue
@@ -378,14 +379,20 @@ func TestHourlyQueriesEachHourOnce(t *testing.T) {
 		if err := json.Unmarshal([]byte(l), &m); err != nil {
 			t.Fatal(err)
 		}
-		// rows_by_action: 上限を埋めた行の action ごとの数 (ここでは全部 BLOCK)
-		if m["query"] != wafBlocks || m["hour"] == nil || !strings.Contains(m["metrics"].(string), MetricWAFBlockIP) ||
-			m["rows_by_action"].(map[string]any)["BLOCK"].(float64) != float64(MaxRows) {
+		want := []struct{ query, metric string }{{wafBlocks, MetricWAFBlockIP}, {wafChallenges, MetricWAFChallengeIssued}}
+		if warns >= len(want) {
+			t.Fatalf("one warning per query: %s", l)
+		}
+		// rows_by_action: 上限を埋めた行の action ごとの数の和 (ここでは全部 BLOCK)
+		if w := want[warns]; m["query"] != w.query || m["truncated_minutes"] != 360.0 || m["truncated_hours"] != 6.0 || m["range_minutes"] != 360.0 ||
+			!strings.Contains(m["metrics"].(string), w.metric) || m["rows_by_action"].(map[string]any)["BLOCK"].(float64) != float64(6*MaxRows) {
 			t.Fatalf("warn line: %s", l)
 		}
-		return
+		warns++
 	}
-	t.Fatalf("no AGGREGATE_TRUNCATED warning: %s", logs.String())
+	if warns != 2 {
+		t.Fatalf("%d AGGREGATE_TRUNCATED warnings, want 2: %s", warns, logs.String())
+	}
 }
 
 // max_collect (ADR 0064) は collect: hourly の cloudwatch-logs にも効く。古い側から決めた時間の分だけ読み、位置をそこまで進める (初回の日の頭からの読み直しを含む)。

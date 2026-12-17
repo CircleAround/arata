@@ -63,7 +63,8 @@
 - 形式の解釈率:
   - nginx (nginx_access): 0.99 (990/1000)、閾値 0.80、直近平均 0.98
   - app (json): 0.50 (500/1000)、閾値 0.40、直近平均 0.90 `FORMAT_DRIFT`
-  - waf (wafv2): 行なし、閾値 0.80
+  - waf (wafv2): 行なし、閾値 0.80、行の上限に当たった集計 (件数は少なめ): waf_block_ip
+    - 行の上限に当たったクエリ waf_blocks: 読んだ 1440 分のうち 60 分 (1 時間に分布)、当たった行 52000 のうち数えた行 41000
 - 実行したチェック: iam_changes, new_principal, root_usage, unknown_assume_role
 - スキップしたチェック:
   - login_bruteforce: no http_access source

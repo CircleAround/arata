@@ -744,6 +744,7 @@ func (e *Engine) Collect(ctx context.Context, w collect.Window, o CollectOptions
 					from = sw.Start()
 				}
 				err = e.updateListed(ctx, src, lc, from, sw.Start(), until, o.RunID)
+				refreshScanned(res.Formats, lc.FormatStats())
 			}
 		}
 		if err != nil {
@@ -1558,6 +1559,10 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 		_ = e.st.FinishRun(ctx, runID, "failed", map[string]any{"error": err.Error()})
 		return nil, err
 	}
+	if rep.Coverage.TruncatedDays, err = e.truncatedDays(ctx, w); err != nil {
+		_ = e.st.FinishRun(ctx, runID, "failed", map[string]any{"error": err.Error()})
+		return nil, err
+	}
 	rep.Coverage.Notes = append(rep.Coverage.Notes, limitedNotes(cr)...)
 	rep.Coverage.Notes = append(rep.Coverage.Notes, heldNotes(cr)...)
 	if dry != nil {
@@ -1693,6 +1698,8 @@ func (e *Engine) CollectOnly(ctx context.Context, window time.Duration, sourceID
 		status = "partial"
 	}
 	stats := map[string]any{collectResultStat: collectSummary{OK: cr.SourcesOK, Failed: cr.SourcesFailed, Errors: cr.Errors}}
+	// 解釈率・読み取りの量・クエリごとの費用を、ほかの run と同じ形で残す (ADR 0132。過去の 1 日を引いて費用を測るときに読む)
+	addFormatStats(stats, cr.Formats)
 	cr.addIPListStats(stats)
 	if err := e.st.FinishRun(ctx, runID, status, stats); err != nil {
 		return nil, err

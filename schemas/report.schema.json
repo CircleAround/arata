@@ -283,6 +283,12 @@
           "items": {
             "$ref": "#/$defs/CheckInput"
           }
+        },
+        "truncated_days": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TruncatedDay"
+          }
         }
       },
       "required": [
@@ -472,6 +478,12 @@
             "type": "string"
           }
         },
+        "queries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueryCoverage"
+          }
+        },
         "yields": {
           "type": "array",
           "items": {
@@ -621,6 +633,55 @@
         "web_acl",
         "summary",
         "evidence"
+      ]
+    },
+    "QueryCoverage": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer"
+        },
+        "range_minutes": {
+          "type": "integer"
+        },
+        "reread_minutes": {
+          "type": "integer"
+        },
+        "bytes_scanned": {
+          "type": "number"
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "limit_retries": {
+          "type": "integer"
+        },
+        "truncated_minutes": {
+          "type": "integer"
+        },
+        "truncated_hours": {
+          "type": "integer"
+        },
+        "records_matched": {
+          "type": "number"
+        },
+        "records_kept": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "query",
+        "runs",
+        "range_minutes",
+        "reread_minutes",
+        "bytes_scanned",
+        "seconds",
+        "limit_retries",
+        "truncated_minutes",
+        "truncated_hours"
       ]
     },
     "RequestCoverage": {
@@ -1084,6 +1145,29 @@
         "escalates",
         "doc",
         "section"
+      ]
+    },
+    "TruncatedDay": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "minutes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source",
+        "query",
+        "date",
+        "minutes"
       ]
     },
     "UserCoverage": {

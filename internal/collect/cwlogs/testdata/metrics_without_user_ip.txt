@@ -165,9 +165,11 @@ waf_block_ip
 waf_block_ip_suspect
 waf_block_path
 waf_block_path_ips
+waf_blocks_truncated
 waf_challenge_issued
 waf_challenge_issued_ips
 waf_challenge_solved_ips
+waf_challenges_truncated
 waf_ip_rate_max
 waf_ip_rate_p50
 waf_ip_rate_p99

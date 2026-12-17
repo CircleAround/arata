@@ -309,7 +309,7 @@ func (c *Collector) collectHygiene(ctx context.Context, w collect.Window, sink c
 	if !c.HygieneFrom.IsZero() && c.HygieneFrom.Before(w.To) {
 		w.From = c.HygieneFrom
 	}
-	rows, err := c.Query(ctx, query, w.From, w.To)
+	rows, err := c.query(ctx, MergedQuery{Name: "log_hygiene", Query: query}, w.From, w.To)
 	if c.stats != nil {
 		c.stats.BytesScanned = c.scanned
 	}
