@@ -187,10 +187,11 @@ checks:
     param_fields: [name, address, tel]         # unfiltered_param が見る送信項目の名前 (filter_parameters に入っているはずのもの)
     url_param_fields: [reset_password_token]   # url_param が見る URL のクエリの名前 (アクセスログに残るトークン。値は読まない)
 
-# 保持期間 (省略時の既定値)。prune は後続 Step。
+# 保持期間 (省略時の既定値)。raw_jsonl・events・metrics・findings・runs を期限で消す prune は後続の版。
 retention:
   raw_jsonl: 365d
   events: 90d
   metrics: 400d
   findings: 180d
   runs: 400d
+  user_ip_days: 15d                          # 利用者の ID と IP の組 (ADR 0131)。これより前の日の行は run のたびに消す

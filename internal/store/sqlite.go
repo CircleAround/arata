@@ -21,7 +21,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 15
+const schemaVersion = 16
 
 // Dir は dir:// バックエンド。<dir>/audit.sqlite と <dir>/raw/ を持つ。
 type Dir struct {
@@ -90,11 +90,12 @@ func openDir(dir string, lock *os.File) (*Dir, error) {
 const dbFile = "audit.sqlite"
 
 // openDB は SQLite のファイルを開く (接続は 1 本)。
+// 決定 (ADR 0131): secure_delete を有効にする。既定では、消した行の中身が空いたページに残り、期限で消した利用者の ID と IP がファイルから読める。
 func openDB(path, journal string) (*sql.DB, error) {
 	if err := restrictDB(path); err != nil {
 		return nil, err
 	}
-	dsn := "file:" + path + "?_pragma=journal_mode(" + journal + ")&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	dsn := "file:" + path + "?_pragma=journal_mode(" + journal + ")&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=secure_delete(1)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
@@ -159,6 +160,12 @@ func (s *Dir) migrate() error {
 		// schema 13: 部品の長さ (ADR 0101 の 1 節)。今ある部品は 1 時間
 		if err := s.addColumn("metric_parts", "minutes", `INTEGER NOT NULL DEFAULT 60`); err != nil {
 			return fmt.Errorf("store: migrate: %w", err)
+		}
+		// schema 16: 利用者の ID と IP の組の表 (ADR 0131)。中身は engine が期限内の分だけを metrics から写す (PrepareUserIPs)
+		if n < 16 {
+			if _, err := s.db.Exec(`INSERT OR IGNORE INTO meta(key, value) SELECT '` + metaUserIPLegacyTo + `', MAX(date) FROM metrics HAVING MAX(date) IS NOT NULL`); err != nil {
+				return fmt.Errorf("store: migrate: %w", err)
+			}
 		}
 		_, err = s.db.Exec(`UPDATE schema_version SET version=?`, schemaVersion)
 	}
@@ -321,6 +328,9 @@ func (s *Dir) RecentRuns(ctx context.Context, limit int) ([]Run, error) {
 // --- raw ---
 
 func (s *Dir) AppendRaw(ctx context.Context, source string, rec record.Record) error {
+	if m, ok := rec.(record.Metric); ok && record.IsUserIPMetric(m.Metric) {
+		return fmt.Errorf("%w (%s)", ErrUserIPRaw, m.Metric)
+	}
 	line, err := record.Marshal(rec)
 	if err != nil {
 		return err
@@ -527,6 +537,9 @@ func (s *Dir) UpsertMetric(ctx context.Context, m record.Metric) error {
 
 // upsertMetric は日の行 (metrics) か、Hour があれば時ごとの行 (metrics_hourly) を置き換える。
 func upsertMetric(ctx context.Context, db execer, m record.Metric) error {
+	if record.IsUserIPMetric(m.Metric) {
+		return upsertUserIP(ctx, db, m)
+	}
 	if m.Hour != "" {
 		date := m.Hour
 		if len(date) >= len(record.DateLayout) {
@@ -688,13 +701,19 @@ func (s *Dir) Parts(ctx context.Context, source, query string, from, to time.Tim
 
 // Metrics は日の行を返す。時ごとの集計 (metrics_hourly) は日ごとに足して日の行にし、時ごとの行がある (日, source, metric) では
 // metrics の日の行 (前の版が書いたもの) を使わない (ADR 0064)。
+// 利用者の ID と IP の組を持つ日の値 (record.IsUserIPMetric) は、名前を指定したときだけ user_ip_metrics から返す (ADR 0131)。
 func (s *Dir) Metrics(ctx context.Context, f MetricFilter) ([]record.Metric, error) {
+	if record.IsUserIPMetric(f.Metric) {
+		return s.userIPMetrics(ctx, f)
+	}
 	where := func() (string, []any) {
 		w := ` WHERE 1=1`
 		var args []any
 		if f.Metric != "" {
 			w += ` AND metric = ?`
 			args = append(args, f.Metric)
+		} else {
+			w += ` AND metric NOT IN ` + userIPNames // 前の版が metrics に書いた組は返さない (#nosec G202 -- 定数だけ)
 		}
 		if f.From != "" {
 			w += ` AND date >= ?`
@@ -719,7 +738,10 @@ func (s *Dir) Metrics(ctx context.Context, f MetricFilter) ([]record.Metric, err
 		` AND NOT EXISTS (SELECT 1 FROM metrics_hourly AS h WHERE h.metric = m.metric AND h.date = m.date AND h.source = m.source)` +
 		` UNION ALL SELECT date, source, MAX("from"), metric, key, SUM(value) FROM metrics_hourly` + wh + ` GROUP BY date, source, metric, key` +
 		` ORDER BY date, source, key`
-	args = append(args, argsH...)
+	return s.scanMetrics(ctx, q, append(args, argsH...))
+}
+
+func (s *Dir) scanMetrics(ctx context.Context, q string, args []any) ([]record.Metric, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, wrap(err)

@@ -87,6 +87,10 @@ func buildHistory(t *testing.T, st *Dir) {
 	if err := st.ReplaceMultiWindows(ctx, "web", "2026-10-21", []MultiWindowUser{{User: "user:42", Starts: []time.Time{c1}, IPs: []MultiWindowIP{{"198.51.100.7", 1}}}}, ""); err != nil {
 		t.Fatal(err)
 	}
+	// 利用者の ID と IP の組も raw に書かないので引き継ぐ (ADR 0131)
+	if err := st.UpsertMetric(ctx, record.Metric{Date: "2026-10-21", Source: "web", From: record.KindHTTPUserActivity, Metric: "trap_ip_ids", Key: "198.51.100.7|42", Value: 1}); err != nil {
+		t.Fatal(err)
+	}
 	// 部分の行も raw に書かないので引き継ぐ (ADR 0065)。部品の長さ (1 時間と 15 分。ADR 0101) も残す
 	if err := st.PutParts(ctx, "web", "user_activity", c1, []map[string]string{{"n": "1"}}, 0); err != nil {
 		t.Fatal(err)
@@ -272,7 +276,7 @@ func TestRebuildFromScratch(t *testing.T) {
 	got := dump(t, dir)
 	diffTables(t, before, got, "events", "principal_ips", "metrics", "snapshot_items")
 	// raw に無いものは空から。主体は既定で unknown (一度全部報告される)
-	for _, tb := range []string{"runs", "findings", "finding_events", "meta", "ip_list_days", "user_last_seen", "ip_user_days", "multi_source_windows", "multi_source_window_ips", "metric_parts"} {
+	for _, tb := range []string{"runs", "findings", "finding_events", "meta", "ip_list_days", "user_last_seen", "ip_user_days", "user_ip_metrics", "multi_source_windows", "multi_source_window_ips", "metric_parts"} {
 		if len(got[tb]) != 0 {
 			t.Errorf("%s must be empty: %v", tb, got[tb])
 		}

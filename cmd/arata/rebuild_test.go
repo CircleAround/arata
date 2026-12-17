@@ -46,7 +46,7 @@ func TestRebuildCommand(t *testing.T) {
 		t.Fatalf("json: %s", c.stdout)
 	}
 	// findings を空から作ったので、次の run で全部が new になることを標準エラーで知らせる
-	if !strings.Contains(c.stderr.String(), "reported again as new") {
+	if !strings.Contains(c.stderr.String(), "reported again as new") || !strings.Contains(c.stderr.String(), "user ID x IP pairs start empty") {
 		t.Fatalf("stderr must warn: %s", c.stderr)
 	}
 

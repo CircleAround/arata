@@ -153,3 +153,58 @@ func TestConfigCheckIdleChecks(t *testing.T) {
 		t.Fatalf("rows: %+v", out.Rows)
 	}
 }
+
+// retention.user_ip_days を書かずに要る日数が既定より長いときは、実際の日数と理由を warn で出す (黙って延ばさない。ADR 0131)。書いた値が短ければ ng。
+func TestConfigCheckUserIPDays(t *testing.T) {
+	c := newCLI(t)
+	c.offline()
+	c.writeAllowlist("principals: []\n")
+	body := func(retention string) string {
+		return `
+name: acme
+store: dir://` + c.dir + `/store
+aws:
+  region: ap-northeast-1
+sources:
+  - id: web
+    kind: cloudwatch-logs
+    log_group: /app/web
+    format: request_lines
+    request:
+      id: '\[(?P<request_id>[A-Za-z0-9-]{1,64})\] '
+      lines:
+        - { name: started, regex: 'Started (?P<method>[A-Z]+) "(?P<path>[^"?]*)" for (?P<ip>\S+) at ' }
+        - { name: completed, regex: 'Completed (?P<status>\d{3}) ' }
+      user_id:
+        from: app_line
+        regex: '\] actor kind=(?P<user_kind>[a-z_]{1,32}) id=(?P<user_id>[A-Za-z0-9_-]{1,64})(?: state=(?P<user_state>[a-z_]{1,32}))?$'
+profiles:
+  monthly:
+    window: 30d
+    checks: [user_multi_source]
+checks:
+  user_multi_source:
+    sources: [web]
+` + retention
+	}
+	c.writeConfig(body(""))
+	var found *configCheckRow
+	for _, r := range c.checkJSON(0).Rows {
+		if r.Item == "retention" {
+			found = &r
+		}
+	}
+	if found == nil || found.Status != "warn" || !strings.Contains(found.Message, "30d 残す (profile monthly: window 30d)") {
+		t.Fatalf("%+v", found)
+	}
+	c.writeConfig(body("retention:\n  user_ip_days: 30d\n"))
+	for _, r := range c.checkJSON(0).Rows {
+		if r.Item == "retention" {
+			t.Fatalf("書いた設定に出した: %+v", r)
+		}
+	}
+	c.writeConfig(body("retention:\n  user_ip_days: 29d\n"))
+	if out := c.checkJSON(2); out.OK || !strings.Contains(c.stdout.String(), "must be at least 30d (profile monthly: window 30d)") {
+		t.Fatalf("%+v", out)
+	}
+}

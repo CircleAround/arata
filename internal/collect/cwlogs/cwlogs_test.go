@@ -131,7 +131,7 @@ type sinkRecorder struct{ recs []record.Record }
 
 func (s *sinkRecorder) Emit(_ context.Context, r record.Record) error {
 	s.recs = append(s.recs, r)
-	return nil
+	return checkUserIPKey(r) // 組を保持の無い日の値に入れない (ADR 0131)
 }
 
 func (s *sinkRecorder) metrics() map[string]float64 {

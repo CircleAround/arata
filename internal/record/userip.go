@@ -1,0 +1,33 @@
+package record
+
+// 利用者の ID と IP の組を持つ日の値 (ADR 0131)。
+//
+// 決定: 名前の一覧をここ 1 か所に持つ。ストアはこの名前の値を metrics でなく、期限 (retention.user_ip_days) のある user_ip_metrics に置き、
+// 原本の JSONL には書かない。新しい日の値の key に利用者の ID と IP (まとめた /24・/64 も) の両方を入れるときは、ここに足す
+// (足し忘れは internal/collect/cwlogs のテストが落とす)。
+var userIPMetrics = []string{
+	"multi_source_ips", "multi_source_ip_requests", "multi_source_ip_passed",
+	"inactive_first", "inactive_signal_ips", "inactive_signal_ip_wide", "inactive_signal_after_group",
+	"signup_window_ids", "signup_window_use", "signup_ids",
+	"trap_ip_ids",
+}
+
+// MetricUserIPRecorded は、ある (日, ソース, From) の組を記録し終えた印 (key なし。値 1)。組と同じ表に置き、同じ期限で消える。
+// 印の無い日は「組が 0 件」でなく「組が無いので分からない」(期限を過ぎた・原本だけから作り直したなど)。
+const MetricUserIPRecorded = "user_ip_recorded"
+
+// UserIPMetrics は利用者の ID と IP の組を持つ日の値の名前。
+func UserIPMetrics() []string { return append([]string(nil), userIPMetrics...) }
+
+// IsUserIPMetric は name の値を user_ip_metrics に置くか (組を持つ日の値と、記録の印)。
+func IsUserIPMetric(name string) bool {
+	if name == MetricUserIPRecorded {
+		return true
+	}
+	for _, n := range userIPMetrics {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}

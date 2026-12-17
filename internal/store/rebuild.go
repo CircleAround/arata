@@ -28,6 +28,9 @@ type RebuildOptions struct {
 	// SourceOrder は設定のソースの順。同じ run の中で複数のソースが同じ行に触れたとき、run と同じ順で適用する。
 	// ここに無いソース (設定から外したもの) は後ろに名前順で続ける。
 	SourceOrder []string
+	// UserIPKeepFrom は、利用者の ID と IP の組 (ADR 0131) を残す最初の日 (YYYY-MM-DD)。前の版が metrics に書いた組は、この日以後のものだけを引き継ぐ。
+	// 空なら metrics からは写さない。
+	UserIPKeepFrom string
 }
 
 // RebuildResult は Rebuild の結果。
@@ -67,6 +70,8 @@ var carriedTables = []struct{ name, cols string }{
 	// 利用者ごとの窓と IP は raw から作れない (短い間だけ持つ派生の表。ADR 0129 の 3 節)
 	{"multi_source_windows", `date, source, user, starts, cut`},
 	{"multi_source_window_ips", `date, source, user, ip, windows`},
+	// 利用者の ID と IP の組は raw に書かない (期限で消したものを戻さない。ADR 0131)
+	{"user_ip_metrics", `date, source, "from", metric, key, value`},
 	// 凍結の状態は raw から作れない (時の部品から作る派生の表。ADR 0106 の 2 節)
 	{"suspension_open", `source, id, by_kind, locked_at, last_lock, last_release`},
 }
@@ -142,7 +147,7 @@ func Rebuild(ctx context.Context, dir string, o RebuildOptions) (*RebuildResult,
 		return nil, err
 	}
 	if old != nil {
-		if err := carry(ctx, db, dbPath); err != nil {
+		if err := carry(ctx, db, dbPath, o.UserIPKeepFrom); err != nil {
 			return nil, err
 		}
 		if err := old.db.Close(); err != nil {
@@ -220,7 +225,7 @@ func syncDir(dir string) {
 }
 
 // carry は既存の SQLite から raw に無いものを引き継ぐ。主体の状態は ARN ごとに引き継ぎ、既存に無い主体は unknown のまま (次の run が allowlist と同期する)。
-func carry(ctx context.Context, db *sql.DB, oldPath string) error {
+func carry(ctx context.Context, db *sql.DB, oldPath, userIPKeepFrom string) error {
 	if _, err := db.ExecContext(ctx, `ATTACH DATABASE ? AS old`, oldPath); err != nil {
 		return wrap(err)
 	}
@@ -233,6 +238,15 @@ func carry(ctx context.Context, db *sql.DB, oldPath string) error {
 	for _, t := range carriedTables {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO main.`+t.name+`(`+t.cols+`) SELECT `+t.cols+` FROM old.`+t.name); err != nil { // #nosec G202 -- 表名と列名は定数の carriedTables だけ
 			return fmt.Errorf("store: carry %s: %w", t.name, err)
+		}
+	}
+	if userIPKeepFrom != "" {
+		// 版を上げた直後の rebuild でも、期限内の組を失わない。前の版の raw の組は replay が読み飛ばすので、元の metrics から写す (ADR 0131)
+		if err := adoptUserIPs(ctx, tx, "old", userIPKeepFrom); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM main.user_ip_metrics WHERE date < ?`, userIPKeepFrom); err != nil {
+			return wrap(err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE main.principals SET status = (SELECT o.status FROM old.principals o WHERE o.arn = principals.arn)
@@ -433,6 +447,9 @@ func (r *replayer) line(src, where string, lineNo int, line []byte) error {
 	case record.PrincipalSeen:
 		r.principal(v)
 	case record.Metric:
+		if record.IsUserIPMetric(v.Metric) {
+			return nil // 前の版が書いた利用者の ID と IP の組。期限で消したものを戻さない (ADR 0131)
+		}
 		return upsertMetric(r.ctx, r.tx, v)
 	case record.SnapshotItem:
 		g := r.snap(v.Kind, src)

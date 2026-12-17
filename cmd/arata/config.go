@@ -185,7 +185,7 @@ type configCheckOutput struct {
 
 type configCheckRow struct {
 	Status   string   `json:"status" jsonschema:"enum=ok|warn|ng|skip" desc:"ng が 1 つでもあれば終了コード 2"`
-	Item     string   `json:"item" desc:"検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧、ip_orgs = IP の組織と国の表、check = プロファイルのチェック)。開いた語彙"`
+	Item     string   `json:"item" desc:"検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧、ip_orgs = IP の組織と国の表、retention = 保持の期間、check = プロファイルのチェック)。開いた語彙"`
 	Path     string   `json:"path,omitempty" desc:"その行が指すファイル (カレントディレクトリの下なら相対パス)。検査していない行 (skip) には無い"`
 	Line     int      `json:"line,omitempty" desc:"ファイルの中の行 (分かるときだけ)"`
 	Message  string   `json:"message" desc:"人向けの文。文言は固定しない (機械で読まない)"`
@@ -290,6 +290,9 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "check", Path: abs, Code: engine.CodeCheckIdle, Check: ic.Check, Profiles: ic.Profiles,
 						Message: fmt.Sprintf("%s watches nothing (reports 0 findings without looking): %s (profile %s)", ic.Check, ic.Reason, strings.Join(ic.Profiles, ", "))})
 				}
+			}
+			if s := engine.UserIPDaysNotice(cfg); s != "" {
+				row("warn", "retention", abs, 0, s) // 黙って延ばさない (ADR 0131)
 			}
 			// 決定 (ADR 0095 の 2 節): ip_ranges は書いたときだけ見る (書かなければ行も出さない。引かないのが既定)
 			var ranges *ipranges.Table

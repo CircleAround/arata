@@ -675,7 +675,7 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	cm(fmt.Sprintf("    min_block_share: %g", cs.MinBlockShare), "渡した IP が占める BLOCK の割合がこれより低い日は、下限の意味が弱いと報告に書く")
 
 	r := config.DefaultRetention
-	w("\n# 保持期間 (prune は後続の版)。\nretention:\n")
+	w("\n# 保持期間 (raw_jsonl・events・metrics・findings・runs を期限で消す prune は後続の版。ほかは書くときか run のたびに消す)。\nretention:\n")
 	cm("  raw_jsonl: "+r.RawJSONLRaw, "原本")
 	w("  events: %s\n", r.EventsRaw)
 	cm("  metrics: "+r.MetricsRaw, "前年同月比較のため 13 か月")
@@ -685,6 +685,7 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	cm("  user_last_seen: "+r.UserLastSeenRaw, "利用者の最後の活動の日 (user_inactive_access の休眠)。最後の活動がこれより古い利用者の行は消す。dormant_days より短くできない")
 	cm("  suspension_open: "+r.SuspensionOpenRaw, "凍結の状態 (request.suspension の行から作る。対象の ID・種類・時刻だけ)。最後の動きがこれより古い行は消し、解除されないまま消した数を日の値に残す")
 	cm("  ip_user_days: "+r.IPUserDaysRaw, "IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠。IP と数だけ)。これより前の日の行は消す。15d より短くできない")
+	cm(fmt.Sprintf("  user_ip_days: %dd", config.DefaultUserIPDays), "利用者の ID と IP の組 (user_multi_source・user_inactive_access・signup_burst・trap_hit・signup_waf_risk の材料)。これより前の日の行は run のたびに消す。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日を足す) より短くできない")
 	return []byte(b.String())
 }
 

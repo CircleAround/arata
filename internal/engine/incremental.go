@@ -191,6 +191,9 @@ func (e *Engine) CollectIncremental(ctx context.Context) (*CollectResult, error)
 	if len(ids) == 0 {
 		return nil, e.configErr(errors.New("collect --incremental: no CloudTrail source (cloudtrail-lookup / cloudtrail-s3 / cloudtrail-unused-regions) is used by any profile"))
 	}
+	if err := e.prepareUserIPs(ctx, now); err != nil {
+		return nil, err
+	}
 	runID := e.deps.NewID()
 	if err := e.st.BeginRun(ctx, store.Run{ID: runID, Profile: collectIncrementalProfile, WindowFrom: from, WindowTo: now, StartedAt: now, Status: "running"}); err != nil {
 		return nil, err

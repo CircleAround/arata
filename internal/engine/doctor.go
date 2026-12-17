@@ -48,7 +48,7 @@ const (
 type DoctorRow struct {
 	Source string `json:"source"`
 	Kind   string `json:"kind"`
-	Item   string `json:"item"` // config / ip_ranges / ip_orgs / audit_account / permission / log_group / match_rate / stream_prefix / requests / records / queries / check
+	Item   string `json:"item"` // config / ip_ranges / ip_orgs / retention / audit_account / permission / log_group / match_rate / stream_prefix / requests / records / queries / check
 	Status string `json:"status" jsonschema:"enum=ok|warn|ng|skip"`
 	Code   string `json:"code,omitempty"`
 	Detail string `json:"detail"`
@@ -114,6 +114,10 @@ func Doctor(ctx context.Context, cfg *config.Config, deps Deps, window time.Dura
 	d.store(ctx)
 	d.ipRanges()
 	d.ipOrgs()
+	if s := UserIPDaysNotice(cfg); s != "" {
+		// 黙って延ばさない (ADR 0131)
+		d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "retention", Status: DoctorWarn, Detail: s})
+	}
 	actions := map[string]bool{}
 	for _, src := range cfg.Sources {
 		switch src.Kind {

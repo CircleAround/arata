@@ -191,6 +191,14 @@ type IPUserRow struct {
 	Users  int
 }
 
+// UserIPKeep は利用者の ID と IP の組を残す範囲 (ADR 0131)。日は YYYY-MM-DD (UTC) で、その日以後を残す。
+type UserIPKeep struct {
+	// From は組を持つ日の値 (user_ip_metrics・multi_source_windows) を残す最初の日。空なら何もしない。
+	From string
+	// PartsQuery は生の行に組の入る時の部品 (metric_parts) のクエリの名前、PartsFrom は残す最初の日 (空なら消さない)。ほかのクエリの部品には触れない。
+	PartsQuery, PartsFrom string
+}
+
 // SuspensionEvent は対象 1 つの、ある日の凍結の材料 (ADR 0106 の 2 節)。時刻のゼロは「無い」。
 type SuspensionEvent struct {
 	ID     string // 対象の利用者の ID
@@ -213,7 +221,7 @@ type Query interface {
 	// LastRun は profile の直近の run。statuses が空でなければその状態のものに絞る。
 	LastRun(ctx context.Context, profile string, statuses []string) (*Run, error)
 	Findings(ctx context.Context, check string, statuses []string) ([]Finding, error)
-	// Metrics は日次集計を (date, source, key) の順で返す。
+	// Metrics は日次集計を (date, source, key) の順で返す。利用者の ID と IP の組を持つ値 (record.IsUserIPMetric) は、名前を指定したときだけ返す。
 	Metrics(ctx context.Context, f MetricFilter) ([]record.Metric, error)
 	// Snapshot は kind の最新のスナップショット (全 source、source → key の順)。一度も取れていなければ空。
 	Snapshot(ctx context.Context, kind record.Kind) ([]record.SnapshotItem, error)
@@ -300,6 +308,9 @@ type Store interface {
 	// ApplySuspensions は日 date の凍結の材料 (ID ごと) を suspension_open に当て、keepFrom (ゼロでなければ) より前に最後の動きのある行を消す (ADR 0106 の 2 節)。
 	// 返すのは消した行のうち開いていた (解除されていない) 凍結の数。形に合わない ID・知らない種類の材料は書かない。同じ日を何度当てても、前の日を後から当てても結果は同じ。
 	ApplySuspensions(ctx context.Context, source, date string, evs []SuspensionEvent, keepFrom time.Time) (dropped int, err error)
+	// PrepareUserIPs は、前の版が metrics に書いた組のうち期限内で、まだ記録の無い日の分を user_ip_metrics へ写し、期限を過ぎた組を
+	// 全部のソースから消す (ADR 0131)。metrics と raw に残る前の版の組は消さない。
+	PrepareUserIPs(ctx context.Context, k UserIPKeep) error
 	// AddFindingEvents は状態遷移を追記する。
 	AddFindingEvents(ctx context.Context, evs []FindingEvent) error
 	// Path はストアのファイルがあるローカルのディレクトリ (s3 では一時ディレクトリ)。

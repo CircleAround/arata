@@ -39,6 +39,7 @@ const (
 	CheckUnused            = "CHECK_UNUSED"
 	CheckIdle              = "CHECK_IDLE"
 	CheckNoInput           = "CHECK_NO_INPUT"
+	UserIPUnavailable      = "USER_IP_UNAVAILABLE"
 	ReportNotFound         = "REPORT_NOT_FOUND"
 	SourceCatchup          = "SOURCE_CATCHUP"
 	SourceCatchupTruncated = "SOURCE_CATCHUP_TRUNCATED"
@@ -158,6 +159,7 @@ var All = []Code{
 	{ConfigInvalid, both, "設定ファイル・引数・環境変数の誤り"},
 	{CheckUnused, arataOnly, "どのプロファイルにも入っていないチェックがある (警告)"},
 	{CheckNoInput, arataOnly, "走ったチェックの材料 (判定に使う行) が、収集した日の 7 日続けて 0 (警告。何も見ていない。ADR 0118 の 2 節)"},
+	{UserIPUnavailable, arataOnly, "チェックの読む利用者の ID と IP の組の記録が無い日がある。指摘が出ない・軽く出ることがある (警告。ADR 0131)"},
 	{CheckIdle, arataOnly, "プロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。設定が空・要る記録を出すソースが無い)"},
 	{ReportNotFound, arataOnly, "arata report で出す報告が無い (そのプロファイルの run がまだ無い)"},
 	{SourceCatchup, arataOnly, "前に失敗したソースを、取れていた位置から引き直している (警告)"},

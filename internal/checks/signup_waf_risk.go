@@ -35,6 +35,8 @@ import (
 type SignupWAFRisk struct {
 	Config config.SignupWAFRisk
 	WAF    config.SignupWAF
+	// Signup は登録の行を数えるソース (signup_ids の無い日を見分けるのに使う。ADR 0131)。
+	Signup config.SignupBurst
 }
 
 const wafSignupRiskName = "signup_waf_risk"
@@ -88,6 +90,10 @@ func (c SignupWAFRisk) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 	if err != nil {
 		return nil, err
 	}
+	trapUnknown, err := missingUserIPs(ctx, q, c.trapNeed(first, last))
+	if err != nil {
+		return nil, err
+	}
 	join := c.Config.JoinWindowDuration()
 	type match struct {
 		s   signupSeenID
@@ -136,10 +142,46 @@ func (c SignupWAFRisk) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 			}
 		}
 		marks := laterMarks(later, mt.s, c.Config.FollowDays)
-		obs = append(obs, c.observe(mt.s, mt.gap, sortedKeys(labels), sortedKeys(fps), risky, ambiguous, marks))
+		o := c.observe(mt.s, mt.gap, sortedKeys(labels), sortedKeys(fps), risky, ambiguous, marks)
+		if days := unknownFollowDays(trapUnknown, mt.s.date, c.Config.FollowDays); len(days) > 0 && !slices.Contains(marks, trapHitName) {
+			// 決定 (ADR 0131): 罠の当たりの記録が無い日があれば、重大度は変えずに「分からない」と書く (黙って「後の動きなし」にしない)
+			o.Data["later_unknown"] = map[string]any{"check": trapHitName, "dates": days}
+			o.Summary += "。後の罠の当たり (trap_hit) は分からない (記録の無い日: " + strings.Join(days, ", ") + ")"
+		}
+		obs = append(obs, o)
 	}
 	sort.Slice(obs, func(i, j int) bool { return obs[i].Key < obs[j].Key })
 	return obs, nil
+}
+
+// UserIPNeeds は読む組 (登録した ID の全部と、後の動きの罠の当たり)。
+func (c SignupWAFRisk) UserIPNeeds(w collect.Window) []UserIPNeed {
+	dates := windowDates(w)
+	if len(dates) == 0 {
+		return nil
+	}
+	first, last := addDays(dates[0], -(c.Config.FollowDays-1)), dates[len(dates)-1]
+	return []UserIPNeed{{From: record.KindHTTPSignup, Read: cwlogs.MetricSignupHours, Covers: c.Signup.CountsLines, First: first, Last: last,
+		Effect: "登録の成功と危険な作成の POST を結べず、指摘が出ない"}, c.trapNeed(first, last)}
+}
+
+func (c SignupWAFRisk) trapNeed(first, last string) UserIPNeed {
+	return UserIPNeed{From: record.KindHTTPUserActivity, Read: cwlogs.MetricTrapIPHours, First: first, Last: last,
+		Effect: "登録の後の罠の当たりが分からず、high に上がるはずの指摘が medium のままのことがある"}
+}
+
+// unknownFollowDays は、登録の日から follow 日の間の、記録の無い日。
+func unknownFollowDays(missing map[string][]string, date string, follow int) []string {
+	end := addDays(date, follow-1)
+	set := map[string]bool{}
+	for _, days := range missing {
+		for _, d := range days {
+			if d >= date && d <= end {
+				set[d] = true
+			}
+		}
+	}
+	return sortedKeys(set)
 }
 
 func abs64(v int64) int64 {

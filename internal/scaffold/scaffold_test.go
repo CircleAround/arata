@@ -112,7 +112,7 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 		t.Fatalf("template checks differ from DefaultChecks:\n got %+v\nwant %+v", got, want)
 	}
 	r := config.DefaultRetention
-	if doc.Retention["raw_jsonl"] != r.RawJSONLRaw || doc.Retention["runs"] != r.RunsRaw || len(doc.Retention) != 9 || doc.Retention["ip_list"] != r.IPListRaw || doc.Retention["ip_user_days"] != r.IPUserDaysRaw ||
+	if doc.Retention["raw_jsonl"] != r.RawJSONLRaw || doc.Retention["runs"] != r.RunsRaw || len(doc.Retention) != 10 || doc.Retention["user_ip_days"] != "15d" || doc.Retention["ip_list"] != r.IPListRaw || doc.Retention["ip_user_days"] != r.IPUserDaysRaw ||
 		doc.Retention["suspension_open"] != r.SuspensionOpenRaw {
 		t.Fatalf("retention: %v", doc.Retention)
 	}
@@ -221,6 +221,7 @@ checks:
 		"missing_param checks.signin_session.near_prefix |false",   // 書くまで使わない (ADR 0126)
 		"missing_key audit_account |\"<12 桁のアカウント ID>\" か none",
 		"missing_key ip_list |active: 7d, reasons: waf_block / probe / sign_in_failure",
+		"missing_key retention.user_ip_days |15d",
 		"unknown_key profiles.daily.overide |",
 		"unknown_key checks.probe_paths.bogus |",
 	}
@@ -626,5 +627,24 @@ func TestDiffExpectedLogRetention(t *testing.T) {
 	}
 	if len(items) != 1 || items[0].Kind != DiffMissingParam || items[0].Path != "checks.defense_evasion.expected_log_retention" || items[0].Template != "[]" {
 		t.Fatalf("items: %+v", items)
+	}
+}
+
+// retention.user_ip_days (ADR 0131): 書いていない設定には missing_key で出し、書いた値は比べない。
+func TestDiffUserIPDays(t *testing.T) {
+	reg := checks.NewRegistry()
+	b := string(Generate(reg, config.AuditAccountNone))
+	var keep []string
+	for _, l := range strings.Split(b, "\n") {
+		if !strings.HasPrefix(l, "  user_ip_days: ") {
+			keep = append(keep, l)
+		}
+	}
+	items, err := Diff([]byte(strings.Join(keep, "\n")), reg)
+	if err != nil || len(items) != 1 || items[0].Kind != DiffMissingKey || items[0].Path != "retention.user_ip_days" || items[0].Template != "15d" {
+		t.Fatalf("%v %+v", err, items)
+	}
+	if items, err := Diff([]byte(strings.Replace(b, "user_ip_days: 15d", "user_ip_days: 20d", 1)), reg); err != nil || len(items) != 0 {
+		t.Fatalf("%v %+v", err, items)
 	}
 }
