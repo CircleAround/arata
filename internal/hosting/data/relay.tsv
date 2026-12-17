@@ -1,0 +1,28 @@
+# 中継・検査の出口の事業者の AS 番号 (ADR 0130)。high の条件に入れない。ホスティングの一覧にもあれば、こちらを優先する
+# AS 番号<TAB>名前<TAB>理由<TAB>番号の持ち主を確かめた頁<TAB>事業を確かめた頁<TAB>確かめた日 (UTC)
+7598	Forcepoint	会社の端末の通信の検査の出口	https://rdap.apnic.net/autnum/7598	https://www.forcepoint.com/product/secure-web-gateway-swg	2026-12-17
+13150	Cato Networks	会社の端末の通信の検査 (SASE) の出口	https://rdap.db.ripe.net/autnum/13150	https://en.wikipedia.org/wiki/Cato_Networks	2026-12-17
+13335	Cloudflare	WARP・Zero Trust の出口	https://rdap.arin.net/registry/autnum/13335	https://developers.cloudflare.com/cloudflare-one/traffic-controls/egress-policies/	2026-12-17
+13448	Forcepoint	会社の端末の通信の検査の出口	https://rdap.arin.net/registry/autnum/13448	https://www.forcepoint.com/product/secure-web-gateway-swg	2026-12-17
+14789	Cloudflare	WARP・Zero Trust の出口	https://rdap.arin.net/registry/autnum/14789	https://developers.cloudflare.com/cloudflare-one/traffic-controls/egress-policies/	2026-12-17
+15169	Google	端末に付属の VPN (VPN by Google) の出口。GCP は ip_ranges の gcp で別に見える	https://rdap.arin.net/registry/autnum/15169	https://www.gstatic.com/vpn/geofeed	2026-12-17
+22616	Zscaler	会社の端末の通信の検査 (ZIA) の出口	https://rdap.arin.net/registry/autnum/22616	https://www.zscaler.com/products-and-solutions/zscaler-internet-access	2026-12-17
+25605	Cisco Umbrella	会社の端末の通信の検査の出口	https://rdap.arin.net/registry/autnum/25605	https://umbrella.cisco.com/	2026-12-17
+36492	Google	端末に付属の VPN (VPN by Google) の出口。GCP は ip_ranges の gcp で別に見える	https://rdap.arin.net/registry/autnum/36492	https://www.gstatic.com/vpn/geofeed	2026-12-17
+36692	Cisco Umbrella	会社の端末の通信の検査の出口	https://rdap.arin.net/registry/autnum/36692	https://umbrella.cisco.com/	2026-12-17
+42465	Forcepoint	会社の端末の通信の検査の出口	https://rdap.db.ripe.net/autnum/42465	https://www.forcepoint.com/product/secure-web-gateway-swg	2026-12-17
+44444	Forcepoint	会社の端末の通信の検査の出口	https://rdap.db.ripe.net/autnum/44444	https://www.forcepoint.com/product/secure-web-gateway-swg	2026-12-17
+53444	Zscaler	会社の端末の通信の検査 (ZIA) の出口	https://rdap.arin.net/registry/autnum/53444	https://www.zscaler.com/products-and-solutions/zscaler-internet-access	2026-12-17
+53813	Zscaler	会社の端末の通信の検査 (ZIA) の出口	https://rdap.arin.net/registry/autnum/53813	https://www.zscaler.com/products-and-solutions/zscaler-internet-access	2026-12-17
+55256	Netskope	会社の端末の通信の検査の出口	https://rdap.arin.net/registry/autnum/55256	https://en.wikipedia.org/wiki/Netskope	2026-12-17
+62044	Zscaler	会社の端末の通信の検査 (ZIA) の出口	https://rdap.db.ripe.net/autnum/62044	https://www.zscaler.com/products-and-solutions/zscaler-internet-access	2026-12-17
+62654	Menlo Security	会社の端末の通信の検査の出口	https://rdap.arin.net/registry/autnum/62654	https://www.menlosecurity.com/	2026-12-17
+62907	Zscaler	会社の端末の通信の検査 (ZIA) の出口	https://rdap.arin.net/registry/autnum/62907	https://www.zscaler.com/products-and-solutions/zscaler-internet-access	2026-12-17
+132892	Cloudflare	WARP・Zero Trust の出口	https://rdap.apnic.net/autnum/132892	https://developers.cloudflare.com/cloudflare-one/traffic-controls/egress-policies/	2026-12-17
+137922	iboss	会社の端末の通信の検査の出口	https://rdap.apnic.net/autnum/137922	https://www.iboss.com/	2026-12-17
+138627	Cato Networks	会社の端末の通信の検査 (SASE) の出口	https://rdap.apnic.net/autnum/138627	https://en.wikipedia.org/wiki/Cato_Networks	2026-12-17
+202276	iboss	会社の端末の通信の検査の出口	https://rdap.db.ripe.net/autnum/202276	https://www.iboss.com/	2026-12-17
+202623	Cloudflare	WARP・Zero Trust の出口	https://rdap.db.ripe.net/autnum/202623	https://developers.cloudflare.com/cloudflare-one/traffic-controls/egress-policies/	2026-12-17
+209242	Cloudflare	WARP・Zero Trust の出口	https://rdap.db.ripe.net/autnum/209242	https://developers.cloudflare.com/cloudflare-one/traffic-controls/egress-policies/	2026-12-17
+395747	Cloudflare	WARP・Zero Trust の出口	https://rdap.arin.net/registry/autnum/395747	https://developers.cloudflare.com/cloudflare-one/traffic-controls/egress-policies/	2026-12-17
+396253	iboss	会社の端末の通信の検査の出口	https://rdap.arin.net/registry/autnum/396253	https://www.iboss.com/	2026-12-17

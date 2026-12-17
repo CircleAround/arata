@@ -1175,6 +1175,7 @@ func (e *Engine) registry(profileName string) *checks.Registry {
 	r.SetCloudRanges(e.ranges)
 	r.SetIPList(e.cfg.IPList)
 	r.SetOrgs(e.loadOrgs(profileName))
+	r.SetHosting(hostingList())
 	return r
 }
 

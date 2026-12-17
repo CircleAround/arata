@@ -102,6 +102,7 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	want.UserInactiveAccess.States = []string{"withdrawn", "suspended", "deleted"}
 	want.UserInactiveAccess.SuspectIPReasons, want.UserInactiveAccess.CloudRanges = []string{"waf_block", "probe", "sign_in_failure"}, true
 	want.UserInactiveAccess.RelayRanges, want.UserMultiSource.RelayRanges = true, true                                // ADR 0104
+	want.UserMultiSource.HighHosting = true                                                                           // ADR 0130
 	want.UserMultiSource.HighCountries, want.UserMultiSource.HighOrgs = 3, 8                                          // ADR 0129 の 7 節
 	want.UserInactiveAccess.StrongIPReasons, want.UserInactiveAccess.Anonymous = []string{"waf_block", "probe"}, true // ADR 0107
 	want.WAFManagedLabels.Labels = RecommendedWAFLabels                                                               // ADR 0106 の 3 節

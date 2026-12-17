@@ -21,6 +21,7 @@ import (
 // 決定 (ADR 0129 の 1 節・2 節):
 //   - 60 分の窓ごとに判定し、最も重い結果を採る。どの条件も IP が増えて軽くなることは無い
 //   - 組織 ≧ high_orgs なら high (広い送り元が high_wide 未満でも)。広い送り元 ≧ high_wide なら、クラウドか Tor があるか国 ≧ high_countries で high、どれでもなければ medium
+//   - high_hosting を書けば、広い送り元 ≧ high_wide で、ホスティングの事業者の AS 番号の IP が 1 つでもあれば high (ADR 0130)。中継の事業者の番号は数えない
 //   - 材料が 1 つでも欠けたら、広い送り元 ≧ high_wide は high のまま (今までの判定)。理由を data の origin.fallback・見出し・coverage.notes に出す
 //   - 中継の出口は全部で 1 組織で、国にもクラウドにも数えない (relay_ranges に依らない)。Tor の一覧にもあれば Tor と数える
 
@@ -36,6 +37,7 @@ const (
 	originIPsCut           = "ips_cut"
 	originWindowsMissing   = "windows_missing"
 	originRowsTruncated    = "rows_truncated"
+	originHosting          = "hosting_unreadable"
 )
 
 var originFallbackLabels = map[string]string{
@@ -49,6 +51,7 @@ var originFallbackLabels = map[string]string{
 	originIPsCut:           "IP が全部は残っていない",
 	originWindowsMissing:   "その日の 1 時間ごとの IP が残っていない",
 	originRowsTruncated:    "クエリが行の上限に当たり、送り元が全部は見えていない",
+	originHosting:          "ホスティングの事業者の一覧 (arata に埋め込んだ物) が読めない",
 }
 
 // OriginWarnDays は、組織と国の表の月の 1 日からこの日数を過ぎたら、期限 (origin_max_age) の前に知らせる日数 (ADR 0129 の 2 節)。
@@ -96,6 +99,9 @@ func (c UserMultiSource) originJudge(ctx context.Context, q store.Query, w colle
 	if s := originRangesState(c.Ranges, w.To, limit); s != "" {
 		j.missing = append(j.missing, s)
 	}
+	if c.Config.HighHosting && c.Hosting.Len() == 0 {
+		j.missing = append(j.missing, originHosting)
+	}
 	rows, err := q.MultiWindows(ctx, dates[0], dates[len(dates)-1])
 	if err != nil {
 		return nil, err
@@ -140,6 +146,7 @@ type originSpan struct {
 	wide            []string // 広い送り元か relay:<事業者> (昇順)
 	orgs, countries []string
 	cloud, tor      bool
+	hosting         []uint32 // ホスティングの事業者の AS 番号 (昇順。high_hosting のときだけ)
 	unresolved      bool
 }
 
@@ -148,7 +155,7 @@ type originVerdict struct {
 	j        *originJudge
 	w        originSpan
 	sev      Severity // 空なら、この判定では報告しない
-	by       []string // high を決めたもの (cloud・tor・countries・orgs・fallback)
+	by       []string // high を決めたもの (cloud・tor・hosting・countries・orgs・fallback)
 	fallback []string // 欠けていた材料
 	windows  int      // 見た窓の数
 }
@@ -184,7 +191,10 @@ func (j *originJudge) look(source string, start time.Time, ips []netip.Addr) ori
 		if j.orgs == nil {
 			continue
 		}
-		org, cc := j.orgs.Lookup(a)
+		asn, org, cc := j.orgs.LookupASN(a)
+		if j.c.Config.HighHosting && j.c.Hosting.Has(asn) && !slices.Contains(w.hosting, asn) {
+			w.hosting = append(w.hosting, asn)
+		}
 		if org != "" {
 			orgs[org] = true
 		}
@@ -193,6 +203,7 @@ func (j *originJudge) look(source string, start time.Time, ips []netip.Addr) ori
 		}
 		w.unresolved = w.unresolved || org == "" || cc == ""
 	}
+	slices.Sort(w.hosting)
 	w.n = min(len(wide), len(raw)) // まとめて数を増やさない (wideCount と同じ)
 	w.wide, w.orgs, w.countries = sortedMapKeys(wide), sortedMapKeys(orgs), sortedMapKeys(ccs)
 	return w
@@ -211,6 +222,9 @@ func (j *originJudge) judge(w originSpan, missing []string) originVerdict {
 	}
 	if wideEnough && w.tor {
 		v.by = append(v.by, "tor")
+	}
+	if wideEnough && len(w.hosting) > 0 {
+		v.by = append(v.by, "hosting")
 	}
 	if j.orgs != nil && wideEnough && len(w.countries) >= cfg.HighCountries {
 		v.by = append(v.by, "countries")
@@ -330,6 +344,9 @@ func (v *originVerdict) data() map[string]any {
 		out["orgs"], out["countries"] = len(v.w.orgs), len(v.w.countries)
 		out["org_names"], out["country_codes"] = list(v.w.orgs), list(v.w.countries)
 		out["attribution"] = iporgs.Attribution
+		if v.j.c.Config.HighHosting && v.j.c.Hosting.Len() > 0 {
+			out["hosting"], out["hosting_asns"] = len(v.w.hosting) > 0, append([]uint32{}, v.w.hosting...)
+		}
 	}
 	return out
 }
@@ -347,6 +364,9 @@ func (v *originVerdict) text(source string, hour time.Time) string {
 		}
 		if v.w.tor {
 			parts = append(parts, "Tor の出口を含む")
+		}
+		if len(v.w.hosting) > 0 {
+			parts = append(parts, "ホスティングの IP を含む")
 		}
 		if len(parts) > 0 {
 			b.WriteString("。")

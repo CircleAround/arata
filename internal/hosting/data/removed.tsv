@@ -1,0 +1,22 @@
+# 元の一覧から外す AS 番号 (ADR 0130)。理由は 2 つ: 家庭・携帯の接続の回線を持つ通信会社 / ip_ranges で別に見えていて、残りが貸し出しのサーバーだと確かめられない
+# AS 番号<TAB>名前<TAB>理由<TAB>番号の持ち主を確かめた頁<TAB>事業を確かめた頁<TAB>確かめた日 (UTC)
+8075	Microsoft Corporation	Azure は ip_ranges の azure で別に見える。残り (2026 年 12 月で IPv4 の約 19%) は貸し出しのサーバーだと確かめられない	https://rdap.arin.net/registry/autnum/8075	https://learn.microsoft.com/en-us/azure/virtual-network/service-tags-overview	2026-12-17
+8100	Splice Internet	家庭の光回線 (元の一覧の名前は QuadraNet。番号の持ち主が変わった)	https://rdap.apnic.net/autnum/8100	https://splice.au/	2026-12-17
+8477	Multimedia Polska Sp. z o.o.	テレビ・電話と一緒の家庭の回線	https://rdap.db.ripe.net/autnum/8477	https://www.multimedia.pl/	2026-12-17
+29465	MTN Nigeria	携帯と家庭の回線	https://www.peeringdb.com/asn/29465	https://www.mtn.ng/broadband/	2026-12-17
+36290	The Cable of St. Kitts	ケーブルテレビの家庭の回線	https://www.peeringdb.com/asn/36290	https://www.thecable.net/	2026-12-17
+36873	Airtel Networks Limited	携帯の回線 (ナイジェリア)	https://www.peeringdb.com/asn/36873	https://en.wikipedia.org/wiki/Airtel_Nigeria	2026-12-17
+37088	VDT Communications Limited	小売りのインターネット接続	https://www.peeringdb.com/asn/37088	https://vdtcomms.com/	2026-12-17
+37230	Swifttalk Limited	家庭のインターネット接続	https://www.peeringdb.com/asn/37230	https://www.swifttalk.net/	2026-12-17
+37280	Broadbased Communications Limited	家庭と会社の光回線	https://www.peeringdb.com/asn/37280	https://www.broadbased.net/	2026-12-17
+37347	NGCOM	家庭の光回線と無線の回線	https://www.peeringdb.com/asn/37347	https://ngcomnetworks.com/	2026-12-17
+37472	Nigerian Communications Satellite	衛星のブロードバンド	https://www.peeringdb.com/asn/37472	https://nigcomsat.gov.ng/	2026-12-17
+37521	Internet Solutions Nigeria Limited	家庭と会社の回線	https://www.peeringdb.com/asn/37521	https://isn.ng/	2026-12-17
+37714	Bitflux Communications Limited	携帯と固定のブロードバンド	https://www.peeringdb.com/asn/37714	https://www.bitfluxng.com/	2026-12-17
+42705	Talia Limited	衛星のブロードバンド	https://www.peeringdb.com/asn/42705	https://www.talia.net/	2026-12-17
+47205	Telia Lietuva, AB	家庭と携帯の回線	https://rdap.db.ripe.net/autnum/47205	https://en.wikipedia.org/wiki/Telia_Lietuva	2026-12-17
+53013	UFINET BRASIL S.A.	光回線 (FTTH)	https://www.peeringdb.com/asn/53013	https://www.ufinet.com/	2026-12-17
+132225	China Telecom	携帯の回線 (登録の名前が CHINATELECOM-QINGHAI-5G-NETWORK)	https://rdap.apnic.net/autnum/132225	https://rdap.apnic.net/autnum/132225	2026-12-17
+199129	Direct Connect (ISP) Ltd	家庭と会社の光回線	https://www.peeringdb.com/asn/199129	https://www.directconnectwales.co.uk/	2026-12-17
+263032	VERO S.A.	家庭と会社の光回線と携帯	https://www.peeringdb.com/asn/263032	https://querovero.com.br/	2026-12-17
+394330	LTD Broadband LLC (GigFire)	家庭の光回線と固定無線	https://www.peeringdb.com/asn/394330	https://gigfire.com/	2026-12-17

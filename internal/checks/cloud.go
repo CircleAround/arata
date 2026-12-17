@@ -2,6 +2,7 @@ package checks
 
 import (
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/hosting"
 	"github.com/CircleAround/arata/internal/iporgs"
 	"github.com/CircleAround/arata/internal/ipranges"
 )
@@ -77,6 +78,14 @@ func (r *Registry) SetIPList(l *config.IPList) {
 func (r *Registry) SetOrgs(t *iporgs.Table, unreadable bool) {
 	if c, ok := r.byName[userMultiSourceName].(UserMultiSource); ok {
 		c.Orgs, c.OrgsUnreadable = t, unreadable
+		r.byName[c.Name()] = c
+	}
+}
+
+// SetHosting は user_multi_source に、ホスティングの事業者の AS 番号の一覧 (ADR 0130) を渡す。nil なら読めなかった。
+func (r *Registry) SetHosting(l *hosting.List) {
+	if c, ok := r.byName[userMultiSourceName].(UserMultiSource); ok {
+		c.Hosting = l
 		r.byName[c.Name()] = c
 	}
 }

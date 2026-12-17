@@ -8,6 +8,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/checks"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/hosting"
 	"github.com/CircleAround/arata/internal/iporgs"
 	"github.com/CircleAround/arata/internal/report/schema"
 )
@@ -50,6 +51,15 @@ func (e *Engine) loadOrgs(profileName string) (*iporgs.Table, bool) {
 		e.orgs = t
 	})
 	return e.orgs, e.orgsUnreadable
+}
+
+// hostingList は埋め込んだホスティングの事業者の一覧 (ADR 0130)。読めなければ nil (user_multi_source が high のままにし、理由を coverage.notes に出す)。
+func hostingList() *hosting.List {
+	l, err := hosting.Load()
+	if err != nil {
+		return nil
+	}
+	return l
 }
 
 // IPOrgsSources は組織と国の表の、元の一覧ごとの版。nil なら nil。

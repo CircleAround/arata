@@ -201,6 +201,7 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"user_multi_source.new_within":                "作ったばかりの id (登録の時刻からの長さ。1h〜7d)。集計条件",
 	"user_multi_source.high_countries":            "high_wide 以上を high にするのを、クラウド・Tor の出口があるか、国がこれ以上のときに絞る (ほかは medium。組織と国の表 ip_orgs と ip_ranges が要る。材料が欠けたら high のまま)。high_orgs と一緒に書く。消せば絞らない。2〜64",
 	"user_multi_source.high_orgs":                 "1 時間の送り元の組織 (会社名) がこれ以上で high (広い送り元が high_wide 未満でも)。high_countries と一緒に書く。3〜64",
+	"user_multi_source.high_hosting":              "high_wide 以上で、ホスティング (VPS・レンタルサーバー) の事業者の IP を 1 つでも含めば high に残す (arata に埋め込んだ AS 番号の一覧。high_countries・high_orgs と一緒のときだけ書ける)。消せば見ない",
 	"user_multi_source.origin_max_age":            "組織と国の表の月の 1 日 (と Tor の一覧を取った日) からの期限。過ぎたら絞らず、今までの判定 (high) に戻す。31d〜92d",
 	"waf_managed_labels.sources":                  "マネージドのルールグループのラベルの件数を数える wafv2 のソースの id。空なら数えない (クエリは今の形のまま)。チェックではない (日の値 waf_label と coverage の waf_labels。ADR 0106)。集計条件",
 	"waf_managed_labels.labels":                   "数えるラベルの完全な名前 (awswaf: から。60 個まで)。雛形は ATP と ACFP の推奨 (入れていないグループのラベルは 0 のまま)。CloudFront の WebACL なら応答の検査のラベル (…:failed_login_response:high など) も足せる。集計条件",
@@ -309,13 +310,14 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 // suspect_ip_reasons と cloud_ranges も既定を持たない (X に何を使うかは、ip_list・ip_ranges を書いたかで変わる)。雛形には勧める値を書く。
 // 決定 (ADR 0104 の 3 節・4 節): 中継の出口の扱い (relay_ranges) も既定を持たない。雛形には true を書く。
 // 決定 (ADR 0129 の 7 節): 送り元の国と組織で high を絞る判定 (high_countries・high_orgs) も既定を持たない。雛形には 3 と 8 を書く (表を置くまでは high のまま)。
+// 決定 (ADR 0130): ホスティングの事業者の IP で high に残す判定 (high_hosting) も既定を持たない。雛形には true を書く。
 // 決定 (ADR 0107 の 2 節): X の強さ (strong_ip_reasons・anonymous) も既定を持たない。雛形には [waf_block, probe] と true を書き、
 // strong_ip_reasons は suspect_ip_reasons の部分集合なので、suspect_ip_reasons に waf_block・probe も書く (雛形の ip_list.reasons の 3 つ)。
 // 決定 (ADR 0117 の 6 節): dest_fanout の上げ方 (strong_ip_reasons・anonymous) も同じ値を雛形に書く (user_inactive_access の強い X と同じ送り元を強いとみなす)。
 // 決定 (ADR 0126 の 1 節): signin_session.near_prefix も既定を持たない。守りを弱める側の切り替えなので、雛形には false を書く (見えるようにするだけで、勧めない)。
 var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "signin_session.near_prefix": false, "user_inactive_access.states": []string{"withdrawn", "suspended", "deleted"},
 	"user_inactive_access.suspect_ip_reasons": []string{"waf_block", "probe", "sign_in_failure"}, "user_inactive_access.cloud_ranges": true,
-	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": 3, "user_multi_source.high_orgs": 8,
+	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": 3, "user_multi_source.high_orgs": 8, "user_multi_source.high_hosting": true,
 	"user_inactive_access.strong_ip_reasons": []string{"waf_block", "probe"}, "user_inactive_access.anonymous": true,
 	"waf_managed_labels.labels": RecommendedWAFLabels, "endpoint_denied_spike.statuses": []int{400, 401, 403, 422},
 	"dest_fanout.strong_ip_reasons": []string{"waf_block", "probe"}, "dest_fanout.anonymous": true}
@@ -339,7 +341,7 @@ var RecommendedWAFLabels = func() []string {
 
 // noDefaultOptional は既定を持たないが、書かなくてもチェックが skip しないパラメータ (書くまで、その材料を使わない)。
 var noDefaultOptional = map[string]bool{"signin_session.near_prefix": true, "user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,
-	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": true, "user_multi_source.high_orgs": true,
+	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": true, "user_multi_source.high_orgs": true, "user_multi_source.high_hosting": true,
 	"user_inactive_access.strong_ip_reasons": true, "user_inactive_access.anonymous": true,
 	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true}
 
