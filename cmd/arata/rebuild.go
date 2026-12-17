@@ -49,7 +49,8 @@ events・principals・principal_ips・metrics・snapshot_items は記録した�
 raw に無いもの (runs・findings・finding_events・meta・主体の状態 approved / baseline など) は、既定では既存の SQLite から引き継ぐ。
 既存の SQLite が無い・壊れているときは --from-scratch で raw だけから作る (findings は空になり、次の run で未解決のものが new として再報告される。
 主体は unknown、--baseline なら baseline)。利用者の ID と IP の組 (ADR 0131) も raw に無いので空になり、読み直すまでの日は、組を読むチェックが
-重い指摘を出さない・軽く出すことがある (run が USER_IP_UNAVAILABLE を警告する)。一時ファイルに作ってから入れ替え、元のファイルは audit.sqlite.bak に 1 世代残す。`,
+重い指摘を出さない・軽く出すことがある (run が USER_IP_UNAVAILABLE を警告する)。一時ファイルに作ってから入れ替え、元のファイルは audit.sqlite.bak に 1 世代残す
+(組を含むので、retention.user_ip_days の日数を過ぎたら run が消す)。`,
 		Run: func(ctx context.Context, _ []string) error {
 			if format != "text" && format != "json" {
 				return formatErr(format, "text|json")

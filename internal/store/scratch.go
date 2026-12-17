@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 // Scratch は dir:// のストアを一時ディレクトリへ複製したもの (試しの実行 `arata run --dry-run`。ADR 0049)。
@@ -59,20 +58,11 @@ func openScratch(dir, work string) (*Scratch, error) {
 
 // copyDatabase はロックを持った状態で dir の SQLite (と残っていれば -wal) を dst へ写す。
 func copyDatabase(dir, dst string) error {
-	lock, err := os.Open(filepath.Join(dir, "audit.lock"))
-	switch {
-	case err == nil:
-		defer lock.Close()
-		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-			if errors.Is(err, syscall.EWOULDBLOCK) {
-				return ErrLocked
-			}
-			return fmt.Errorf("store: lock: %w", err)
-		}
-		defer func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) }()
-	case !errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("store: %w", err)
+	release, err := lockExisting(dir)
+	if err != nil {
+		return err
 	}
+	defer release()
 	for _, name := range []string{dbFile, dbFile + "-wal"} {
 		if err := copyFile(filepath.Join(dir, name), filepath.Join(dst, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("store: %w", err)

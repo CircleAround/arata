@@ -74,7 +74,9 @@ func (l S3Location) URL(rel string) string { return "s3://" + l.Bucket + "/" + l
 // s3Object は開始時に見たオブジェクト。etag が空なら S3 に無かった。
 type s3Object struct {
 	etag string
-	sum  [sha256.Size]byte
+	// version は版の ID (バージョニングが無効なら空)。
+	version string
+	sum     [sha256.Size]byte
 }
 
 // S3 は s3:// バックエンド。実行のたびに一時ディレクトリへ出し入れする作業用の複製で、読み書きは Dir がそのまま担う (ADR 0034)。
@@ -349,7 +351,7 @@ func download(ctx context.Context, api S3API, loc S3Location, rel, path string) 
 		os.Remove(path)
 		return s3Object{}, fmt.Errorf("%w: %s", ErrObjectTooLarge, key)
 	}
-	o := s3Object{etag: aws.ToString(out.ETag)}
+	o := s3Object{etag: aws.ToString(out.ETag), version: aws.ToString(out.VersionId)}
 	copy(o.sum[:], h.Sum(nil))
 	return o, nil
 }

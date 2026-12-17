@@ -326,7 +326,8 @@ arata rebuild                                 # raw JSONL から audit.sqlite �
 - `allowlist.yaml` は人が承認したものだけを書く
 - `audit.sqlite` が壊れた・失われたときは `arata rebuild` で raw JSONL から作り直す。runs・findings (ack / snooze を含む)・主体の状態は raw に無いので
   既存の SQLite から引き継ぐ。SQLite が読めなければ `--from-scratch` (findings は空から作るので、次の run で未解決のものが全部 new として再報告される。
-  主体は unknown、`--baseline` なら baseline。利用者の ID と IP の組も空からで、読み直すまでの日は関係するチェックが `USER_IP_UNAVAILABLE` を警告する)。元のファイルは `audit.sqlite.bak` に残る (設計書 5-4、ADR 0033)
+  主体は unknown、`--baseline` なら baseline。利用者の ID と IP の組も空からで、読み直すまでの日は関係するチェックが `USER_IP_UNAVAILABLE` を警告する)。元のファイルは `audit.sqlite.bak` に残り、`retention.user_ip_days` の日数を過ぎたら run が消す (設計書 5-4、ADR 0033・0131)
+- 利用者の ID と IP の組を溜めていた前の版から上げたら、`arata purge-user-ip` で溜まった分を数え、持ち主の OK の後に人が消す。既定は数えるだけで、何も書かない (手順は `docs/purge-user-ip.md`、ADR 0131)
 
 ### 承認と未対応の整理
 

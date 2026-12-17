@@ -79,3 +79,15 @@ func dumpTable(db *sql.DB, table string) ([]string, error) {
 	sort.Strings(lines)
 	return lines, rows.Err()
 }
+
+// ClearFindings は <dir>/audit.sqlite の指摘の表を空にする。次の評価では全部が新規になり、その場で計算した重大度と data が出る
+// (既にある指摘が「継続中」になると、前回の重大度と data がそのまま返り、判定の違いが見えない)。
+func ClearFindings(dir string) error {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "audit.sqlite")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = db.Exec(`DELETE FROM finding_events; DELETE FROM finding_actions; DELETE FROM findings`)
+	return err
+}

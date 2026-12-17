@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/CircleAround/arata/internal/record"
 )
@@ -31,6 +32,8 @@ type RebuildOptions struct {
 	// UserIPKeepFrom は、利用者の ID と IP の組 (ADR 0131) を残す最初の日 (YYYY-MM-DD)。前の版が metrics に書いた組は、この日以後のものだけを引き継ぐ。
 	// 空なら metrics からは写さない。
 	UserIPKeepFrom string
+	// Now は audit.sqlite.bak の期限を数え始める時刻 (ゼロなら今)。
+	Now time.Time
 }
 
 // RebuildResult は Rebuild の結果。
@@ -82,7 +85,8 @@ const maxLineWarnings = 20
 //
 // 決定: raw 由来のテーブル (events・principals・principal_ips・metrics・snapshot_items) は、記録したときと同じ規則で入れ直す。
 // raw に無いもの (runs・findings・finding_events・finding_actions・meta・principals.status) は、既定では既存の SQLite から引き継ぐ (移行を通してから読む)。
-// 一時ファイルに作ってから入れ替えるので、途中で失敗しても元は変わらない。元のファイルは audit.sqlite.bak に 1 世代残す。
+// 一時ファイルに作ってから入れ替えるので、途中で失敗しても元は変わらない。元のファイルは audit.sqlite.bak に 1 世代残す
+// (利用者の ID と IP の組を含むので、その期限を過ぎたら run が消す。ExpireRebuildBackup。ADR 0131)。
 func Rebuild(ctx context.Context, dir string, o RebuildOptions) (*RebuildResult, error) {
 	if o.Baseline && !o.FromScratch {
 		return nil, errors.New("store: --baseline is only for --from-scratch (rebuild keeps the principals' status otherwise)")
@@ -165,8 +169,11 @@ func Rebuild(ctx context.Context, dir string, o RebuildOptions) (*RebuildResult,
 	// 入れ替え。元のファイルは .bak にハードリンク (無理ならコピー) してから、一時ファイルを rename で上書きする (どの時点で止まっても audit.sqlite がある)
 	if hasDB {
 		bak := dbPath + ".bak"
-		removeDB(bak)
-		if err := linkOrCopy(dbPath, bak); err != nil {
+		now := o.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		if err := keepRebuildBackup(dbPath, now); err != nil {
 			return nil, err
 		}
 		// 引き継ぎでは閉じた時点で -wal は書き戻されて消えている。--from-scratch で開かなかったときは、元の -wal を .bak の側へ移す

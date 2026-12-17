@@ -31,11 +31,10 @@ func (e *Engine) prepareUserIPs(ctx context.Context, now time.Time) error {
 		return nil // 検証を通していない設定 (テスト)。消す範囲が決まらない
 	}
 	e.userIPFrom = userIPKeepFrom(e.cfg, now)
-	err := e.st.PrepareUserIPs(ctx, store.UserIPKeep{From: e.userIPFrom, PartsQuery: cwlogs.ActivityPartsQuery,
-		PartsFrom: cwlogs.DayStart(now).AddDate(0, 0, -e.cfg.UserIPPartsDays()).Format(record.DateLayout)})
-	if err != nil {
+	if err := e.st.PrepareUserIPs(ctx, userIPKeep(e.cfg, now)); err != nil {
 		return fmt.Errorf("user ID x IP pairs: %w", err)
 	}
+	e.sweepUserIPFiles(now)
 	return nil
 }
 

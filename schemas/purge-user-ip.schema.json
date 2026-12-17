@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:arata:schema:purge-user-ip:1",
+  "title": "purge-user-ip",
+  "description": "arata purge-user-ip --format json の出力。前の版が溜めた利用者の ID と IP の組の件数と、消す前と後の判定の比較。ID・IP は持たない",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "purge-user-ip"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "store": {
+      "type": "string"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "count",
+        "purge",
+        "nothing",
+        "restore_check",
+        "restore"
+      ]
+    },
+    "places": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/purgePlace"
+      }
+    },
+    "comparison": {
+      "$ref": "#/$defs/purgeComparison"
+    },
+    "backup": {
+      "$ref": "#/$defs/purgeBackup"
+    },
+    "previous_versions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/purgeVersion"
+      }
+    },
+    "removed_rebuild_backup": {
+      "type": "boolean"
+    },
+    "restored_files": {
+      "type": "integer"
+    },
+    "replaced_database": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "schema_version",
+    "store",
+    "action",
+    "places",
+    "removed_rebuild_backup"
+  ],
+  "$defs": {
+    "purgeBackup": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "delete_after": {
+          "type": "string"
+        },
+        "files": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "delete_after",
+        "files"
+      ]
+    },
+    "purgeCheck": {
+      "type": "object",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "same": {
+          "type": "integer"
+        },
+        "different": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "check",
+        "same",
+        "different"
+      ]
+    },
+    "purgeComparison": {
+      "type": "object",
+      "properties": {
+        "same": {
+          "type": "boolean"
+        },
+        "coverage_same": {
+          "type": "boolean"
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/purgeCheck"
+          }
+        }
+      },
+      "required": [
+        "same",
+        "coverage_same",
+        "profiles",
+        "checks"
+      ]
+    },
+    "purgeMetric": {
+      "type": "object",
+      "properties": {
+        "metric": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer"
+        },
+        "oldest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "metric",
+        "rows"
+      ]
+    },
+    "purgePlace": {
+      "type": "object",
+      "properties": {
+        "place": {
+          "type": "string",
+          "enum": [
+            "metrics",
+            "raw",
+            "rebuild_backup"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "counted",
+            "absent",
+            "unreadable"
+          ]
+        },
+        "rows": {
+          "type": "integer"
+        },
+        "oldest": {
+          "type": "string"
+        },
+        "files": {
+          "type": "integer"
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/purgeMetric"
+          }
+        }
+      },
+      "required": [
+        "place",
+        "state",
+        "rows",
+        "metrics"
+      ]
+    },
+    "purgeVersion": {
+      "type": "object",
+      "properties": {
+        "object": {
+          "type": "string"
+        },
+        "version_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "object",
+        "version_id"
+      ]
+    }
+  }
+}

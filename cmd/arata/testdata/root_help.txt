@@ -23,26 +23,27 @@ Usage:
   arata [command]
 
 Available Commands:
-  ack         finding を acked にする (再報告しないが review の未対応一覧には残る。high・critical は --force --reason が要る)
-  ai          AI (LLM) 向けの使い方 (arata help ai と同じ。最初に読む)
-  approve     finding の主体を allowlist.yaml に追記し、finding を resolved にする (人が判断して実行する)
-  collect     収集だけを行いストアへ反映する (--incremental で、位置から続きだけ)
-  config      設定の雛形を書き出す / 雛形と比べる (config init)、設定と allowlist をオフラインで検査する (config check)、読み取り専用ロールに渡す値を出す (config role-params)
-  doctor      権限・ロググループ・形式プロファイルの解釈率を検査する (問題があれば終了コード 2)
-  evaluate    収集せずにチェックを走らせ、レポートを出す
-  help        コマンドのヘルプ (arata help ai で AI 向けの使い方、arata help schema で出力の JSON Schema)
-  init        ストアを作り、設定を検証し、ベースラインを収集する (findings は出さない)
-  iporgs      IP の組織 (AS の会社名) と国の表 (ip_orgs) を、手元に取った DB-IP Lite の一覧からまとめる (iporgs build)
-  ipranges    クラウドの事業者の IP の範囲と中継・匿名のネットワークの出口の一覧 (ip_ranges) を、手元に取った公開の一覧からまとめる (ipranges build)
-  profiles    プロファイルごとに実際に効いているチェックとパラメータ (由来: overrides / checks: / 既定値) を表示する
-  rebuild     raw JSONL の原本から audit.sqlite を作り直す (findings・runs・主体の状態は既存の SQLite から引き継ぐ)
-  repo        監査を回すリポジトリ (GitHub Actions で arata と aratam を定時に動かす) の一式を書き出す (repo init) / 一式と GitHub の設定を、読むだけで確かめる (repo check)
-  report      最後の run / evaluate のレポートを出す。--from / --to (または --month) で期間レポート
-  resolve     finding を resolved にする (再び観測されたら new として報告)
-  review      未対応 (open / acked) の finding を一覧する (対話なし。approve できるものは対象を示す)
-  run         collect → evaluate → report を実行する
-  schema      機械が読む出力 (--format json、report.json) の JSON Schema を出す (引数なしで名前の一覧)
-  snooze      finding を期日まで沈黙させる (--until。期日以降の再観測で new として再報告)
+  ack           finding を acked にする (再報告しないが review の未対応一覧には残る。high・critical は --force --reason が要る)
+  ai            AI (LLM) 向けの使い方 (arata help ai と同じ。最初に読む)
+  approve       finding の主体を allowlist.yaml に追記し、finding を resolved にする (人が判断して実行する)
+  collect       収集だけを行いストアへ反映する (--incremental で、位置から続きだけ)
+  config        設定の雛形を書き出す / 雛形と比べる (config init)、設定と allowlist をオフラインで検査する (config check)、読み取り専用ロールに渡す値を出す (config role-params)
+  doctor        権限・ロググループ・形式プロファイルの解釈率を検査する (問題があれば終了コード 2)
+  evaluate      収集せずにチェックを走らせ、レポートを出す
+  help          コマンドのヘルプ (arata help ai で AI 向けの使い方、arata help schema で出力の JSON Schema)
+  init          ストアを作り、設定を検証し、ベースラインを収集する (findings は出さない)
+  iporgs        IP の組織 (AS の会社名) と国の表 (ip_orgs) を、手元に取った DB-IP Lite の一覧からまとめる (iporgs build)
+  ipranges      クラウドの事業者の IP の範囲と中継・匿名のネットワークの出口の一覧 (ip_ranges) を、手元に取った公開の一覧からまとめる (ipranges build)
+  profiles      プロファイルごとに実際に効いているチェックとパラメータ (由来: overrides / checks: / 既定値) を表示する
+  purge-user-ip 前の版が溜めた、利用者の ID と IP の組を数える (--apply で消す。--restore で控えから戻す)
+  rebuild       raw JSONL の原本から audit.sqlite を作り直す (findings・runs・主体の状態は既存の SQLite から引き継ぐ)
+  repo          監査を回すリポジトリ (GitHub Actions で arata と aratam を定時に動かす) の一式を書き出す (repo init) / 一式と GitHub の設定を、読むだけで確かめる (repo check)
+  report        最後の run / evaluate のレポートを出す。--from / --to (または --month) で期間レポート
+  resolve       finding を resolved にする (再び観測されたら new として報告)
+  review        未対応 (open / acked) の finding を一覧する (対話なし。approve できるものは対象を示す)
+  run           collect → evaluate → report を実行する
+  schema        機械が読む出力 (--format json、report.json) の JSON Schema を出す (引数なしで名前の一覧)
+  snooze        finding を期日まで沈黙させる (--until。期日以降の再観測で new として再報告)
 
 Flags:
   -c, --config string   設定ファイル (YAML)。省略時は環境変数 ARATA_CONFIG、無ければ ./arata.yaml

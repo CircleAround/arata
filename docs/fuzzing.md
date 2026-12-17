@@ -139,6 +139,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzRequestUserValidate` | 設定の `request.user_id`・`request.auth`・`request.signup` の正規表現 (ADR 0052・0098) | 受け付けた正規表現は RE2 で読め、決まった名前のキャプチャだけを持ち (必須のものがある。by は 2 つとも)、どの入力に対しても一致が入力の終わりで終わる (行の途中の同じ並びを読まない) |
 | `internal/collect/account` | `FuzzParseCredentialReport` | 認証情報レポートの CSV | 行の形 (日時は RFC 3339 の UTC か空、キーは 2 本まで) |
 | | `FuzzWAFStatementBasis` | WAF のルールの文 (And・Or・Not の木。利用者が決める) | 前提の葉 (国・IP セット・Host 名) を含む木だけが前提か前提の一部になる。パスの葉だけの木はパス。Not を 2 つ重ねても変わらない (ADR 0084) |
+| `internal/store` | `FuzzFilterUserIPs` | 原本 (raw) の行 (途中で切れた行を含む) | `purge-user-ip` が、組と読める行を 1 つも残さず、組でないと読める行を 1 バイトも変えず、同じ順で残す。除いた数と残した数の和は元の行の数。2 度かけても同じ (ADR 0131) |
 | `internal/repoinit` | `FuzzFiles` | `arata repo init` の引数 (YAML・HCL・シェル・Markdown に入る。チャンネル ID の引数を含む) | 形を通らない引数では 1 つも書かない。形を通れば、ワークフローは YAML として読め、参照する秘密は決まった 3 つだけで、値は決まった場所にだけ入る。チャンネル ID が足りなければ、空で書き出さずに足りない引数を返す (ADR 0059・0060) |
 | | `FuzzLineDiff` | 今ある一式のファイル (利用者のもの) | 行の差分に、制御文字と不正な UTF-8 が残らない |
 | | `FuzzWorkflowSecrets` | ワークフローの YAML (利用者のリポジトリ) | 返す秘密の名前は、形の合うものだけ・重複なし・名前の順で、入力に現れるものだけ (ADR 0060) |

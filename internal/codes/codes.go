@@ -40,6 +40,10 @@ const (
 	CheckIdle              = "CHECK_IDLE"
 	CheckNoInput           = "CHECK_NO_INPUT"
 	UserIPUnavailable      = "USER_IP_UNAVAILABLE"
+	UserIPPurgeDiffers     = "USER_IP_PURGE_DIFFERS"
+	UserIPPurgeFailed      = "USER_IP_PURGE_FAILED"
+	UserIPBackupOverdue    = "USER_IP_BACKUP_OVERDUE"
+	RebuildBackupExpired   = "REBUILD_BACKUP_EXPIRED"
 	ReportNotFound         = "REPORT_NOT_FOUND"
 	SourceCatchup          = "SOURCE_CATCHUP"
 	SourceCatchupTruncated = "SOURCE_CATCHUP_TRUNCATED"
@@ -180,6 +184,10 @@ var All = []Code{
 	{AllowlistMissing, arataOnly, "allowlist のファイルが無く、空として扱った (警告)"},
 	{RebuildWarning, arataOnly, "rebuild の警告 (読み飛ばした行など)"},
 	{RebuiltFromScratch, arataOnly, "raw だけから作り直した。次の run で未解決の指摘がすべて new として再報告される (警告)"},
+	{RebuildBackupExpired, arataOnly, "rebuild の残した audit.sqlite.bak が retention.user_ip_days より古いので消した (INFO)。消せなければ警告 (ADR 0131)"},
+	{UserIPPurgeDiffers, arataOnly, "purge-user-ip: 消した後の判定が、消す前と違う。何も消していない (--apply なら終了コード 2、数えるだけなら警告。ADR 0131)"},
+	{UserIPPurgeFailed, arataOnly, "purge-user-ip: 消す・戻すのを断った (バージョニングが無効・控えが使えない)、または途中で止まった (もう一度流せば続きになる。ADR 0131)"},
+	{UserIPBackupOverdue, arataOnly, "purge-user-ip の控えが、消す日を過ぎて残っている・途中で止まった控えがある (警告。利用者の ID と IP の組が残っている。ADR 0131)"},
 	{RolePolicyLarge, arataOnly, "config role-params の一覧で、読み取り専用ロールのインラインポリシーが IAM の上限に近い・超える見込み (警告。値は出す)"},
 	{RepoSetDiffers, arataOnly, "監査を回すリポジトリの一式が、この版の一式と揃っていない (生成物の違い・残りもの・ワークフローの使う秘密・アカウントの設定が無い。repo check)"},
 	{RepoNotifyMismatch, arataOnly, "aratam.yaml が、一式のワークフローの渡す秘密 (bot トークン) で送る設定でない (repo check)"},
