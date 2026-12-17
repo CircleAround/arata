@@ -80,7 +80,8 @@ func TestHostingMatchesNumberOnly(t *testing.T) {
 	}
 }
 
-// 埋め込んだ一覧で、国内の VPS の番号は high、中継の番号は medium。
+// 埋め込んだ一覧で、国内の VPS の番号は high、中継の番号と Google・Microsoft の番号は medium。
+// Google・Microsoft の番号でも、ip_ranges の GCP・Azure の範囲の IP は、今までどおりクラウドとして high。
 func TestHostingEmbeddedList(t *testing.T) {
 	l, err := hosting.Load()
 	if err != nil {
@@ -91,18 +92,23 @@ func TestHostingEmbeddedList(t *testing.T) {
 	for _, d := range []string{iporgs.DatasetASN, iporgs.DatasetCountry} {
 		body += "#source\t" + d + "\t2026-10\t" + d + "-2026-10.csv.gz\t" + sha + "\n"
 	}
-	body += "#names\n9371\tExample VPS\n13335\tExample Relay\n64500\tExample Telecom\n#ipv4\n10.0.0.0\t64500\tJP\n10.8.0.0\t9371\tJP\n10.9.0.0\t13335\tJP\n10.10.0.0\t\t\n#ipv6\n2001:db8::\t64500\tJP\n"
+	body += "#names\n8075\tExample Cloud M\n9371\tExample VPS\n13335\tExample Relay\n15169\tExample Cloud G\n64500\tExample Telecom\n#ipv4\n10.0.0.0\t64500\tJP\n10.8.0.0\t9371\tJP\n10.9.0.0\t13335\tJP\n10.10.0.0\t15169\tJP\n10.11.0.0\t8075\tJP\n10.12.0.0\t\t\n198.51.100.0\t8075\tJP\n198.51.100.128\t\t\n203.0.113.0\t15169\tJP\n203.0.113.128\t\t\n#ipv6\n2001:db8::\t64500\tJP\n"
 	tb, err := iporgs.Parse(strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	u := hostingCheck(t)
 	u.Hosting, u.Orgs = l, tb
-	for n, want := range map[int]Severity{8: High, 9: Medium} {
+	for ip, by := range map[string]string{"10.8.0.1": "hosting", "10.9.0.1": "", "10.10.0.1": "", "10.11.0.1": "", "198.51.100.1": "cloud", "203.0.113.1": "cloud"} {
 		st := newStore(t)
-		putOrigin(t, st, originDay, "app", "user:1", false, originWin{originAt(2), orgIPs(0, 1, 2, 3, n)})
-		if o := evaluate(t, u, st, nil)["user:1|"+originDay]; o.Severity != want {
-			t.Errorf("10.%d: %s %+v", n, o.Severity, o.Data["origin"])
+		putOrigin(t, st, originDay, "app", "user:1", false, originWin{originAt(2), append(orgIPs(0, 1, 2, 3), ip)})
+		want := Medium
+		if by != "" {
+			want = High
+		}
+		o := evaluate(t, u, st, nil)["user:1|"+originDay]
+		if o.Severity != want || strings.Join(originOf(t, o)["decided_by"].([]string), ",") != by {
+			t.Errorf("%s: %s %+v", ip, o.Severity, o.Data["origin"])
 		}
 	}
 }

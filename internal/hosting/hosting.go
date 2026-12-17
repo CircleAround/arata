@@ -3,7 +3,7 @@
 // 一覧は data/ の 4 つのファイルから作る: 元 + 足す − 外す − 中継。
 //   - bad-asn-list.csv: <https://github.com/brianhama/bad-asn-list> (MIT。著作権とライセンスの文は bad-asn-list.LICENSE)
 //     のコミット b825d2e0e09684842599b75881fc76cb42f0e8c6 の物をそのまま置く (手で直さない)
-//   - added.tsv: arata が足した番号 (おもに国内の事業者)。removed.tsv: 元の一覧から外す番号 (家庭・携帯の回線を持つ通信会社)
+//   - added.tsv: arata が足した番号 (おもに国内の事業者)。removed.tsv: 元の一覧から外す番号 (家庭・携帯の回線を持つ通信会社と、ip_ranges で別に見える Microsoft)
 //   - relay.tsv: 中継・検査の出口の事業者。ホスティングの一覧にもあれば、こちらを優先して外す
 //
 // 決定 (ADR 0130): 照合は AS 番号だけ。会社名には広げない (同じ会社が家庭の回線も持つことがある)。

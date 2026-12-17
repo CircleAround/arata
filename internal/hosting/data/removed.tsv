@@ -1,5 +1,6 @@
-# 元の一覧から外す、家庭・携帯の接続の回線を持つ通信会社の AS 番号 (ADR 0130)
+# 元の一覧から外す AS 番号 (ADR 0130)。理由は 2 つ: 家庭・携帯の接続の回線を持つ通信会社 / ip_ranges で別に見えていて、残りが貸し出しのサーバーだと確かめられない
 # AS 番号<TAB>名前<TAB>理由<TAB>番号の持ち主を確かめた頁<TAB>事業を確かめた頁<TAB>確かめた日 (UTC)
+8075	Microsoft Corporation	Azure は ip_ranges の azure で別に見える。残り (2026 年 12 月で IPv4 の約 19%) は貸し出しのサーバーだと確かめられない	https://rdap.arin.net/registry/autnum/8075	https://learn.microsoft.com/en-us/azure/virtual-network/service-tags-overview	2026-12-17
 8100	Splice Internet	家庭の光回線 (元の一覧の名前は QuadraNet。番号の持ち主が変わった)	https://rdap.apnic.net/autnum/8100	https://splice.au/	2026-12-17
 8477	Multimedia Polska Sp. z o.o.	テレビ・電話と一緒の家庭の回線	https://rdap.db.ripe.net/autnum/8477	https://www.multimedia.pl/	2026-12-17
 29465	MTN Nigeria	携帯と家庭の回線	https://www.peeringdb.com/asn/29465	https://www.mtn.ng/broadband/	2026-12-17

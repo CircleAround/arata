@@ -62,6 +62,9 @@ func TestEmbeddedLists(t *testing.T) {
 		9370: true, 9371: true, 131965: true, 132203: true, // 国内の VPS と Tencent
 		9009: true, 212238: true, 60068: true, // サーバーも貸し、VPN の出口にも使われる番号は残す (ADR 0130)
 		13335: false, 42465: false, // 中継を優先
+		15169: false, 36492: false, // Google (VPN by Google の出口。GCP は ip_ranges で見る)
+		8075:  false,             // Microsoft (Azure は ip_ranges で見る)
+		16509: true, 14618: true, // Amazon は残す
 		29465: false,              // 通信会社
 		0:     false, 4713: false, // 分からない番号・一覧に無い番号
 	} {

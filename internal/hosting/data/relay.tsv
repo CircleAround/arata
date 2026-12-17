@@ -5,8 +5,10 @@
 13335	Cloudflare	WARP・Zero Trust の出口	https://rdap.arin.net/registry/autnum/13335	https://developers.cloudflare.com/cloudflare-one/traffic-controls/egress-policies/	2026-12-17
 13448	Forcepoint	会社の端末の通信の検査の出口	https://rdap.arin.net/registry/autnum/13448	https://www.forcepoint.com/product/secure-web-gateway-swg	2026-12-17
 14789	Cloudflare	WARP・Zero Trust の出口	https://rdap.arin.net/registry/autnum/14789	https://developers.cloudflare.com/cloudflare-one/traffic-controls/egress-policies/	2026-12-17
+15169	Google	端末に付属の VPN (VPN by Google) の出口。GCP は ip_ranges の gcp で別に見える	https://rdap.arin.net/registry/autnum/15169	https://www.gstatic.com/vpn/geofeed	2026-12-17
 22616	Zscaler	会社の端末の通信の検査 (ZIA) の出口	https://rdap.arin.net/registry/autnum/22616	https://www.zscaler.com/products-and-solutions/zscaler-internet-access	2026-12-17
 25605	Cisco Umbrella	会社の端末の通信の検査の出口	https://rdap.arin.net/registry/autnum/25605	https://umbrella.cisco.com/	2026-12-17
+36492	Google	端末に付属の VPN (VPN by Google) の出口。GCP は ip_ranges の gcp で別に見える	https://rdap.arin.net/registry/autnum/36492	https://www.gstatic.com/vpn/geofeed	2026-12-17
 36692	Cisco Umbrella	会社の端末の通信の検査の出口	https://rdap.arin.net/registry/autnum/36692	https://umbrella.cisco.com/	2026-12-17
 42465	Forcepoint	会社の端末の通信の検査の出口	https://rdap.db.ripe.net/autnum/42465	https://www.forcepoint.com/product/secure-web-gateway-swg	2026-12-17
 44444	Forcepoint	会社の端末の通信の検査の出口	https://rdap.db.ripe.net/autnum/44444	https://www.forcepoint.com/product/secure-web-gateway-swg	2026-12-17

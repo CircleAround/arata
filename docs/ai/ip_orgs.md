@@ -97,9 +97,9 @@ finding の data の `origin` が、重大度を決めた 1 時間の値。見�
 `high_hosting: true` のとき、広い送り元が `high_wide` 以上で、VPS・レンタルサーバー・クラウドの事業者の IP を 1 つでも含めば high に残す (ADR 0130)。
 
 - 一覧は **AS 番号**の並びで、arata に埋め込んである (取りに行かない。更新は arata の版上げ)。照合は番号だけで、会社名が同じでも一覧に無い番号は当たらない
-- 中継・検査の出口 (Cloudflare・Zscaler など) は数えない。M247・Datacamp のように VPN の会社も借りるホスティングは数えるので、VPN の利用者が high になることがある
+- 中継・検査の出口 (Cloudflare・Zscaler・Google の端末に付属の VPN など) は数えない。GCP と Azure は、番号でなく `ip_ranges` の範囲で見る (`cloud`)。M247・Datacamp のように VPN の会社も借りるホスティングは数えるので、VPN の利用者が high になることがある
 - 当たったことは、悪い利用者だという意味ではない。会社の VPN の出口をホスティングに置く正規の利用者もいる (対処は `arata help ai playbook user_multi_source`)
-- 元の一覧は [brianhama/bad-asn-list](https://github.com/brianhama/bad-asn-list) (コミット `b825d2e0e09684842599b75881fc76cb42f0e8c6`)。arata が番号を足し、通信会社と中継の番号を外している。
+- 元の一覧は [brianhama/bad-asn-list](https://github.com/brianhama/bad-asn-list) (コミット `b825d2e0e09684842599b75881fc76cb42f0e8c6`)。arata が番号を足し、通信会社・中継・Microsoft の番号を外している。
   足した・外した番号の理由と確かめた頁は、arata のリポジトリの `internal/hosting/data` にある。元の一覧の著作権とライセンス:
 
 ```text

@@ -16,7 +16,7 @@
   - 会社が `high_orgs` 以上なら high (広い送り元が `high_wide` 未満でも)
   - 広い送り元が `high_wide` 以上で、クラウドの 4 社か Tor の出口が 1 つでもある、または国が `high_countries` 以上なら high。どれでもなければ medium
   - `high_hosting: true` (ADR 0130。雛形の値) なら、広い送り元が `high_wide` 以上で、ホスティング (VPS・レンタルサーバー) の事業者の IP を 1 つでも含むときも high。
-    arata に埋め込んだ AS 番号の一覧で見る。中継・検査の出口 (Cloudflare・Zscaler など) は数えない
+    arata に埋め込んだ AS 番号の一覧で見る。中継・検査の出口 (Cloudflare・Zscaler・Google の端末に付属の VPN など) は数えない
   - 材料 (組織と国の表 `ip_orgs`・`ip_ranges`・その日の窓の IP) が 1 つでも欠けたら high のまま。理由は見出し・data の `origin.fallback`・coverage.notes に出る (`arata help ai ip_orgs`)
   - 中継の出口は全部で 1 つの会社とし、国にもクラウドにも数えない。critical の条件は変わらない
 - 下限より下は報告しない。平常帯は持たない (利用者ごとの送り元の履歴を持たない)。閾値は全体の分布から決める (下の「閾値の見直し」)
