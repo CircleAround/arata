@@ -206,6 +206,10 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
   上限に当たった分数と時の数・当たった行と数えた行の件数を、`coverage.formats[].queries[]` と run の stats の `queries` に出す。WARN (`AGGREGATE_TRUNCATED`) は収集の終わりに
   クエリごとに 1 行で、`waf_blocks` を先に出す (範囲ごとの内訳は INFO)。切れた分数は部分の行にも書き添え、日の値 `waf_blocks_truncated`・`waf_challenges_truncated`
   (key なし。その日の、上限に当たった範囲の分数。当たった日だけ) にする。報告は窓に重なる日の分を `coverage.truncated_days[]` に出す (前の回の収集で切れた分も見える)
+- 決定 (時の中を分けて読む。ADR 0132 の 2〜4 節): `collect: hourly` の `waf_blocks`・`waf_challenges` は、前の時の行数で 60・10・5 分の幅を選んで流し、上限に当たった区間だけを
+  半分に割って引き直す (下限 1 分 15 秒。引き直しはクエリと時ごとに合計 20 分ぶんまで。60 分で当たったときは 10 分ずつで引き直す)。部分の行は 1 時間に 1 つのままで、`waf_blocks` は同じ軸の行の
+  件数を足し、`waf_challenges` は日の値に使う組ごとの件数と IP の集合にする (IP ごとの件数・生のパス・解いた時刻は残さない)。前の版の部分の行は行ごとに見分けて、混ざっても同じ値になる。
+  `waf_challenges` は解いた行を先に並べ、上限に当たっても残す
 - 決定 (カウントの一致): Insights は JSON の配列を `name.0.field` に平坦化し、group by できる (2026-11 に sandbox の実ログで確認)。トップレベルの `nonTerminatingMatchingRules` は先頭 3 個、
   `ruleGroupList` は先頭 8 グループ (各グループの中の `nonTerminatingMatchingRules` は先頭 1 個) を group by に並べて 1 回のスキャンで取り、Go で分解する。
   グループ全体を COUNT にした場合はトップレベルに WebACL 上のルール名が出て、グループの中の 1 ルールを COUNT に上書きした場合は `ruleGroupList.N.nonTerminatingMatchingRules` に中のルール名が出る (実ログで確認)。

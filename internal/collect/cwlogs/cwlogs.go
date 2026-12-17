@@ -897,7 +897,7 @@ func (c *Collector) splitRange(ctx context.Context, q MergedQuery, from, to time
 	if span > minSplit && mid.After(from) && mid.Before(to) {
 		c.Logger.Info("aggregate hit row limit; splitting the range", "source", c.src.ID, "query", q.Name,
 			"from", from.Format(time.RFC3339), "to", to.Format(time.RFC3339))
-		c.use(q).stat.RereadMinutes += readSpan{from, to}.minutes()
+		c.use(q).addReread(readSpan{from, to})
 		a, err := c.splitRange(ctx, q, from, mid, align)
 		if err != nil {
 			return nil, err
@@ -1021,7 +1021,7 @@ func (c *Collector) query(ctx context.Context, q MergedQuery, from, to time.Time
 		return nil, err
 	}
 	u.stat.Runs++
-	u.stat.RangeMinutes += readSpan{from, to}.minutes()
+	u.addRange(readSpan{from, to})
 	wait, waited := time.Second, time.Duration(0)
 	for {
 		out, err := c.api.GetQueryResults(ctx, &cwl.GetQueryResultsInput{QueryId: aws.String(id)})

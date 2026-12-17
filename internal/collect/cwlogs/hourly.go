@@ -104,6 +104,9 @@ func (c *Collector) fetch(ctx context.Context, q MergedQuery, from, to time.Time
 
 // fetchHours は q を [from, to) に 1 時間ずつ流し、時ごとに部分の行として残す。
 func (c *Collector) fetchHours(ctx context.Context, q MergedQuery, from, to time.Time) error {
+	if q.SubHour {
+		return c.fetchSubHours(ctx, q, from, to)
+	}
 	for h := from; h.Before(to); h = h.Add(time.Hour) {
 		r, truncated, err := c.queryHour(ctx, q, h)
 		if err != nil {
@@ -127,6 +130,7 @@ func (c *Collector) fetchHours(ctx context.Context, q MergedQuery, from, to time
 // 割ると、上限に当たるたびに同じ範囲を読み直し、読み取り量 (費用) が上がる (大きなアカウントの WAF で、36 時間を 1 本で流してから
 // 18・9・4・2 時間と割って、2 時間でも上限に当たった)。上限に当たった時は、クエリの sort desc + limit で件数の多い組が残るので、
 // その metric を truncated (下限) にする (日の頭から読むときに 1h まで割ってもなお当たったときと同じ扱い)
+// 行の多い WAF の 2 本 (MergedQuery.SubHour) だけは、時の中を分けて読む (ADR 0132。wafhours.go)
 func (c *Collector) queryHour(ctx context.Context, q MergedQuery, h time.Time) (rows []map[string]string, truncated bool, err error) {
 	end := h.Add(time.Hour)
 	rows, err = c.query(ctx, q, h, c.queryEnd(end))

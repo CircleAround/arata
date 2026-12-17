@@ -90,6 +90,10 @@ const (
 	wafLines      = "waf_lines"      // 1': 全行 (解釈率・waf_rule_action・waf_block・カウントの一致の合計)
 	wafBlocks     = "waf_blocks"     // 2': BLOCK と許可された探索
 	wafChallenges = "waf_challenges" // 3': Challenge / CAPTCHA (出した・受理)
+	// 3' の並べ替えだけに使う列 (解いた行の印・その件数・キー)
+	chSolvedRow  = "ch_solved_row"
+	chSolvedMark = "ch_solved"
+	chRank       = "ch_rank"
 )
 
 // 決定 (ADR 0031): wafv2 のクエリは 4 本 (解釈率 + ルールごとの件数、止めた・出した系の細かい集計、カウントの一致、レート)。
@@ -168,11 +172,13 @@ func WAFQueries(p Profile, c config.Checks) []MergedQuery {
 	blocks := head + "\n| filter " + blockCond +
 		"\n| stats count(*) as " + wafActions + " by bin(1d) as day, acl, rule, action, terminatingRuleType, " + strings.Join(terms, ", ") + ", " + groupSentinel +
 		", method, path, ip, " + strings.Join(fields, ", ") + ", " + topSentinel + tail(wafActions)
-	qs = append(qs, MergedQuery{Name: wafBlocks, Query: blocks, Metrics: []string{MetricWAFBlockIP, MetricWAFBlockPath, MetricWAFAllowProbe, suspectBlockIP, MetricWAFCountMatchSuspect}, Count: wafActions})
+	qs = append(qs, MergedQuery{Name: wafBlocks, Query: blocks, Metrics: []string{MetricWAFBlockIP, MetricWAFBlockPath, MetricWAFAllowProbe, suspectBlockIP, MetricWAFCountMatchSuspect}, Count: wafActions, SubHour: true})
 
 	// 3': Challenge / CAPTCHA (出した・受理)。ADR 0028。
 	// 決定: 受理の形は公式文書の説明 (トップレベルの challengeResponse / captchaResponse に solveTimestamp があり failureReason が無い) と
 	// 例 (nonTerminatingMatchingRules の要素の action が CHALLENGE / CAPTCHA) が食い違うので、両方を受け付ける。グループの中の一致も位置で見る
+	// 決定 (ADR 0132 の 4 節): 行の上限に当たったときに残るよう、解いた行 (終了の action が CHALLENGE / CAPTCHA でない行) を先に、その中と残りは件数の多い順に並べる。
+	// 並べ替えのキーは、受理を確かめた形 (ADR 0112) と同じく 1 つの数にまとめる
 	kinds := `["CHALLENGE", "CAPTCHA"]`
 	accepted := challengeAcceptedFields()
 	solvedConds := []string{"challengeResponse.solveTimestamp > 0", "captchaResponse.solveTimestamp > 0"}
@@ -184,10 +190,10 @@ func WAFQueries(p Profile, c config.Checks) []MergedQuery {
 		chCond = "(" + chCond + ") and " + trusted
 	}
 	challenges := head + "\n| filter " + chCond +
-		"\n| stats count(*) as " + wafActions + " by bin(1d) as day, acl, rule, action, terminatingRuleType, " + strings.Join(terms, ", ") + ", " + groupSentinel +
+		"\n| parse action /^(?<" + chSolvedRow + ">ALLOW|BLOCK)$/\n| stats count(*) as " + wafActions + ", count(" + chSolvedRow + ") as " + chSolvedMark + " by bin(1d) as day, acl, rule, action, terminatingRuleType, " + strings.Join(terms, ", ") + ", " + groupSentinel +
 		", method, path, ip, challengeResponse.solveTimestamp, challengeResponse.failureReason, captchaResponse.solveTimestamp, captchaResponse.failureReason, " +
-		strings.Join(accepted, ", ") + tail(wafActions)
-	qs = append(qs, MergedQuery{Name: wafChallenges, Query: challenges, Metrics: []string{MetricWAFChallengeIssued, challengeSolved}, Count: wafActions})
+		strings.Join(accepted, ", ") + "\n| fields coalesce(" + chSolvedMark + ", 0) * 1000000000 + " + wafActions + " as " + chRank + tail(chRank)
+	qs = append(qs, MergedQuery{Name: wafChallenges, Query: challenges, Metrics: []string{MetricWAFChallengeIssued, challengeSolved}, Count: wafActions, SubHour: true})
 
 	if !mergeCount {
 		// カウントの一致の合計と、探索パスへの一致 (ip の軸なし)
@@ -497,13 +503,17 @@ func (c *Collector) emitActions(ctx context.Context, blockRows, chRows []map[str
 	}
 	trusted := parseCIDRs(wr.TrustedCIDRs)
 	blockIP, blockIPSuspect, allowProbeIP := dayCounts{}, dayCounts{}, dayCounts{}
-	blockPath, allowProbe, issued := pathAgg{}, pathAgg{}, pathAgg{}
-	solved := map[string]map[string]map[string]bool{} // 日 → <WebACL>|<種類>|<method>|<パス> → トークンが受理された IP
+	blockPath, allowProbe := pathAgg{}, pathAgg{}
+	agg := newChallengeAgg(limits)
 	for pass, rows := range [][]map[string]string{blockRows, chRows} {
 		ch := pass == 1
 		for _, r := range rows {
 			day, ok := parseDay(r["day"])
 			if !ok {
+				continue
+			}
+			if ch && r[chForm] != "" {
+				agg.addCompact(day, r) // まとめた部品の行 (wafhours.go)。正規の送信元は、まとめるときに除いてある
 				continue
 			}
 			n, action, path, ip := num(r[wafActions]), r["action"], r["path"], r["ip"]
@@ -537,29 +547,7 @@ func (c *Collector) emitActions(ctx context.Context, blockRows, chRows []map[str
 			if !ch {
 				continue
 			}
-			if action == "CHALLENGE" || action == "CAPTCHA" {
-				rule := r["rule"]
-				inner, limited := blockInner(r)
-				if inner != "" {
-					rule += "/" + inner
-				}
-				if limited {
-					limits.add(day, r["acl"]+"|ruleGroupList", n)
-				}
-				issued.add(day, r["acl"]+"|"+strings.ToLower(action)+"|"+rule+"|"+r["method"]+"|"+c.normalize(path), ip, n)
-			}
-			if tokenRow(r) {
-				for k := range solvedKinds(r) {
-					key := r["acl"] + "|" + k + "|" + r["method"] + "|" + c.normalize(path)
-					if solved[day] == nil {
-						solved[day] = map[string]map[string]bool{}
-					}
-					if solved[day][key] == nil {
-						solved[day][key] = map[string]bool{}
-					}
-					solved[day][key][ip] = true
-				}
-			}
+			agg.addQueried(c, day, r, n)
 		}
 	}
 	for _, day := range sortedDays(blockIP) {
@@ -589,7 +577,7 @@ func (c *Collector) emitActions(ctx context.Context, blockRows, chRows []map[str
 	if err := c.emitTop(ctx, sink, allowProbe, wr.TopPaths, MetricWAFAllowProbe, MetricWAFAllowProbeIPs); err != nil {
 		return err
 	}
-	return c.emitChallenges(ctx, sink, issued, solved)
+	return c.emitChallenges(ctx, sink, agg.issued, agg.solved)
 }
 
 // tokenRow はトークンが受理された行の条件 (クエリの filter と同じ。solveTimestamp > 0 か、一致の action が CHALLENGE / CAPTCHA)。
