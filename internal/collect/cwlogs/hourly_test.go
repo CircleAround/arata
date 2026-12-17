@@ -647,7 +647,8 @@ func TestHourlyLogGroupCreatedMidHour(t *testing.T) {
 			}
 			for _, in := range f.Started {
 				from, to := time.Unix(aws.ToInt64(in.StartTime), 0).UTC(), time.Unix(aws.ToInt64(in.EndTime)+1, 0).UTC()
-				if to.After(day.Add(4*time.Hour)) || !to.Equal(to.Truncate(time.Hour)) || to.Sub(from) > time.Hour {
+				// 1 本は時の境目をまたがない (またぐと、部品の時と合わない)
+				if to.After(day.Add(4*time.Hour)) || !from.Truncate(time.Hour).Equal(to.Add(-time.Second).Truncate(time.Hour)) {
 					t.Errorf("a query covers %s - %s", from.Format(time.TimeOnly), to.Format(time.TimeOnly))
 				}
 			}
