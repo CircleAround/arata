@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -393,5 +394,17 @@ func TestCollectSignalIPWide(t *testing.T) {
 		if strings.Contains(k, "|"+MetricSignalIPWide+"|") {
 			t.Errorf("出さない: %s", k)
 		}
+	}
+}
+
+// user_multi_source だけが読むソースも、http_user_activity を出したことになる (ならないと、engine がこのチェックを「材料のソースが無い」として skip する)。
+func TestMultiOnlySourceYieldsActivity(t *testing.T) {
+	col, err := New(activitySource(), multiChecks(false), &cwlogstest.Fake{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	col.Select(map[record.Kind]bool{record.KindHTTPUserActivity: true})
+	if got := col.Yields(); !slices.Contains(got, record.KindHTTPUserActivity) {
+		t.Fatalf("yields %v", got)
 	}
 }

@@ -179,7 +179,7 @@ func (c *Collector) Yields() []record.Kind {
 	}
 	// A (ADR 0098 の 2 節・3 節) から出す種類
 	inactive, signup := c.activityKinds()
-	if inactive || c.activityTrap() || c.resetFlowSelected() {
+	if inactive || c.activityMulti() || c.activityTrap() || c.resetFlowSelected() {
 		out = append(out, record.KindHTTPUserActivity)
 	}
 	if signup {
