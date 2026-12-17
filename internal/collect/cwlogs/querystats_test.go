@@ -18,6 +18,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/record"
 )
 
 // truncatingWAF は、full に入れた時 (UTC) だけ、そのクエリ (filter の一部 → 時) の結果が行の上限に当たる偽物。
@@ -256,5 +257,22 @@ func TestPartTruncatedLegacy(t *testing.T) {
 		if got := partTruncatedMinutes(tc.rows, time.Hour); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// ソースの読み取りの量には、時の部品で読むクエリ (signup_paths など) の分も入る (以前は形式の集計の分だけだった)。
+func TestBytesScannedIncludesPartQueries(t *testing.T) {
+	col, f := signupCollector(t, &cwlogstest.Sim{}, &memParts{}, signupNow)
+	f.On("as lines_total", cwlogstest.Response{BytesScanned: 5, Rows: []map[string]string{row("day", "2026-10-21 00:00:00.000", "lines_total", "10", "lines_matched", "10")}})
+	f.On("as "+signupHits, cwlogstest.Response{BytesScanned: 3})
+	col.Select(map[record.Kind]bool{record.KindHTTPAccess: true, record.KindHTTPSignup: true})
+	if err := col.Collect(t.Context(), collect.Window{From: signupNow.Add(-time.Hour), To: signupNow}, &sinkRecorder{}); err != nil {
+		t.Fatal(err)
+	}
+	if q := queryStat(t, col, SignupPartsQuery); q.Runs == 0 || q.BytesScanned != float64(3*q.Runs) {
+		t.Errorf("signup_paths = %+v", q)
+	}
+	if got := col.FormatStats().BytesScanned; got != col.Scanned() || got <= 5 {
+		t.Errorf("bytes_scanned = %v, scanned = %v", got, col.Scanned())
 	}
 }
