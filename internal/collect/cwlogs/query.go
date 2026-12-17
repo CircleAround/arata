@@ -34,6 +34,8 @@ type MergedQuery struct {
 	Bin string
 	// Count は結果の行の件数の列 (空なら、当たった行の数と受け取った件数の和を比べない。ADR 0132)。
 	Count string
+	// SubHour は、時の単位で読むとき、時の中を分けて読む (行の多いクエリ。wafhours.go)。
+	SubHour bool
 }
 
 // http_access のまとめた集計の名前 (保存しない。クエリの列名)。

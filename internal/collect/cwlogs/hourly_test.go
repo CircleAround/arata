@@ -315,6 +315,7 @@ func FuzzHistPercentiles(f *testing.F) {
 
 // 決定 (ADR 0065。実データで直した): 時の単位で読むソースは、初めから 1 時間ずつ流す (各時を 1 回だけ読む)。
 // 1 時間でも行数の上限に当たったら割らず、上位の行だけを残して truncated (下限) にする。範囲を半分に割り直すと、同じ範囲を何度も読む。
+// waf_blocks・waf_challenges だけは時の中を分けて読む (ADR 0132。wafhours_test.go)。
 func TestHourlyQueriesEachHourOnce(t *testing.T) {
 	f := &cwlogstest.Fake{}
 	f.On("as lines_total", cwlogstest.Response{Rows: []map[string]string{row("day", "2026-10-21 05:00:00.000", "acl", "prod-waf", "rule", "Default_Action", "action", "ALLOW", "lines_total", "10", "lines_matched", "10")}})
@@ -342,8 +343,11 @@ func TestHourlyQueriesEachHourOnce(t *testing.T) {
 	seen := map[string]map[int64]int{}
 	for _, in := range f.Started {
 		q := aws.ToString(in.QueryString)
+		if strings.Contains(q, "as waf_actions") {
+			continue
+		}
 		name := "other"
-		for _, n := range []string{"as lines_total", `filter action = "BLOCK" or`, `action in ["CHALLENGE", "CAPTCHA"] or`, "as waf_rule_count_match", "as k by acl"} {
+		for _, n := range []string{"as lines_total", "as waf_rule_count_match", "as k by acl"} {
 			if strings.Contains(q, n) {
 				name = n
 			}
@@ -383,9 +387,10 @@ func TestHourlyQueriesEachHourOnce(t *testing.T) {
 		if warns >= len(want) {
 			t.Fatalf("one warning per query: %s", l)
 		}
-		// rows_by_action: 上限を埋めた行の action ごとの数の和 (ここでは全部 BLOCK)
-		if w := want[warns]; m["query"] != w.query || m["truncated_minutes"] != 360.0 || m["truncated_hours"] != 6.0 || m["range_minutes"] != 360.0 ||
-			!strings.Contains(m["metrics"].(string), w.metric) || m["rows_by_action"].(map[string]any)["BLOCK"].(float64) != float64(6*MaxRows) {
+		// rows_by_action: 上限を埋めた行の action ごとの数の和 (ここでは全部 BLOCK)。初めの時は 10 分ずつで 8 区間、後の 5 時間は 5 分ずつで 16 区間ずつ
+		// (どの区間も当たり、引き直しは時ごとに 20 分ぶんで止まる)
+		if w := want[warns]; m["query"] != w.query || m["truncated_minutes"] != 360.0 || m["truncated_hours"] != 6.0 || m["range_minutes"] != 480.0 ||
+			!strings.Contains(m["metrics"].(string), w.metric) || m["rows_by_action"].(map[string]any)["BLOCK"].(float64) != float64((8+5*16)*MaxRows) {
 			t.Fatalf("warn line: %s", l)
 		}
 		warns++

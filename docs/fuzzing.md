@@ -44,6 +44,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzRetryAfter` `FuzzParseScopes` | `Retry-After`、`X-OAuth-Scopes` | 待ち時間は 0 以上 24 時間以下の秒。scope は決まった字だけ・100 個まで・重複なし |
 | | `FuzzPostMessageResponse` | 状態コード・本文・`Retry-After` (偽の API) | 成功は 2xx で `ok: true` のときだけ。エラーの文は 1 行で、トークンも本文も含まない。呼び出しは 3 回まで |
 | `internal/collect/cwlogs` | `FuzzNormalizePath` `FuzzMaskSample` `FuzzHistPercentiles` `FuzzBrokenDay` | パス、ログの行、レートの度数・解釈率の行 (Insights の結果) | クエリ・フラグメントとメールアドレスの形が残らない。冪等。サンプル行は伏せてから切り、制御文字を残さない。分位数は p50 ≤ p99 ≤ max で、どれも度数の値。日ごとの解釈率の判定は、閾値を下回った最初の日を返し、それより前の日の行だけを残す (ADR 0096) |
+| | `FuzzPartTruncated` `FuzzWAFHourRows` | 時の部分の行 (Insights の結果。ADR 0132) | 切れた分数は 0 以上で部品の長さを超えない。WAF の行を 1 時間の部品にまとめても、日の値はまとめる前と同じ。部品の中身が壊れていても、値は JSON に書ける 0 以上の数 |
 | | `FuzzSplitStream` `FuzzOutsideStreams` | 解釈率の行の印、ストリームの名前 (Insights の結果。ADR 0097) | 印が stream_prefix と同じ行だけが中 (印の列を除く)、印の無い行だけが外。行を増やさず、元の行を書き換えない。doctor が示す接頭辞は、形式に合う行があり、自分とほかのソースの接頭辞に当たらず、制御文字を含まず 140 文字以内 |
 | `internal/checks` (user_multi_source) | `FuzzRelayWideCount` | 日の値の key の送り元の IP (ログ由来) | 中継の出口をまとめた広い送り元の数は、まとめる前の数を超えない。残した IP が全部なら、中継でない広い送り元の数 + 中継の事業者の数 (とまとめる前の数の小さい方) に等しい。relay_sources の ips の和は中継の出口の数 (ADR 0104) |
 | `internal/checks` (user_multi_source) | `FuzzMultiSourceAnyWindow` | 窓ごとの送り元の IP・印・登録の時刻 (ログ由来)、`relay_ranges`・`source_ips` の有無 | 1 日のどれか 1 つの窓だけを渡したときの重大度より、全部の窓を渡したときの重大度は軽くならない (ADR 0099・0104 の追記) |
