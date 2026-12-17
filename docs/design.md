@@ -1449,7 +1449,7 @@ SQLite ファイルは数十 MB 程度に収まる想定 (集計のみ保存す�
 | `snapshot_items` | kind, source, key, data, collected_at | 決定: アカウント単位の状態 (認証情報レポート・GuardDuty・Access Analyzer・姿勢・WAF の WebACL の設定) の最新のスナップショット。収集が成功したときだけ (kind, source) 単位で丸ごと置き換える (ADR 0015)。決定 (ADR 0033): 置き換えたら raw に `snapshot_replaced` の行 (置き換えた収集の時刻と件数) を書く (0 件の置き換えと失敗した収集を rebuild が見分ける) |
 | `finding_events` | finding_id, check, key, class, severity, summary, at, run_id, profile, data | 決定: finding の状態遷移 (new / changed / recurred / resolved) の履歴。run の差分判定、人の resolve / approve、allowlist の編集による解消で追記する。期間レポートの元 (ADR 0016) |
 | `finding_actions` | finding_id, check, key, action (ack/snooze/resolve/approve), by, reason, forced, severity, status_before, snooze_until, at, evidence | 決定 (ADR 0068。schema 8): 人の片付けの操作の記録。1 回の操作を 1 行で追記し、書き換えない。状態の変更 (findings) と同じトランザクションで書く。`severity` と `status_before` は操作したときの値。最後の操作は finding ごとの最大の seq で引き、`arata review` に `last_action` として出す。`by` は `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (メールアドレス・氏名を受け付けない)、`reason` は 1 行・300 文字まで・制御文字と書式の文字を受け付けない。finding_events (観測による状態遷移。期間レポートが数える) には入れない。raw には無く、rebuild は既存の SQLite から引き継ぐ。schema 8 より前の操作には記録が無い。approve の `--expected-denied` (finding を resolved にしない) と、approve に伴って一緒に解消した他の finding は記録しない (allowlist.yaml の項目と `resolved_reason` が記録)。決定 (ADR 0103。schema 12): `evidence` は操作したときの証拠の和 |
-| `meta` | key, value | 決定: `history_since` (schema 4 以降の最初の run の開始時刻。これより前の状態遷移は残っていない) |
+| `meta` | key, value | 決定: `history_since` (schema 4 以降の最初の run の開始時刻。これより前の状態遷移は残っていない)。`user_ip_legacy_to` (schema 16 に上げたときの `metrics` の最後の日。この日までは組が 0 件の日にも印を付ける。rebuild は引き継がない)。`user_ip_expired_before` (組を期限で消した日の境。これより前の日は、期限を延ばしても `metrics` から写さない。ADR 0131) |
 
 ### 5-3. 保持期間 (自動削除)
 
@@ -1475,6 +1475,7 @@ retention:
 書かなければ 15d で、要る日数がそれより長ければ、その日数まで延ばす (延ばしたときは `config check` と doctor が、実際の日数と、決めたプロファイルと値を warn で出す)。残すのは「今日 − N 日」の日から。
 消した行の中身がファイルの空いた所に残らないように、SQLite は `secure_delete` で開く。クエリ A の時の部品 (`user_activity`。生の行に組が入る) は、設定から外したソースの分も同じ期限で消す
 (どれかのプロファイルの追いつきが読む日と、その前の 3 日は残す)。
+一度消した日の組は、後で `user_ip_days` を延ばしても戻らない (延ばした直後は、消した日が窓に入れば「分からない」になる)。
 読む組の無い日は、チェックごとの影響を `coverage.notes` に書き、`USER_IP_UNAVAILABLE` を WARN で出す (2-2)。
 
 ### 5-4. 再構築 (`arata rebuild`)

@@ -245,9 +245,14 @@ func carry(ctx context.Context, db *sql.DB, oldPath, userIPKeepFrom string) erro
 		if err := adoptUserIPs(ctx, tx, "old", userIPKeepFrom); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM main.user_ip_metrics WHERE date < ?`, userIPKeepFrom); err != nil {
-			return wrap(err)
+		if err := expireUserIPs(ctx, tx, userIPKeepFrom); err != nil {
+			return err
 		}
+	}
+	// 決定 (ADR 0131 の 5 節): 移行の目印は引き継がない。作り直した metrics に前の版の組は無いので、目印が残ると、後で期限を延ばしたときに
+	// 組の無い日へ「記録した」印が付き、「分からない」が「0 件」になる
+	if _, err := tx.ExecContext(ctx, `DELETE FROM main.meta WHERE key = ?`, metaUserIPLegacyTo); err != nil {
+		return wrap(err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE main.principals SET status = (SELECT o.status FROM old.principals o WHERE o.arn = principals.arn)
 		WHERE arn IN (SELECT arn FROM old.principals)`); err != nil {

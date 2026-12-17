@@ -286,3 +286,114 @@ func TestRebuildKeepsUserIPs(t *testing.T) {
 		})
 	}
 }
+
+// 前の版のストアを上げて rebuild した後に期限を延ばしても、組の無い日に「記録した」印を付けない (「0 件」でなく「分からない」。ADR 0131 の 5 節)。
+func TestUserIPKeepExtendedAfterRebuild(t *testing.T) {
+	for _, scratch := range []bool{false, true} {
+		t.Run("from-scratch="+strconv.FormatBool(scratch), func(t *testing.T) {
+			st, dir := open(t)
+			toSchema15(t, st)
+			for _, d := range []string{"2026-10-05", "2026-10-06"} {
+				oldMetric(t, st, pairMetric(d, "app", "signup_ids", "user:42|198.51.100.7", 1))
+				oldMetric(t, st, pairMetric(d, "app", "activity_hours", "", 24))
+			}
+			oldMetric(t, st, pairMetric("2026-10-07", "app", "activity_hours", "", 24)) // 組が 0 件の日
+			st.Close()
+			if _, err := Rebuild(context.Background(), dir, RebuildOptions{UserIPKeepFrom: "2026-10-06", FromScratch: scratch}); err != nil {
+				t.Fatal(err)
+			}
+			st, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			marks, ids := map[string]float64{"2026-10-06|app|": 1, "2026-10-07|app|": 1}, map[string]float64{"2026-10-06|app|user:42|198.51.100.7": 1}
+			if scratch {
+				marks, ids = map[string]float64{}, map[string]float64{}
+			}
+			prepare(t, st, "2026-10-06")
+			wantPairs(t, st, record.MetricUserIPRecorded, marks)
+			prepare(t, st, "2026-10-01") // 期限を延ばした
+			wantPairs(t, st, record.MetricUserIPRecorded, marks)
+			wantPairs(t, st, "signup_ids", ids)
+		})
+	}
+}
+
+// 版を上げた日の組には、前の版と新しい版の両方の分がある。期限で消した後に期限を延ばしても、metrics に残る前の版の分だけを戻して
+// 「記録した」ことにしない (ADR 0131 の 4 節)。消していない日は、今までどおり写る。rebuild を挟んでも同じ。
+func TestUserIPKeepExtendedAfterExpiry(t *testing.T) {
+	ctx := context.Background()
+	for _, when := range []string{"", "期限切れの前", "期限切れの後", "期限切れの代わり"} {
+		t.Run("rebuild="+when, func(t *testing.T) {
+			st, dir := open(t)
+			toSchema15(t, st)
+			for _, d := range []string{"2026-10-05", "2026-10-06", "2026-10-07"} {
+				oldMetric(t, st, pairMetric(d, "app", "signup_ids", "user:1|198.51.100.7", 1))
+				oldMetric(t, st, pairMetric(d, "app", "activity_hours", "", 24))
+			}
+			st.Close()
+			reopen := func() {
+				t.Helper()
+				var err error
+				if st, err = Open(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rebuild := func(from string) {
+				t.Helper()
+				st.Close()
+				if _, err := Rebuild(ctx, dir, RebuildOptions{UserIPKeepFrom: from}); err != nil {
+					t.Fatal(err)
+				}
+				reopen()
+			}
+			reopen()
+			defer func() { st.Close() }()
+			prepare(t, st, "2026-10-01")
+			// 上げた日に、新しい版が足した
+			if err := st.UpsertMetric(ctx, pairMetric("2026-10-06", "app", "signup_ids", "user:2|198.51.100.7", 1)); err != nil {
+				t.Fatal(err)
+			}
+			if when == "期限切れの前" {
+				rebuild("2026-10-01")
+			}
+			if when == "期限切れの代わり" {
+				rebuild("2026-10-07")
+			} else {
+				prepare(t, st, "2026-10-07")
+			}
+			if when == "期限切れの後" {
+				rebuild("2026-10-07")
+			}
+			ids, marks := map[string]float64{"2026-10-07|app|user:1|198.51.100.7": 1}, map[string]float64{"2026-10-07|app|": 1}
+			wantPairs(t, st, "signup_ids", ids)
+			wantPairs(t, st, record.MetricUserIPRecorded, marks)
+			for range 2 { // 期限を延ばした。何度 run しても同じ
+				prepare(t, st, "2026-10-01")
+				wantPairs(t, st, "signup_ids", ids)
+				wantPairs(t, st, record.MetricUserIPRecorded, marks)
+			}
+			rebuild("2026-10-01")
+			wantPairs(t, st, "signup_ids", ids)
+			wantPairs(t, st, record.MetricUserIPRecorded, marks)
+			if n := count(t, st, `SELECT COUNT(*) FROM meta WHERE key = 'user_ip_legacy_to'`); n != 0 {
+				t.Fatal("rebuild の後に移行の目印が残った")
+			}
+			if n := count(t, st, `SELECT COUNT(*) FROM meta WHERE key = 'user_ip_expired_before' AND value = '2026-10-07'`); n != 1 {
+				t.Fatal("消した期限の日が meta に無い・戻った")
+			}
+		})
+	}
+}
+
+// 期限で消していない日は、期限を延ばした後でも写る (古い版に戻して書いた日など)。
+func TestUserIPAdoptsDaysThatNeverExpired(t *testing.T) {
+	st, _ := open(t)
+	prepare(t, st, "2026-10-07")
+	oldMetric(t, st, pairMetric("2026-10-06", "app", "signup_ids", "user:1|198.51.100.7", 1))
+	oldMetric(t, st, pairMetric("2026-10-07", "app", "signup_ids", "user:1|198.51.100.7", 1))
+	prepare(t, st, "2026-10-01")
+	wantPairs(t, st, "signup_ids", map[string]float64{"2026-10-07|app|user:1|198.51.100.7": 1})
+	wantPairs(t, st, record.MetricUserIPRecorded, map[string]float64{"2026-10-07|app|": 1})
+}

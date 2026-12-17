@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"fmt"
@@ -455,5 +456,111 @@ func TestExpiredUserIPsLeaveNoBytes(t *testing.T) {
 		if b, _ := os.ReadFile(f); bytes.Contains(b, []byte("expired-marker")) {
 			t.Fatalf("%s に残っている", filepath.Base(f))
 		}
+	}
+}
+
+// 前の版のストアを上げた後に期限を延ばしたとき (ADR 0131 の 4 節・5 節)。組の残っていない日は「0 件」でなく「分からない」
+// (USER_IP_UNAVAILABLE) になる。期限を延ばさなければ、rebuild を挟んでも判定は同じで、警告も出ない。dir:// と s3:// で同じ。
+func TestUserIPDaysExtendedAfterMigration(t *testing.T) {
+	for _, s3 := range []bool{false, true} {
+		for _, rebuild := range []bool{false, true} {
+			for _, extend := range []bool{false, true} {
+				t.Run(fmt.Sprintf("s3=%v rebuild=%v 延ばす=%v", s3, rebuild, extend), func(t *testing.T) {
+					h := userIPHarness(t)
+					ctx := context.Background()
+					e := h.open(t)
+					if _, err := e.Run(ctx, "sdaily"); err != nil {
+						t.Fatal(err)
+					}
+					e.Close()
+					toOldStore(t, h)
+					if s3 {
+						dirToS3(t, h)
+					}
+					evaluate := func() *report.Report {
+						t.Helper()
+						e, err := Open(h.cfg, h.deps)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer e.Close()
+						r, err := e.EvaluateWith(ctx, "sdaily", nil)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err := e.Commit(ctx); err != nil {
+							t.Fatal(err)
+						}
+						return r.Report
+					}
+					want := appChecks(evaluate()) // 上げた後の最初の評価
+					start, days := h.now, h.cfg.Retention.UserIPDays
+					if extend {
+						// 2026-10-21 が期限で消える日まで進める
+						h.now = start.AddDate(0, 0, config.DefaultUserIPDays+1)
+						evaluate()
+					}
+					if rebuild {
+						if _, err := Rebuild(ctx, h.cfg, h.deps, store.RebuildOptions{}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					h.stderr.Reset()
+					if !extend {
+						sameChecks(t, "延ばさない", appChecks(evaluate()), want)
+						if hasCode(h.logCodes(t), CodeUserIPUnavailable) {
+							t.Fatal("延ばしていないのに USER_IP_UNAVAILABLE を出した")
+						}
+						return
+					}
+					h.cfg.Retention.UserIPDays = days + 30*24*time.Hour
+					h.now = start // 2026-10-21 を窓に入れる (長い window の代わり)
+					rep := evaluate()
+					if !hasCode(h.logCodes(t), CodeUserIPUnavailable) || !strings.Contains(strings.Join(rep.Coverage.Notes, "\n"), "user_inactive_access: web の 2026-10-20, 2026-10-21 は、利用者の ID と IP の組の記録が無い") {
+						t.Fatalf("組の無い日を「分からない」にしなかった: %v", rep.Coverage.Notes)
+					}
+				})
+			}
+		}
+	}
+}
+
+// dirToS3 は h の dir:// のストアの中身を偽の S3 に置き、設定をそちらへ向ける。
+func dirToS3(t *testing.T, h *harness) {
+	t.Helper()
+	dir := h.cfg.Store.Dir
+	db := h.sql(t)
+	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	f := useS3(t, h)
+	b, err := os.ReadFile(filepath.Join(dir, "audit.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.Put("acme/audit.sqlite.gz", buf.Bytes())
+	files, err := filepath.Glob(filepath.Join(dir, "raw", "*", "*.jsonl"))
+	if err != nil || len(files) == 0 {
+		t.Fatal("raw が無い", err)
+	}
+	for _, p := range files {
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Put("acme/"+filepath.ToSlash(rel), b)
 	}
 }
