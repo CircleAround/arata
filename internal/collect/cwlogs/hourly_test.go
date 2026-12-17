@@ -659,3 +659,74 @@ func TestHourlyLogGroupCreatedMidHour(t *testing.T) {
 		})
 	}
 }
+
+// 保持期間より古い時から読み始めても失敗しない。途中からしか読めない日は、その日の部品があるときだけ続きから読み、
+// 無ければ次の日の頭から読む (前に集めた完全な日の値を、一部だけの値で置き換えない)。
+func TestHourlyBeyondRetention(t *testing.T) {
+	// 保持 1 日、今は 10-21 09:30。境目は 10-20 09:30 で、余裕 1 時間を見て 10-20 10:00 から読める
+	yesterday := DayStart(now.Add(-24 * time.Hour))
+	var ev []cwlogstest.Event
+	for h := yesterday; h.Before(now); h = h.Add(time.Hour) {
+		e := wafEv(20, 0, "prod-waf", "BLOCK", "block-admin", "REGULAR", "GET", "/admin", "198.51.100.7", 1)
+		e.Time = h.Add(45 * time.Minute)
+		ev = append(ev, e)
+	}
+	for _, tc := range []struct {
+		name  string
+		parts int           // 10-20 の頭から、前に読んである時の数
+		tick  time.Duration // 解釈率のクエリの結果を待つたびに進む時間
+		day20 float64       // 10-20 の値 (負なら出さない)
+		first time.Time
+	}{
+		{"no parts", 0, 0, -1, DayStart(now)},
+		{"continues the day", 6, 0, 6 + 14, yesterday.Add(10 * time.Hour)},
+		{"time passes while collecting", 6, 3 * time.Minute, 6 + 14, yesterday.Add(10 * time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := yesterday.Add(time.Duration(tc.parts)*time.Hour + 5*time.Minute)
+			f := &cwlogstest.Fake{Groups: map[string]cwlogstest.Group{wafSource().LogGroup: {Created: now.AddDate(-1, 0, 0), RetentionDays: 1}}, Now: func() time.Time { return clock }}
+			sim := &cwlogstest.Sim{Events: ev}
+			registerWAF(f, sim, wafPreds{c: wafEquivChecks()})
+			lines := sim.Response(nil)
+			lines.Polls = 1
+			f.On("as lines_total", lines)
+			f.On("as k by acl, grp, n", cwlogstest.Response{})
+			c, _ := hourlyCollector(t, f, &memParts{})
+			c.Now = func() time.Time { return clock }
+			from := yesterday
+			if tc.parts > 0 {
+				runHourly(t, c, from, []time.Time{clock})
+				from = c.CoveredTo()
+			}
+			clock, f.Started = now.Add(30*time.Minute), nil
+			c.Sleep = func(context.Context, time.Duration) error { clock = clock.Add(tc.tick); return nil }
+			got, _ := runHourly(t, c, from, []time.Time{now.Add(5 * time.Minute)})
+			for _, k := range []string{MetricLinesTotal + "|", MetricLinesHours + "|", MetricWAFBlockIP + "|198.51.100.7"} {
+				if v, ok := got["2026-10-20|"+k]; ok != (tc.day20 >= 0) || ok && v != tc.day20 {
+					t.Errorf("10-20 %s = %v (%v), want %v", k, v, ok, tc.day20)
+				}
+				if v := got["2026-10-21|"+k]; v != 9 {
+					t.Errorf("10-21 %s = %v, want 9", k, v)
+				}
+			}
+			if at := time.Unix(aws.ToInt64(f.Started[0].StartTime), 0).UTC(); !at.Equal(tc.first) {
+				t.Errorf("starts at %v, want %v", at, tc.first)
+			}
+		})
+	}
+}
+
+// 読む範囲の全部が、途中からしか読めない日の中なら (max_collect)、何も出さず、位置を次の日の頭に進める (同じ所で止まり続けない)。
+func TestHourlyBeyondRetentionLimited(t *testing.T) {
+	at := now.Add(30 * time.Minute)
+	f := &cwlogstest.Fake{Groups: map[string]cwlogstest.Group{wafSource().LogGroup: {Created: now.AddDate(-1, 0, 0), RetentionDays: 1}}, Now: func() time.Time { return at }}
+	c, _ := hourlyCollector(t, f, &memParts{})
+	c.Now, c.src.MaxCollect = func() time.Time { return at }, 12*time.Hour
+	sink := &sinkRecorder{}
+	if err := c.Collect(t.Context(), collect.Window{From: DayStart(now.Add(-24 * time.Hour)), To: at}, sink); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Started) != 0 || len(sink.recs) != 0 || !c.CoveredTo().Equal(DayStart(now)) {
+		t.Errorf("queries = %d, records = %d, covered to %v", len(f.Started), len(sink.recs), c.CoveredTo())
+	}
+}
