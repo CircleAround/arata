@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
@@ -87,6 +89,43 @@ func (c *Collector) hourlyRange(ctx context.Context, w collect.Window, first str
 		to, c.limited = from.Add(m).Truncate(time.Hour), true
 	}
 	return from, to, to.After(from), nil
+}
+
+// retentionMargin は、保持期間の境目の時を読み始めない余裕 (収集の間に境目が進み、後のクエリだけが断られるのを避ける)。
+const retentionMargin = time.Hour
+
+// firstReadableHour は、from (作成の時刻に寄せた後の範囲の始まり) から、1 時間ずつの問い合わせを Insights が受け付ける最初の時を返す。first は先頭のクエリの名前。
+//
+// 決定:
+//   - ロググループを時の途中で作った日は、queryRange が始まりを作成の時刻にする。部品は時の頭で置くので、時の頭に戻す
+//     (範囲の始まりが作成より前でも Insights は受け付ける)。その時の終わりまで作成より前なら (時の最後の 1 秒に作った)、次の時から読む
+//   - 終わりが保持期間の外の時は断られるので飛ばす。日の途中からになるときは、その日の部品がある (続きから読む) ときだけ、そこから読む。
+//     無ければ次の日の頭から読む。途中からだけで日の値を作ると、前に集めた完全な日の値を、一部だけの値で置き換えてしまう
+func (c *Collector) firstReadableHour(ctx context.Context, first string, from time.Time) (time.Time, error) {
+	from = from.UTC().Truncate(time.Hour)
+	if _, reason := c.queryRange(ctx, from, from.Add(time.Hour)); reason == OutOfRangeBeforeCreation {
+		from = from.Add(time.Hour)
+	}
+	if c.group == nil || aws.ToInt32(c.group.RetentionInDays) <= 0 {
+		return from, nil
+	}
+	limit := c.Now().UTC().AddDate(0, 0, -int(aws.ToInt32(c.group.RetentionInDays))).Add(retentionMargin)
+	if !from.Add(time.Hour).Before(limit) {
+		return from, nil
+	}
+	at := limit.Truncate(time.Hour)
+	if day := DayStart(at); at.After(day) {
+		_, n, err := c.Parts.Parts(ctx, c.src.ID, first, day, at)
+		if err != nil {
+			return from, err
+		}
+		if n == 0 {
+			at = day.Add(24 * time.Hour)
+		}
+	}
+	c.Logger.Info("skipping hours beyond the log group's retention", "source", c.src.ID, "log_group", c.src.LogGroup, "reason", OutOfRangeRetention,
+		"from", from.Format(time.RFC3339), "to", at.Format(time.RFC3339))
+	return at, nil
 }
 
 // fetch は q の行を返す。日の頭から読み直す読み方では [from, to) を流した行。時の単位で読む読み方では、[from, to) を流して時ごとに部分の行として残し、

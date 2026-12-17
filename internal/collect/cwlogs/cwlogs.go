@@ -525,11 +525,13 @@ func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink co
 		return nil
 	}
 	if c.hourly() {
-		// 決定: ロググループを時の途中で作った日は、queryRange が始まりを作成の時刻にする。部品は時の頭で置くので、時の頭に戻す
-		// (範囲の始まりが作成より前でも Insights は受け付ける)。その時の終わりまで作成より前なら (時の最後の 1 秒に作った)、次の時から読む
-		from = from.UTC().Truncate(time.Hour)
-		if _, reason := c.queryRange(ctx, from, from.Add(time.Hour)); reason == OutOfRangeBeforeCreation {
-			from = from.Add(time.Hour)
+		var err error
+		if from, err = c.firstReadableHour(ctx, qs[0].Name, from); err != nil {
+			return err
+		}
+		if !from.Before(to) {
+			c.stats.OutOfRange, c.coveredTo = OutOfRangeRetention, from // 次はここから読む
+			return nil
 		}
 		if err := c.probeHeld(ctx, qs[0], from, to); err != nil {
 			return err
