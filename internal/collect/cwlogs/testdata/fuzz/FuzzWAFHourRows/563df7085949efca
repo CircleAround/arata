@@ -1,0 +1,13 @@
+go test fuzz v1
+string("CAPTCHA")
+string("0")
+string("0")
+string("0")
+string("\x85")
+string("\xa7")
+string("0")
+string("")
+string("0")
+uint16(3)
+uint16(4)
+string("0")

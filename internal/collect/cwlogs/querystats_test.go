@@ -84,8 +84,9 @@ func TestQueryStatsHourly(t *testing.T) {
 	}
 	b := queryStat(t, c, wafBlocks)
 	b.Seconds = 0
-	if want := (collect.QueryStat{Name: wafBlocks, Runs: 4, RangeMinutes: 240, BytesScanned: 400, TruncatedMinutes: 60, TruncatedHours: 1,
-		HasRecords: true, RecordsMatched: 50000, RecordsKept: MaxRows + 3}); b != want {
+	// 0 時は 10 分 × 6、1 時は 60 分、2 時は 60 分で当たって 10 分 × 6 と 5 分 × 4 (引き直し 60 + 20 分。どの区間も当たる)、3 時は 5 分 × 12
+	if want := (collect.QueryStat{Name: wafBlocks, Runs: 30, RangeMinutes: 320, RereadMinutes: 80, BytesScanned: 3000, TruncatedMinutes: 60, TruncatedHours: 1,
+		HasRecords: true, RecordsMatched: 27 * 12500, RecordsKept: 8*MaxRows + 19}); b != want {
 		t.Errorf("blocks = %+v\nwant %+v", b, want)
 	}
 	if ch := queryStat(t, c, wafChallenges); ch.TruncatedMinutes != 0 || ch.TruncatedHours != 0 {
@@ -122,7 +123,7 @@ func TestWAFTruncatedSurvivesLaterRuns(t *testing.T) {
 	if err := c.Collect(context.Background(), collect.Window{From: c.CoveredTo(), To: DayStart(now).Add(3*time.Hour + 5*time.Minute)}, sink); err != nil {
 		t.Fatal(err)
 	}
-	if q := queryStat(t, c, wafChallenges); q.Runs != 1 || q.TruncatedMinutes != 0 {
+	if q := queryStat(t, c, wafChallenges); q.RangeMinutes != 60 || q.TruncatedMinutes != 0 {
 		t.Errorf("the second run read one clean hour: %+v", q)
 	}
 	if v := sink.metrics()["2026-10-21|"+MetricWAFChallengesTruncated+"|"]; v != 60 {

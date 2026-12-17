@@ -48,8 +48,20 @@ type queryUse struct {
 	stat      collect.QueryStat
 	metrics   []string
 	truncated []readSpan
+	ranged    time.Duration // 流した範囲の合計 (分に丸めるのは合計の後。1 分 15 秒の区間がある)
+	reread    time.Duration
 	actions   map[string]int // 上限に当たった結果の行の、action ごとの数の和
 	matched   float64        // 直近に終わったクエリの Statistics.RecordsMatched
+}
+
+func (u *queryUse) addRange(s readSpan) {
+	u.ranged += s.to.Sub(s.from)
+	u.stat.RangeMinutes = int(math.Round(u.ranged.Minutes()))
+}
+
+func (u *queryUse) addReread(s readSpan) {
+	u.reread += s.to.Sub(s.from)
+	u.stat.RereadMinutes = int(math.Round(u.reread.Minutes()))
 }
 
 // use は名前ごとの記録を返す (無ければ作る)。
@@ -101,14 +113,14 @@ func (c *Collector) accept(q MergedQuery, from, to time.Time, rows []map[string]
 func (c *Collector) syncQueries() {
 	for _, u := range c.uses {
 		hours := map[time.Time]bool{}
-		u.stat.TruncatedMinutes = 0
+		var cut time.Duration
 		for _, s := range u.truncated {
-			u.stat.TruncatedMinutes += s.minutes()
+			cut += s.to.Sub(s.from)
 			for h := s.from.UTC().Truncate(time.Hour); h.Before(s.to); h = h.Add(time.Hour) {
 				hours[h] = true
 			}
 		}
-		u.stat.TruncatedHours = len(hours)
+		u.stat.TruncatedMinutes, u.stat.TruncatedHours = ceilMinutes(cut), len(hours)
 	}
 	if c.stats != nil {
 		c.stats.BytesScanned = c.scanned
