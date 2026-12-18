@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -205,5 +206,29 @@ func TestUserInactiveAccessXMultiSource(t *testing.T) {
 	obs, _, err = c.EvaluateWithNotes(t.Context(), st, appWindow, appAllowlist(t))
 	if err != nil || len(obs) != 0 {
 		t.Fatalf("%v %+v", err, obs)
+	}
+}
+
+// signup_burst の観測には、送り元 (ip) を持たない物 (送り元の束・登録の方法の偏り・同じ JA4 の束ね) もある。
+// X の材料に使うのは送り元 1 つの観測だけで、ほかは飛ばす (送り元の無い観測で run 全体が落ちていた)。
+func TestUserInactiveAccessSignupWithoutIP(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	at := func(h, mi int) time.Time { return time.Date(2026, 10, 21, h, mi, 0, 0, time.UTC) }
+	putPrefix(m, d, "app", "2001:db8:4::/48", 6, 2, at(4, 0), map[string]float64{"2001:db8:4::1": 3, "2001:db8:4::2": 3}, nil)
+	putCand(m, d, "user:76", "R", at(5, 0), "", "reset", "192.0.2.206", "use", "192.0.2.207") // R+X (同じ日の signup_burst の送り元)
+	putSignup(m, d, "app", "192.0.2.207", 3, 3, at(1, 0))
+	c, sb := signalChecks(t, st)
+	if keys := keysOf(evaluate(t, sb, st, appAllowlist(t))); !strings.Contains(keys, "prefix|2001:db8:4::/48|2026-10-21") {
+		t.Fatalf("送り元の無い観測が出ていない (試しの前提): %s", keys)
+	}
+	obs, _, err := c.EvaluateWithNotes(t.Context(), st, appWindow, appAllowlist(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(obs) != 1 || obs[0].Key != "user:76|2026-10-21" || obs[0].Severity != High ||
+		fmt.Sprint(obs[0].Data["x_reasons"]) != "map[192.0.2.207:[signup_burst]]" {
+		t.Fatalf("obs: %+v", obs)
 	}
 }
