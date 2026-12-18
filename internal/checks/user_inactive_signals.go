@@ -168,7 +168,12 @@ func (c UserInactiveAccess) signupBursts(ctx context.Context, q store.Query, w c
 		return nil, nil, err
 	}
 	for _, o := range obs {
-		ip, date := o.Data["ip"].(string), o.Data["date"].(string)
+		// 決定: X の材料は送り元 1 つの観測だけ。送り元の束・登録の方法の偏り・同じ JA4 の束ねは ip を持たないので飛ばす
+		ip, okIP := o.Data["ip"].(string)
+		date, okDate := o.Data["date"].(string)
+		if !okIP || !okDate {
+			continue
+		}
 		if ips[date] == nil {
 			ips[date], created[date] = map[string]bool{}, map[string]string{}
 		}
