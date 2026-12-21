@@ -17,7 +17,7 @@
   - **N+D** (休眠のアカウントが、`return_gap` (既定 1 日) 以上空けて、直前の `reset_window` に auth の成功の行なしに戻った): 強い X と重なれば high、弱い X と重なれば medium
   - 強い印: **強い X** (下)、**有効でない状態のアカウント** (`inactive_state`。同じ日に `states` の状態の actor の行を持つ)、**リンクを開かない再設定** (`no_link`)・**更新の繰り返し** (`update_repeat`。中継・共有のまとまりでは見ない) (この 2 つは `flow` を書いたときだけ)、
     **再設定の後の危ない書き込み** (`sensitive_after`。`after_reset` に書いた入口への、再設定の後 `reset_window` の中の通った要求。本人の形 (`owner_shape: yes`) なら**弱い**。ただしアカウントの変更 (`email_change`・`password_change`・`link_change`・`account_update`) が再設定と**別のまとまり** (/24・/64・中継の事業者) から来たら強いまま。ADR 0115)
-  - 弱い印: **弱い X**、**休眠** (`dormant`。休眠の後に戻る本人は再設定から戻ることが多い)、**別の送り元からの申し込み** (`request_elsewhere`。リンクはあるが同じまとまりからの申し込みが無い。別の端末でメールを開く本人も多い)。再設定の送り元が中継の出口 (`icloud_relay`) なら印にしない (メールのアプリから中継を使うブラウザに移れば送り元が変わる。ADR 0119)。そのときも `flow.request_elsewhere: true` と `flow.request_elsewhere_unmarked: relay` が残り、本人の形にはならない (中継の弱い X は残る)
+  - 弱い印: **弱い X**、**休眠** (`dormant`。休眠の後に戻る本人は再設定から戻ることが多い)、**別の送り元からの申し込み** (`request_elsewhere`。リンクはあるが同じまとまりからの申し込みが無い。別の端末でメールを開く本人も多い)。再設定の送り元が中継の出口 (`icloud_relay`) なら印にしない (メールのアプリから中継を使うブラウザに移れば送り元が変わる。ADR 0119)。そのときも `flow.request_elsewhere: true` と `flow.request_elsewhere_unmarked: relay` が残り、本人の形にはならない (中継の弱い X は残る)、**別の送り元で開いたリンク** (`link_elsewhere`。`flow.link_elsewhere_window` を書いたときだけ。再設定と同じまとまりにリンクが無いが、`link_elsewhere_window` の中に、別のまとまりのリンクと、その前の (再設定かリンクと同じまとまりからの) 申し込みがある。携帯の回線やメールのアプリとブラウザの行き来で、リンクの前後に送り元が変わる本人が多い。`no_link` (強い) の代わりに付き、本人の形にはならない (X は下がらない)。指摘の文に「リンクは別の送り元で開かれている (リンクから再設定まで N 秒)」が出る。無関係な他人の申し込み → リンクと重なった本物の `no_link` もこの印になりうるので、ほかの印が無いかと、本人の後の動きを見る。ADR 0134)
   - **X (怪しい送り元)** は、再設定か利用の送り元が、次のどれかに当たるとき。allowlist の `source_ips` の送り元は X にしない
     - 匿名のネットワークの出口 (`anonymous`。`ip_ranges` の `tor_exit`): `checks.user_inactive_access.anonymous: true` (雛形の値) なら**強い**、書かなければ弱い。中継・共有でも強い
     - 怪しい IP の一覧 (`ip_list`。`suspect_ip_reasons` の理由): 理由が `strong_ip_reasons` (雛形は `[waf_block, probe]`) なら**強い**、ほか (雛形では `sign_in_failure`) は弱い
@@ -42,7 +42,7 @@
   `first_ip` (その送り元。読めなければ無い)、`signals` (印の組。`S`・`R`・`N`・`D`・`X` の順)。`unknown_state` は `state`・`date`・`requests`・`unknown_state: true`。
   印の組 (high・medium) は `marks` (印の並び。`[{"name": "x", "strength": "strong" | "weak"}, …]`、名前の順)、
   `r_severity` (R の組の重大度。S と重なって critical になっても読める)、`owner_shape` (本人の形か。`yes`・`no`・`unknown`)、
-  `flow` (`flow` を書いて読めたとき。`window` (更新を数えた窓)・`link_window` (申し込みとリンクを遡った窓)・`group` (送り元のまとまり)・`shared` (中継・共有のまとまり)・`request`・`link`・`update` (段ごとの数)・`link_lag_seconds` (最後のリンクから再設定までの秒))、
+  `flow` (`flow` を書いて読めたとき。`window` (更新を数えた窓)・`link_window` (申し込みとリンクを遡った窓)・`link_elsewhere`・`link_elsewhere_window`・`link_elsewhere_lag_seconds` (`link_elsewhere` のとき。別のまとまりの、申し込みと対になるリンクの数・探した窓・最後のそのリンクから再設定までの秒。別のまとまりの送り元は出さない)・`group` (送り元のまとまり)・`shared` (中継・共有のまとまり)・`request`・`link`・`update` (段ごとの数)・`link_lag_seconds` (最後のリンクから再設定までの秒))、
   `after_reset` (書いたとき。`window`・`writes` (通った書き込みの数)・`kinds` (種類ごとの数)・`approx: true`。中身・宛先は出さない。再設定の前の書き込みを含みうる概数)、`reset_at`・`reset_ip` (R の再設定の時刻と送り元)、`use_at`・`use_ip` (利用の最初の時刻と送り元)、`prev_date` (D のとき。前回の活動の日。記録なしは `none`)、
   `x_reasons` (X のとき。送り元 → 理由: `anonymous`・`ip_list`・`cloud`・`reset_many`・`signup_burst`・`multi_source`)、`anonymous` (匿名のネットワークの出口の送り元 → `{provider}`)、
   `relay` (再設定と利用の送り元のうち中継の出口のもの。送り元 → `{provider, region, not_x}`。`not_x` は中継の出口のために X にしなかった理由で、外さなければ無い)。
@@ -91,7 +91,7 @@
 4. **片付け**: 片付けは下の「片付け」の節
 5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states`、通す作りの入口は `passed_exempt` (overrides では変えられない。
    変えた後に読んだ時から効く)。再設定の流れと書き込みの入口 (`flow`・`after_reset`。既定なし) は、アプリのルーティングから**画面と API の両方**の入口
-   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、名前・メール・パスワードなどを 1 つの入口でまとめて更新するアプリは、その入口を `email_change` でなく `account_update` に書き、自分の再設定が当たるかを 2. のクエリで確かめる。`after_reset` と `flow.update` は、`/account.json` や PUT と PATCH の違いで見張りから外れないよう `{ methods: [PUT, PATCH], path: /account, any_extension: true }` と書ける (ADR 0124)。`_method=put` で更新を送るアプリ (Rails など) は、nginx の行では申し込みと同じ POST に見えるので、`flow.sources` にアプリの行のソース (`request_lines`) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする。本人の遅い更新の `no_link` は `link_window` で直し、`window` は広げない (ADR 0113)
+   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、名前・メール・パスワードなどを 1 つの入口でまとめて更新するアプリは、その入口を `email_change` でなく `account_update` に書き、自分の再設定が当たるかを 2. のクエリで確かめる。`after_reset` と `flow.update` は、`/account.json` や PUT と PATCH の違いで見張りから外れないよう `{ methods: [PUT, PATCH], path: /account, any_extension: true }` と書ける (ADR 0124)。`_method=put` で更新を送るアプリ (Rails など) は、nginx の行では申し込みと同じ POST に見えるので、`flow.sources` にアプリの行のソース (`request_lines`) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする。本人の遅い更新の `no_link` は `link_window` で直し、`window` は広げない (ADR 0113)。リンクの前後で送り元が変わる本人の `no_link` は、`flow.link_elsewhere_window` (1m〜15m、`link_window` 以下。値の例 `5m`) で `link_elsewhere` (弱い) に下げられる。長くするほど他人の申し込み → リンクと重なって本物の `no_link` が下がるので、本人の切り替わりを覆う短い値にする (ADR 0134)
 
 ## 片付け
 

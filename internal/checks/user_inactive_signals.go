@@ -65,7 +65,7 @@ const (
 )
 
 var markLabels = map[string]string{markX: "怪しい送り元", markInactiveState: "有効でない状態のアカウント", markDormant: "休眠",
-	markNoLink: "メールのリンクを開かない再設定", markUpdateRepeat: "更新の繰り返し", markRequestElsewhere: "別の送り元からの申し込み", markSensitiveAfter: "再設定の後の危ない書き込み"}
+	markNoLink: "メールのリンクを開かない再設定", markLinkElsewhere: "別の送り元で開いたリンク", markUpdateRepeat: "更新の繰り返し", markRequestElsewhere: "別の送り元からの申し込み", markSensitiveAfter: "再設定の後の危ない書き込み"}
 
 // signalCandidate は候補 1 人の、ある日の値 (ソースをまたいで足したもの)。
 type signalCandidate struct {
@@ -363,7 +363,7 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 			}
 			// 再設定の後の書き込みと、再設定の流れの形 (ADR 0107 の 3 節・4 節。R のときだけ)
 			var afterData, flowData map[string]any
-			afterLine, owner, resetGroup := "", "", ""
+			afterLine, elsewhereLine, owner, resetGroup := "", "", "", ""
 			rMarks := marks
 			if flags["R"] {
 				rMarks = map[string]string{}
@@ -380,6 +380,7 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 					addr, _ := netip.ParseAddr(rip)
 					maxU := c.Config.Flow.MaxUpdateAttempts
 					r := flowIn.evalFlow(addr, time.Unix(int64(rat), 0), c.Config.Flow.WindowDuration(), c.Config.Flow.LinkWindowDuration(), c.Ranges)
+					flowIn.linkElsewhere(&r, time.Unix(int64(rat), 0), c.Config.Flow.LinkElsewhereWindowDuration(), c.Ranges)
 					if al != nil {
 						if _, ok := al.SharedSource(rip, time.Unix(int64(rat), 0).UTC()); ok {
 							r.shared = true
@@ -403,6 +404,13 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 						}
 						if r.linkLag >= 0 {
 							flowData["link_lag_seconds"] = r.linkLag
+						}
+						if r.linkElsewhere > 0 {
+							// 別のまとまりの送り元の値は出さない (数と秒だけ。ADR 0134)
+							flowData["link_elsewhere"] = r.linkElsewhere
+							flowData["link_elsewhere_window"] = c.Config.Flow.LinkElsewhereWindow
+							flowData["link_elsewhere_lag_seconds"] = r.linkElsewhereLag
+							elsewhereLine = fmt.Sprintf("リンクは別の送り元で開かれている (リンクから再設定まで %.0f 秒。分の単位)", r.linkElsewhereLag)
 						}
 						if r.link > 0 && !r.requestBeforeLink {
 							flowData["request_elsewhere"] = true
@@ -463,6 +471,9 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 			}
 			if flowData != nil {
 				o.Data["flow"] = flowData
+			}
+			if elsewhereLine != "" {
+				o.Summary += "。" + elsewhereLine
 			}
 			if afterData != nil {
 				o.Data["after_reset"] = afterData

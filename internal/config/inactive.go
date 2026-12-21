@@ -82,13 +82,16 @@ type ResetFlow struct {
 	// LinkWindow は再設定の成功の前に、申し込み (request) とリンク (link) を遡って探す窓 (ADR 0113。分の単位で window〜24h)。
 	// 書かなければ window と同じ (ADR 0113 の 2 節。今の動きのまま)。アプリの再設定トークンの有効時間に合わせる (それより前のリンクは同じトークンではあり得ない)
 	LinkWindow string `yaml:"link_window,omitempty"`
+	// LinkElsewhereWindow は、再設定と同じまとまりにリンクが無いとき、別のまとまりの申し込み → リンクの対を、再設定の前に探す窓 (ADR 0134。分の単位で 1m〜15m、
+	// link_window 以下)。見つかれば no_link (強い) の代わりに link_elsewhere (弱い)。書かなければ見ない (no_link のまま)
+	LinkElsewhereWindow string `yaml:"link_elsewhere_window,omitempty"`
 	// MaxUpdateAttempts は、窓の中の update がこの数以上なら update_repeat (本人の入力の誤りは数回)。
 	MaxUpdateAttempts int `yaml:"max_update_attempts,omitempty"`
 }
 
 // IsZero は flow を書いていないか。
 func (f ResetFlow) IsZero() bool {
-	return len(f.Sources) == 0 && len(f.Request) == 0 && len(f.Link) == 0 && len(f.Update) == 0 && f.Window == "" && f.LinkWindow == "" && f.MaxUpdateAttempts == 0
+	return len(f.Sources) == 0 && len(f.Request) == 0 && len(f.Link) == 0 && len(f.Update) == 0 && f.Window == "" && f.LinkWindow == "" && f.LinkElsewhereWindow == "" && f.MaxUpdateAttempts == 0
 }
 
 // Enabled は flow を書いたか (検証済みなら、書いたときは sources がある)。
@@ -119,6 +122,20 @@ func (f ResetFlow) LinkWindowString() string {
 	}
 	return f.LinkWindow
 }
+
+// LinkElsewhereWindowDuration は link_elsewhere_window の期間。書かなければ 0 (見ない。検証済みの前提)。
+func (f ResetFlow) LinkElsewhereWindowDuration() time.Duration {
+	if f.LinkElsewhereWindow == "" {
+		return 0
+	}
+	d, _ := ParseDuration(f.LinkElsewhereWindow)
+	return d
+}
+
+// MaxFlowLinkElsewhereWindow は flow.link_elsewhere_window の上限 (ADR 0134)。
+// 決定: 窓が長いほど、無関係な他人の申し込み → リンクの対が重なり、本物の no_link が弱い印に下がる (見落とす向き)。
+// 本人の送り元の切り替わりはリンクの前後の数分で起きるので、それを覆い、他人の対と重なる見込みを抑える 15m を上限にする
+const MaxFlowLinkElsewhereWindow = 15 * time.Minute
 
 // MaxFlowWindow は flow.window の上限。
 const MaxFlowWindow = time.Hour
@@ -159,6 +176,15 @@ func (f ResetFlow) validate() error {
 		}
 		if lw < f.WindowDuration() {
 			return fmt.Errorf("flow: link_window %q must not be shorter than window %q (leave it out to use window)", f.LinkWindow, f.Window)
+		}
+	}
+	if f.LinkElsewhereWindow != "" {
+		ew, err := ParseDuration(f.LinkElsewhereWindow)
+		if err != nil || ew < time.Minute || ew%time.Minute != 0 || ew > MaxFlowLinkElsewhereWindow {
+			return fmt.Errorf("flow: link_elsewhere_window %q must be whole minutes between 1m and 15m (e.g. 5m)", f.LinkElsewhereWindow)
+		}
+		if ew > f.LinkWindowDuration() {
+			return fmt.Errorf("flow: link_elsewhere_window %q must not be longer than link_window %q", f.LinkElsewhereWindow, f.LinkWindowString())
 		}
 	}
 	if f.MaxUpdateAttempts < 1 || f.MaxUpdateAttempts > 100 {

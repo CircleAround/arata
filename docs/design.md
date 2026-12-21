@@ -794,6 +794,9 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   まとまりは /24・/64・`relay:<事業者>` で、IP は書かない) に出す。まとまりごとの数が種類の数に足りない (古い日の値など) ときは、利用の送り元がすべて再設定と同じまとまりのときだけ弱くする
   決定 (ADR 0119): 再設定の送り元のまとまりが中継の出口 (`relay:<事業者>`) なら `request_elsewhere` を印にしない。data の `flow` に `request_elsewhere: true` と `request_elsewhere_unmarked: relay` を残す。
   本人の形の条件 2 は満たさないまま (印にしないことを本人の形の根拠にしない) で、中継の弱い X は残る。`shared_sources` は対象にしない。relay は iCloud プライベートリレーだけ (WARP・Tor・一般の VPN は扱わない)
+  決定 (ADR 0134): `flow.link_elsewhere_window` (1m〜15m、`link_window` 以下。書かなければ見ない) を書くと、同じまとまりにリンクが無い再設定で、[再設定の分 − 窓, 再設定の分] の中に別のまとまりのリンクがあり、
+  その分以前の窓の中に再設定かそのリンクと同じまとまりからの申し込みがあれば、`no_link` (強い) の代わりに `link_elsewhere` (弱い) にする。本人の形は no のまま (X を下げない)。`request_elsewhere` は重ねない。
+  data の `flow` に数・窓・秒 (`link_elsewhere`・`link_elsewhere_window`・`link_elsewhere_lag_seconds`) を足し、指摘の文に「リンクは別の送り元で開かれている」と秒を出す。別のまとまりの送り元は出さない。材料は `reset_flow_steps` だけでクエリは変わらない
   決定 (coverage): `coverage.formats[].reset_flow` に段ごとの要求の数 (`steps`)・日の数・時の数・残さなかった数、`coverage.formats[].after_reset` に数えた利用者の数・書き込みの和・種類ごとの和を出す
   (この run が日の値を作り直した日の和。送り元・時刻・利用者の ID は出さない。解釈率を測ったソースだけ。init は足さずに最後の日の分を残す)。監査のリポジトリの user-coverage の段が数だけを出す`client_mismatch` との重なりは次の段。
   決定 (ADR 0124): 当たると重くなる側 (`after_reset` と `flow.update`) の行には、`methods` (5 個まで。`method` とどちらか 1 つ) と `any_extension: true` を書ける。`any_extension` の行は、パスの印の最後の区間の後ろに `(?:\.[^\/.?#]+)?` を足し、
