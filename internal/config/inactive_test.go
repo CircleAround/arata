@@ -337,6 +337,51 @@ func TestUserInactiveAccessFlowLinkWindow(t *testing.T) {
 	}
 }
 
+// flow.link_elsewhere_window (ADR 0134): 同じまとまりにリンクが無いとき、別のまとまりの申し込み → リンクの対を探す窓。
+// 書かなければ見ない (no_link のまま。暗黙の既定を持たない)。1m〜15m の分の単位で、link_window (書かなければ window) を超えない。
+func TestUserInactiveAccessFlowLinkElsewhereWindow(t *testing.T) {
+	src := railsRequest + actorStateBlock
+	flow := "    flow:\n      sources: [web]\n" +
+		"      request: [{ method: POST, path: /password/reset }]\n" +
+		"      link: [{ method: GET, path: /password/reset/edit }]\n" +
+		"      update: [{ method: PUT, path: /password/reset }]\n" +
+		"      window: 5m\n      max_update_attempts: 5\n"
+	load := func(extra string) (ResetFlow, error) {
+		cfg, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+flow+extra))
+		if err != nil {
+			return ResetFlow{}, err
+		}
+		return cfg.Checks.UserInactiveAccess.Flow, nil
+	}
+	f, err := load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.LinkElsewhereWindowDuration() != 0 {
+		t.Fatalf("書かなければ見ない (0): %v", f.LinkElsewhereWindowDuration())
+	}
+	if f, err := load("      link_elsewhere_window: 5m\n"); err != nil || f.LinkElsewhereWindowDuration() != 5*time.Minute {
+		t.Fatalf("5m: %v %v", f.LinkElsewhereWindowDuration(), err)
+	}
+	if f, err := load("      link_window: 1h\n      link_elsewhere_window: 15m\n"); err != nil || f.LinkElsewhereWindowDuration() != MaxFlowLinkElsewhereWindow {
+		t.Fatalf("上限 (15m) は書ける: %v %v", f.LinkElsewhereWindowDuration(), err)
+	}
+	for _, c := range []struct{ name, extra string }{
+		{"上限を超える", "      link_window: 1h\n      link_elsewhere_window: 16m\n"},
+		{"link_window を超える", "      link_elsewhere_window: 6m\n"},
+		{"0", "      link_elsewhere_window: 0m\n"},
+		{"分の単位でない", "      link_elsewhere_window: 90s\n"},
+		{"解釈できない", "      link_elsewhere_window: soon\n"},
+	} {
+		if _, err := load(c.extra); err == nil || !strings.Contains(err.Error(), "flow: link_elsewhere_window") {
+			t.Errorf("%s: got %v, want error containing flow: link_elsewhere_window", c.name, err)
+		}
+	}
+	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+"    flow:\n      link_elsewhere_window: 5m\n")); err == nil || !strings.Contains(err.Error(), "flow: sources is required") {
+		t.Errorf("link_elsewhere_window だけ: %v", err)
+	}
+}
+
 // after_reset.account_update (ADR 0107 の追記): 1 つの入口で名前・メール・パスワードなどをまとめて更新するアプリの、項目を問わない種類。
 // アカウントの変更として扱い、種類の並びの最後に足す (既存の順は変えない)。合計の上限にも数える。パスは架空。
 func TestUserInactiveAccessAfterResetAccountUpdate(t *testing.T) {

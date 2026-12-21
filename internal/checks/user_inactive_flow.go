@@ -43,8 +43,17 @@ import (
 //   - 別のまとまりかは、収集の inactive_signal_after_group (利用者 × 種類 × まとまり) で見る。まとまりごとの数が種類の数に足りない
 //     (古いストア・まとまりの読めない送り元・形の合わない key) ときは、利用の送り元がすべて再設定と同じまとまりのときだけ弱くする (安全側)
 //   - owner_shape が no・unknown (flow を書いていない場合を含む) なら、今のまま強い
+//
+// 決定 (ADR 0134):
+//   - flow.link_elsewhere_window を書いた設定だけ、再設定と同じまとまりにリンクが無いとき、[再設定の分 − 窓, 再設定の分] の中の、別のまとまりのリンクを探す。
+//     そのリンクの前 (同じ分を含む) の同じ窓の中に、再設定かそのリンクと同じまとまりからの申し込みがあれば (申し込み → リンクの対)、no_link (強い) の代わりに link_elsewhere (弱い)
+//   - 本人の送り元はリンクの前後で変わりうる (携帯の回線、メールのアプリとブラウザ)。対を条件にするのは、無関係な他人のリンク 1 つで no_link を下げないため
+//   - 本人の形は no のまま (同じまとまりにリンクが無い)。X は下げない。ほかの印が 1 つでも重なれば high
+//   - request_elsewhere は重ねない (弱い印 2 つで high に戻るため)
+//   - 分の単位で数えるので、実際の幅は窓より最大 1 分ほど長い (5m なら 6 分ほど)
 const (
 	markNoLink           = "no_link"
+	markLinkElsewhere    = "link_elsewhere"
 	markUpdateRepeat     = "update_repeat"
 	markRequestElsewhere = "request_elsewhere"
 	markSensitiveAfter   = "sensitive_after"
@@ -145,6 +154,57 @@ type flowResult struct {
 	request, link, update float64
 	requestBeforeLink     bool
 	linkLag               float64 // 最後の link の分から再設定の分までの秒 (link が無ければ -1)
+	linkElsewhere         float64 // 別のまとまりの、申し込みと対になるリンクの数 (ADR 0134。同じまとまりにリンクがあれば 0)
+	linkElsewhereLag      float64 // その最後のリンクの分から再設定の分までの秒 (無ければ -1)
+}
+
+// linkElsewhere は、同じまとまりにリンクが無い再設定について、窓 w の中の別のまとまりの、申し込みと対になるリンクを数える (ADR 0134)。
+// 対: リンクの分以前 (同じ分を含む) の窓の中に、再設定のまとまりかリンクのまとまりからの申し込みがある。w が 0 (書いていない) なら数えない。
+func (in *flowInput) linkElsewhere(r *flowResult, at time.Time, w time.Duration, ranges *ipranges.Table) {
+	r.linkElsewhere, r.linkElsewhereLag = 0, -1
+	if !r.known || r.link > 0 || w <= 0 {
+		return
+	}
+	at = at.UTC().Truncate(time.Minute)
+	from := at.Add(-w)
+	type groupedHit struct {
+		h flowHit
+		g string
+	}
+	var reqs, links []groupedHit
+	for _, h := range in.hits {
+		if h.t.Before(from) || h.t.After(at) {
+			continue
+		}
+		switch h.step {
+		case "request":
+			reqs = append(reqs, groupedHit{h, flowGroup(h.ip, ranges)})
+		case "link":
+			if g := flowGroup(h.ip, ranges); g != "" && g != r.group {
+				links = append(links, groupedHit{h, g})
+			}
+		}
+	}
+	var last time.Time
+	for _, l := range links {
+		paired := false
+		for _, q := range reqs {
+			if !q.h.t.After(l.h.t) && q.g != "" && (q.g == r.group || q.g == l.g) {
+				paired = true
+				break
+			}
+		}
+		if !paired {
+			continue
+		}
+		r.linkElsewhere += l.h.n
+		if l.h.t.After(last) {
+			last = l.h.t
+		}
+	}
+	if !last.IsZero() {
+		r.linkElsewhereLag = at.Sub(last).Seconds()
+	}
 }
 
 // evalFlow は再設定 (分 at、送り元 ip) の前の、同じまとまりからの段の数を数える。
@@ -188,13 +248,15 @@ func (in *flowInput) evalFlow(ip netip.Addr, at time.Time, window, linkWindow ti
 	return r
 }
 
-// flowMarks は流れの形の印 (no_link・update_repeat は強い、request_elsewhere は弱い)。分からなければ印にしない。
+// flowMarks は流れの形の印 (no_link・update_repeat は強い、request_elsewhere・link_elsewhere は弱い)。分からなければ印にしない。
 func flowMarks(r flowResult, maxUpdates int) map[string]string {
 	out := map[string]string{}
 	if !r.known {
 		return out
 	}
-	if r.link == 0 {
+	if r.link == 0 && r.linkElsewhere > 0 {
+		out[markLinkElsewhere] = strengthWeak // 別のまとまりで申し込み → リンクの対がある (ADR 0134)
+	} else if r.link == 0 {
 		out[markNoLink] = strengthStrong
 	} else if !r.requestBeforeLink {
 		out[markRequestElsewhere] = strengthWeak

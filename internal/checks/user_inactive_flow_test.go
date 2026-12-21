@@ -706,3 +706,199 @@ func TestResetFlowAccountUpdate(t *testing.T) {
 		t.Errorf("別のまとまり: %v %s %v\n%s", o.Severity, marksOf(o), o.Data["owner_shape"], o.Summary)
 	}
 }
+
+// 再設定と同じまとまりにリンクが無くても、別のまとまりで申し込み → リンクの対が link_elsewhere_window の中にあれば、
+// no_link (強い) の代わりに link_elsewhere (弱い) にする (ADR 0134)。本人の形は no のまま (X を下げない)。
+// ほかの印が重なれば今までどおり high。どこにもリンクが無い・窓の外・申し込みがリンクより後・書いていない設定は no_link のまま。
+// 値はすべて架空。再設定の送り元は案ごとに別の /64 (2001:db8:1:<n>::1)、別のまとまりは 2001:db8:2:<n>::7。
+func TestResetFlowLinkElsewhere(t *testing.T) {
+	st := newStore(t)
+	m := metricSeed{st, t}
+	d := "2026-10-21"
+	at := func(h, mi int) time.Time { return time.Date(2026, 10, 21, h, mi, 0, 0, time.UTC) }
+	m.put("2026-10-20", "app", cwlogs.MetricResetFlowHours, "", 24)
+	m.put(d, "app", cwlogs.MetricResetFlowHours, "", 24)
+	home := func(n int) string { return fmt.Sprintf("2001:db8:1:%d::1", n) }
+	away := func(n int) string { return fmt.Sprintf("2001:db8:2:%d::7", n) }
+	type tc struct {
+		user     string
+		h        int // 再設定は h:03
+		ip       string
+		setup    func(h int)
+		sev      Severity
+		marks    string
+		lag      float64 // link_elsewhere の秒 (0 なら見ない)
+		elsewhre bool
+	}
+	cases := []tc{
+		// 申し込みと更新は同じ送り元、リンクだけ別の送り元 (携帯の回線の切り替わり)。medium に下がるが報告は消えない
+		{"user:61", 1, home(61), func(h int) {
+			putStep(m, "request", home(61), at(h, 2), 1)
+			putStep(m, "link", away(61), at(h, 2), 1)
+			putStep(m, "update", home(61), at(h, 3), 1)
+		}, Medium, "link_elsewhere=weak", 60, true},
+		// 申し込みとリンクが別の送り元、更新だけ再設定の送り元
+		{"user:62", 3, home(62), func(h int) {
+			putStep(m, "request", away(62), at(h, 0), 1)
+			putStep(m, "link", away(62), at(h, 1), 1)
+			putStep(m, "update", home(62), at(h, 3), 1)
+		}, Medium, "link_elsewhere=weak", 120, true},
+		// 本物の no_link に、無関係な他人の対 (申し込み → リンク) が窓の中で重なった: medium に下がるが報告は消えない (引き受けるコスト)
+		{"user:63", 5, home(63), func(h int) {
+			putStep(m, "request", home(63), at(h, 0), 1)
+			putStep(m, "update", home(63), at(h, 3), 1)
+			putStep(m, "request", "2001:db8:ff:1::9", at(h, 1), 1)
+			putStep(m, "link", "2001:db8:ff:1::9", at(h, 2), 1)
+		}, Medium, "link_elsewhere=weak", 60, true},
+		// 印が重なれば high: 弱い X (sign_in_failure の一覧)
+		{"user:64", 7, "192.0.2.151", func(h int) {
+			putStep(m, "request", "192.0.2.151", at(h, 1), 1)
+			putStep(m, "link", away(64), at(h, 2), 1)
+			putStep(m, "update", "192.0.2.151", at(h, 3), 1)
+		}, High, "link_elsewhere=weak,x=weak", 0, true},
+		// 強い X (waf_block の一覧)。本人の形でないので X は下げない
+		{"user:65", 9, "192.0.2.150", func(h int) {
+			putStep(m, "request", "192.0.2.150", at(h, 1), 1)
+			putStep(m, "link", away(65), at(h, 2), 1)
+			putStep(m, "update", "192.0.2.150", at(h, 3), 1)
+		}, High, "link_elsewhere=weak,x=strong", 0, true},
+		// 更新の繰り返し
+		{"user:66", 11, home(66), func(h int) {
+			putStep(m, "request", home(66), at(h, 0), 1)
+			putStep(m, "link", away(66), at(h, 1), 1)
+			putStep(m, "update", home(66), at(h, 3), 5)
+		}, High, "link_elsewhere=weak,update_repeat=strong", 0, true},
+		// 再設定の後の危ない書き込み
+		{"user:67", 13, home(67), func(h int) {
+			putStep(m, "request", home(67), at(h, 1), 1)
+			putStep(m, "link", away(67), at(h, 2), 1)
+			putStep(m, "update", home(67), at(h, 3), 1)
+			putAfter(m, d, "user:67", map[string]float64{"writes": 2, "outbound": 1})
+		}, High, "link_elsewhere=weak,sensitive_after=strong", 0, true},
+		// 有効でない状態のアカウント
+		{"user:68", 15, home(68), func(h int) {
+			putInactive(m, d, "app", "user:68", "withdrawn", home(68), 3, 2, at(h, 5))
+			putStep(m, "request", home(68), at(h, 1), 1)
+			putStep(m, "link", away(68), at(h, 2), 1)
+			putStep(m, "update", home(68), at(h, 3), 1)
+		}, Critical, "inactive_state=strong,link_elsewhere=weak", 0, true}, // S (通った要求) と合わせて critical。R の組は high
+		// どこにもリンクが無い: no_link のまま
+		{"user:69", 17, home(69), func(h int) {
+			putStep(m, "request", home(69), at(h, 0), 1)
+			putStep(m, "request", away(69), at(h, 1), 1)
+			putStep(m, "update", home(69), at(h, 3), 1)
+		}, High, "no_link=strong", 0, false},
+		// 別のまとまりのリンクが窓 (5m) の外: no_link のまま
+		{"user:70", 19, home(70), func(h int) {
+			putStep(m, "request", away(70), at(h-1, 50), 1)
+			putStep(m, "link", away(70), at(h-1, 57), 1)
+			putStep(m, "update", home(70), at(h, 3), 1)
+		}, High, "no_link=strong", 0, false},
+		// 申し込みがリンクより後 (リンクの前に対になる申し込みが無い): no_link のまま
+		{"user:71", 21, home(71), func(h int) {
+			putStep(m, "link", away(71), at(h, 0), 1)
+			putStep(m, "request", home(71), at(h, 1), 1)
+			putStep(m, "update", home(71), at(h, 3), 1)
+		}, High, "no_link=strong", 0, false},
+		// 申し込みが第三のまとまり (再設定ともリンクとも別): 対にならない。no_link のまま
+		{"user:72", 23, home(72), func(h int) {
+			putStep(m, "request", "2001:db8:ff:2::3", at(h, 0), 1)
+			putStep(m, "link", away(72), at(h, 1), 1)
+			putStep(m, "update", home(72), at(h, 3), 1)
+		}, High, "no_link=strong", 0, false},
+	}
+	for _, c := range cases {
+		putCand(m, d, c.user, "R", at(c.h, 3), "", "reset", c.ip, "use", c.ip)
+		c.setup(c.h)
+	}
+	ck := flowCheck(t, st, d)
+	ck.Config.Flow.LinkWindow = "1h"
+
+	// 書いていない設定: 今の動き (no_link)
+	got := evaluate(t, ck, st, strengthAllowlist(t))
+	for _, c := range cases[:3] {
+		if o := got[c.user+"|"+d]; o.Severity != High || marksOf(o) != "no_link=strong" {
+			t.Errorf("link_elsewhere_window なし %s: %v %s", c.user, o.Severity, marksOf(o))
+		}
+		if f, _ := got[c.user+"|"+d].Data["flow"].(map[string]any); f["link_elsewhere"] != nil {
+			t.Errorf("link_elsewhere_window なし %s: data に link_elsewhere: %#v", c.user, f)
+		}
+	}
+
+	ck.Config.Flow.LinkElsewhereWindow = "5m"
+	got = evaluate(t, ck, st, strengthAllowlist(t))
+	for _, c := range cases {
+		o, ok := got[c.user+"|"+d]
+		if !ok || o.Severity != c.sev || marksOf(o) != c.marks || o.Data["owner_shape"] != "no" {
+			t.Errorf("%s: %v %s %v, want %v %s no\n%s", c.user, o.Severity, marksOf(o), o.Data["owner_shape"], c.sev, c.marks, o.Summary)
+			continue
+		}
+		if rs := string(c.sev); c.sev == Critical && o.Data["r_severity"] != "high" || c.sev != Critical && o.Data["r_severity"] != rs {
+			t.Errorf("%s: r_severity %v", c.user, o.Data["r_severity"])
+		}
+		f, _ := o.Data["flow"].(map[string]any)
+		if !c.elsewhre {
+			if f["link_elsewhere"] != nil || strings.Contains(o.Summary, "リンクは別の送り元で開かれている") {
+				t.Errorf("%s: no_link なのに link_elsewhere: %#v %s", c.user, f, o.Summary)
+			}
+			continue
+		}
+		if f["link_elsewhere"] == nil || f["link_elsewhere_window"] != "5m" || f["link"] != 0.0 {
+			t.Errorf("%s: data の flow: %#v", c.user, f)
+		}
+		if c.lag > 0 && f["link_elsewhere_lag_seconds"] != c.lag {
+			t.Errorf("%s: link_elsewhere_lag_seconds %v, want %v", c.user, f["link_elsewhere_lag_seconds"], c.lag)
+		}
+		// daily の報告で見分けられる: 指摘の文に「リンクは別の送り元で開かれている」と秒。別のまとまりの送り元の値は出さない
+		if !strings.Contains(o.Summary, "リンクは別の送り元で開かれている") || (c.lag > 0 && !strings.Contains(o.Summary, fmt.Sprintf("%.0f 秒", c.lag))) {
+			t.Errorf("%s: summary: %s", c.user, o.Summary)
+		}
+		n := strings.TrimPrefix(c.user, "user:")
+		if strings.Contains(o.Summary, "2001:db8:2:"+n+"::") || strings.Contains(fmt.Sprint(o.Data), "2001:db8:2:"+n+"::") || strings.Contains(fmt.Sprint(o.Data), "2001:db8:ff:1::9") {
+			t.Errorf("%s: 別のまとまりの送り元の値が出た: %s %v", c.user, o.Summary, o.Data)
+		}
+	}
+}
+
+// link_elsewhere の規則 (ADR 0134)。hits はストアの値 (ログ由来) から作る。
+// 規則: 同じまとまりにリンクがあれば数えない。数えるリンクは別のまとまりの、窓の中のものだけで、その前 (同じ分を含む) の窓の中に、
+// 再設定かそのリンクと同じまとまりからの申し込みがある。秒は 0 以上で窓を超えない。印は no_link と link_elsewhere のどちらか 1 つだけ。
+func FuzzLinkElsewhere(f *testing.F) {
+	f.Add([]byte{0, 1, 0, 2, 9, 1, 3, 1, 2}, uint8(5))
+	f.Add([]byte{6, 9, 0, 7, 9, 1}, uint8(0))
+	f.Fuzz(func(t *testing.T, raw []byte, win uint8) {
+		w := time.Duration(win%30) * time.Minute
+		at := time.Date(2026, 10, 21, 3, 0, 0, 0, time.UTC)
+		in := &flowInput{known: map[string]bool{"2026-10-20": true, "2026-10-21": true}}
+		ip := netip.MustParseAddr("192.0.2.1")
+		for i := 0; i+2 < len(raw); i += 3 {
+			in.hits = append(in.hits, flowHit{t: at.Add(-time.Duration(raw[i]%40) * time.Minute), ip: netip.AddrFrom4([4]byte{192, 0, raw[i+1] % 4, 1}), step: config.FlowSteps[int(raw[i+2])%3], n: 1})
+		}
+		r := in.evalFlow(ip, at, 15*time.Minute, 30*time.Minute, nil)
+		in.linkElsewhere(&r, at, w, nil)
+		if r.link > 0 && r.linkElsewhere > 0 {
+			t.Fatalf("同じまとまりにリンクがあるのに数えた: %+v", r)
+		}
+		var max float64
+		for _, h := range in.hits {
+			if h.step == "link" && flowGroup(h.ip, nil) != r.group && !h.t.Before(at.Add(-w)) {
+				max += h.n
+			}
+		}
+		if r.linkElsewhere > max || w == 0 && r.linkElsewhere > 0 {
+			t.Fatalf("窓の中の別のまとまりのリンクより多い: %v > %v (w=%v)", r.linkElsewhere, max, w)
+		}
+		if r.linkElsewhere > 0 && (r.linkElsewhereLag < 0 || r.linkElsewhereLag > w.Seconds()) {
+			t.Fatalf("秒が窓の外: %v (w=%v)", r.linkElsewhereLag, w)
+		}
+		fm := flowMarks(r, 5)
+		_, nl := fm[markNoLink]
+		_, le := fm[markLinkElsewhere]
+		if nl && le || r.link == 0 && !nl && !le || le && fm[markLinkElsewhere] != strengthWeak {
+			t.Fatalf("印: %v %+v", fm, r)
+		}
+		if ownerShape(r, 5, fm) == ownerShapeYes && r.link == 0 {
+			t.Fatalf("同じまとまりにリンクが無いのに本人の形")
+		}
+	})
+}
