@@ -17,12 +17,12 @@ var files embed.FS
 
 // Topic は文書 1 つ。
 type Topic struct {
-	Name string // "ai" / "ai report" / "ai approve" / "ai runtime" / "ai onboarding" / "ai logs" / "ai request_lines" / "ai user_id" / "ai dest" / "ai ip_ranges" / "ai ip_orgs" / "ai playbook" / "ai playbook <check>" / "ai threats" / "ai threats <id>"
-	File string // 空なら埋め込んだ文書から作る一覧 (gen)
+	Name string // "ai" / "ai report" / "ai approve" / "ai runtime" / "ai onboarding" / "ai logs" / "ai request_lines" / "ai user_id" / "ai dest" / "ai ip_ranges" / "ai ip_orgs" / "ai config" / "ai config <節>" / "ai playbook" / "ai playbook <check>" / "ai threats" / "ai threats <id>"
+	File string // 空なら埋め込んだ文書・スキーマから作る一覧 (gen)
 	gen  func() string
 }
 
-// Topics は `arata help ai [topic]` の一覧 (個々の playbook・事例は含まない。`ai playbook <check>`・`ai threats <id>` で引く)。
+// Topics は `arata help ai [topic]` の一覧 (個々の playbook・事例・設定の節は含まない。`ai config <節>`・`ai playbook <check>`・`ai threats <id>` で引く)。
 var Topics = []Topic{
 	{Name: "ai", File: "index.md"},
 	{Name: "ai report", File: "report.md"},
@@ -35,6 +35,7 @@ var Topics = []Topic{
 	{Name: "ai dest", File: "dest.md"},
 	{Name: "ai ip_ranges", File: "ip_ranges.md"},
 	{Name: "ai ip_orgs", File: "ip_orgs.md"},
+	{Name: "ai config", gen: configIndex},
 	{Name: "ai playbook", gen: playbookIndex},
 	{Name: "ai threats", gen: threatIndex},
 }
@@ -113,8 +114,16 @@ type Doc struct {
 	Sections      []Section `json:"sections"`
 }
 
-// Lookup は sub ("" / "report" / "approve" / "runtime" / "onboarding" / "logs" / "request_lines" / "user_id" / "dest" / "ip_ranges" / "ip_orgs" / "playbook" / "playbook <check>" / "threats" / "threats <id>") の文書を返す。
+// Lookup は sub ("" / "report" / "approve" / "runtime" / "onboarding" / "logs" / "request_lines" / "user_id" / "dest" / "ip_ranges" / "ip_orgs" / "config" / "config <節>" / "playbook" / "playbook <check>" / "threats" / "threats <id>") の文書を返す。
 func Lookup(sub string) (Topic, error) {
+	if name, ok := strings.CutPrefix(strings.TrimSpace(sub), "config "); ok {
+		name = strings.TrimSpace(name)
+		t, ok := configTopic(name)
+		if !ok {
+			return Topic{}, fmt.Errorf("no section named %q in the config (%s)", name, strings.Join(ConfigSections(), ", "))
+		}
+		return t, nil
+	}
 	if id, ok := strings.CutPrefix(strings.TrimSpace(sub), "threats "); ok {
 		id = strings.TrimSpace(id)
 		if _, ok := Threat(id); !ok {
@@ -139,7 +148,7 @@ func Lookup(sub string) (Topic, error) {
 	for _, t := range Topics {
 		names = append(names, "arata help "+t.Name)
 	}
-	names = append(names, "arata help ai playbook <check>", "arata help ai threats <id>")
+	names = append(names, "arata help ai config <section>", "arata help ai playbook <check>", "arata help ai threats <id>")
 	return Topic{}, fmt.Errorf("unknown topic %q (%s)", sub, strings.Join(names, ", "))
 }
 
