@@ -123,6 +123,10 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
   `lines_total` が残らないので、「完全に止まった日」と「収集していない日」を見分けるため。日の頭から読むソースは、その run の読んだ範囲 (終わりは今 − `ingest_delay`)
   が覆った時の数。時の単位で読むソース (ADR 0065) は、その日の部分のある時の数。`FORMAT_MISMATCH` で止めた日は出さない。読み終えた日は `lines_hours` が 24 の日で、
   そのとき `lines_total` が無ければ 0 行 (source_volume_drop が読む)。ADR 0090 の「収集した日」は変えない
+- 決定 (ADR 0136): 日の行の数が残らないソース (窓が 24h 以下のどのプロファイルも形式を読まない。ADR 0135) は、`source_volume_drop` の走る run が、
+  評価の前に CloudWatch の指標 `AWS/Logs` の `IncomingLogEvents` (ロググループに届いた行の数。1 日の Sum) を日の値 `incoming_events` (key なし) に書く。
+  読むのは読み終えた日 (日の終わりから 3 時間後) だけ。点の無い日は、ロググループがその日の頭より前に作られたと確かめた日だけ 0。権限 (`cloudwatch:GetMetricData`) が無い・
+  読めないときは書かず、そのソースを `coverage.sources_unjudged` と `VOLUME_UNJUDGED` に出す (run は止めない)。同じロググループを分けて読むソース (`stream_prefix`) は、ロググループ全体の数
 - `QUERY_LIMIT` になるのは次のとき: 同時実行上限 (`LimitExceededException`) を 5 回待って再試行しても通らない / Insights 側のタイムアウト /
   完了待ちが 15 分を超えた (StopQuery する) / ソースの `max_scan_gb` (1 回の収集でのスキャン量。既定 0 = 無制限) を超えた (実行中なら StopQuery、以後のクエリは流さない)。
   集計クエリは窓に重なる UTC 日の 0 時から引くので (3 章)、1 回のスキャンは最大で窓 + 24h 分になる。`max_scan_gb` はこれを見込んで決める。
@@ -345,7 +349,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `CHECK_NO_INPUT` | 決定 (ADR 0118 の 2 節): 走ったチェックの材料 (判定に使う行) が、収集した日の 7 日続けて 0 (警告。run / evaluate が `profile` と `checks` に名前。3 章) |
 | `USER_IP_UNAVAILABLE` | 決定 (ADR 0131): チェックの読む利用者の ID と IP の組の記録が、窓の中の日に無い (警告。run / evaluate が `profile` と `checks` に名前、日と影響は `coverage.notes`。組が 0 件の日には出さない。5-2・5-3) |
 | `CHECK_IDLE` | 決定 (ADR 0118): プロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。設定が空・要る記録を出すソースが無い。run / evaluate は `profile` と `checks` に名前、doctor と config check は行ごと。3 章) |
-| `VOLUME_UNJUDGED` | 決定 (ADR 0135 の 2 節): `source_volume_drop` の見るソースのうち、窓が 24h 以下のどのプロファイルも形式を読まないもの (日の行の数が残らず、量を判定できない) がある (警告。run / evaluate は `source_volume_drop` が走った回に `profile` と `sources` に名前、行ごとの理由は `coverage.sources_unjudged`。config check は行ごと) |
+| `VOLUME_UNJUDGED` | 決定 (ADR 0135 の 2 節・0136): `source_volume_drop` の見るソースのうち、日の行の数が残らず (窓が 24h 以下のどのプロファイルも形式を読まない)、CloudWatch の `IncomingLogEvents` も読めなかったもの (量を判定できない) がある (警告。run は `source_volume_drop` が走った回に `profile` と `sources` に名前、権限が無ければ `action` に `cloudwatch:GetMetricData`、行ごとの理由は `coverage.sources_unjudged`。evaluate だけの回は設定で決まる一覧。doctor は行ごと) |
 | `SOURCE_UNREAD` | 決定 (ADR 0135 の 2 節): 設定のソースのうち、どのプロファイルのどのチェックも読まないもの (run が引かない) がある (警告。config check が行ごと) |
 
 決定 (ADR 0054): ログの行で機械が読んでよい (安定な) 項目は、`time`・`level` (`DEBUG` / `INFO` / `WARN` / `ERROR`。大文字)・`code`・`source`・`run_id` と、
@@ -1931,7 +1935,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | posture (決定: posture_* ではなく 1 チェックで項目ごとに finding) | weekly | posture_item | CloudTrail 有効・検証 ON、GuardDuty 有効、ルート MFA、S3 Public Access Block、パスワードポリシー、インターネット向けの ALB の WebACL | high (検証・パスワードポリシー・ALB の WebACL は medium) |
 | waf_review | weekly | waf_config (+ 保存済みの waf_action の日次集計) | WAF の修正提案の候補を report.json の `proposals` に (finding ではない)。決定: ADR 0023 | 正規の画面での多数の IP の BLOCK だけ low |
 | log_hygiene | weekly | log_hygiene (設定に書いた cloudwatch-logs のソース) | ログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。決定: ADR 0050・0114 | 秘密の値は high、署名付き URL と送信項目と URL のクエリの項目は medium、debug は low |
-| source_volume_drop | daily | (ログを引かない。ほかのチェックの収集が残した `lines_total`・`lines_hours` を読む。設定の `sources` に書いた cloudwatch-logs のソース。`all` で全部。窓が 24h 以下のプロファイルが形式を読まないソースは判定できず `VOLUME_UNJUDGED`。ADR 0135) | 読み終えた日の行の数が、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 5% 以下 (止まった) か 30% 以下 (大きく減った)。state 型で Key はソースの ID。判定できない日は開いている finding を保つ (ADR 0109) | high (止まった) / medium |
+| source_volume_drop | daily | (ログを引かない。ほかのチェックの収集が残した `lines_total`・`lines_hours` を読む。設定の `sources` に書いた cloudwatch-logs のソース。`all` で全部。窓が 24h 以下のプロファイルが形式を読まないソースは CloudWatch の `IncomingLogEvents` (`incoming_events`) で見る。読めなければ `VOLUME_UNJUDGED`。ADR 0135・0136) | 読み終えた日の行の数が、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 5% 以下 (止まった) か 30% 以下 (大きく減った)。state 型で Key はソースの ID。判定できない日は開いている finding を保つ (ADR 0109) | high (止まった) / medium |
 | allowlist_stale | quarterly (report) | principals | 90 日未観測の approved 主体 | info |
 
 決定 (Step 1 の 4 チェックの Mode と Fingerprint。ADR 0005):

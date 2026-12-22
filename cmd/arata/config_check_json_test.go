@@ -209,7 +209,7 @@ checks:
 	}
 }
 
-// 量を判定できないソース (VOLUME_UNJUDGED) と、どのチェックも読まないソース (SOURCE_UNREAD) は warn の行 (ADR 0135 の 2 節)。
+// 日の行の数が残らないソース (指標で見る。ADR 0136) は ok の行、どのチェックも読まないソース (SOURCE_UNREAD) は warn の行 (ADR 0135 の 2 節)。
 // 終了コードは 0 のまま (動かないこと自体は設定の誤りではない)。値はすべて架空。
 func TestConfigCheckVolumeUnjudged(t *testing.T) {
 	c := newCLI(t)
@@ -250,15 +250,16 @@ checks:
 	out := c.checkJSON(0)
 	var vol, unread []configCheckRow
 	for _, r := range out.Rows {
-		switch r.Code {
-		case "VOLUME_UNJUDGED":
+		switch {
+		case r.Item == "source" && r.Check == "source_volume_drop":
 			vol = append(vol, r)
-		case "SOURCE_UNREAD":
+		case r.Code == "SOURCE_UNREAD":
 			unread = append(unread, r)
 		}
 	}
-	if len(vol) != 2 || vol[0].Source != "app" || vol[1].Source != "spare" || vol[0].Status != "warn" || vol[0].Item != "source" || vol[0].Check != "source_volume_drop" {
-		t.Fatalf("VOLUME_UNJUDGED: %+v", vol)
+	// 日の行の数が残らないソースは、run が IncomingLogEvents で見る (ADR 0136)。権限は AWS に繋がないと分からないので ok の行で、要る権限を書く
+	if len(vol) != 2 || vol[0].Source != "app" || vol[1].Source != "spare" || vol[0].Status != "ok" || vol[0].Code != "" || !strings.Contains(vol[0].Message, "cloudwatch:GetMetricData") {
+		t.Fatalf("source_volume_drop rows: %+v", vol)
 	}
 	if len(unread) != 1 || unread[0].Source != "spare" || unread[0].Status != "warn" {
 		t.Fatalf("SOURCE_UNREAD: %+v", unread)

@@ -209,6 +209,14 @@ Resources:
                   - logs:DescribeLogGroups
                   - logs:StopQuery
                 Resource: '*'
+              # ロググループに届いた行の数 (CloudWatch の指標 AWS/Logs IncomingLogEvents)。日次で形式を読まないソースの量の急落を見る (ADR 0136)。
+              # 指標の読み取りはリソースの型を持たない (Service Authorization Reference) ので絞れない。アカウントの全部の指標の「数」が読めるが、
+              # ログの中身・設定は読めず、書き込みもできない
+              - Sid: CloudWatchMetricsRead
+                Effect: Allow
+                Action:
+                  - cloudwatch:GetMetricData
+                Resource: '*'
               # ログの中身を読む Logs Insights の action は、AllowedLogGroupNames のロググループだけ (ADR 0062)。`*` なら全部
               # - ARN の組み立ては下の DenyLogGroupRead と同じ (名前ごとに `…:log-group:<名前>` と `…:log-group:<名前>:*`。完全一致。
               #   リージョン・アカウント・パーティションは `*`)。一覧に無いロググループは、この Allow が無いので暗黙の拒否

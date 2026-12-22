@@ -9,6 +9,7 @@ import (
 	"github.com/CircleAround/arata/internal/allowlist"
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/collect/cwmetrics"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
@@ -240,4 +241,63 @@ func volumeObs(t *testing.T, lines float64) map[string]Observation {
 		by[o.Key] = o
 	}
 	return by
+}
+
+// incoming は volDay から back 日前の日に、ロググループに届いた行の数 (incoming_events。engine が IncomingLogEvents から書く) を置く。
+func (f *volFixture) incoming(source string, back int, v float64) {
+	f.t.Helper()
+	date := volDay.AddDate(0, 0, -back).Format(record.DateLayout)
+	if err := f.st.UpsertMetric(context.Background(), record.Metric{Date: date, Source: source, Metric: cwmetrics.MetricIncomingEvents, Value: v}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// 日の行の数が残らないソース (週次の log_hygiene だけが読む・形式 text) は、届いた行の数 (incoming_events) で同じ判定をする (ADR 0136)。
+// 止まれば high、大きく減れば medium、平常なら鳴らない。data の basis で見分ける。
+func TestSourceVolumeDropIncoming(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		v    float64
+		want Severity
+	}{
+		{"止まった (0)", 0, High},
+		{"30% 以下", 2500, Medium},
+		{"平常", 9000, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newVolFixture(t)
+			for back := 1; back <= 28; back++ {
+				f.incoming("web", back, 10000)
+			}
+			f.incoming("web", 0, c.v)
+			obs, _ := f.eval()
+			if c.want == "" {
+				if len(obs) != 0 {
+					t.Fatalf("鳴らない: %+v", obs)
+				}
+				return
+			}
+			if len(obs) != 1 || obs[0].Severity != c.want || obs[0].Data["basis"] != "incoming_events" || obs[0].Data["date"] != volEval {
+				t.Fatalf("obs: %+v", obs)
+			}
+			if c.v > 0 && !strings.Contains(obs[0].Summary, "届いた行の数") {
+				t.Fatalf("summary: %s", obs[0].Summary)
+			}
+		})
+	}
+	// 日の行の数があるソースは、そちらで判定する (incoming_events が止まっていても使わない)
+	f := newVolFixture(t)
+	f.history("web", 28, 10000, 0)
+	f.day("web", 0, 9000, 24)
+	for back := 0; back <= 28; back++ {
+		f.incoming("web", back, 0)
+	}
+	if obs, _ := f.eval(); len(obs) != 0 {
+		t.Fatalf("lines を先に使う: %+v", obs)
+	}
+	// どちらも無い日は判定せず、開いている指摘を保つ (notes に出す)
+	f2 := newVolFixture(t)
+	if obs, notes := f2.eval(); len(obs) != 0 || len(notes) != 1 {
+		t.Fatalf("%v %v", obs, notes)
+	}
 }

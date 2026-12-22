@@ -26,6 +26,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/accessanalyzer"
 	acc "github.com/aws/aws-sdk-go-v2/service/account"
 	ct "github.com/aws/aws-sdk-go-v2/service/cloudtrail"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	cwl "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	elbv2 "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
@@ -43,6 +44,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect/account"
 	"github.com/CircleAround/arata/internal/collect/cloudtrail"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/collect/cwmetrics"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/iporgs"
 	"github.com/CircleAround/arata/internal/ipranges"
@@ -118,6 +120,8 @@ type Deps struct {
 	TrailInfo func(ctx context.Context, cfg *config.Config, region string) (cloudtrail.TrailInfoAPI, error)
 	// CloudWatchLogs は cloudwatch-logs ソースのクライアントを作る。
 	CloudWatchLogs func(ctx context.Context, cfg *config.Config, src config.Source, region string) (cwlogs.API, error)
+	// CloudWatch は CloudWatch の指標 (IncomingLogEvents) のクライアントを作る (ADR 0136)。nil なら読まない (そのソースは「分からない」)。
+	CloudWatch func(ctx context.Context, cfg *config.Config, src config.Source, region string) (cwmetrics.API, error)
 	// Account はアカウント単位のソース (iam-credential-report / guardduty / access-analyzer / posture) のクライアントの束を作る。
 	Account func(ctx context.Context, cfg *config.Config, src config.Source, region string) (account.Clients, error)
 	// S3Store は s3:// のストアのクライアントを作る。監査対象の認証 (aws:) とは別に store_profile / store_region を使う。
@@ -143,6 +147,7 @@ func DefaultDeps(logger *slog.Logger) Deps {
 		CloudTrailS3:   NewCloudTrailS3Client,
 		TrailInfo:      NewTrailInfoClient,
 		CloudWatchLogs: NewCloudWatchLogsClient,
+		CloudWatch:     NewCloudWatchClient,
 		Account:        NewAccountClients,
 		S3Store:        NewS3StoreClient,
 		Logger:         logger,
@@ -205,6 +210,15 @@ func NewCloudWatchLogsClient(ctx context.Context, cfg *config.Config, _ config.S
 	return cwl.NewFromConfig(ac), nil
 }
 
+// NewCloudWatchClient は SDK の標準認証チェーンで CloudWatch (指標) のクライアントを作る (ADR 0136)。
+func NewCloudWatchClient(ctx context.Context, cfg *config.Config, _ config.Source, region string) (cwmetrics.API, error) {
+	ac, err := loadAWSConfig(ctx, cfg, region)
+	if err != nil {
+		return nil, err
+	}
+	return cloudwatch.NewFromConfig(ac), nil
+}
+
 // NewAccountClients は SDK の標準認証チェーンでアカウント単位のソースのクライアントを作る。
 func NewAccountClients(ctx context.Context, cfg *config.Config, _ config.Source, region string) (account.Clients, error) {
 	ac, err := loadAWSConfig(ctx, cfg, region)
@@ -239,10 +253,12 @@ func loadAWSConfig(ctx context.Context, cfg *config.Config, region string, extra
 
 // Engine は 1 つの設定 + ストアに対する処理。
 type Engine struct {
-	cfg  *config.Config
-	deps Deps
-	st   store.Store
-	al   *allowlist.List
+	// incoming は、この run が IncomingLogEvents を読んだときの、読めなかったソース (ADR 0136)。読まなかった (evaluate だけ) なら nil。
+	incoming *[]report.SourceUnjudged
+	cfg      *config.Config
+	deps     Deps
+	st       store.Store
+	al       *allowlist.List
 	// ranges はクラウドの事業者の範囲 (設定の ip_ranges。ADR 0095)。書いていなければ nil (引かない)。
 	ranges *ipranges.Table
 	// orgs は IP の組織と国の表 (設定の ip_orgs。ADR 0129)。使うプロファイルを評価するときに 1 度だけ読む (loadOrgs)。orgsUnreadable は読めなかった印。
@@ -1557,6 +1573,12 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 	limits := e.limitCollect(e.collectStarts(prof, base, cu), w.To, runID)
 	cr := e.Collect(ctx, w, CollectOptions{Needs: e.neededKinds(prof), PrincipalStatus: store.PrincipalUnknown, RunID: runID, Rescan: true, BaseFrom: base,
 		SourceFrom: cu.from, SourceAhead: cu.ahead, SourceStart: cu.start, SourceTo: limits, Listed: true})
+	// 決定 (ADR 0136): 日の行の数が残らないソースは、評価の前に IncomingLogEvents を日の値に書く (source_volume_drop の走るプロファイルだけ)
+	if volumeInProfile(e.cfg, e.deps.Registry, profileName) {
+		inc := e.collectIncoming(ctx, profileName)
+		e.incoming = &inc
+		defer func() { e.incoming = nil }()
+	}
 	ev, err := e.Evaluate(ctx, profileName, w, &cr)
 	if err != nil {
 		_ = e.st.FinishRun(ctx, runID, "failed", map[string]any{"error": err.Error()})
