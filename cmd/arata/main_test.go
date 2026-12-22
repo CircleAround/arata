@@ -100,6 +100,19 @@ func (c *cli) writeConfig(body string) {
 func (c *cli) run(args ...string) int {
 	c.stdout.Reset()
 	c.stderr.Reset()
+	d := c.deps()
+	ctx := c.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	code := execute(ctx, args, d)
+	// どの実行でも、出したログの行は log スキーマに合い、code は arata の一覧にあり、ERROR には code がある (ADR 0054)
+	codestest.Check(c.t, codes.Arata, c.stderr.String())
+	return code
+}
+
+// deps はテストの実行に渡す依存。AWS に繋ぐ項目はすべて偽物か、繋がない誤り (TestCLIFakesEveryClient が確かめる)。
+func (c *cli) deps() Deps {
 	d := Deps{Stdout: c.stdout, Stderr: c.stderr, Getenv: func(k string) string { return c.env[k] },
 		Stdin: strings.NewReader(c.stdin), IsTerminal: func() bool { return c.terminal },
 		// 実際の api.github.com に向かないよう、GitHub の向き先は必ず偽物にする (偽の API を立てていないテストは、繋がらない場所)
@@ -133,16 +146,16 @@ func (c *cli) run(args ...string) int {
 			}
 			return c.s3, nil
 		},
+		// 実の AWS に向かないよう、偽物を入れていないクライアントは繋がない誤りにする (engine の fill の既定は実のクライアント)
+		CloudTrailS3: func(context.Context, *config.Config, config.Source) (cloudtrail.S3API, error) {
+			return nil, errors.New("cloudtrail-s3 is not faked in this test")
+		},
+		TrailInfo: func(context.Context, *config.Config, string) (cloudtrail.TrailInfoAPI, error) {
+			return nil, errors.New("trail info is not faked in this test")
+		},
 		Sleep: func(context.Context, time.Duration) error { return nil },
 	}
-	ctx := c.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	code := execute(ctx, args, d)
-	// どの実行でも、出したログの行は log スキーマに合い、code は arata の一覧にあり、ERROR には code がある (ADR 0054)
-	codestest.Check(c.t, codes.Arata, c.stderr.String())
-	return code
+	return d
 }
 
 type noLimit struct{}

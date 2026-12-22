@@ -99,6 +99,9 @@ sources:
 		TrailInfo: func(context.Context, *config.Config, string) (cloudtrail.TrailInfoAPI, error) {
 			return nil, errors.New("trail info is not faked in this test")
 		},
+		S3Store: func(context.Context, *config.Config) (store.S3API, error) {
+			return nil, errors.New("the s3:// store is not faked in this test")
+		},
 		Sleep:   func(context.Context, time.Duration) error { return nil },
 		Logger:  slog.New(slog.NewJSONHandler(h.stderr, nil)),
 		Limiter: noLimit{},
