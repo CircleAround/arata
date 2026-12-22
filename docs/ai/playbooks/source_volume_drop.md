@@ -15,7 +15,10 @@ cloudwatch-logs のソースの、ある日の行の数が平常から大きく�
 - 初めの日: 読み終えた日が 3 日未満は判定しない (coverage.notes に「あと N 日」)。3〜6 日は high だけ。7 日からは medium も
 - 平常帯が `min_lines` (既定 1000) 行未満のソースは判定しない (少ないソースの割合は揺れで大きく動く。coverage.notes に出る)
 - **このチェックはログを引かない。** ほかのチェックが形式の集計を流したときに残る日の値 (`lines_total`・`lines_hours`) を読む。
-  どのチェックも読まないソースは、読み終えた日が無いと coverage.notes に出る
+  どのチェックも読まないソースは、読み終えた日が無いと coverage.notes に出る。窓が 24h 以下のどのプロファイルも形式を読まないソース
+  (週次の `log_hygiene` だけが読むソースなど) は、`config check` と run が `VOLUME_UNJUDGED` で知らせ、report.json の `coverage.sources_unjudged` に出る
+  (このソースは止まっても指摘にならない。ADR 0135)
+- `sources: all` は、設定の cloudwatch-logs のソースを全部見る (雛形が書く値。ADR 0135)
 - 判定できない日 (読み終えていない・平常帯が足りない・少ない) は、開いている指摘を保つ (読めなかったことを「戻った」と誤らない)。
   解消するのは、読み終えた日の行の数が平常帯の `drop_ratio` を超えたときだけ
 - 範囲の外: CloudTrail (証跡の停止は posture と defense_evasion の `StopLogging`)、読んだバイト、時の単位の停止の速報

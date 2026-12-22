@@ -108,6 +108,7 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	want.WAFManagedLabels.Labels = RecommendedWAFLabels                                                               // ADR 0106 の 3 節
 	want.EndpointDeniedSpike.Statuses = []int{400, 401, 403, 422}                                                     // ADR 0112 の 7 節
 	want.DestFanout.StrongIPReasons, want.DestFanout.Anonymous = []string{"waf_block", "probe"}, true                 // ADR 0117 の 6 節
+	want.SourceVolumeDrop.Sources = config.VolumeSources{config.VolumeSourcesAll}                                     // ADR 0135 の 1 節
 	if !reflect.DeepEqual(normalize(got), normalize(want)) {
 		t.Fatalf("template checks differ from DefaultChecks:\n got %+v\nwant %+v", got, want)
 	}
@@ -219,6 +220,7 @@ checks:
 		"missing_param checks.probe_paths.top_ip_min_count |5",
 		"missing_param checks.signin_session.session_lookback |3d", // 既定が無いので節ごと無くても出す (ADR 0092)
 		"missing_param checks.signin_session.near_prefix |false",   // 書くまで使わない (ADR 0126)
+		"missing_param checks.source_volume_drop.sources |all",     // 書くまで skip (ADR 0135 の 1 節)
 		"missing_key audit_account |\"<12 桁のアカウント ID>\" か none",
 		"missing_key ip_list |active: 7d, reasons: waf_block / probe / sign_in_failure",
 		"missing_key retention.user_ip_days |15d",

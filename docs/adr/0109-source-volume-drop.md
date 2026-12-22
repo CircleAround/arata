@@ -146,3 +146,4 @@ checks:
   - **片付けの表は high も medium も ack を許さない** (snooze・resolve)。medium は同じ Key のまま high に上がりうるが、意図した減りは平常帯が追いつくまでの期限のある snooze で表す
     (ack は期限が無く、確かめないまま残りやすい)。5 節の「high は ack を許さない」を medium にも広げた
   - 評価する日は、窓に重なる日のうち読み終えた**最も新しい日** 1 つ。Fingerprint は重大度だけ (日と数を入れない。続く間は still_open)
+- 2026-12-22: `sources: all` (雛形が書く値) と、量を判定できないソースの知らせ (`VOLUME_UNJUDGED`・`SOURCE_UNREAD`) を ADR 0135 で足した。上の「雛形の `sources` は空」は、0135 から `all` になる

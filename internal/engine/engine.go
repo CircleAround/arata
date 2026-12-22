@@ -76,6 +76,10 @@ const (
 	CodeCheckIdle = codes.CheckIdle
 	// CodeCheckNoInput は走ったチェックの材料が、収集した日の 7 日続けて 0 (警告。ADR 0118 の 2 節)。
 	CodeCheckNoInput = codes.CheckNoInput
+	// CodeVolumeUnjudged は source_volume_drop の見るソースのうち、量を判定できないものがある (警告。ADR 0135)。
+	CodeVolumeUnjudged = codes.VolumeUnjudged
+	// CodeSourceUnread はどのプロファイルのどのチェックも読まないソースがある (警告。ADR 0135)。
+	CodeSourceUnread = codes.SourceUnread
 	// CodeIPOrgsUnreadable は設定の ip_orgs を読めず、user_multi_source の high を絞っていない (警告。ADR 0129)。
 	CodeIPOrgsUnreadable = codes.IPOrgsUnreadable
 	// CodeReportNotFound は report で再表示するレポートが無い (そのプロファイルの run がまだ無い)。
@@ -1021,6 +1025,8 @@ type EvalResult struct {
 	Inputs []report.CheckInput
 	// Deferred はプロファイルの重大度の下限 (min_severity) より下で、差分判定に渡さずに捨てた観測の数 (ADR 0082)。
 	Deferred int
+	// SourcesUnjudged は走ったチェックが判定できないソース (ADR 0135。report.json の coverage.sources_unjudged)。
+	SourcesUnjudged []report.SourceUnjudged
 }
 
 // Evaluate はプロファイルのチェックを走らせ、差分判定の結果を返す。
@@ -1133,6 +1139,8 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		}
 	}
 	e.warnIdleChecks(profileName, res.ChecksSkipped)
+	res.SourcesUnjudged = e.sourcesUnjudged(res.ChecksRun)
+	e.warnVolumeUnjudged(profileName, res.SourcesUnjudged)
 	e.warnNoInput(profileName, res.Inputs)
 	e.warnMissingUserIPs(profileName, noPairs)
 	return res, nil
@@ -1808,6 +1816,7 @@ func (e *Engine) buildReport(profileName, runID string, w collect.Window, now ti
 	})
 	// 決定 (ADR 0055): チェックが判定しなかった記録 (以前の版で集めた記録など) は、黙って捨てずに coverage.notes に出す
 	rep.Coverage.Notes = append(rep.Coverage.Notes, ev.CoverageNotes...)
+	rep.Coverage.SourcesUnjudged = ev.SourcesUnjudged
 	rep.Coverage.IPRanges = e.ipRangesSources()
 	rep.Coverage.IPOrgs = IPOrgsSources(e.orgs)
 	return rep

@@ -95,6 +95,9 @@ func FuzzLoad(f *testing.F) {
 		"name: a\nstore: dir:///tmp/x\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: ~, checks: [root_usage]}}\n",
 		"name: a\nstore: dir:///tmp/x\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, parts: 15m}, {id: t, kind: cloudtrail-lookup, parts: 1h}]\nprofiles: {daily: {window: 24h, checks: [probe_paths]}}\n",
 		"name: a\nstore: dir:///tmp/x\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, parts: 15M}]\n",
+		// source_volume_drop の sources: all (ADR 0135)
+		"name: a\nstore: dir:///tmp/x\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access}, {id: t, kind: cloudtrail-lookup}]\nprofiles: {daily: {window: 24h, checks: [source_volume_drop]}}\nchecks: {source_volume_drop: {sources: all}}\n",
+		"name: a\nstore: dir:///tmp/x\nsources: [{id: all, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access}]\nchecks: {source_volume_drop: {sources: [all, all]}}\n",
 		"sources: [null]\nprofiles: {x: null}\nchecks: null\n", "profiles: {a: {window: 9223372036854775807d}}\n", "name: [1]\n", "- x\n", "a: &a [*a]\n", "",
 	} {
 		f.Add([]byte(s))
@@ -176,6 +179,16 @@ func FuzzLoad(f *testing.F) {
 			// 重大度の下限は、決まった値か、書いていない (下限なし) だけ。書いたのに空・null は受け取らない (ADR 0082)
 			if p.MinSeverity != "" && !contains(MinSeverities, p.MinSeverity) || p.MinSeverityRaw.Kind != 0 && p.MinSeverity == "" {
 				t.Fatalf("profile %s の min_severity を検証せずに受け入れた: %q", name, p.MinSeverity)
+			}
+		}
+		// source_volume_drop の見るソースは、設定の cloudwatch-logs のソースだけ (all を広げた後に all の語は残らない。ADR 0135 の 1 節)
+		kinds := map[string]string{}
+		for _, s := range cfg.Sources {
+			kinds[s.ID] = s.Kind
+		}
+		for _, id := range cfg.Checks.SourceVolumeDrop.Sources {
+			if kinds[id] != KindCloudWatchLogs {
+				t.Fatalf("source_volume_drop.sources を検証せずに受け入れた: %v", cfg.Checks.SourceVolumeDrop.Sources)
 			}
 		}
 		cfg.MaxIngestDelay()

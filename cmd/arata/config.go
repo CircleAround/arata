@@ -185,12 +185,13 @@ type configCheckOutput struct {
 
 type configCheckRow struct {
 	Status   string   `json:"status" jsonschema:"enum=ok|warn|ng|skip" desc:"ng が 1 つでもあれば終了コード 2"`
-	Item     string   `json:"item" desc:"検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧、ip_orgs = IP の組織と国の表、retention = 保持の期間、check = プロファイルのチェック)。開いた語彙"`
+	Item     string   `json:"item" desc:"検査した項目 (config = 設定ファイル、allowlist = 既知リスト、audit_account = 監査する側のアカウントと既知リストの食い違い、ip_ranges = クラウドの事業者の範囲の一覧、ip_orgs = IP の組織と国の表、retention = 保持の期間、check = プロファイルのチェック、source = 設定のソース)。開いた語彙"`
 	Path     string   `json:"path,omitempty" desc:"その行が指すファイル (カレントディレクトリの下なら相対パス)。検査していない行 (skip) には無い"`
 	Line     int      `json:"line,omitempty" desc:"ファイルの中の行 (分かるときだけ)"`
 	Message  string   `json:"message" desc:"人向けの文。文言は固定しない (機械で読まない)"`
-	Code     string   `json:"code,omitempty" desc:"機械が読む種類 (分かる行だけ。CHECK_IDLE = プロファイルに入っているが設定のせいで何も見ないチェック。ADR 0118)。開いた語彙"`
-	Check    string   `json:"check,omitempty" desc:"item が check の行の、チェックの名前"`
+	Code     string   `json:"code,omitempty" desc:"機械が読む種類 (分かる行だけ。CHECK_IDLE = プロファイルに入っているが設定のせいで何も見ないチェック。ADR 0118。VOLUME_UNJUDGED = source_volume_drop が量を判定できないソース、SOURCE_UNREAD = どのチェックも読まないソース。ADR 0135)。開いた語彙"`
+	Check    string   `json:"check,omitempty" desc:"item が check の行の、チェックの名前。item が source の行では、そのソースを判定できないチェック (VOLUME_UNJUDGED)"`
+	Source   string   `json:"source,omitempty" desc:"item が source の行の、ソースの id"`
 	Profiles []string `json:"profiles,omitempty" desc:"item が check の行の、そのチェックが入っているプロファイル (名前の順)"`
 }
 
@@ -289,6 +290,15 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 				for _, ic := range engine.IdleChecks(cfg, reg) {
 					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "check", Path: abs, Code: engine.CodeCheckIdle, Check: ic.Check, Profiles: ic.Profiles,
 						Message: fmt.Sprintf("%s watches nothing (reports 0 findings without looking): %s (profile %s)", ic.Check, ic.Reason, strings.Join(ic.Profiles, ", "))})
+				}
+				// 決定 (ADR 0135 の 2 節): 量を判定できないソースと、どのチェックも読まないソースも warn (ng にしない。CHECK_IDLE と同じ考え)
+				for _, u := range engine.VolumeUnjudgedSources(cfg, reg) {
+					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "source", Path: abs, Code: engine.CodeVolumeUnjudged, Check: "source_volume_drop", Source: u.Source,
+						Message: "source_volume_drop cannot judge the volume of this source: " + u.Reason})
+				}
+				for _, id := range engine.UnreadSources(cfg, reg) {
+					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "source", Path: abs, Code: engine.CodeSourceUnread, Source: id,
+						Message: fmt.Sprintf("no check in any profile reads source %s (run never collects it): add it to a check's sources, or remove it", id)})
 				}
 			}
 			if s := engine.UserIPDaysNotice(cfg); s != "" {

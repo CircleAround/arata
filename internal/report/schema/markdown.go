@@ -140,6 +140,13 @@ func (r *Report) Markdown() string {
 			fmt.Fprintf(&b, "  - %s: %s\n", s.Check, s.Reason)
 		}
 	}
+	// 判定できないソース (ADR 0135)。チェックは走ったが、このソースは見ていない
+	if len(r.Coverage.SourcesUnjudged) > 0 {
+		b.WriteString("- 判定できないソース (設定のせいで、このソースは見ていない):\n")
+		for _, u := range r.Coverage.SourcesUnjudged {
+			fmt.Fprintf(&b, "  - %s: %s: %s\n", u.Check, u.Source, u.Reason)
+		}
+	}
 	if len(r.Coverage.TruncatedDays) > 0 {
 		b.WriteString("- 行の上限に当たった日 (UTC。そのクエリから作る値は下限):\n")
 		for _, d := range r.Coverage.TruncatedDays {

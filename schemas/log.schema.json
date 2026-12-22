@@ -49,6 +49,8 @@
             "CHECK_NO_INPUT",
             "USER_IP_UNAVAILABLE",
             "CHECK_IDLE",
+            "VOLUME_UNJUDGED",
+            "SOURCE_UNREAD",
             "REPORT_NOT_FOUND",
             "SOURCE_CATCHUP",
             "SOURCE_CATCHUP_TRUNCATED",

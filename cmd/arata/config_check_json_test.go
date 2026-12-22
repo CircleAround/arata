@@ -208,3 +208,62 @@ checks:
 		t.Fatalf("%+v", out)
 	}
 }
+
+// 量を判定できないソース (VOLUME_UNJUDGED) と、どのチェックも読まないソース (SOURCE_UNREAD) は warn の行 (ADR 0135 の 2 節)。
+// 終了コードは 0 のまま (動かないこと自体は設定の誤りではない)。値はすべて架空。
+func TestConfigCheckVolumeUnjudged(t *testing.T) {
+	c := newCLI(t)
+	c.offline()
+	c.writeAllowlist("principals: []\n")
+	c.writeConfig(`
+name: acme
+store: dir://` + c.dir + `/store
+aws:
+  region: ap-northeast-1
+sources:
+  - id: web
+    kind: cloudwatch-logs
+    log_group: prod-nginx-access
+    format: nginx_access
+  - id: app
+    kind: cloudwatch-logs
+    log_group: prod-app
+    format: text
+  - id: spare
+    kind: cloudwatch-logs
+    log_group: prod-spare
+    format: text
+profiles:
+  daily:
+    window: 24h
+    checks: [login_bruteforce, source_volume_drop]
+  weekly:
+    window: 7d
+    checks: [log_hygiene]
+checks:
+  log_hygiene:
+    sources: [app]
+    kinds: [secret_aws_access_key]
+  source_volume_drop:
+    sources: all
+`)
+	out := c.checkJSON(0)
+	var vol, unread []configCheckRow
+	for _, r := range out.Rows {
+		switch r.Code {
+		case "VOLUME_UNJUDGED":
+			vol = append(vol, r)
+		case "SOURCE_UNREAD":
+			unread = append(unread, r)
+		}
+	}
+	if len(vol) != 2 || vol[0].Source != "app" || vol[1].Source != "spare" || vol[0].Status != "warn" || vol[0].Item != "source" || vol[0].Check != "source_volume_drop" {
+		t.Fatalf("VOLUME_UNJUDGED: %+v", vol)
+	}
+	if len(unread) != 1 || unread[0].Source != "spare" || unread[0].Status != "warn" {
+		t.Fatalf("SOURCE_UNREAD: %+v", unread)
+	}
+	if !out.OK {
+		t.Fatalf("warn must not fail: %+v", out.Rows)
+	}
+}

@@ -274,7 +274,7 @@ var paramComments = map[string]string{ // #nosec G101 -- 設定の説明文の�
 	"posture.min_password_length":                 "IAM パスワードポリシーの最小文字数の下限",
 	"log_hygiene.sources":                         "見る cloudwatch-logs のソースの id (例 [app_prod])。空なら何も読まない。weekly の run ごとに 1 本、種類ごとの行数だけを数える。集計条件",
 	"log_hygiene.kinds":                           "数える種類: " + strings.Join(config.LogHygieneKinds(), " / ") + "。集計条件",
-	"source_volume_drop.sources":                  "量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。空なら何も見ない。ほかのチェックが読むソースだけが判定できる (どれも読まなければ coverage.notes に出る)。集計条件",
+	"source_volume_drop.sources":                  "量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。all なら設定の cloudwatch-logs のソースを全部見る。空なら何も見ない。24h 以下の窓のプロファイルが形式を読むソースだけが判定できる (読まないソースは config check と run が warn。ADR 0135)。集計条件",
 	"source_volume_drop.baseline_days":            "平常帯 (中央値) に使う直近の日数 (7〜60)。読み終えた日だけを数える",
 	"source_volume_drop.weekday_weeks":            "同じ曜日の平常帯 (中央値) に使う週の数 (1〜8)。直近の平常帯と小さいほうで比べる",
 	"source_volume_drop.min_weekday_points":       "同じ曜日の平常帯を使うのに要る、読み終えた同じ曜日の日の数。足りなければ直近の平常帯だけと比べる",
@@ -320,7 +320,9 @@ var noDefaultParams = map[string]any{"signin_session.session_lookback": "3d", "s
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": 3, "user_multi_source.high_orgs": 8, "user_multi_source.high_hosting": true,
 	"user_inactive_access.strong_ip_reasons": []string{"waf_block", "probe"}, "user_inactive_access.anonymous": true,
 	"waf_managed_labels.labels": RecommendedWAFLabels, "endpoint_denied_spike.statuses": []int{400, 401, 403, 422},
-	"dest_fanout.strong_ip_reasons": []string{"waf_block", "probe"}, "dest_fanout.anonymous": true}
+	"dest_fanout.strong_ip_reasons": []string{"waf_block", "probe"}, "dest_fanout.anonymous": true,
+	// 決定 (ADR 0135 の 1 節): source_volume_drop は雛形で all を書く (設定の cloudwatch-logs のソースを全部見る。書かなければ何も見ないのは今までどおり)
+	"source_volume_drop.sources": config.VolumeSources{config.VolumeSourcesAll}}
 
 // RecommendedWAFLabels は雛形が書く、ATP と ACFP の推奨のラベル (ADR 0106 の 3 節)。応答の検査のラベルは CloudFront の WebACL だけで付くので書かない。
 // 決定 (ADR 0106 の 3 節): 既定は空 (ADR 0014)。雛形にだけ書く (sources を書くまで数えない)。
