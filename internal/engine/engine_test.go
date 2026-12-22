@@ -24,6 +24,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect/cloudtrail/cloudtrailtest"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
+	"github.com/CircleAround/arata/internal/collect/cwmetrics"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/store"
 )
@@ -83,6 +84,10 @@ sources:
 		},
 		CloudWatchLogs: func(ctx context.Context, cfg *config.Config, src config.Source, region string) (cwlogs.API, error) {
 			return h.logs, nil
+		},
+		// 実の CloudWatch に向かないよう、偽物を渡すテスト (incomingHarness) のほかは読めない扱いにする (fill の既定は実のクライアント)
+		CloudWatch: func(context.Context, *config.Config, config.Source, string) (cwmetrics.API, error) {
+			return nil, errors.New("no CloudWatch in this test")
 		},
 		Account: func(ctx context.Context, cfg *config.Config, src config.Source, region string) (account.Clients, error) {
 			return h.acct.Clients(region), nil

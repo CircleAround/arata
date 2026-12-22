@@ -301,6 +301,9 @@ func (d *Deps) fill(cfg *config.Config) {
 	if d.CloudWatchLogs == nil {
 		d.CloudWatchLogs = NewCloudWatchLogsClient
 	}
+	if d.CloudWatch == nil {
+		d.CloudWatch = NewCloudWatchClient
+	}
 	if d.Account == nil {
 		d.Account = NewAccountClients
 	}

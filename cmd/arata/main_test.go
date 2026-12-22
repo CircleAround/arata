@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect/cloudtrail/cloudtrailtest"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
+	"github.com/CircleAround/arata/internal/collect/cwmetrics"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/engine"
 	"github.com/CircleAround/arata/internal/jsonschema/schematest"
@@ -117,6 +119,10 @@ func (c *cli) run(args ...string) int {
 		},
 		CloudWatchLogs: func(ctx context.Context, cfg *config.Config, src config.Source, region string) (cwlogs.API, error) {
 			return c.logs, nil
+		},
+		// 実の CloudWatch に向かないよう、読めない扱いにする (engine の fill の既定は実のクライアント)
+		CloudWatch: func(context.Context, *config.Config, config.Source, string) (cwmetrics.API, error) {
+			return nil, errors.New("no CloudWatch in this test")
 		},
 		Account: func(ctx context.Context, cfg *config.Config, src config.Source, region string) (account.Clients, error) {
 			return c.acct.Clients(region), nil
