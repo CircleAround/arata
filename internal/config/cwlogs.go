@@ -118,7 +118,7 @@ func (s *Source) validateLogs() error {
 		if s.Format != FormatWAFv2 {
 			return fmt.Errorf("strip_path_prefix is only for format wafv2")
 		}
-		if s.StripPathPrefix[0] != '/' || strings.HasSuffix(s.StripPathPrefix, "/") {
+		if !stripPathPrefix.MatchString(s.StripPathPrefix) {
 			return fmt.Errorf("strip_path_prefix %q: must start with / and must not end with / (e.g. /prod)", s.StripPathPrefix)
 		}
 	}
@@ -150,6 +150,9 @@ func (s *Source) validateLogs() error {
 	}
 	return nil
 }
+
+// stripPathPrefix は strip_path_prefix の形 (/ で始まり、/ で終わらない)。
+var stripPathPrefix = regexp.MustCompile(`^/[\s\S]*[^/]$`)
 
 // resourcePattern は resources に書ける文字 (httpSourceId と glob の * ?)。空白や引用符は Insights のクエリに入れない。
 var resourcePattern = regexp.MustCompile(`^[A-Za-z0-9\-_.:/#@*?]+$`)

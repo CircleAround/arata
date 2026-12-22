@@ -14,7 +14,7 @@ var RequestSuspensionFields = []string{"susp_action", "susp_id", "susp_by_kind",
 // RequestSuspension は request.suspension (凍結の行。ADR 0106 の 2 節)。
 // アプリが凍結・解除に成功したときだけ出す 1 行 `suspension action=<lock|release> id=<対象> by=<admin|api_key|system>:<操作者>` を読む。
 type RequestSuspension struct {
-	Regex string `yaml:"regex"`
+	Regex string `yaml:"regex" jsonschema:"required" desc:"行を読む正規表現 (RE2)。susp_action・susp_id・susp_by_kind・susp_by_id を取り出し、$ で終える"`
 }
 
 // SuspensionGroups は request.suspension を検証し、正規表現の名前付きキャプチャを返す。書いていなければ nil。
@@ -35,22 +35,22 @@ func (r *Request) SuspensionGroups() ([]string, error) {
 //   - 残る凍結: 表 suspension_open のうち open_days を過ぎたものが、種類ごとの max_open を超えたら
 type AccountSuspension struct {
 	// Sources は凍結を判定するソース (request.suspension を書いた request_lines)。空なら判定しない。
-	Sources  []string `yaml:"sources"`
-	Baseline Baseline `yaml:",inline"`
+	Sources  []string `yaml:"sources" unset:"判定しない" desc:"凍結を判定するソースの id (request_lines で request.suspension を書いたもの)。空なら判定しない (行の読み取りは request.suspension で決まる)"`
+	Baseline Baseline `yaml:",inline" desc.baseline_days:"平常帯に使う過去の日数 (凍結の行を読んだ日だけ。同じ時の値の中央値)" desc.factor:"平常帯の中央値に掛ける倍率" default.min_count:"5" desc.min_count:"平常帯の下限 (時の凍結の数がこれ以下なら鳴らさない)" desc.min_baseline_days:"急増の判定に要る、凍結の行を読んだ過去の日数 (満たない間は coverage.notes に残りの日数)"`
 	// APIKeyMinCount は平常の無い API の鍵 (baseline_days に凍結の無い鍵) の、日の凍結の数の下限。
-	APIKeyMinCount float64 `yaml:"api_key_min_count"`
+	APIKeyMinCount float64 `yaml:"api_key_min_count" default:"20" minimum:"1" desc:"直近 baseline_days に凍結の無い API の鍵の、日の凍結の数の下限 (これ以上で high)"`
 	// OpenDays は「残る凍結」に数える、凍結から解除されないまま過ぎた日数。
-	OpenDays int `yaml:"open_days"`
+	OpenDays int `yaml:"open_days" default:"30" minimum:"1" desc:"account_suspension_open が数える、凍結から解除されないまま過ぎた日数"`
 	// MaxOpen は by の種類ごとの、残る凍結の数の上限 (超えたら報告する)。
-	MaxOpen MaxOpen `yaml:"max_open"`
+	MaxOpen MaxOpen `yaml:"max_open" desc:"account_suspension_open の、by の種類ごとの上限 (超えたら報告する。other は知らない種類)"`
 }
 
 // MaxOpen は by の種類ごとの数 (account_suspension.max_open)。0 は既定 (other は admin と同じ 50)。
 type MaxOpen struct {
-	Admin  int `yaml:"admin"`
-	APIKey int `yaml:"api_key"`
-	Other  int `yaml:"other"`
-	System int `yaml:"system"`
+	Admin  int `yaml:"admin" default:"50" minimum:"0" desc:"管理者による凍結の、残ってよい数"`
+	APIKey int `yaml:"api_key" default:"50" minimum:"0" desc:"API の鍵による凍結の、残ってよい数"`
+	Other  int `yaml:"other" default:"50" minimum:"0" desc:"知らない種類による凍結の、残ってよい数"`
+	System int `yaml:"system" default:"200" minimum:"0" desc:"アプリの自動の凍結の、残ってよい数"`
 }
 
 // Covers はソース id の凍結を判定するか。

@@ -8,24 +8,46 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Verify は、Generate が作ったスキーマに doc (JSON) が合うかを確かめる。テスト用 (実行時には使わない。ADR 0054)。
 //
 // JSON Schema の検証器ではない。読むのは Generate が出すキーワードだけで、知らないキーワードがあればエラーにする
 // (読めないキーワードを黙って飛ばして「確かめた」ことにしない)。format は確かめない。
-// 確かめるのは、型 (null を出してよい項目か)・必須の項目・enum・const・pattern (Go の正規表現として読む)。スキーマに無い項目があることは問わない (スキーマは開いた形)。
+// 確かめるのは、型 (null を出してよい項目か)・必須の項目・enum・const・pattern (Go の正規表現として読む)・数の範囲・並びの数。
+// スキーマに無い項目は、additionalProperties: false の object (設定のスキーマ) でだけ誤りにする (出力のスキーマは開いた形)。
 func Verify(schemaJSON, doc []byte) error {
+	c, err := Compile(schemaJSON)
+	if err != nil {
+		return err
+	}
+	return c.Verify(doc)
+}
+
+// Compiled は読み終えたスキーマ (同じスキーマで何度も確かめるときに使う)。
+type Compiled struct {
+	root map[string]any
+	defs map[string]any
+}
+
+// Compile はスキーマを読む。
+func Compile(schemaJSON []byte) (*Compiled, error) {
 	var root map[string]any
 	if err := decodeOne(schemaJSON, &root); err != nil {
-		return fmt.Errorf("schema: %w", err)
+		return nil, fmt.Errorf("schema: %w", err)
 	}
+	defs, _ := root["$defs"].(map[string]any)
+	return &Compiled{root: root, defs: defs}, nil
+}
+
+// Verify は doc を確かめる (Verify と同じ)。
+func (s *Compiled) Verify(doc []byte) error {
 	var v any
 	if err := decodeOne(doc, &v); err != nil {
 		return fmt.Errorf("document: %w", err)
 	}
-	defs, _ := root["$defs"].(map[string]any)
-	return (&verifier{defs: defs}).check(root, v, "$")
+	return (&verifier{defs: s.defs}).check(s.root, v, "$")
 }
 
 func decodeOne(b []byte, into any) error {
@@ -54,7 +76,7 @@ func (c *verifier) check(s map[string]any, v any, at string) error {
 		kw := s[k]
 		var err error
 		switch k {
-		case "$schema", "$id", "title", "description", "format", "$defs", "required", "additionalProperties":
+		case "$schema", "$id", "title", "description", "format", "$defs", "required", "additionalProperties", "default", UnsetKeyword, TemplateKeyword:
 			// 見出しと、下の properties / type と一緒に見るもの
 		case "$ref":
 			name, ok := strings.CutPrefix(fmt.Sprint(kw), "#/$defs/")
@@ -85,6 +107,24 @@ func (c *verifier) check(s map[string]any, v any, at string) error {
 			}
 			if str, isStr := v.(string); isStr && !re.MatchString(str) {
 				err = fmt.Errorf("%s: %q does not match %s", at, str, kw)
+			}
+		case "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum":
+			err = checkRange(k, kw, v, at)
+		case "minLength":
+			n, cerr := number(kw)
+			if cerr != nil {
+				return fmt.Errorf("%s: %s: %w", at, k, cerr)
+			}
+			if str, isStr := v.(string); isStr && float64(utf8.RuneCountInString(str)) < n {
+				err = fmt.Errorf("%s: %q is shorter than %v", at, str, kw)
+			}
+		case "maxItems":
+			n, cerr := number(kw)
+			if cerr != nil {
+				return fmt.Errorf("%s: %s: %w", at, k, cerr)
+			}
+			if arr, isArr := v.([]any); isArr && float64(len(arr)) > n {
+				err = fmt.Errorf("%s: %d items, more than %v", at, len(arr), kw)
 			}
 		case "properties":
 			err = c.properties(s, v, at)
@@ -179,8 +219,8 @@ func (c *verifier) additional(s map[string]any, v any, at string, props map[stri
 		return nil
 	}
 	sub, ok := kw.(map[string]any)
-	if !ok {
-		return fmt.Errorf("%s: additionalProperties must be a schema", at)
+	if !ok && kw != false {
+		return fmt.Errorf("%s: additionalProperties must be a schema or false", at)
 	}
 	obj, _ := v.(map[string]any)
 	names := make([]string, 0, len(obj))
@@ -191,6 +231,9 @@ func (c *verifier) additional(s map[string]any, v any, at string, props map[stri
 	}
 	sort.Strings(names)
 	for _, n := range names {
+		if !ok {
+			return fmt.Errorf("%s: unknown key %q", at, n)
+		}
 		if err := c.check(sub, obj[n], at+"."+n); err != nil {
 			return err
 		}
@@ -252,14 +295,43 @@ func describe(v any) string {
 	return string(b)
 }
 
-// equal は const / enum の比較 (文字列と数だけ)。
+// equal は const / enum の比較 (文字列・数・null)。数は値で比べる (0 と 0.0 は同じ)。
 func equal(a, b any) bool {
-	an, aok := a.(json.Number)
-	bn, bok := b.(json.Number)
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	_, aok := a.(json.Number)
+	_, bok := b.(json.Number)
 	if aok || bok {
-		return aok && bok && an.String() == bn.String()
+		x, xerr := number(a)
+		y, yerr := number(b)
+		return xerr == nil && yerr == nil && x == y
 	}
 	as, aok := a.(string)
 	bs, bok := b.(string)
 	return aok && bok && as == bs
+}
+
+func number(v any) (float64, error) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, fmt.Errorf("%v is not a number", v)
+	}
+	return n.Float64()
+}
+
+// checkRange は数の範囲 (数でない値には当てない。型の違いは type が報せる)。
+func checkRange(k string, kw, v any, at string) error {
+	limit, err := number(kw)
+	if err != nil {
+		return fmt.Errorf("%s: %s: %w", at, k, err)
+	}
+	n, err := number(v)
+	if err != nil {
+		return nil
+	}
+	if k == "minimum" && n < limit || k == "exclusiveMinimum" && n <= limit || k == "maximum" && n > limit || k == "exclusiveMaximum" && n >= limit {
+		return fmt.Errorf("%s: %v is out of range (%s %v)", at, v, k, kw)
+	}
+	return nil
 }

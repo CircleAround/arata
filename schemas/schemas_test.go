@@ -10,7 +10,7 @@ import (
 )
 
 // 版 1 で持つスキーマ。足したらここにも足す (ファイルを置き忘れた・消したことに気づく)。
-var want = []string{"arata-config-check", "arata-role-params", "aratam-config-check", "aratam-doctor", "aratam-dry-run", "config-diff", "doctor", "help-ai", "log", "profiles", "purge-user-ip", "rebuild", "repo-check", "repo-diff", "report", "report-period", "review", "triage-result"}
+var want = []string{"arata-config-check", "arata-role-params", "aratam-config-check", "aratam-doctor", "aratam-dry-run", "config", "config-diff", "doctor", "help-ai", "log", "profiles", "purge-user-ip", "rebuild", "repo-check", "repo-diff", "report", "report-period", "review", "triage-result"}
 
 func TestNames(t *testing.T) {
 	got := Names()
@@ -44,8 +44,13 @@ func TestEverySchemaHasTheAgreedHeader(t *testing.T) {
 		if head.Title != name {
 			t.Errorf("%s: title %q", name, head.Title)
 		}
-		// 開いた形: 足した項目で、古いスキーマの検証が落ちないようにする
-		if bytes.Contains(b, []byte(`"additionalProperties": false`)) || bytes.Contains(b, []byte(`"unevaluatedProperties"`)) {
+		// 開いた形: 足した項目で、古いスキーマの検証が落ちないようにする。
+		// config だけは人が書く入力のスキーマで、閉じた形にする (設定の読み込みも、知らないキーを誤りにする。ADR 0137)
+		if name == "config" {
+			if !bytes.Contains(b, []byte(`"additionalProperties": false`)) {
+				t.Errorf("%s: the schema of the input must be closed", name)
+			}
+		} else if bytes.Contains(b, []byte(`"additionalProperties": false`)) || bytes.Contains(b, []byte(`"unevaluatedProperties"`)) {
 			t.Errorf("%s: schemas must stay open", name)
 		}
 		if !bytes.HasSuffix(b, []byte("}\n")) {

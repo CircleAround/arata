@@ -10,7 +10,7 @@ var RequestTrapFields = []string{"trap_result", "trap_name", "trap_kind", "trap_
 
 // RequestTrap は request.trap (罠の当たりの行。ADR 0106 の 1 節)。
 type RequestTrap struct {
-	Regex string `yaml:"regex"`
+	Regex string `yaml:"regex" jsonschema:"required" desc:"行を読む正規表現 (RE2)。trap_result・trap_name・trap_kind・trap_id を取り出し、$ で終える。trap_reason は任意"`
 }
 
 // TrapGroups は request.trap を検証し、正規表現の名前付きキャプチャを返す。書いていなければ nil。
@@ -37,12 +37,12 @@ func ValidTrapName(s string) bool { return trapNamePattern.MatchString(s) }
 //   - sources は収集の条件 (A の軸を決める)。names は判定だけ (数える罠を絞る。空なら形に合う全部)
 type TrapHit struct {
 	// Sources は罠の行を読む request_lines のソース (request.trap を書いたもの。A を時の単位で続きから読む)。空なら読まない。
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"読まない" desc:"罠の当たりの行 (request.trap) を読むソースの id (request_lines で request.user_id と request.trap を書いたもの)。空なら読まない。集計条件"`
 	// Names は数える罠の名前。空なら形に合う全部。
-	Names []string `yaml:"names"`
+	Names []string `yaml:"names" unset:"形に合う罠を全部数える" pattern:"@trapNamePattern" maxItems:"@MaxTrapNames" desc:"数える罠の名前 (小文字・数字・_・- の 64 文字まで。50 個まで)。空なら形に合う全部"`
 	// WAFPaths は罠の入口のパス (glob の全体一致・大小文字を問わない。メソッドは問わない)。signup_waf のクエリで送り元の JA4 を引き、
 	// 同じ JA4 の別の送り元の finding を related で指す (ADR 0106 の 1 節)。signup_waf.sources が要る。
-	WAFPaths []string `yaml:"waf_paths"`
+	WAFPaths []string `yaml:"waf_paths" unset:"送り元の JA4 を引かない" pattern:"@wafPathPattern" maxItems:"@MaxWAFPaths" desc:"罠の入口のパス (glob の全体一致・大小文字を問わない。メソッドは問わない)。signup_waf で送り元の JA4 を引く。signup_waf.sources が要る"`
 }
 
 // Covers はソース id で罠の行を読むか。

@@ -18,11 +18,11 @@ import (
 //   - 理由の欄は持たない (理由は YAML のコメントに書く)
 type ExpectedLogRetention struct {
 	// LogGroup はロググループ名の glob。
-	LogGroup string `yaml:"log_group"`
+	LogGroup string `yaml:"log_group" jsonschema:"required" pattern:"@logGroupGlob" desc:"ロググループの名前の glob (例 /example-app/staging/*。* は / も含む)"`
 	// Principal は主体の ARN か、allowlist の arn_pattern と同じ形の glob (アカウントは 12 桁で書く)。
-	Principal string `yaml:"principal"`
+	Principal string `yaml:"principal" jsonschema:"required" pattern:"@principalGlob" desc:"主体の ARN か、allowlist の arn_pattern と同じ形の glob (アカウントは 12 桁で書く)"`
 	// MinDays は想定する保持期間の下限 (日)。これより短い保持は下げない。
-	MinDays int `yaml:"min_days"`
+	MinDays int `yaml:"min_days" jsonschema:"required" minimum:"1" desc:"想定する保持の期間の下限 (日)。これより短い保持は下げない。min_log_retention_days より小さく"`
 }
 
 const (

@@ -13,13 +13,13 @@ import (
 // 今の NormalizePath (WAF・探索パスの key) は変えない (0087 の 6 節)。この規則を読むのは、パスの型の要るチェックだけ。
 type PathIDs struct {
 	// Segments は、区間 1 つの全体に当たれば ID とみなす正規表現 (RE2。^ $ は arata が付ける)。
-	Segments []string `yaml:"segments"`
+	Segments []string `yaml:"segments" unset:"形では見分けない (templates が要る)" maxItems:"@MaxSegmentRules" desc:"区間の全体に当たれば ID とみなす正規表現 (例 '[0-9]{1,20}')。^ と $ は arata が付ける"`
 	// Templates は区間の形では分からない ID (:id) と、ID ではないが形を問わない区間 (:any) の位置。
-	Templates []string `yaml:"templates"`
+	Templates []string `yaml:"templates" unset:"位置では見分けない (segments が要る)" pattern:"^/" maxItems:"@MaxTemplates" desc:"区間の形では分からない位置 (例 /users/:id/profile)。:id は ID、:any は形を問わない区間"`
 	// Formats は最後の区間の末尾から外す形式の拡張子 (英小文字と数字)。
-	Formats []string `yaml:"formats"`
+	Formats []string `yaml:"formats" unset:"拡張子を外さない" maxItems:"@MaxFormats" desc:"最後の区間の末尾から外す拡張子 (例 [json, csv]。小文字と数字の 8 文字まで、点は書かない)"`
 	// MaxSegments はこれより深いパスの後ろを `/…` にまとめる区間の数 (1〜12)。
-	MaxSegments int `yaml:"max_segments"`
+	MaxSegments int `yaml:"max_segments" jsonschema:"required" minimum:"1" maximum:"@MaxMaxSegments" desc:"これより深い区間は /… にまとめる"`
 
 	compiled *pathids.Compiled
 }

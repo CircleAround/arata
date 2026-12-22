@@ -19,22 +19,22 @@ import (
 //   - sources と families は収集の条件 (クエリの形を決める。CollectionParams)。min_count は判定だけで、overrides で変えられる
 type ClientMismatch struct {
 	// Sources はクエリ client_mix を流す wafv2 のソース。空なら流さない。
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"読まない" desc:"JA4 と UA の名乗りを数える wafv2 のソースの id。空なら読まない。集計条件"`
 	// Families は名乗りの系統 (8 つまで。先に書いたものから当てる)。
-	Families []ClientFamily `yaml:"families"`
+	Families []ClientFamily `yaml:"families" unset:"何もしない" maxItems:"@MaxClientFamilies" desc:"名乗りの系統 (8 つまで。例 [{ name: app_ios, kind: app, claim: 'ExampleApp/[^ ]* \\([^)]*ios', shape: '<UA の全体の正規表現>', ja4: [<本物のアプリの JA4>] }, { name: browser, kind: browser, claim: 'Mozilla/5\\.0 ' }])。空なら何もしない。選び方は playbook。集計条件"`
 	// MinCount は 1 時間の (系統, JA4) の件数の下限。これより少ない組は判定しない (数は日の値に残る)。
-	MinCount int `yaml:"min_count"`
+	MinCount int `yaml:"min_count" default:"20" minimum:"1" desc:"1 時間の束 (系統, JA4 の a 部と b 部) の件数の下限。これより少ない束は判定しない (仮の値。日の値 client_mix_hour で見直す)"`
 	// MaxIPLookups は、1 日・1 ソースに、止める案の IP を知るために WAF のログを 1 時間分引き直す回数の上限 (ADR 0100 の 5 節。費用の上限)。
-	MaxIPLookups int `yaml:"max_ip_lookups"`
+	MaxIPLookups int `yaml:"max_ip_lookups" default:"6" minimum:"1" maximum:"@MaxClientIPLookups" desc:"止める案の IP を知るために WAF のログを 1 時間分引き直す、1 日・1 ソースの回数の上限 (1〜24。high を先に。仮の値)。集計条件"`
 	// BaselineDays は、B の束が常連か (前の日に min_count 以上の時があったか) を見る日数 (ADR 0100 の追記)。
-	BaselineDays int `yaml:"baseline_days"`
+	BaselineDays int `yaml:"baseline_days" default:"14" minimum:"1" maximum:"@maxClientBaselineDays" desc:"ブラウザの束が常連か (前の日に 1 時間 min_count 以上の時があったか) を見る日数。常連は low、新顔は medium"`
 	// MinBaselineDays は、常連かを決めるのに要る、記録のある前の日の数。足りない間の B は low (新顔か分からない)。
-	MinBaselineDays int `yaml:"min_baseline_days"`
+	MinBaselineDays int `yaml:"min_baseline_days" default:"7" minimum:"1" maximum:"@maxClientBaselineDays" desc:"常連かを決めるのに要る、記録のある前の日の数。足りない間のブラウザの束は low"`
 	// ExcludeWAFLabels は、B (ブラウザの名乗り) から外す要求の WAF のラベル (完全な名前。例 awswaf:managed:aws:bot-control:bot:verified)。
 	// WAF のログの labels[].name のどれかが一致した要求は、B の数に入れず、client_mix_excluded に数える (ADR 0100 の追記)。
-	ExcludeWAFLabels []string `yaml:"exclude_waf_labels"`
+	ExcludeWAFLabels []string `yaml:"exclude_waf_labels" unset:"ラベルでは外さない" pattern:"@wafLabelName" maxItems:"@MaxClientExcludes" desc:"ブラウザの束 (B) から外す要求の WAF のラベル (完全な名前。例 [awswaf:managed:aws:bot-control:bot:verified]。Bot Control の検証済みのボット)。外した数は client_mix_excluded に残る。空なら外さない。集計条件"`
 	// ExcludeWAFRules は、B から外す要求を終わらせた WAF の規則の名前 (WAF のログの terminatingRuleId)。
-	ExcludeWAFRules []string `yaml:"exclude_waf_rules"`
+	ExcludeWAFRules []string `yaml:"exclude_waf_rules" unset:"規則では外さない" pattern:"@wafRuleName" maxItems:"@MaxClientExcludes" desc:"ブラウザの束 (B) から外す要求を終わらせた WAF の規則の名前 (terminatingRuleId。例 [allow-good-bots])。空なら外さない。集計条件"`
 }
 
 // MaxClientIPLookups は max_ip_lookups の上限 (1 日の時の数)。
@@ -63,15 +63,15 @@ func (c ClientMismatch) ExcludesWAF() bool {
 // ClientFamily は名乗りの系統 1 つ。
 type ClientFamily struct {
 	// Name は系統の名前 (日の値の key に入る)。
-	Name string `yaml:"name"`
+	Name string `yaml:"name" jsonschema:"required" pattern:"@familyName" desc:"系統の名前 (小文字で始まる小文字・数字・_ の 32 文字まで)"`
 	// Kind は app (本物のアプリ。形と JA4 を決めて持つ) か browser。
-	Kind string `yaml:"kind"`
+	Kind string `yaml:"kind" jsonschema:"required,enum=@familyKinds" desc:"app は本物のアプリ (shape と ja4 も必須)、browser はブラウザ (claim だけ)"`
 	// Claim はこの系統を名乗っている (UA の頭からの正規表現)。
-	Claim string `yaml:"claim"`
+	Claim string `yaml:"claim" jsonschema:"required" desc:"この系統を名乗る User-Agent の、頭からの正規表現 (RE2。/ はそのまま書く。\" と名前付きキャプチャは書けない)"`
 	// Shape は本物の形 (UA の全体の正規表現。kind: app だけ)。
-	Shape string `yaml:"shape"`
+	Shape string `yaml:"shape" unset:"kind: app では誤り (必須)" desc:"本物のアプリの User-Agent の全体の正規表現 (RE2)。kind: app だけ"`
 	// JA4 は本物のアプリの JA4 (kind: app だけ)。全体 (完全一致)、a 部と b 部 (`<a>_<b>`)、b 部だけ (`*_<b>`) で書ける (ADR 0100 の追記)。
-	JA4 []string `yaml:"ja4"`
+	JA4 []string `yaml:"ja4" unset:"kind: app では誤り (必須)" desc:"本物のアプリの JA4。全体、a 部と b 部 (<a>_<b>)、b 部だけ ('*_<b>') のどれかで書く。kind: app だけ"`
 }
 
 // 系統の種類。
@@ -125,8 +125,8 @@ func (c ClientMismatch) validate() error {
 	if c.MaxIPLookups < 1 || c.MaxIPLookups > MaxClientIPLookups {
 		return fmt.Errorf("max_ip_lookups must be 1 to %d (got %d)", MaxClientIPLookups, c.MaxIPLookups)
 	}
-	if c.BaselineDays < 1 || c.BaselineDays > 90 {
-		return fmt.Errorf("baseline_days must be 1 to 90 (got %d)", c.BaselineDays)
+	if c.BaselineDays < 1 || c.BaselineDays > maxClientBaselineDays {
+		return fmt.Errorf("baseline_days must be 1 to %d (got %d)", maxClientBaselineDays, c.BaselineDays)
 	}
 	if c.MinBaselineDays < 1 || c.MinBaselineDays > c.BaselineDays {
 		return fmt.Errorf("min_baseline_days must be 1 to baseline_days (%d) (got %d)", c.BaselineDays, c.MinBaselineDays)

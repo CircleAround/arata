@@ -15,20 +15,20 @@ import (
 //   - allowlist の shared_sources (ADR 0094 の 1 節) の IP の下限は shared_min_count (既定 200)。下限の切り替えはチェックの側 (checks.RateLimitedIP.minCount) で行う
 type RateLimitedIP struct {
 	// Statuses は数えるステータス (アプリの回数の制限が返すもの)。
-	Statuses []int `yaml:"statuses"`
+	Statuses []int `yaml:"statuses" default:"@DefaultRateLimitedStatuses" minimum:"400" maximum:"599" desc:"数えるステータス (アプリの回数の制限が返すもの)。集計条件"`
 	// Paths は数えるパスの接頭辞。空なら全パス。
-	Paths []string `yaml:"paths"`
+	Paths []string `yaml:"paths" unset:"すべてのパスを数える" pattern:"^/" desc:"数えるパスの接頭辞。空なら全パス。集計条件"`
 	// UserSources は ip_users を数える cloudwatch-logs のソース (request_lines で request.user_id と ip のあるもの)。空なら数えない。
-	UserSources []string `yaml:"user_sources"`
+	UserSources []string `yaml:"user_sources" unset:"ip_users を数えず、材料に添えない" desc:"同じ IP からログインできた利用者の数 (ip_users) を数えるソースの id (request_lines で request.user_id と ip のあるもの)。空なら数えない。集計条件"`
 	// IPUsersStoreMin はストアに残す ip_users の日の値の下限。IPUsersStoreTop は日ごとに残す IP の数 (値の大きい順)。
-	IPUsersStoreMin int `yaml:"ip_users_store_min"`
-	IPUsersStoreTop int `yaml:"ip_users_store_top"`
+	IPUsersStoreMin int `yaml:"ip_users_store_min" default:"3" minimum:"1" desc:"ストアに残す ip_users の下限 (人)。集計条件"`
+	IPUsersStoreTop int `yaml:"ip_users_store_top" default:"200" minimum:"1" maximum:"@MaxUserStoreTop" desc:"日ごとに残す IP の数 (ip_users の多い順)。集計条件"`
 	// MinCount は報告する 1 日の件数の下限。
-	MinCount float64 `yaml:"min_count"`
+	MinCount float64 `yaml:"min_count" default:"20" minimum:"1" desc:"報告する 1 日の件数の下限 (仮の値。平常帯は持たない)"`
 	// SharedMinCount は、allowlist の shared_sources (人の多い送信元) の IP を報告する 1 日の件数の下限 (min_count の代わり)。
-	SharedMinCount float64 `yaml:"shared_min_count"`
+	SharedMinCount float64 `yaml:"shared_min_count" default:"200" minimum:"1" desc:"allowlist の shared_sources (人の多い送信元) の IP の下限 (仮の値。超えたら shared_heavy)"`
 	// SuggestMinUsers は、ip_users がこれ以上なら suggest_shared、未満なら few_users を付ける人数。
-	SuggestMinUsers float64 `yaml:"suggest_min_users"`
+	SuggestMinUsers float64 `yaml:"suggest_min_users" default:"10" minimum:"1" desc:"ip_users がこれ以上なら suggest_shared (shared_sources の IP には付けない)、未満なら few_users (仮の値)"`
 }
 
 // DefaultRateLimitedStatuses は rate_limited_ip.statuses の既定。

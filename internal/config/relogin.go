@@ -14,11 +14,11 @@ import (
 //   - 判定は収集の側 (日の値 inactive_passed_relogin) なので、収集の条件 (overrides では変えられない)
 type Relogin struct {
 	// States は下げてよい状態 (user_inactive_access.states の部分集合)。
-	States []string `yaml:"states,omitempty"`
+	States []string `yaml:"states,omitempty" unset:"relogin のほかの項目を書いたら誤り (必須)" pattern:"@stateValue" desc:"下げてよい状態 (例 [locked])。user_inactive_access.states に書いたもの"`
 	// Via は入り直しと認める auth の手段 (ReloginVia だけ)。
-	Via []string `yaml:"via,omitempty"`
+	Via []string `yaml:"via,omitempty" jsonschema:"enum=@ReloginVia" unset:"relogin のほかの項目を書いたら誤り (必須)" desc:"入り直しと認めるログインの手段。oauth だけ"`
 	// Window は auth の成功の後、要求を「入り直しの後」と数える窓 (分の単位で 5m〜24h)。
-	Window string `yaml:"window,omitempty"`
+	Window string `yaml:"window,omitempty" unset:"relogin のほかの項目を書いたら誤り (必須)" pattern:"@duration" desc:"ログインの成功の後、入り直しの後と数える窓 (分の単位で 5m〜24h)"`
 }
 
 // ReloginVia は relogin.via に書ける手段。

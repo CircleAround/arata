@@ -11,13 +11,13 @@ import (
 // 決定 (ADR 0124): methods と any_extension を書けるのは、当たると重くなる側 (after_reset の 4 種類と flow.update) だけ。
 // flow.request・flow.link は、広げると本人の形が増えて見逃す向きなので、メソッド 1 つと全体一致のまま (passed_exempt は別の型で、どちらの項目も無い)。
 type Endpoint struct {
-	Method string `yaml:"method,omitempty"`
+	Method string `yaml:"method,omitempty" unset:"methods に書く (どちらかが必須)" pattern:"@httpMethod" desc:"HTTP メソッド 1 つ (大文字。例 POST)"`
 	// Methods は複数のメソッド (method とどちらか 1 つ)。並び順は意味を持たない。使う側は MethodList を読む。
-	Methods []string `yaml:"methods,omitempty"`
-	Path    string   `yaml:"path"`
+	Methods []string `yaml:"methods,omitempty" unset:"method に書く (どちらかが必須)" pattern:"@httpMethod" maxItems:"@MaxEndpointMethods" desc:"複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124)"`
+	Path    string   `yaml:"path" jsonschema:"required" pattern:"@exemptPath" desc:"入口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない"`
 	// AnyExtension は、最後の区間の後ろの拡張子 1 つ (/account.json の .json) を落としても比べるか。
 	// 決定 (ADR 0124): 書いた行だけ。いつも効かせるとクエリ A が伸び、長さの上限に近い設定が、版を上げただけで通らなくなる。
-	AnyExtension bool `yaml:"any_extension,omitempty"`
+	AnyExtension bool `yaml:"any_extension,omitempty" unset:"書いたパスだけに当てる" desc:"最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124)"`
 }
 
 // MaxEndpointMethods は 1 行に書けるメソッドの数。

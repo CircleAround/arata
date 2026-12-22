@@ -18,9 +18,9 @@ import (
 //   - method は任意 (無ければ全メソッド)。書くなら 1 つ
 //   - 理由の欄は持たない (理由は YAML のコメントに書く)
 type IntendedBlockPath struct {
-	Rule   string `yaml:"rule"`
-	Path   string `yaml:"path"`
-	Method string `yaml:"method,omitempty"`
+	Rule   string `yaml:"rule" jsonschema:"required" pattern:"@wafRuleRef" desc:"ルールの名前。グループの中は <グループ>/<中のルール>、グループの名前だけなら中のルールすべて"`
+	Path   string `yaml:"path" jsonschema:"required" pattern:"@intendedPath" desc:"止めるのが意図のパス。完全一致で、候補 (proposals) に出た形のまま書く (数字・UUID の区間は :id)"`
+	Method string `yaml:"method,omitempty" unset:"すべてのメソッド" pattern:"@httpMethod" desc:"HTTP メソッド (大文字。例 GET)"`
 }
 
 const (

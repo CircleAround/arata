@@ -18,22 +18,22 @@ import (
 //   - sources と labels は集計条件 (クエリの列と日の値の key を決める。overrides で変えられない)。割合の閾値は判定にだけ使う
 type WAFManagedLabels struct {
 	// Sources はラベルを数える wafv2 のソースの id。空なら数えない。
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"数えない" desc:"マネージドのルールグループのラベルの件数を数える wafv2 のソースの id。空なら数えない (クエリは今の形のまま)。チェックではない (日の値 waf_label と coverage の waf_labels。ADR 0106)。集計条件"`
 	// Labels は数えるラベルの完全な名前 (awswaf: から。MaxWAFManagedLabels 個まで)。空なら数えない。
-	Labels []string `yaml:"labels"`
+	Labels []string `yaml:"labels" unset:"数えない" template:"@RecommendedWAFLabels" pattern:"@wafManagedLabelPattern" maxItems:"@MaxWAFManagedLabels" desc:"数えるラベルの完全な名前 (awswaf: から。60 個まで)。雛形は ATP と ACFP の推奨 (入れていないグループのラベルは 0 のまま)。CloudFront の WebACL なら応答の検査のラベル (…:failed_login_response:high など) も足せる。集計条件"`
 	// MissingCredentialShare は守りの設定のずれ (signal:missing_credential の割合) を doctor の warn と observation にする下限。
-	MissingCredentialShare float64 `yaml:"missing_credential_share"`
+	MissingCredentialShare float64 `yaml:"missing_credential_share" default:"0.95" exclusiveMinimum:"0" maximum:"1" desc:"守りの設定のずれ: 名前空間 (ATP・ACFP) の要求のうち missing_credential の付いた割合がこれ以上の日に、doctor の warn と waf_review の observation (label_config_drift)。割合は coverage に毎回出る"`
 	// MissingCredentialMin は割合を見る分母 (その名前空間のどれかのラベルが付いた要求か、ACFP の作成のパスの印の要求) の下限。
-	MissingCredentialMin float64 `yaml:"missing_credential_min"`
+	MissingCredentialMin float64 `yaml:"missing_credential_min" default:"20" minimum:"1" desc:"割合を見る分母 (ATP はどれかの ATP のラベルが付いた要求、ACFP は signal:creation_page の要求) の下限"`
 }
 
 // WAFLabelSpike は waf_label_spike (ラベルの時の数の急増。ADR 0106 の 3 節の 2 段目) の設定。
 // ソースは waf_managed_labels.sources のうち collect: hourly のもの (時の値 waf_label_hour は時の単位で読むソースだけにある)。
 type WAFLabelSpike struct {
 	// Labels は急増を見るラベル (waf_managed_labels.labels の部分集合)。空なら判定しない。
-	Labels []string `yaml:"labels"`
+	Labels []string `yaml:"labels" unset:"判定しない" pattern:"@wafManagedLabelPattern" maxItems:"@MaxWAFManagedLabels" desc:"急増を見るラベル (waf_managed_labels.labels の部分集合。例 ACFP の risk_score:high・signal:automated_browser、ATP の aggregate:volumetric:ip:high)。空なら判定しない"`
 	// Baseline は時間帯ごとの平常帯 (同じ UTC の時の、収集した日の中央値 × factor。下限 min_count)。min_baseline_days に満たない間は判定しない。
-	Baseline Baseline `yaml:",inline"`
+	Baseline Baseline `yaml:",inline" desc.baseline_days:"平常帯に使う過去の日数 (ソースを読んだ日のうち、ラベルの名前空間が初めて付いた日以後だけ)" desc.factor:"平常帯の中央値に掛ける倍率" default.min_count:"20" desc.min_count:"平常帯の下限 (時の数がこれ以下なら鳴らさない)" desc.min_baseline_days:"急増の判定に要る、平常帯に数える過去の日数"`
 }
 
 // MaxWAFManagedLabels は数えるラベルの上限 (クエリの列の数と長さ)。
@@ -171,3 +171,20 @@ func (c *Config) validateWAFLabelSources() error {
 	}
 	return nil
 }
+
+// RecommendedWAFLabels は雛形が書く、ATP と ACFP の推奨のラベル (ADR 0106 の 3 節)。応答の検査のラベルは CloudFront の WebACL だけで付くので書かない。
+// 決定 (ADR 0106 の 3 節): 既定は空 (ADR 0014)。雛形にだけ書く (sources を書くまで数えない)。
+var RecommendedWAFLabels = func() []string {
+	var out []string
+	for _, l := range []string{"signal:credential_compromised", "signal:missing_credential", "aggregate:volumetric:session:creation:low",
+		"aggregate:attribute:compromised_credentials", "aggregate:attribute:username_traversal", "aggregate:attribute:password_traversal",
+		"aggregate:volumetric:ip:high", "aggregate:volumetric:session", "aggregate:volumetric:session:token_reuse:ip"} {
+		out = append(out, WAFManagedNamespacePrefix("atp")+l)
+	}
+	for _, l := range []string{"signal:registration_page", "signal:creation_page", "signal:missing_credential", "risk_score:high", "risk_score:medium",
+		"signal:automated_browser", "signal:browser_inconsistency", "signal:credential_compromised", "aggregate:volumetric:ip:creation:high",
+		"aggregate:volumetric:session:creation:high", "aggregate:volumetric:session:creation:token_reuse:ip", "aggregate:attribute:username_traversal:creation:high"} {
+		out = append(out, WAFManagedNamespacePrefix("acfp")+l)
+	}
+	return out
+}()

@@ -13,25 +13,25 @@ import (
 //   - critical_wide は 3 以上 (収集は 1 時間の広い送り元が 3 以上の利用者だけを日の値に残す。2 は Wi-Fi とモバイルの回線の切り替えで普通にある)
 type UserMultiSource struct {
 	// Sources はクエリ A (user_activity) を流す request_lines のソース (request.user_id に user_state を書いたもの)。空なら流さない。
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"読まない" desc:"同じ利用者の送り元を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件"`
 	// HighWide は 1 時間の広い送り元の数がこれ以上で high。
-	HighWide int `yaml:"high_wide"`
+	HighWide int `yaml:"high_wide" default:"5" minimum:"@MultiSourceStoreMin" maximum:"@maxWide" desc:"1 時間の広い送り元 (/16・/32) がこれ以上で high (1 つのアプリの実データで、正規の利用者は 4 日で計 2 人。ほかのアプリでは日の値 multi_source_dist で見直す)"`
 	// CriticalWide は、これ以上で id に印 (state・作ってから new_within 以内・ADR 0098 の R・N・D) があれば critical。high_wide 以下。
-	CriticalWide int `yaml:"critical_wide"`
+	CriticalWide int `yaml:"critical_wide" default:"4" minimum:"@MultiSourceStoreMin" maximum:"@maxWide" desc:"これ以上で、id に印 (state・作ってから new_within 以内・user_inactive_access の R・N・D) があれば critical (3〜high_wide)"`
 	// NewWithin は「作ったばかりの id」(登録の時刻からの長さ。時の単位で 1h〜7d)。
-	NewWithin string `yaml:"new_within"`
+	NewWithin string `yaml:"new_within" default:"24h" pattern:"@duration" desc:"作ったばかりの id (登録の時刻からの長さ。1h〜7d)。集計条件"`
 	// RelayRanges は、同じ中継の事業者の出口 (ADR 0104。ip_ranges の icloud_relay) を、まとめて 1 つの広い送り元として数えるか。判定だけ。
 	// 既定を持たない (ADR 0014。雛形が true を書く)。ip_ranges に中継の一覧が無ければ何もしない (coverage.notes に出す)
-	RelayRanges bool `yaml:"relay_ranges"`
+	RelayRanges bool `yaml:"relay_ranges" unset:"中継の出口をまとめず、1 つずつの送り元として数える" template:"true" desc:"同じ中継の事業者の出口 (ip_ranges の icloud_relay) を、まとめて 1 つの広い送り元として数える (data の relay_sources)。中継の一覧が無ければ何もしない (coverage に出す)"`
 	// HighCountries と HighOrgs は、送り元の国と組織 (会社名) の数で high を絞る判定 (ADR 0129)。両方書いたときだけ使う (既定を持たない。雛形が 3 と 8 を書く)。判定だけ。
 	// 広い送り元が high_wide 以上でも、クラウド・Tor の出口が無く、国が HighCountries 未満、組織が HighOrgs 未満なら medium。組織が HighOrgs 以上なら、広い送り元の数によらず high
-	HighCountries int `yaml:"high_countries"`
-	HighOrgs      int `yaml:"high_orgs"`
+	HighCountries int `yaml:"high_countries" unset:"国と組織で絞らない (high_wide 以上はすべて high)" template:"3" minimum:"2" maximum:"@maxWide" desc:"high_wide 以上を high にするのを、クラウド・Tor の出口があるか、国がこれ以上のときに絞る (ほかは medium。組織と国の表 ip_orgs と ip_ranges が要る。材料が欠けたら high のまま)。high_orgs と一緒に書く。消せば絞らない。2〜64"`
+	HighOrgs      int `yaml:"high_orgs" unset:"国と組織で絞らない (high_wide 以上はすべて high)" template:"8" minimum:"@MultiSourceStoreMin" maximum:"@maxWide" desc:"1 時間の送り元の組織 (会社名) がこれ以上で high (広い送り元が high_wide 未満でも)。high_countries と一緒に書く。3〜64"`
 	// HighHosting は、ホスティングの事業者 (arata に埋め込んだ AS 番号の一覧) の IP が 1 つでもあれば、広い送り元が high_wide 以上を high に残すか (ADR 0130)。
 	// HighCountries と HighOrgs を書いたときだけ書ける (既定を持たない。雛形が true を書く)。判定だけ
-	HighHosting bool `yaml:"high_hosting"`
+	HighHosting bool `yaml:"high_hosting" unset:"ホスティングの事業者を見ない" template:"true" desc:"high_wide 以上で、ホスティング (VPS・レンタルサーバー) の事業者の IP を 1 つでも含めば high に残す (arata に埋め込んだ AS 番号の一覧。high_countries・high_orgs と一緒のときだけ書ける)。消せば見ない"`
 	// OriginMaxAge は、組織と国の表 (ip_orgs) の月の 1 日と、ip_ranges の Tor の一覧を取った日からの期限。過ぎたら絞らない (今までの判定に戻す)
-	OriginMaxAge string `yaml:"origin_max_age"`
+	OriginMaxAge string `yaml:"origin_max_age" default:"@originMaxAgeDefault" pattern:"@duration" desc:"組織と国の表の月の 1 日 (と Tor の一覧を取った日) からの期限。過ぎたら絞らず、今までの判定 (high) に戻す。31d〜92d"`
 }
 
 // OriginEnabled は、組織と国で high を絞る判定を使うか (ADR 0129)。

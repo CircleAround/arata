@@ -48,13 +48,20 @@ type Spec struct {
 	Versioned bool
 	// Open は開いた語彙 (`jsonschema:"open=名前"`)。
 	Open map[string]jsonschema.Vocabulary
+	// Input は、YAML で書く入力 (設定) のスキーマを作る材料 (ADR 0137)。nil なら出力のスキーマ。
+	Input *jsonschema.Options
 }
 
 // Golden は Spec の型から作ったスキーマを、置いてあるファイルと比べる。update なら先に書き直す。
 func Golden(t *testing.T, spec Spec, update bool) {
 	t.Helper()
 	name, version, v, versioned := spec.Name, spec.Version, spec.Type, spec.Versioned
-	got, err := jsonschema.Generate(v, jsonschema.Options{ID: schemas.ID(name, version), Title: name, Description: spec.Description, Open: spec.Open})
+	o := jsonschema.Options{Open: spec.Open}
+	if spec.Input != nil {
+		o = *spec.Input
+	}
+	o.ID, o.Title, o.Description = schemas.ID(name, version), name, spec.Description
+	got, err := jsonschema.Generate(v, o)
 	if err != nil {
 		t.Fatal(err)
 	}

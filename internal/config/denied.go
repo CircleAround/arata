@@ -16,25 +16,25 @@ import (
 //   - パスが重なる束は、設定の順で最初の束に入れる (二重に数えない。収集の側で振り分ける)
 type EndpointDeniedSpike struct {
 	// Sources は束の拒否を数える cloudwatch-logs のソース (http_access を出し、送り元・パス・メソッド・ステータスを取り出すもの)。
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"読まない" desc:"入口の束ごとの拒否を数えるソースの id (http_access で ip・path・method・status を取り出すもの。束ごとに 1 つのソースを勧める)。空なら読まない。集計条件"`
 	// Statuses は数える拒否のステータス (400〜499。404 と 429 を除く)。alb_access のソースはターゲットのステータスで数える (ADR 0112 の 3 節)。
-	Statuses []int `yaml:"statuses"`
+	Statuses []int `yaml:"statuses" unset:"sources と groups を書いたら誤り (必須)" template:"400|401|403|422" minimum:"400" maximum:"499" desc:"数える拒否のステータス (400〜499。404 と 429 は書けない。alb_access はターゲットのステータスで数える)。集計条件"`
 	// Groups は入口の束。
-	Groups []DeniedGroup `yaml:"groups"`
+	Groups []DeniedGroup `yaml:"groups" unset:"読まない" maxItems:"@MaxDeniedGroups" desc:"入口の束 (name・paths (glob の全体一致)・methods)。8 つまで、パスは束ごとに 10 個まで。重なるパスは先に書いた束に入れる。空なら読まない。集計条件"`
 
 	// 以下は判定の閾値 (overrides で変えられる。既定は ADR 0112 の追記 1 節で実データから決めた値)。
 	// BaselineDays は平常帯 (同じ UTC の時の最大) に使う過去の日数。MinBaselineDays は判定に要る、B を読んだ過去の日数。
-	BaselineDays    int `yaml:"baseline_days"`
-	MinBaselineDays int `yaml:"min_baseline_days"`
+	BaselineDays    int `yaml:"baseline_days" default:"14" minimum:"1" maximum:"@MaxDeniedBaselineDays" desc:"平常帯 (同じ UTC の時の最大) に使う過去の日数。超えた印を作り直すのに 2 倍の日を読む (retention.metrics は 2 × baseline_days + 2 日以上)"`
+	MinBaselineDays int `yaml:"min_baseline_days" default:"7" minimum:"0" desc:"判定に要る、クエリ B を読んだ過去の日数"`
 	// MinCount・BandFactor: 60 分の窓の件数が min_count 以上かつ平常帯の band_factor 倍以上で medium。
-	MinCount   float64 `yaml:"min_count"`
-	BandFactor float64 `yaml:"band_factor"`
+	MinCount   float64 `yaml:"min_count" default:"30" minimum:"1" desc:"60 分の窓の件数の下限 (これと平常帯の band_factor 倍の両方以上で medium)"`
+	BandFactor float64 `yaml:"band_factor" default:"3" exclusiveMinimum:"0" desc:"平常帯の件数 (1 で下支え) に掛ける倍率"`
 	// MinSources・SourcesFactor: medium に加え、窓の異なる送り元の数が min_sources 以上かつ平常帯の sources_factor 倍以上で high。
-	MinSources    float64 `yaml:"min_sources"`
-	SourcesFactor float64 `yaml:"sources_factor"`
+	MinSources    float64 `yaml:"min_sources" default:"20" minimum:"1" desc:"窓の異なる送り元の数の下限 (medium に加え、これと平常帯の sources_factor 倍の両方以上で high)"`
+	SourcesFactor float64 `yaml:"sources_factor" default:"3" exclusiveMinimum:"0" desc:"平常帯の送り元の数 (1 で下支え) に掛ける倍率"`
 	// MinDayCount・DayFactor: 日の件数が min_day_count 以上かつ、直近 baseline_days の日の件数の中央値の day_factor 倍を超えたら medium (daily の日の判定)。
-	MinDayCount float64 `yaml:"min_day_count"`
-	DayFactor   float64 `yaml:"day_factor"`
+	MinDayCount float64 `yaml:"min_day_count" default:"100" minimum:"1" desc:"日の件数の下限 (これ以上かつ平常の日の中央値の day_factor 倍を超えたら medium)"`
+	DayFactor   float64 `yaml:"day_factor" default:"2" exclusiveMinimum:"0" desc:"平常の日の件数の中央値に掛ける倍率"`
 }
 
 // MaxDeniedBaselineDays は baseline_days の上限 (超えた印を作り直すのに、2 倍の日数の窓の値を読む)。
@@ -57,11 +57,11 @@ func (d EndpointDeniedSpike) RebuildDays() int { return 2 * d.BaselineDays }
 // DeniedGroup は入口の束 1 つ。
 type DeniedGroup struct {
 	// Name は束の名前 ([a-z0-9_]{1,32})。日の値・時の値の key になる。
-	Name string `yaml:"name"`
+	Name string `yaml:"name" jsonschema:"required" pattern:"@deniedGroupName" desc:"束の名前 (小文字・数字・_ の 32 文字まで)"`
 	// Paths は束のパス (glob の全体一致)。
-	Paths []string `yaml:"paths"`
+	Paths []string `yaml:"paths" jsonschema:"required" pattern:"@wafPathPattern" maxItems:"@MaxDeniedGroupPaths" desc:"束のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)"`
 	// Methods は束のメソッド。空ならメソッドを問わない。
-	Methods []string `yaml:"methods"`
+	Methods []string `yaml:"methods" unset:"メソッドを問わない" pattern:"@httpMethod" desc:"束のメソッド (大文字。例 [POST])"`
 }
 
 // 束の数と、束ごとのパスの数の上限 (クエリの文の長さ)。

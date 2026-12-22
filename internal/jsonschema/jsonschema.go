@@ -16,6 +16,8 @@
 // `jsonschema:"open=名前"` (開いた語彙。既知の値は Options.Open から取り、anyOf で「既知の値」か「形に合う文字列」と書く。
 // 既知の値を機械で引けて、値を足しても古いスキーマで落ちない)。
 // スキーマは開いた形にする (additionalProperties: false を書かない)。読む側が古いスキーマで新しい出力を確かめても、足した項目で落ちない。
+//
+// 設定 (YAML で書く入力) のスキーマは Options.YAML で作る (yaml.go)。タグの読み方と、閉じた形にすることが、出力のスキーマと違う。
 package jsonschema
 
 import (
@@ -40,6 +42,12 @@ type Options struct {
 	Description string
 	// Open は `jsonschema:"open=名前"` の語彙 (名前ごと)。
 	Open map[string]Vocabulary
+	// YAML は、出力でなく、YAML で書く入力 (設定) のスキーマを作るか (yaml.go)。Values と Types はこのときだけ使う。
+	YAML bool
+	// Values は、タグに `@名前` と書いて引く値 (検証が使う定数・既定値・正規表現・語彙)。
+	Values map[string]any
+	// Types は、独自の読み方を持つ型 (UnmarshalYAML) の、手で書いたスキーマ。
+	Types map[reflect.Type]json.RawMessage
 }
 
 // Vocabulary は開いた語彙。Values は今の既知の値、Pattern は値の形 (これから足される値も合う正規表現)。
@@ -54,16 +62,25 @@ type schema struct {
 	ID                   string             `json:"$id,omitempty"`
 	Title                string             `json:"title,omitempty"`
 	Description          string             `json:"description,omitempty"`
+	Default              any                `json:"default,omitempty"`
+	Unset                string             `json:"x-arata-unset,omitempty"`
+	Template             any                `json:"x-arata-template,omitempty"`
 	Ref                  string             `json:"$ref,omitempty"`
 	Type                 any                `json:"type,omitempty"` // 文字列か、null を許すときは 2 つの並び
 	Const                any                `json:"const,omitempty"`
-	Enum                 []string           `json:"enum,omitempty"`
+	Enum                 []any              `json:"enum,omitempty"`
 	Format               string             `json:"format,omitempty"`
 	Pattern              string             `json:"pattern,omitempty"`
+	MinLength            int                `json:"minLength,omitempty"`
+	Minimum              any                `json:"minimum,omitempty"`
+	ExclusiveMinimum     any                `json:"exclusiveMinimum,omitempty"`
+	Maximum              any                `json:"maximum,omitempty"`
+	ExclusiveMaximum     any                `json:"exclusiveMaximum,omitempty"`
 	Properties           properties         `json:"properties,omitempty"`
 	Required             []string           `json:"required,omitempty"`
 	Items                *schema            `json:"items,omitempty"`
-	AdditionalProperties *schema            `json:"additionalProperties,omitempty"`
+	MaxItems             any                `json:"maxItems,omitempty"`
+	AdditionalProperties any                `json:"additionalProperties,omitempty"` // *schema か、閉じた形の false
 	AnyOf                []*schema          `json:"anyOf,omitempty"`
 	Defs                 map[string]*schema `json:"$defs,omitempty"`
 }
@@ -109,6 +126,7 @@ type generator struct {
 	defs  map[string]*schema
 	types map[string]reflect.Type
 	open  map[string]Vocabulary
+	o     Options
 }
 
 // Generate は v の型のスキーマを、整形した JSON (末尾に改行) で返す。v の値は使わない。
@@ -120,14 +138,18 @@ func Generate(v any, o Options) ([]byte, error) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	g := &generator{defs: map[string]*schema{}, types: map[string]reflect.Type{}, open: o.Open}
+	g := &generator{defs: map[string]*schema{}, types: map[string]reflect.Type{}, open: o.Open, o: o}
 	var root *schema
 	var err error
 	if t.Kind() == reflect.Struct && t != timeType {
 		// 最上位の構造体は $defs に置かず、その場に書く
-		if err = unsupported(t); err == nil {
+		if o.YAML {
+			root, err = g.yamlObject(t)
+		} else if err = unsupported(t); err == nil {
 			root, err = g.object(t)
 		}
+	} else if o.YAML {
+		err = fmt.Errorf("a YAML input must be a struct")
 	} else {
 		root, err = g.of(t)
 	}
@@ -266,6 +288,11 @@ func (g *generator) fields(t reflect.Type, s *schema, seen map[string]bool) erro
 		if !tagged || name == "" {
 			name = f.Name
 		}
+		for _, k := range yamlOnlyTags {
+			if _, has := f.Tag.Lookup(k); has {
+				return fmt.Errorf("%s.%s: the tag %s is only for a YAML input (Options.YAML)", t, f.Name, k)
+			}
+		}
 		optional := false
 		for _, o := range strings.Split(opts, ",") {
 			switch o {
@@ -329,9 +356,9 @@ func (g *generator) annotate(s *schema, f reflect.StructField) (*schema, error) 
 			if _, err := regexp.Compile(v.Pattern); err != nil || v.Pattern == "" {
 				return nil, fmt.Errorf("jsonschema tag %q: the pattern of %q is not a regular expression", part, value)
 			}
-			s = &schema{Description: s.Description, AnyOf: []*schema{{Enum: append([]string(nil), v.Values...)}, {Type: "string", Pattern: v.Pattern}}}
+			s = &schema{Description: s.Description, AnyOf: []*schema{{Enum: words(v.Values)}, {Type: "string", Pattern: v.Pattern}}}
 		case key == "enum" && s.Type == "string":
-			s.Enum = strings.Split(value, "|")
+			s.Enum = words(strings.Split(value, "|"))
 		case key == "const" && s.Type == "string":
 			s.Const = value
 		case key == "const" && s.Type == "integer":
@@ -345,4 +372,12 @@ func (g *generator) annotate(s *schema, f reflect.StructField) (*schema, error) 
 		}
 	}
 	return s, nil
+}
+
+func words(l []string) []any {
+	out := make([]any, len(l))
+	for i, w := range l {
+		out[i] = w
+	}
+	return out
 }
