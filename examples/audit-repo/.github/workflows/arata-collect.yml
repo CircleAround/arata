@@ -24,7 +24,7 @@ defaults:
     shell: bash     # -eo pipefail で動く
 
 env:
-  ARATA_VERSION: v0.15.0       # この一式を書き出した arata の版。上げるときは、新しい版の arata repo init --force で書き直す
+  ARATA_VERSION: v0.68.0       # この一式を書き出した arata の版。上げるときは、新しい版の arata repo init --force で書き直す
   AWS_REGION: ap-northeast-1
 
 jobs:

@@ -26,7 +26,7 @@ func exampleParams() Params {
 	return Params{
 		Owner: "example-org", Repo: "security-audit", Accounts: []string{"prod", "staging"},
 		AuditAccount: "111122223333", StoreBucket: "example-arata-store", Region: "ap-northeast-1",
-		Schedule: true, Version: "v0.15.0",
+		Schedule: true, Version: "v0.68.0",
 		// 取得だけを 1 時間ごとに回す (ADR 0078)。見本は取得のワークフローも持つ
 		CollectEvery: "1h",
 		// 取得の回に hourly を判定し、high 以上を知らせる (ADR 0082)。見本は判定と通知の step も持つ
@@ -781,7 +781,7 @@ func TestDiffReportsEachGeneratedFile(t *testing.T) {
 	}
 	wf := filepath.Join(dir, workflowPaths[0])
 	b, _ := os.ReadFile(wf)
-	must(os.WriteFile(wf, bytes.Replace(b, []byte("ARATA_VERSION: v0.15.0"), []byte("ARATA_VERSION: v0.14.0"), 1), 0o644))
+	must(os.WriteFile(wf, bytes.Replace(b, []byte("ARATA_VERSION: "+exampleParams().Version), []byte("ARATA_VERSION: v0.14.0"), 1), 0o644))
 	must(os.Remove(filepath.Join(dir, ".gitignore")))
 	must(os.Remove(filepath.Join(dir, "aws/staging/aratam.yaml")))
 	must(os.WriteFile(filepath.Join(dir, ".github/workflows/arata-old.yml"), []byte("name: old\n"), 0o644))
@@ -819,7 +819,7 @@ func TestDiffReportsEachGeneratedFile(t *testing.T) {
 	}
 	var text bytes.Buffer
 	must(WriteDiff(&text, out))
-	for _, s := range []string{"-  ARATA_VERSION: v0.14.0", "+  ARATA_VERSION: v0.15.0", ".github/workflows/arata-old.yml"} {
+	for _, s := range []string{"-  ARATA_VERSION: v0.14.0", "+  ARATA_VERSION: " + exampleParams().Version, ".github/workflows/arata-old.yml"} {
 		if !strings.Contains(text.String(), s) {
 			t.Errorf("text diff lacks %q:\n%s", s, text.String())
 		}
@@ -847,7 +847,7 @@ func TestSeedsPointToTheirSchema(t *testing.T) {
 			continue
 		}
 		n++
-		if !strings.HasPrefix(string(f.Body), schemas.EditorLine("v0.15.0", name)) || strings.Count(string(f.Body), "yaml-language-server") != 1 {
+		if !strings.HasPrefix(string(f.Body), schemas.EditorLine(exampleParams().Version, name)) || strings.Count(string(f.Body), "yaml-language-server") != 1 {
 			t.Errorf("%s: %.200s", f.Path, f.Body)
 		}
 		var v any

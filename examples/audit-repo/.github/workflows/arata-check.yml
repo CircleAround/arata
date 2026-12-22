@@ -28,7 +28,7 @@ defaults:
     shell: bash     # -eo pipefail で動く
 
 env:
-  ARATA_VERSION: v0.15.0       # 監査のワークフローと同じ版 (下の versions が確かめる)
+  ARATA_VERSION: v0.68.0       # 監査のワークフローと同じ版 (下の versions が確かめる)
 
 jobs:
   check:
