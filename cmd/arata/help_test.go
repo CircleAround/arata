@@ -51,6 +51,8 @@ func TestHelpAI(t *testing.T) {
 		{[]string{"help", "ai", "threats"}, "threats"},
 		{[]string{"ai", "threats", "wfx-loot-2026-11"}, "threats wfx-loot-2026-11"},
 		{[]string{"help", "ai", "config"}, "config"},
+		{[]string{"help", "ai", "allowlist"}, "allowlist"},
+		{[]string{"ai", "aratam-config"}, "aratam-config"},
 		{[]string{"ai", "config", "user_inactive_access"}, "config user_inactive_access"},
 	} {
 		if code := c.run(tc.args...); code != 0 {
