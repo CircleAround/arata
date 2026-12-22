@@ -33,6 +33,9 @@ type SourceVolumeDrop struct {
 	Config config.SourceVolumeDrop
 }
 
+// RiseKeyPrefix は急増の finding の Key の接頭辞 (rise:<ソース>。ADR 0138)。止まった・減ったの Key (ソースの名前) と別に開く。
+const RiseKeyPrefix = "rise:"
+
 func (SourceVolumeDrop) Name() string     { return "source_volume_drop" }
 func (SourceVolumeDrop) Cadence() Cadence { return Daily }
 func (SourceVolumeDrop) Mode() Mode       { return ModeState }
@@ -121,8 +124,10 @@ func (c SourceVolumeDrop) EvaluateWithNotes(ctx context.Context, q store.Query, 
 	var obs []Observation
 	var notes []string
 	keep := func(src string) {
-		if f, ok := prevByKey[src]; ok {
-			obs = append(obs, Observation{Check: c.Name(), Key: src, Severity: Severity(f.Severity), Summary: f.Summary, Fingerprint: f.Fingerprint, Data: f.Data})
+		for _, key := range []string{src, RiseKeyPrefix + src} {
+			if f, ok := prevByKey[key]; ok {
+				obs = append(obs, Observation{Check: c.Name(), Key: key, Severity: Severity(f.Severity), Summary: f.Summary, Fingerprint: f.Fingerprint, Data: f.Data})
+			}
 		}
 	}
 	sources := append([]string(nil), cfg.Sources...)
@@ -191,17 +196,32 @@ func (c SourceVolumeDrop) EvaluateWithNotes(ctx context.Context, q store.Query, 
 			sev = High
 		case ratio <= cfg.DropRatio && len(recent) >= config.VolumeFullBaselineDays:
 			sev = Medium
-		default:
-			continue
 		}
-		pct := int(math.Round(ratio * 100))
-		summary := fmt.Sprintf("ソース %s の %s の%sが平常の %d%% (%s 行、平常 %s 行)", src, day, unit, pct, countDigits(v), countDigits(base))
-		if v == 0 {
-			summary = fmt.Sprintf("ソース %s の %s に行が無い (平常 %s 行。ログの出力が止まった疑い)", src, day, countDigits(base))
+		if sev != "" {
+			pct := int(math.Round(ratio * 100))
+			summary := fmt.Sprintf("ソース %s の %s の%sが平常の %d%% (%s 行、平常 %s 行)", src, day, unit, pct, countDigits(v), countDigits(base))
+			if v == 0 {
+				summary = fmt.Sprintf("ソース %s の %s に行が無い (平常 %s 行。ログの出力が止まった疑い)", src, day, countDigits(base))
+			}
+			obs = append(obs, Observation{Check: c.Name(), Key: src, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil),
+				Data: map[string]any{"source": src, "date": day, "lines": v, "baseline_14d": m14, "baseline_weekday": mw, "ratio": math.Round(ratio*1000) / 1000,
+					"collected_days": len(recent), "weekday": weekday, "basis": basis, "direction": "drop"}})
 		}
-		obs = append(obs, Observation{Check: c.Name(), Key: src, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil),
-			Data: map[string]any{"source": src, "date": day, "lines": v, "baseline_14d": m14, "baseline_weekday": mw, "ratio": math.Round(ratio*1000) / 1000,
-				"collected_days": len(recent), "weekday": weekday, "basis": basis}})
+		// 決定 (ADR 0138): 急増は、rise_ratio を書いたときだけ、直近と同じ曜日の中央値の大きいほうと比べる (ふだん多い曜日で鳴らさない)。
+		// 減る方と逆に、平常帯を 7 日そろえてから見る。重大度は medium だけ。Key は rise:<ソース> (止まったの finding と別に開く)
+		if cfg.RiseRatio > 0 && len(recent) >= config.VolumeFullBaselineDays {
+			hi := m14
+			if weekday {
+				hi = math.Max(m14, mw.(float64))
+			}
+			if hi >= float64(cfg.MinLines) && hi > 0 && v/hi >= cfg.RiseRatio {
+				up := v / hi
+				summary := fmt.Sprintf("ソース %s の %s の%sが平常の %.1f 倍 (%s 行、平常 %s 行。攻撃・ボット・消し忘れたデバッグのログの疑い)", src, day, unit, math.Floor(up*10)/10, countDigits(v), countDigits(hi))
+				obs = append(obs, Observation{Check: c.Name(), Key: RiseKeyPrefix + src, Severity: Medium, Summary: summary, Fingerprint: fingerprint(Medium, nil),
+					Data: map[string]any{"source": src, "date": day, "lines": v, "baseline": hi, "baseline_14d": m14, "baseline_weekday": mw, "ratio": math.Round(up*1000) / 1000,
+						"collected_days": len(recent), "weekday": weekday, "basis": basis, "direction": "rise"}})
+			}
+		}
 	}
 	return obs, notes, nil
 }

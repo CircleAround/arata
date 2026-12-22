@@ -3984,6 +3984,17 @@
             "null"
           ],
           "minimum": 0
+        },
+        "rise_ratio": {
+          "description": "行の数が平常帯 (直近と同じ曜日の中央値の大きいほう) のこの倍率以上で medium (急増。攻撃・ボット・消し忘れたデバッグのログ)。2〜1000。high にはしない。平常帯が 7 日に満たない間と min_lines 未満のソースは見ない",
+          "x-arata-unset": "増える方を見ない (減る方だけ)",
+          "x-arata-template": 5,
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1000
         }
       },
       "additionalProperties": false

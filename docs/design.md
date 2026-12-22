@@ -1935,7 +1935,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | posture (決定: posture_* ではなく 1 チェックで項目ごとに finding) | weekly | posture_item | CloudTrail 有効・検証 ON、GuardDuty 有効、ルート MFA、S3 Public Access Block、パスワードポリシー、インターネット向けの ALB の WebACL | high (検証・パスワードポリシー・ALB の WebACL は medium) |
 | waf_review | weekly | waf_config (+ 保存済みの waf_action の日次集計) | WAF の修正提案の候補を report.json の `proposals` に (finding ではない)。決定: ADR 0023 | 正規の画面での多数の IP の BLOCK だけ low |
 | log_hygiene | weekly | log_hygiene (設定に書いた cloudwatch-logs のソース) | ログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。決定: ADR 0050・0114 | 秘密の値は high、署名付き URL と送信項目と URL のクエリの項目は medium、debug は low |
-| source_volume_drop | daily | (ログを引かない。ほかのチェックの収集が残した `lines_total`・`lines_hours` を読む。設定の `sources` に書いた cloudwatch-logs のソース。`all` で全部。窓が 24h 以下のプロファイルが形式を読まないソースは CloudWatch の `IncomingLogEvents` (`incoming_events`) で見る。読めなければ `VOLUME_UNJUDGED`。ADR 0135・0136) | 読み終えた日の行の数が、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 5% 以下 (止まった) か 30% 以下 (大きく減った)。state 型で Key はソースの ID。判定できない日は開いている finding を保つ (ADR 0109) | high (止まった) / medium |
+| source_volume_drop | daily | (ログを引かない。ほかのチェックの収集が残した `lines_total`・`lines_hours` を読む。設定の `sources` に書いた cloudwatch-logs のソース。`all` で全部。窓が 24h 以下のプロファイルが形式を読まないソースは CloudWatch の `IncomingLogEvents` (`incoming_events`) で見る。読めなければ `VOLUME_UNJUDGED`。ADR 0135・0136) | 読み終えた日の行の数が、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 5% 以下 (止まった) か 30% 以下 (大きく減った)。state 型で Key はソースの ID。判定できない日は開いている finding を保つ (ADR 0109)。`rise_ratio` を書けば、大きいほうの平常帯の倍率以上で急増 (Key は `rise:<ソース>`)。止まったには似た名前の新しいロググループ (`successor_candidates`) を添える (ADR 0138) | high (止まった) / medium |
 | allowlist_stale | quarterly (report) | principals | 90 日未観測の approved 主体 | info |
 
 決定 (Step 1 の 4 チェックの Mode と Fingerprint。ADR 0005):

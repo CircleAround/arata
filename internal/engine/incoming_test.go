@@ -167,3 +167,65 @@ func TestDoctorIncoming(t *testing.T) {
 		}
 	}
 }
+
+// 引っ越しの見込み (ADR 0138): 止まった (high) ソースの finding に、名前が似ていて平常帯の始まりより後に作られたロググループを添える。
+// 似ている = 最後の区間 (/ - _ . で区切る) を除いた名前で始まり、残りが 1 つの区間か、元の最後の区間で始まる。その日に届いた行の数も添える。
+func TestRunSuccessorCandidates(t *testing.T) {
+	app := map[string]float64{}
+	for d := time.Date(2026, 9, 22, 0, 0, 0, 0, time.UTC); d.Before(time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)); d = d.AddDate(0, 0, 1) {
+		app[d.Format("2006-01-02")] = 5000
+	}
+	f := &fakeCW{points: map[string]map[string]float64{"prod-app": app, "prod-app-v2": {"2026-10-20": 4800}}}
+	h := incomingHarness(t, f)
+	h.logs.Groups["prod-app-v2"] = cwlogstest.Group{Created: time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)}
+	h.logs.Groups["prod-app-archive"] = cwlogstest.Group{Created: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)} // 前からある
+	h.logs.Groups["prod-web-x"] = cwlogstest.Group{Created: time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)}     // 残りが 2 区間で、app で始まらない
+	e := h.open(t)
+	r, err := e.Run(context.Background(), "daily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stop map[string]any
+	var summary string
+	for _, f := range r.Report.Findings.New {
+		if f.Check == "source_volume_drop" && f.Key == "app" {
+			stop, summary = f.Data, f.Summary
+		}
+	}
+	if stop == nil {
+		t.Fatalf("app の止まった finding が無い: %+v", r.Report.Findings)
+	}
+	got, _ := json.Marshal(stop["successor_candidates"])
+	want := `[{"created":"2026-10-15","incoming_events":4800,"log_group":"prod-app-v2"},{"created":"2026-10-19","incoming_events":0,"log_group":"prod-spare"}]`
+	if string(got) != want {
+		t.Fatalf("successor_candidates:\n got %s\nwant %s", got, want)
+	}
+	if !strings.Contains(summary, "引っ越しの見込み") || !strings.Contains(summary, "prod-app-v2") {
+		t.Fatalf("summary: %s", summary)
+	}
+}
+
+// 候補を引けない (DescribeLogGroups の失敗) ときも run は止まらず、finding は候補なしで出る。
+func TestRunSuccessorCandidatesFail(t *testing.T) {
+	app := map[string]float64{}
+	for d := time.Date(2026, 9, 22, 0, 0, 0, 0, time.UTC); d.Before(time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)); d = d.AddDate(0, 0, 1) {
+		app[d.Format("2006-01-02")] = 5000
+	}
+	h := incomingHarness(t, &fakeCW{points: map[string]map[string]float64{"prod-app": app}})
+	e := h.open(t)
+	// 日の値は書けた後で、候補を引くときだけ失敗させる
+	e.successorHook = func() { h.logs.DescribeErr = fmt.Errorf("throttled") }
+	r, err := e.Run(context.Background(), "daily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range r.Report.Findings.New {
+		if f.Check == "source_volume_drop" && f.Key == "app" {
+			if _, ok := f.Data["successor_candidates"]; ok || f.Severity != "high" {
+				t.Fatalf("候補なしの high: %+v", f)
+			}
+			return
+		}
+	}
+	t.Fatalf("app の finding が無い: %+v", r.Report.Findings)
+}

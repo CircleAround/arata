@@ -29,11 +29,14 @@ const (
 	maxSignupFollowDays   = 14
 	maxVolumeBaselineDays = 60
 	maxVolumeWeekdayWeeks = 8
-	durationPattern       = `^\+?([0-9]+d|(([0-9]+\.?[0-9]*|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$`
-	delayPattern          = `^([+-]?0|[+-]?0*d|[+-]?((([0-9]+\.?[0-9]*|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|\+?[0-9]+d)$`
-	storePattern          = `^(dir://|s3://[^/])`
-	safeNamePattern       = `^[^/\\\x00]+$`
-	auditAccountPattern   = `^(none|[0-9]{12})$`
+	// minVolumeRiseRatio・maxVolumeRiseRatio は source_volume_drop.rise_ratio の範囲 (0 は書かないのと同じ)。
+	minVolumeRiseRatio  = 2
+	maxVolumeRiseRatio  = 1000
+	durationPattern     = `^\+?([0-9]+d|(([0-9]+\.?[0-9]*|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$`
+	delayPattern        = `^([+-]?0|[+-]?0*d|[+-]?((([0-9]+\.?[0-9]*|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)|\+?[0-9]+d)$`
+	storePattern        = `^(dir://|s3://[^/])`
+	safeNamePattern     = `^[^/\\\x00]+$`
+	auditAccountPattern = `^(none|[0-9]{12})$`
 )
 
 // ipListReasonNames は怪しい IP の一覧に載せる理由の名前 (ip_list.reasons のキー)。
@@ -69,7 +72,7 @@ var schemaValues = func() map[string]any {
 		"MaxWAFManagedLabels": MaxWAFManagedLabels, "MaxWAFPaths": MaxWAFPaths, "MultiSourceStoreMin": MultiSourceStoreMin, "PartsHour": PartsHour,
 		"RecommendedWAFLabels": RecommendedWAFLabels, "VolumeFullBaselineDays": VolumeFullBaselineDays, "maxClientBaselineDays": maxClientBaselineDays, "maxCostLookbackDays": maxCostLookbackDays,
 		"maxDestThreshold": maxDestThreshold, "maxFlowUpdateAttempts": maxFlowUpdateAttempts, "maxPasswordLength": maxPasswordLength, "maxPort": maxPort,
-		"maxSignupFollowDays": maxSignupFollowDays, "maxVolumeBaselineDays": maxVolumeBaselineDays, "maxVolumeWeekdayWeeks": maxVolumeWeekdayWeeks, "maxWide": maxWide,
+		"maxSignupFollowDays": maxSignupFollowDays, "maxVolumeBaselineDays": maxVolumeBaselineDays, "maxVolumeWeekdayWeeks": maxVolumeWeekdayWeeks, "maxVolumeRiseRatio": maxVolumeRiseRatio, "maxWide": maxWide,
 		"originMaxAgeDefault": originMaxAgeDefault,
 	}
 	for name, re := range map[string]*regexp.Regexp{

@@ -47,7 +47,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"rate_limited_ip":         "アプリの回数の制限 (429) が 1 日に集まった IP。user_sources を書けば、同じ IP からログインできた利用者の数を添える (low)",
 	"signup_burst":            "同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む",
 	"user_inactive_access":    "有効でない利用者 (アプリが actor の行に state= を付けた身元) の要求。通った要求があれば critical。sources が要る。Logs Insights は時の単位で続きから読む (ADR 0098)",
-	"source_volume_drop":      "cloudwatch-logs のソースの日の行の数が、同じ曜日と直近の中央値の小さいほうから大きく減った日 (ログの停止・形の変更・権限の外れ)。止まったは high、大きな減りは medium。sources が要る。ログを引かず、ほかのチェックの収集が残した日の値を読む (ADR 0109)",
+	"source_volume_drop":      "cloudwatch-logs のソースの日の行の数が、同じ曜日と直近の中央値の小さいほうから大きく減った日 (ログの停止・形の変更・権限の外れ)。止まったは high、大きな減りは medium。rise_ratio を書けば急増も medium (ADR 0138)。sources が要る。ログを引かず、ほかのチェックの収集が残した日の値を読む (ADR 0109)",
 	"trap_hit":                "アプリの罠 (ふつうの利用者が触れない入口・隠した項目・存在しない ID) に当たった送り元。lock は high、record は medium。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0106)",
 	"account_suspension":      "アプリの凍結の急増 (by の種類ごとに時間帯の平常帯と比べる。medium) と、API の鍵による凍結 (鍵ごとの平常帯。平常の無い鍵は api_key_min_count。high)。sources が要る。クエリを足さない (ADR 0106)",
 	"account_suspension_open": "解除されないまま open_days を過ぎた凍結が、種類ごとの max_open を超えた (state 型。low、罠の凍結 system は medium)。設定は account_suspension を読む (ADR 0106)",
@@ -78,6 +78,7 @@ var paramComments = config.ParamDescs()
 // 決定 (ADR 0117 の 6 節): dest_fanout の上げ方 (strong_ip_reasons・anonymous) も同じ値を雛形に書く (user_inactive_access の強い X と同じ送り元を強いとみなす)。
 // 決定 (ADR 0126 の 1 節): signin_session.near_prefix も既定を持たない。守りを弱める側の切り替えなので、雛形には false を書く (見えるようにするだけで、勧めない)。
 // 決定 (ADR 0135 の 1 節): source_volume_drop は雛形で all を書く (設定の cloudwatch-logs のソースを全部見る。書かなければ何も見ないのは今までどおり)。
+// 決定 (ADR 0138): source_volume_drop.rise_ratio (急増) も既定を持たない。雛形には 5 を書く。
 // 値の本体は設定の型のタグの template (ADR 0137)。
 var noDefaultParams = config.TemplateParams()
 
@@ -88,7 +89,7 @@ var RecommendedWAFLabels = config.RecommendedWAFLabels
 var noDefaultOptional = map[string]bool{"signin_session.near_prefix": true, "user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": true, "user_multi_source.high_orgs": true, "user_multi_source.high_hosting": true,
 	"user_inactive_access.strong_ip_reasons": true, "user_inactive_access.anonymous": true,
-	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true}
+	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true, "source_volume_drop.rise_ratio": true}
 
 // templateParams は雛形に書くパラメータ (この版の既定値。既定を持たないものは noDefaultParams の値)。
 func templateParams() []config.Param {

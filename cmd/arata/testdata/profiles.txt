@@ -242,6 +242,7 @@ profile daily (window 24h, max_catchup 7d)
   source_volume_drop.drop_ratio                既定値     0.3
   source_volume_drop.stop_ratio                既定値     0.05
   source_volume_drop.min_lines                 既定値     1000
+  source_volume_drop.rise_ratio                既定値     0
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA

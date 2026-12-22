@@ -147,3 +147,4 @@ checks:
     (ack は期限が無く、確かめないまま残りやすい)。5 節の「high は ack を許さない」を medium にも広げた
   - 評価する日は、窓に重なる日のうち読み終えた**最も新しい日** 1 つ。Fingerprint は重大度だけ (日と数を入れない。続く間は still_open)
 - 2026-12-22: `sources: all` (雛形が書く値) と、量を判定できないソースの知らせ (`VOLUME_UNJUDGED`・`SOURCE_UNREAD`) を ADR 0135 で足した。上の「雛形の `sources` は空」は、0135 から `all` になる
+- 2026-12-22: 急増 (`rise_ratio`。大きいほうの平常帯の倍率以上で medium、Key は `rise:<ソース>`) と、止まった指摘への引っ越しの見込み (`successor_candidates`) を ADR 0138 で足した。減るほうの判定は変えない
