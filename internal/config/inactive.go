@@ -18,42 +18,42 @@ import (
 //   - sources・states・ignore_states は収集の条件 (日の値の形を決める。CollectionParams)。overrides では変えられない
 type UserInactiveAccess struct {
 	// Sources はクエリ A (user_activity) を流す request_lines のソース (request.user_id に user_state を書いたもの)。空なら流さない。
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"読まない" desc:"有効でない利用者の要求を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件"`
 	// States は有効でない状態 (通った要求は critical、すべて拒まれたら medium)。
-	States []string `yaml:"states"`
+	States []string `yaml:"states" unset:"sources を書いたら誤り (必須)" template:"withdrawn|suspended|deleted" pattern:"@stateValue" desc:"有効でない状態 (アプリが state= に出す値)。通った要求は critical、すべて拒まれたら medium。案の値。アプリの値に合わせる。集計条件"`
 	// IgnoreStates は数えるだけの状態 (アプリが通す作りの状態。例 unconfirmed)。
-	IgnoreStates []string `yaml:"ignore_states"`
+	IgnoreStates []string `yaml:"ignore_states" unset:"states に無い状態はすべて unknown_state になる" pattern:"@stateValue" desc:"数えるだけの状態 (アプリが通す作りの状態。例 [unconfirmed])。states にもここにも無い値は unknown_state (medium)。集計条件"`
 	// DormantDays は印 D (休眠) の日数。前回の活動の日がこれより前か、記録が無い利用者 (ADR 0098 の 2 節・4 節)。
 	// 決定: D の判定は収集の側で行い、日の値 (inactive_signals) の形を決めるので、収集の条件 (overrides では変えられない)。
-	DormantDays int `yaml:"dormant_days"`
+	DormantDays int `yaml:"dormant_days" default:"90" minimum:"1" maximum:"@MaxDormantDays" desc:"休眠 (印 D) の日数。前回の活動の日がこれより前か、記録が無い利用者。D だけでは報告せず、数を coverage に出す。user_last_seen の始まりから、この日数が過ぎるまでは分からない。集計条件"`
 	// ResetWindow は印 R (再設定の後の利用) と N (認証の行なしの復帰) の窓 (分の単位で 5m〜24h)。収集の条件。
-	ResetWindow string `yaml:"reset_window"`
+	ResetWindow string `yaml:"reset_window" default:"1h" pattern:"@duration" desc:"再設定の後の利用 (印 R) と、認証の行なしの復帰 (印 N) の窓 (5m〜24h)。R と強い印 1 つか弱い印 2 つで high・弱い印 1 つで medium、N と D と強い X で high (ADR 0107)。集計条件"`
 	// ReturnGap は印 N の「間を空けて」(日の単位で 1d〜dormant_days)。収集の条件。
 	// 決定 (3 段目の後半): 前の活動は user_last_seen の日でしか分からないので、日の単位にする。前の活動の日 ≦ その日 − 1 日 − return_gap のとき (間が return_gap 以上と言える)。
-	ReturnGap string `yaml:"return_gap"`
+	ReturnGap string `yaml:"return_gap" default:"24h" pattern:"@duration" desc:"印 N の「間を空けて」(日の単位。1d〜dormant_days)。前の活動の日がその日 − 1 日 − この日数より前で、戻った最初の要求の前の reset_window に auth の成功が無い。集計条件"`
 	// SuspectIPReasons は印 X に使う怪しい IP の一覧 (ADR 0069) の理由 (ip_list.reasons に書いたもの)。空なら使わない。判定だけ。
 	// 決定 (3 段目の後半): ADR 0098 の 7 節の案の suspect_ip_list.reasons を 1 段の項目にした (パラメータの表と overrides が葉の項目を 1 つずつ扱うため)。
-	SuspectIPReasons []string `yaml:"suspect_ip_reasons"`
+	SuspectIPReasons []string `yaml:"suspect_ip_reasons" jsonschema:"enum=@ipListReasons" unset:"怪しい IP の一覧を印 X に使わない" template:"waf_block|probe|sign_in_failure" desc:"怪しい送り元 (印 X) に使う、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない"`
 	// CloudRanges は印 X にクラウドの事業者の範囲 (ADR 0095。ip_ranges) を使うか。ip_ranges が無ければ使わない。判定だけ。
-	CloudRanges bool `yaml:"cloud_ranges"`
+	CloudRanges bool `yaml:"cloud_ranges" unset:"クラウドの範囲を印 X に使わない" template:"true" desc:"怪しい送り元 (印 X) にクラウドの事業者の範囲 (ip_ranges) を使う。ip_ranges が無ければ使わない (coverage に出す)"`
 	// RelayRanges は、中継の出口 (ADR 0104。ip_ranges の icloud_relay) を、印 X の ip_list・cloud の理由にしないか。判定だけ。
 	// 決定 (ADR 0104 の 4 節): 中継の出口は多数の正規の利用者が共有するので、一覧に当たっても「怪しい送り元」の根拠にならない。
 	// 外した理由は data の relay に残す (X を強い印・弱い印に分ける ADR が使えるように)。既定を持たない (雛形が true を書く)
-	RelayRanges bool `yaml:"relay_ranges"`
+	RelayRanges bool `yaml:"relay_ranges" unset:"中継の出口も、ほかの IP と同じに扱う" template:"true" desc:"中継の出口 (ip_ranges の icloud_relay) を、怪しい送り元 (印 X) の ip_list・cloud の理由にしない (共有の出口。外した理由は data の relay に残す)。中継の一覧が無ければ何もしない"`
 	// StrongIPReasons は、怪しい IP の一覧の理由のうち強い X にするもの (ADR 0107 の 2 節。suspect_ip_reasons の部分集合)。判定だけ。
 	// 決定: 中継・共有の送り元は、この理由でも弱い X にする。ここに無い理由 (雛形では sign_in_failure) は弱い X。既定を持たない (雛形が [waf_block, probe] を書く)
-	StrongIPReasons []string `yaml:"strong_ip_reasons"`
+	StrongIPReasons []string `yaml:"strong_ip_reasons" jsonschema:"enum=@ipListReasons" unset:"一覧の理由はすべて弱い X にする" template:"waf_block|probe" desc:"suspect_ip_reasons のうち強い X にする理由 (攻撃の一覧の送り元。中継・共有の送り元なら弱い)。ほかの理由は弱い X。R と強い印 1 つ、または弱い印 2 つで high、弱い印 1 つは medium (ADR 0107)"`
 	// Anonymous は、匿名のネットワークの出口 (ip_ranges の tor_exit) を強い X にするか (ADR 0107 の 2 節)。false なら弱い X。判定だけ。既定を持たない (雛形が true を書く)
-	Anonymous bool `yaml:"anonymous"`
+	Anonymous bool `yaml:"anonymous" unset:"匿名のネットワークの出口は弱い X にする" template:"true" desc:"匿名のネットワークの出口 (ip_ranges の tor_exit) を強い X にする。false なら弱い X。一覧が無ければ使わない (coverage に出す)"`
 	// PassedExempt は、その状態の利用者がその入口に来て通っても passed に数えない規則 (ADR 0105)。既定は空 (ADR 0014)。収集の条件。
 	// 凍結 (suspended など) の利用者にも、アプリが壊れないよう少数の入口 (サインアウト、版の確認など) を通す作りのため。
-	PassedExempt []PassedExempt `yaml:"passed_exempt"`
+	PassedExempt []PassedExempt `yaml:"passed_exempt" unset:"どの入口も除外しない" maxItems:"@MaxPassedExempt" desc:"その状態の利用者にもアプリが通す入口 (サインアウト・版の確認など)。当たって通った要求は passed に数えない (例 [{ states: [suspended], method: GET, path: /api/app/version }])。path は glob (全体一致、問い合わせは見ない)。method は必須。10 まで。空なら除外しない。集計条件 (ADR 0105)"`
 	// Flow は再設定の流れ (申し込み・リンク・更新) の入口 (ADR 0107 の 3 節・7 節)。書かなければ本人の形・no_link・update_repeat を見ない。収集の条件。
-	Flow ResetFlow `yaml:"flow"`
+	Flow ResetFlow `yaml:"flow" unset:"再設定の流れを見ない (本人の形・no_link・update_repeat を決めない)" desc:"再設定の流れの入口 (sources と、request・link・update の段ごとの [{ method, path }]、window、link_window、max_update_attempts)。書けば本人の形 (同じ送り元のまとまりから申し込み → リンク → 更新が窓の中に順に) で弱い X を 1 段下げ、no_link・update_repeat を強い印にする。画面と API の両方の経路を書く。update の行は after_reset と同じく methods と any_extension も書ける。link_window (申し込みとリンクを遡る窓。書かなければ window と同じ) は再設定トークンの有効時間に合わせる。書かなければ見ない。集計条件 (ADR 0107・0113・0124)"`
 	// AfterReset は再設定の後に数える書き込みの入口の種類 (ADR 0107 の 4 節・7 節)。書いた種類だけ数える。収集の条件。
-	AfterReset AfterReset `yaml:"after_reset"`
+	AfterReset AfterReset `yaml:"after_reset" unset:"再設定の後の書き込みを数えない" desc:"再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change・account_update ごとの [{ method, path }])。account_update は名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (アカウントの変更として扱う)。通った要求は印 sensitive_after (強い。本人の形の再設定なら弱い、ただし別のまとまりからのアカウントの変更は強いまま。ADR 0115)。件数と種類だけを data に出す。書いた種類だけ数える。PUT と PATCH の両方を受ける入口は methods: [PUT, PATCH]、/account.json も同じ処理に届くアプリ (Rails など) は any_extension: true を行に足す (例 { methods: [PUT, PATCH], path: /account, any_extension: true })。集計条件 (ADR 0107・0124)"`
 	// Relogin は、ロック中に外部の ID の連携で入り直した後の通った要求を critical から下げる条件 (ADR 0123)。書かなければ下げない。収集の条件。
-	Relogin Relogin `yaml:"relogin"`
+	Relogin Relogin `yaml:"relogin" unset:"入り直しの後も下げない (critical のまま)" desc:"自動でロックされた本人が、ロック中に外部の ID の連携で入り直した後の通った要求を、critical から medium に下げる条件 (例 { states: [locked], via: [oauth], window: 1h })。同じ利用者・同じ IP の auth の成功の後 window の中だけ。via は oauth だけ。前の 24h に after_reset.link_change の要求があれば下げないので、link_change も書く。空なら下げない。集計条件 (ADR 0123)"`
 }
 
 // MaxResetEndpoints は flow の段ごとの入口の数の上限 (クエリ C の長さと concat の引数の上限のため)。
@@ -72,21 +72,21 @@ const MaxAfterResetEndpoints = 8
 type ResetFlow struct {
 	// Sources は段の数を数える cloudwatch-logs のソース (http_access を出すか、request_lines で yields: http_user のアプリの行。
 	// 送り元・パス・メソッド・ステータスを取り出すもの)。
-	Sources []string `yaml:"sources,omitempty"`
+	Sources []string `yaml:"sources,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" desc:"段の数を数えるソースの id (ip・path・method・status を取り出すもの)"`
 	// Request は再設定の申し込み、Link はメールのリンクを開く、Update は新しいパスワードの送信の入口。
-	Request []Endpoint `yaml:"request,omitempty"`
-	Link    []Endpoint `yaml:"link,omitempty"`
-	Update  []Endpoint `yaml:"update,omitempty"`
+	Request []Endpoint `yaml:"request,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxResetEndpoints" desc:"再設定の申し込みの入口。画面と API の両方を書く。methods と any_extension は書けない"`
+	Link    []Endpoint `yaml:"link,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxResetEndpoints" desc:"メールのリンクを開く入口。methods と any_extension は書けない"`
+	Update  []Endpoint `yaml:"update,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxResetEndpoints" desc:"新しいパスワードを送る入口"`
 	// Window は再設定の成功の前に、更新 (update) を数える窓 (分の単位で 1m〜1h。雛形の案は 15m)。update_repeat はこの窓で数える。
-	Window string `yaml:"window,omitempty"`
+	Window string `yaml:"window,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" pattern:"@duration" desc:"再設定の成功の前に update を数える窓 (分の単位で 1m〜1h。例 15m)"`
 	// LinkWindow は再設定の成功の前に、申し込み (request) とリンク (link) を遡って探す窓 (ADR 0113。分の単位で window〜24h)。
 	// 書かなければ window と同じ (ADR 0113 の 2 節。今の動きのまま)。アプリの再設定トークンの有効時間に合わせる (それより前のリンクは同じトークンではあり得ない)
-	LinkWindow string `yaml:"link_window,omitempty"`
+	LinkWindow string `yaml:"link_window,omitempty" unset:"window と同じ" pattern:"@duration" desc:"再設定の成功の前に request と link を遡って探す窓 (分の単位で window〜24h)。再設定トークンの有効時間に合わせる (ADR 0113)"`
 	// LinkElsewhereWindow は、再設定と同じまとまりにリンクが無いとき、別のまとまりの申し込み → リンクの対を、再設定の前に探す窓 (ADR 0134。分の単位で 1m〜15m、
 	// link_window 以下)。見つかれば no_link (強い) の代わりに link_elsewhere (弱い)。書かなければ見ない (no_link のまま)
-	LinkElsewhereWindow string `yaml:"link_elsewhere_window,omitempty"`
+	LinkElsewhereWindow string `yaml:"link_elsewhere_window,omitempty" unset:"見ない (no_link のまま)" pattern:"@duration" desc:"同じまとまりにリンクが無いとき、別のまとまりの申し込みとリンクの対を探す窓 (分の単位で 1m〜15m、link_window 以下)。見つかれば no_link の代わりに弱い link_elsewhere (ADR 0134)"`
 	// MaxUpdateAttempts は、窓の中の update がこの数以上なら update_repeat (本人の入力の誤りは数回)。
-	MaxUpdateAttempts int `yaml:"max_update_attempts,omitempty"`
+	MaxUpdateAttempts int `yaml:"max_update_attempts,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" minimum:"1" maximum:"@maxFlowUpdateAttempts" desc:"窓の中の update がこの数以上なら update_repeat (強い印)"`
 }
 
 // IsZero は flow を書いていないか。
@@ -187,8 +187,8 @@ func (f ResetFlow) validate() error {
 			return fmt.Errorf("flow: link_elsewhere_window %q must not be longer than link_window %q", f.LinkElsewhereWindow, f.LinkWindowString())
 		}
 	}
-	if f.MaxUpdateAttempts < 1 || f.MaxUpdateAttempts > 100 {
-		return fmt.Errorf("flow: max_update_attempts must be 1 to 100 (got %d)", f.MaxUpdateAttempts)
+	if f.MaxUpdateAttempts < 1 || f.MaxUpdateAttempts > maxFlowUpdateAttempts {
+		return fmt.Errorf("flow: max_update_attempts must be 1 to %d (got %d)", maxFlowUpdateAttempts, f.MaxUpdateAttempts)
 	}
 	return nil
 }
@@ -196,15 +196,15 @@ func (f ResetFlow) validate() error {
 // AfterReset は再設定の後に数える書き込みの入口 (ADR 0107 の 4 節・7 節)。書いた種類だけ数える。
 type AfterReset struct {
 	// Outbound は他人に届く書き込み (メッセージの送信など)。
-	Outbound []Endpoint `yaml:"outbound,omitempty"`
+	Outbound []Endpoint `yaml:"outbound,omitempty" unset:"この種類を数えない" maxItems:"@MaxAfterResetEndpoints" desc:"他人に届く書き込み (メッセージの送信など) の入口"`
 	// EmailChange・PasswordChange はメールアドレス・パスワードの変更、LinkChange は連携の付け外し。
-	EmailChange    []Endpoint `yaml:"email_change,omitempty"`
-	PasswordChange []Endpoint `yaml:"password_change,omitempty"`
-	LinkChange     []Endpoint `yaml:"link_change,omitempty"`
+	EmailChange    []Endpoint `yaml:"email_change,omitempty" unset:"この種類を数えない" maxItems:"@MaxAfterResetEndpoints" desc:"メールアドレスの変更の入口"`
+	PasswordChange []Endpoint `yaml:"password_change,omitempty" unset:"この種類を数えない" maxItems:"@MaxAfterResetEndpoints" desc:"パスワードの変更の入口"`
+	LinkChange     []Endpoint `yaml:"link_change,omitempty" unset:"この種類を数えない" maxItems:"@MaxAfterResetEndpoints" desc:"外部の ID の連携の付け外しの入口"`
 	// AccountUpdate は項目を問わないアカウントの情報の更新 (名前・メール・パスワードなどを 1 つの入口で更新するアプリ用)。
 	// 決定 (ADR 0107 の追記): アクセスのログには更新した項目が無く、そうした入口を email_change に書くと、メールを変えていない更新も
 	// 「メールの変更」と出る。項目を問わない種類として分け、扱いはほかのアカウントの変更と同じにする。
-	AccountUpdate []Endpoint `yaml:"account_update,omitempty"`
+	AccountUpdate []Endpoint `yaml:"account_update,omitempty" unset:"この種類を数えない" maxItems:"@MaxAfterResetEndpoints" desc:"名前・メール・パスワードなどを 1 つの入口で更新するアプリの、アカウントの更新の入口 (項目を問わない)"`
 }
 
 // AfterResetKinds は after_reset の種類の名前 (data の kinds の key。この順)。
@@ -280,9 +280,9 @@ func (a AfterReset) validate() error {
 //   - method は必須で 1 つ (省略で全メソッドにしない。GET の版の確認を除いたつもりで、同じパスへの POST まで除かないため)
 //   - states は必須で、states の部分集合 (ignore_states とどちらにも無い状態は、もともと passed を数えない)
 type PassedExempt struct {
-	States []string `yaml:"states"`
-	Method string   `yaml:"method"`
-	Path   string   `yaml:"path"`
+	States []string `yaml:"states" jsonschema:"required" pattern:"@stateValue" desc:"この入口を通してよい状態。user_inactive_access.states に書いたもの"`
+	Method string   `yaml:"method" jsonschema:"required" pattern:"@httpMethod" desc:"HTTP メソッド 1 つ (大文字。例 GET)"`
+	Path   string   `yaml:"path" jsonschema:"required" pattern:"@exemptPath" desc:"入口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない"`
 }
 
 // MaxPassedExempt は passed_exempt の規則の数の上限 (クエリ A の長さと、Insights の concat の引数の上限 10 個のため)。

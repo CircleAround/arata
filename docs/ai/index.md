@@ -147,4 +147,4 @@ shared_sources: [{ cidr: 198.51.100.0/24, note: 試験の会場, approved_by: al
 
 ## 出力を機械で読むとき
 
-読むのは `--format json` と report.json。読んでよい項目は `arata schema <名前>` の JSON Schema にある (`arata schema` で名前の一覧)。表や文 (table / text / md、ログの `msg`) は人向けで、版をまたいで文言と並びが変わるので、grep や行の位置で読まない。知らない項目は無視する。`enum` のある項目で知らない値を見たら止める。`schema_version` が知っている版より大きければ止める (項目が消える・意味が変わるときに上がり、Release の本文に書かれる)。
+読むのは `--format json` と report.json。読んでよい項目は `arata schema <名前>` の JSON Schema にある (`arata schema` で名前の一覧)。表や文 (table / text / md、ログの `msg`) は人向けで、版をまたいで文言と並びが変わるので、grep や行の位置で読まない。`config` だけは出力でなく、設定ファイル (arata.yaml) の書き方のスキーマ (項目の説明・既定値・範囲。書いた後は `arata config check` で確かめる)。出力では、知らない項目は無視する。`enum` のある項目で知らない値を見たら止める。`schema_version` が知っている版より大きければ止める (項目が消える・意味が変わるときに上がり、Release の本文に書かれる)。

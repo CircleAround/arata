@@ -11,19 +11,19 @@ import (
 // 読むのは signup_burst の JA4・signup_waf_risk・trap_hit の JA4。どれも既定は空で、書かなければ流さない (ADR 0014)。
 type SignupWAF struct {
 	// Sources はクエリを流す wafv2 のソースの id。
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"クエリを流さない" desc:"WAF のログとの突き合わせのクエリ signup_waf を流す wafv2 のソースの id (1 日に WAF のログ 1 日分を多く読む。時の単位で続きから読む。ADR 0106)"`
 	// CreationPaths は作成のパス (glob の全体一致・大小文字を問わない。ほかのクエリの paths と同じ書き方)。POST だけを数える。
-	CreationPaths []string `yaml:"creation_paths"`
+	CreationPaths []string `yaml:"creation_paths" unset:"sources を書いたら誤り (必須)" pattern:"@wafPathPattern" maxItems:"@MaxWAFPaths" desc:"作成のパス (glob の全体一致・大小文字を問わない。* と ** と :id が使える。問い合わせは見ない)。POST だけを数える"`
 }
 
 // SignupWAFRisk は signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ。ADR 0106 の 3 節の 3 段目) の設定。
 type SignupWAFRisk struct {
 	// Labels は危険のラベルの完全な名前 (awswaf: から)。signup_waf のクエリの列を決める (集計条件)。
-	Labels []string `yaml:"labels"`
+	Labels []string `yaml:"labels" unset:"判定しない" pattern:"@wafManagedLabelPattern" maxItems:"@MaxSignupWAFRiskLabels" desc:"危険のラベルの完全な名前 (awswaf: から。signup_waf の列になる。例 ACFP の risk_score:high・signal:automated_browser)"`
 	// JoinWindow は危険な作成の POST と登録の成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m)。
-	JoinWindow string `yaml:"join_window"`
+	JoinWindow string `yaml:"join_window" default:"2m" pattern:"@duration" desc:"危険な作成の要求と登録の成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m)"`
 	// FollowDays は後の動き (trap_hit・user_multi_source・user_inactive_access) を見る、登録の日からの日数 (1〜14)。
-	FollowDays int `yaml:"follow_days"`
+	FollowDays int `yaml:"follow_days" default:"3" minimum:"1" maximum:"@maxSignupFollowDays" desc:"後の動き (trap_hit・user_multi_source・user_inactive_access) を見る、登録の日からの日数 (1〜14)"`
 }
 
 // Enabled は signup_waf_risk を判定するか (危険のラベルを書いたとき。登録の側は signup_ids を残す)。
@@ -115,8 +115,8 @@ func (c *Config) validateSignupWAF() error {
 	if w, err := ParseDuration(r.JoinWindow); err != nil || w < time.Minute || w > 10*time.Minute || w%time.Minute != 0 {
 		return fmt.Errorf("signup_waf_risk: join_window %q must be whole minutes between 1m and 10m (e.g. 2m)", r.JoinWindow)
 	}
-	if r.FollowDays < 1 || r.FollowDays > 14 {
-		return fmt.Errorf("signup_waf_risk: follow_days must be between 1 and 14 (got %d)", r.FollowDays)
+	if r.FollowDays < 1 || r.FollowDays > maxSignupFollowDays {
+		return fmt.Errorf("signup_waf_risk: follow_days must be between 1 and %d (got %d)", maxSignupFollowDays, r.FollowDays)
 	}
 	labels := r.Labels
 	if len(labels) > MaxSignupWAFRiskLabels {

@@ -1,0 +1,24 @@
+# スキーマのテスト用 (架空の値): CloudTrail を S3 から読む設定と、s3:// のストア
+name: example
+store: s3://example-bucket/arata
+store_profile: example-store
+store_region: us-east-1
+allowlist: allowlist.yaml
+audit_account: "111122223333"
+aws: { region: ap-northeast-1, profile: example-ro }
+sources:
+  - id: trail
+    kind: cloudtrail-s3
+    bucket: example-trail-logs
+    bucket_region: ap-northeast-1
+    prefix: example
+    organization_id: o-exampleorg0
+    account_id: "123456789012"
+    regions: [ap-northeast-1, us-east-1]
+    max_collect: 6h
+    ingest_delay: 15m
+  - { id: json, kind: cloudwatch-logs, region: ap-northeast-1, log_group: prod-json-access, stream_prefix: web/, format: json, fields: { ip: remote_ip, path: path, status: status }, expected_match_rate: 0.8, sample_lines: true, max_scan_gb: 5 }
+  - { id: regex, kind: cloudwatch-logs, log_group: prod-regex-access, format: regex, regex: '^(?P<ip>\S+) (?P<path>\S+)$', yields: http_access }
+profiles:
+  hourly: { window: 1h, max_catchup: 7d, min_severity: high, checks: [root_usage] }
+  daily: { window: 24h, checks: [default-daily], silenced: true, overrides: { login_bruteforce: { factor: 5 } } }

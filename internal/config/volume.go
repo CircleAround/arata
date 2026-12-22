@@ -18,19 +18,19 @@ import (
 // 書いた物だけが動く (ADR 0014) はそのまま (書かなければ何も見ない)。雛形は all を書く
 type SourceVolumeDrop struct {
 	// Sources は量を見る cloudwatch-logs のソース。空なら何もしない。all は読み込みで全部の cloudwatch-logs のソースに広げる。
-	Sources VolumeSources `yaml:"sources"`
+	Sources VolumeSources `yaml:"sources" unset:"何も見ない (チェックは skip する)" template:"all" desc:"量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。all なら設定の cloudwatch-logs のソースを全部見る。空なら何も見ない。24h 以下の窓のプロファイルが形式を読むソースだけが判定できる (読まないソースは config check と run が warn。ADR 0135)。集計条件"`
 	// BaselineDays は直近の平常帯 (中央値) の日数。
-	BaselineDays int `yaml:"baseline_days"`
+	BaselineDays int `yaml:"baseline_days" default:"14" minimum:"@VolumeFullBaselineDays" maximum:"@maxVolumeBaselineDays" desc:"平常帯 (中央値) に使う直近の日数 (7〜60)。読み終えた日だけを数える"`
 	// WeekdayWeeks は同じ曜日の平常帯 (中央値) の週の数。
-	WeekdayWeeks int `yaml:"weekday_weeks"`
+	WeekdayWeeks int `yaml:"weekday_weeks" default:"4" minimum:"1" maximum:"@maxVolumeWeekdayWeeks" desc:"同じ曜日の平常帯 (中央値) に使う週の数 (1〜8)。直近の平常帯と小さいほうで比べる"`
 	// MinWeekdayPoints は同じ曜日の平常帯を使うのに要る、読み終えた同じ曜日の日の数。足りなければ直近の平常帯だけと比べる。
-	MinWeekdayPoints int `yaml:"min_weekday_points"`
+	MinWeekdayPoints int `yaml:"min_weekday_points" default:"2" minimum:"1" maximum:"@maxVolumeWeekdayWeeks" desc:"同じ曜日の平常帯を使うのに要る、読み終えた同じ曜日の日の数。足りなければ直近の平常帯だけと比べる"`
 	// DropRatio は、行の数が平常帯のこの割合以下で medium。
-	DropRatio float64 `yaml:"drop_ratio"`
+	DropRatio float64 `yaml:"drop_ratio" default:"0.3" exclusiveMinimum:"0" exclusiveMaximum:"1" desc:"行の数が平常帯のこの割合以下で medium (大きく減った)"`
 	// StopRatio は、行の数が平常帯のこの割合以下で high (止まった)。DropRatio より小さい。
-	StopRatio float64 `yaml:"stop_ratio"`
+	StopRatio float64 `yaml:"stop_ratio" default:"0.05" minimum:"0" exclusiveMaximum:"1" desc:"行の数が平常帯のこの割合以下で high (止まった)。drop_ratio より小さく"`
 	// MinLines は、平常帯の行の数がこれ未満のソースを判定しない (少ないソースの割合は揺れで大きく動く)。
-	MinLines int `yaml:"min_lines"`
+	MinLines int `yaml:"min_lines" default:"1000" minimum:"0" desc:"平常帯の行の数がこれ未満のソースは判定しない (少ないソースの割合は揺れで大きく動く)"`
 }
 
 // VolumeSourcesAll は source_volume_drop.sources に書ける、全部の cloudwatch-logs のソースを表す値 (ADR 0135)。
@@ -87,11 +87,11 @@ func (v *SourceVolumeDrop) applyDefaults() {
 }
 
 func (v SourceVolumeDrop) validate() error {
-	if v.BaselineDays < VolumeFullBaselineDays || v.BaselineDays > 60 {
-		return fmt.Errorf("baseline_days must be %d to 60 (got %d)", VolumeFullBaselineDays, v.BaselineDays)
+	if v.BaselineDays < VolumeFullBaselineDays || v.BaselineDays > maxVolumeBaselineDays {
+		return fmt.Errorf("baseline_days must be %d to %d (got %d)", VolumeFullBaselineDays, maxVolumeBaselineDays, v.BaselineDays)
 	}
-	if v.WeekdayWeeks < 1 || v.WeekdayWeeks > 8 {
-		return fmt.Errorf("weekday_weeks must be 1 to 8 (got %d)", v.WeekdayWeeks)
+	if v.WeekdayWeeks < 1 || v.WeekdayWeeks > maxVolumeWeekdayWeeks {
+		return fmt.Errorf("weekday_weeks must be 1 to %d (got %d)", maxVolumeWeekdayWeeks, v.WeekdayWeeks)
 	}
 	if v.MinWeekdayPoints < 1 || v.MinWeekdayPoints > v.WeekdayWeeks {
 		return fmt.Errorf("min_weekday_points must be 1 to weekday_weeks (%d) (got %d)", v.WeekdayWeeks, v.MinWeekdayPoints)

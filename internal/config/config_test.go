@@ -27,6 +27,7 @@ func write(t *testing.T, body string) string {
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	checkSchemaAccepts(t, p) // Load が通す設定は、スキーマにも合う (ADR 0137)
 	return p
 }
 

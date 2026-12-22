@@ -19,32 +19,32 @@ import (
 // UserDenied は user_denied の集計の条件。
 type UserDenied struct {
 	// Sources は数える cloudwatch-logs のソース (request_lines で request.user_id のあるもの)。空なら数えない。
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"数えない (チェックは何も報告しない)" desc:"数えるソースの id (request_lines で request.user_id のあるもの)。空なら数えない (Logs Insights も流さない)。集計条件"`
 	// Statuses は拒否として数えるステータス (4xx・5xx)。
-	Statuses []int `yaml:"statuses"`
+	Statuses []int `yaml:"statuses" default:"401|403" minimum:"400" maximum:"599" desc:"拒否として数えるステータス (4xx・5xx。3xx は書けない)。集計条件"`
 	// StoreMin はストアに残す日の値の下限。StoreTop は日ごとに残す key の数 (値の大きい順)。
-	StoreMin int `yaml:"store_min"`
-	StoreTop int `yaml:"store_top"`
+	StoreMin int `yaml:"store_min" default:"3" minimum:"1" desc:"ストアに残す利用者の日の件数の下限。集計条件"`
+	StoreTop int `yaml:"store_top" default:"200" minimum:"1" maximum:"@MaxUserStoreTop" desc:"日ごとに残す利用者の数 (件数の多い順)。集計条件"`
 	// MinCount は 1 日の拒否の件数の下限。
-	MinCount   float64 `yaml:"min_count"`
-	UserBands  `yaml:",inline"`
-	UserWindow `yaml:",inline"`
+	MinCount   float64 `yaml:"min_count" default:"30" minimum:"1" desc:"1 日の拒否の件数の下限 (仮の値。実データで見直す)"`
+	UserBands  `yaml:",inline" desc.baseline_days:"平常帯 = 直近 baseline_days 日の日の値の中央値" desc.min_baseline_days:"アプリの記録のある日がこれに満たない間は判定しない。本人の値の残った日がこれに満たない利用者は、本人の帯を使わない" desc.factor:"本人の平常帯の倍率" desc.app_factor:"アプリの平常帯 (ふだんの日の、いちばん多い利用者の値の中央値) の倍率"`
+	UserWindow `yaml:",inline" desc.window:"ゆっくりした試しを見る窓 (日の値を足し上げる日数)" default.min_count_window:"100" desc.min_count_window:"窓の和の下限 (仮の値)" desc.min_days:"窓の中で値のあった日の数の下限"`
 }
 
 // UserBands は利用者の平常帯 (直近 baseline_days 日の日の値の中央値 × factor) とアプリの平常帯
 // (同じ日々の「その日いちばん多かった利用者の値」の中央値 × app_factor) の指定。min_baseline_days は、アプリの記録のある日がこれに満たない間は判定しない日数。
 type UserBands struct {
-	BaselineDays    int     `yaml:"baseline_days"`
-	MinBaselineDays int     `yaml:"min_baseline_days"`
-	Factor          float64 `yaml:"factor"`
-	AppFactor       float64 `yaml:"app_factor"`
+	BaselineDays    int     `yaml:"baseline_days" default:"14" minimum:"1" desc:"平常帯に使う過去の日数"`
+	MinBaselineDays int     `yaml:"min_baseline_days" default:"7" minimum:"1" desc:"判定に要る過去の日数"`
+	Factor          float64 `yaml:"factor" default:"3" exclusiveMinimum:"0" desc:"本人の平常帯の倍率"`
+	AppFactor       float64 `yaml:"app_factor" default:"2" exclusiveMinimum:"0" desc:"アプリの平常帯の倍率"`
 }
 
 // UserWindow はゆっくりした試しを見る窓 (ADR 0071 の 5 節)。window の日の値の和が min_count_window 以上、値のあった日が min_days 以上で、平常帯 (窓の日数倍) も超えたもの。
 type UserWindow struct {
-	Window         string  `yaml:"window"`
-	MinCountWindow float64 `yaml:"min_count_window"`
-	MinDays        int     `yaml:"min_days"`
+	Window         string  `yaml:"window" default:"7d" pattern:"@duration" desc:"ゆっくりした試しを見る窓 (日の単位で 1d〜31d)"`
+	MinCountWindow float64 `yaml:"min_count_window" minimum:"1" desc:"窓の和の下限"`
+	MinDays        int     `yaml:"min_days" default:"3" minimum:"1" maximum:"@MaxUserWindowDays" desc:"窓の中で値のあった日の数の下限"`
 }
 
 // WindowDays は window の日の数 (検証済みの値を前提にする)。
@@ -61,29 +61,29 @@ const MaxUserWindowDays = 31
 
 // UserIDEnumeration は user_id_enumeration の集計の条件。
 type UserIDEnumeration struct {
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"数えない (チェックは何も報告しない)" desc:"数えるソースの id (path_ids も要る)。空なら数えない。集計条件"`
 	// SuccessStatuses は成功として数えるステータス。DeniedStatuses は拒否として数えるステータス (4xx・5xx と、GET・HEAD のときだけの 3xx)。
-	SuccessStatuses []int `yaml:"success_statuses"`
-	DeniedStatuses  []int `yaml:"denied_statuses"`
-	StoreMin        int   `yaml:"store_min"`
-	StoreTop        int   `yaml:"store_top"`
+	SuccessStatuses []int `yaml:"success_statuses" default:"200" minimum:"200" maximum:"399" desc:"成功として数えるステータス。集計条件"`
+	DeniedStatuses  []int `yaml:"denied_statuses" default:"401|403|404" minimum:"301" maximum:"599" desc:"拒否として数えるステータス。拒否を転送で返すアプリは 302 などを足せる (GET と HEAD だけ数える)。集計条件"`
+	StoreMin        int   `yaml:"store_min" default:"5" minimum:"1" desc:"ストアに残す (利用者, 型) の日の異なる ID の数の下限。集計条件"`
+	StoreTop        int   `yaml:"store_top" default:"200" minimum:"1" maximum:"@MaxUserStoreTop" desc:"日ごとに残す (利用者, 型) の数 (異なる ID の多い順)。集計条件"`
 	// MinDistinct は (利用者, 型) の 1 日の異なる ID の数の下限。HighMinDenied は high にする拒否のあった異なる ID の数の下限 (成功も 1 つ以上あるとき)。
-	MinDistinct   float64 `yaml:"min_distinct"`
-	HighMinDenied float64 `yaml:"high_min_denied"`
+	MinDistinct   float64 `yaml:"min_distinct" default:"50" minimum:"1" desc:"(利用者, 型) の 1 日の異なる ID の数の下限 (仮の値)"`
+	HighMinDenied float64 `yaml:"high_min_denied" default:"10" minimum:"1" desc:"拒否のあった ID がこれ以上で、成功が 1 つ以上あれば high"`
 	// ExcludeTemplates は数えない型 (glob。`*` は 1 区間。だれでも見られる公開の画面など)。
-	ExcludeTemplates []string `yaml:"exclude_templates"`
-	UserBands        `yaml:",inline"`
-	UserWindow       `yaml:",inline"`
+	ExcludeTemplates []string `yaml:"exclude_templates" unset:"何も外さない" pattern:"^/" desc:"数えない型 (glob。* は 1 区間。例 [/courses/*])。だれでも見られる公開の画面"`
+	UserBands        `yaml:",inline" desc.baseline_days:"平常帯 = 直近 baseline_days 日の日の値の中央値" desc.min_baseline_days:"アプリの記録のある日がこれに満たない間は判定しない" desc.factor:"本人の平常帯の倍率" desc.app_factor:"アプリの平常帯 (その型の、ふだんの日のいちばん多い利用者の値の中央値) の倍率"`
+	UserWindow       `yaml:",inline" desc.window:"ゆっくりした試しを見る窓" default.min_count_window:"150" desc.min_count_window:"窓の和の下限 (仮の値)" desc.min_days:"窓の中で値のあった日の数の下限"`
 }
 
 // UserPathBreadth は user_path_breadth の集計の条件。
 type UserPathBreadth struct {
-	Sources  []string `yaml:"sources"`
-	StoreMin int      `yaml:"store_min"`
-	StoreTop int      `yaml:"store_top"`
+	Sources  []string `yaml:"sources" unset:"数えない (チェックは何も報告しない)" desc:"数えるソースの id (path_ids も要る)。空なら数えない。集計条件"`
+	StoreMin int      `yaml:"store_min" default:"20" minimum:"1" desc:"ストアに残す利用者の日の型の数の下限。集計条件"`
+	StoreTop int      `yaml:"store_top" default:"200" minimum:"1" maximum:"@MaxUserStoreTop" desc:"日ごとに残す利用者の数 (型の多い順)。集計条件"`
 	// MinTemplates は 1 日に触った型の異なりの数の下限。
-	MinTemplates float64 `yaml:"min_templates"`
-	UserBands    `yaml:",inline"`
+	MinTemplates float64 `yaml:"min_templates" default:"50" minimum:"1" desc:"1 日に触った型の数の下限 (仮の値)"`
+	UserBands    `yaml:",inline" desc.baseline_days:"平常帯 = 直近 baseline_days 日の日の値の中央値" desc.min_baseline_days:"アプリの記録のある日がこれに満たない間は判定しない" desc.factor:"本人の平常帯の倍率" desc.app_factor:"アプリの平常帯の倍率"`
 }
 
 // MaxUserStoreTop は store_top の上限 (Insights の 1 回の結果の行の数)。

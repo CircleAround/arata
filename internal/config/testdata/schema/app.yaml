@@ -1,0 +1,111 @@
+# スキーマのテスト用 (架空の値): アプリ・WAF のソースと、チェックの項目を全部書く。
+# 新しい項目を足したら、ここにも書く (書かなければ TestSchemaAcceptsTheCorpus が落ちる)
+name: example
+store: dir:///var/lib/arata/example
+aws: { region: ap-northeast-1 }
+sources:
+  - { id: trail, kind: cloudtrail-lookup }
+  - id: app
+    kind: cloudwatch-logs
+    log_group: prod-app
+    format: request_lines
+    yields: http_access
+    parts: 1h
+    expected_complete_rate: 0.8
+    request:
+      id: '\[(?P<request_id>[0-9a-f-]+)\]'
+      max_duration: 60s
+      lines:
+        - { name: started, regex: 'Started (?P<method>[A-Z]+) "(?P<path>[^"?]+)[^"]*" for (?P<ip>\S+)' }
+        - { name: completed, regex: 'Completed (?P<status>\d+)' }
+        - { name: missing, regex: 'No route matches', set: { status: 404 } }
+      user_id: { from: app_line, regex: 'actor kind=(?P<user_kind>[a-z_]+) id=(?P<user_id>[0-9]+)(?: state=(?P<user_state>[a-z_]+))?$' }
+      auth: { regex: 'auth result=(?P<auth_result>[a-z]+) kind=(?P<auth_kind>[a-z_]+) id=(?P<auth_id>[0-9]+)(?: via=(?P<auth_via>[a-z_]+))?$' }
+      signup: { regex: 'signup result=(?P<signup_result>[a-z]+) kind=(?P<signup_kind>[a-z_]+) id=(?P<signup_id>[0-9]+)$' }
+      trap: { regex: 'trap result=(?P<trap_result>[a-z_]+) name=(?P<trap_name>[a-z0-9_-]+) kind=(?P<trap_kind>[a-z_]+) id=(?P<trap_id>[0-9]+)$' }
+      suspension: { regex: 'suspension action=(?P<susp_action>[a-z_]+) id=(?P<susp_id>[0-9]+) by=(?P<susp_by_kind>[a-z_]+):(?P<susp_by_id>[0-9]+)$' }
+      dest: { regex: 'dest op=(?P<dest_op>[a-z_]+) h=(?P<dest_h>[0-9a-f]+)$' }
+      rejected_paths: [/unauthenticated]
+    path_ids: { segments: ['[0-9]{1,20}'], templates: [/users/:id/profile], formats: [json], max_segments: 8 }
+  - { id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, collect: hourly }
+  - { id: waf, kind: cloudwatch-logs, log_group: aws-waf-logs-example, format: wafv2, collect: hourly, strip_path_prefix: /prod, resources: ["app/app-alb/*"] }
+profiles:
+  daily: { window: 24h, checks: [default-daily], records: [http_user] }
+retention: { raw_jsonl: 365d, events: 90d, metrics: 400d, findings: 180d, runs: 400d, ip_list: 30d, user_last_seen: 400d, ip_user_days: 15d, user_ip_days: 15d, suspension_open: 400d }
+ip_list:
+  active: 7d
+  reasons:
+    waf_block: { min_count: 1 }
+    probe: { min_count: 3 }
+    sign_in_failure: { min_count: 20, baseline_days: 14, factor: 3, min_baseline_days: 7, min_count_window: 50, min_days: 3 }
+  count_suspect: { reasons: [waf_block, probe], max_ips: 1000, max_queries: 2, min_block_share: 0.5 }
+ip_ranges: ip-ranges.txt
+ip_orgs: ip-orgs.txt
+checks:
+  login_bruteforce: { paths: [/users/sign_in, /login, /signin], methods: [POST], failure_statuses: [401, 403, 422], baseline_days: 14, factor: 3, min_count: 20, min_baseline_days: 7, top_ip_min_count: 5, shared_min_count: 100 }
+  probe_paths: { paths: [/.env], exclude_paths: [/admin], statuses: [403, 404], baseline_days: 14, factor: 3, min_count: 10, min_baseline_days: 7, top_ip_min_count: 5 }
+  waf_block_trend: { top_n: 5, min_count: 10, new_rule_min_count: 1, baseline_days: 14, min_baseline_days: 7 }
+  waf_review: { top_paths: 50, rate_path_groups: [/login], trusted_cidrs: [198.51.100.0/24], expected_high_rate_paths: [/checkout/], intended_block_rules: [ExampleGroup/ExampleRule], intended_block_paths: [{ rule: ExampleRule, path: /old/:id, method: GET }], days: 7, min_distinct_ips: 10, finding_distinct_ips: 50, min_count: 10, rate_factor: 10, rate_margin: 3, rate_floor: 100, rate_loose_factor: 10, unused_days: 30, max_proposals: 20, challenge_min_distinct_ips: 10, challenge_solve_ratio: 0.5, challenge_top_rules: 10 }
+  access_denied: { error_codes: [AccessDenied], min_distinct_apis: 5, high_distinct_apis: 20, baseline_days: 14, factor: 3, min_count: 50, min_baseline_days: 7 }
+  defense_evasion: { min_log_retention_days: 90, trail_buckets: [example-trail-logs], expected_log_retention: [{ log_group: /example-app/staging/*, principal: "arn:aws:iam::123456789012:role/example-deploy", min_days: 30 }] }
+  public_exposure: { sensitive_ports: [22, 3389] }
+  principal_new_source: { baseline_days: 30, min_baseline_days: 15, min_writes: 5 }
+  secret_access: { baseline_days: 14, min_baseline_days: 7, factor: 3, min_distinct: 10, bulk_exempt_within: 2m }
+  signin_session: { baseline_days: 14, min_baseline_days: 7, session_lookback: 3d, min_failures: 3, min_sessions: 3, near_prefix: false }
+  oidc_assume_role: { baseline_days: 14, factor: 3, min_count: 20, min_baseline_days: 7, medium_ratio: 3 }
+  endpoint_abuse:
+    endpoints: [{ name: signup, paths: [/signup], methods: [POST], statuses: [302], sources: [web] }, { name: message, paths: [/messages] }]
+    window: 10m
+    baseline_days: 14
+    min_baseline_days: 7
+    factor: 3
+    min_distinct_ips: 10
+    min_count: 20
+    ua_concentration: { min_ips: 5 }
+    follow_ups: [{ from: signup, to: message, within: 30m, min_ips: 5 }]
+    exclude_paths: [/health]
+  unused_region_activity: { compute_apis: [ec2:RunInstances], ignore_event_sources: [cloudtrail.amazonaws.com] }
+  cost_anomaly: { lookback_days: 7, min_impact_usd: 10, medium_impact_ratio: 0.5, high_impact_ratio: 1 }
+  user_denied: { sources: [app], statuses: [401, 403], store_min: 3, store_top: 200, min_count: 30, baseline_days: 14, min_baseline_days: 7, factor: 3, app_factor: 2, window: 7d, min_count_window: 100, min_days: 3 }
+  user_id_enumeration: { sources: [app], success_statuses: [200], denied_statuses: [401, 403, 404], store_min: 5, store_top: 200, min_distinct: 50, high_min_denied: 10, exclude_templates: [/users/:id/profile], baseline_days: 14, min_baseline_days: 7, factor: 3, app_factor: 2, window: 7d, min_count_window: 150, min_days: 3 }
+  user_path_breadth: { sources: [app], store_min: 20, store_top: 200, min_templates: 50, baseline_days: 14, min_baseline_days: 7, factor: 3, app_factor: 2 }
+  rate_limited_ip: { statuses: [429], paths: [/api], user_sources: [app], ip_users_store_min: 3, ip_users_store_top: 200, min_count: 20, shared_min_count: 200, suggest_min_users: 10 }
+  signup_burst: { sources: [app], path_sources: [web], paths: [/users], methods: [POST], success_statuses: [302], window: 10m, min_count: 3, shared_min_count: 15, prefix_min_count: 6, via_baseline_days: 14, via_min_baseline_days: 7, via_factor: 3, via_min_count: 10, ja4_min_count: 5, ja4_min_ips: 3, ja4_common_share: 0.05, ja4_baseline_days: 14, ja4_min_baseline_days: 7 }
+  endpoint_denied_spike: { sources: [app], statuses: [401, 403], groups: [{ name: login, paths: [/login], methods: [POST] }], baseline_days: 14, min_baseline_days: 7, min_count: 30, band_factor: 3, min_sources: 20, sources_factor: 3, min_day_count: 100, day_factor: 2 }
+  user_inactive_access:
+    sources: [app]
+    states: [withdrawn, suspended, locked]
+    ignore_states: [invited]
+    dormant_days: 90
+    reset_window: 1h
+    return_gap: 1d
+    suspect_ip_reasons: [waf_block, probe]
+    cloud_ranges: true
+    relay_ranges: true
+    strong_ip_reasons: [waf_block]
+    anonymous: true
+    passed_exempt: [{ states: [suspended], method: GET, path: /help }]
+    flow: { sources: [app], request: [{ method: POST, path: /password }], link: [{ method: GET, path: /password/edit }], update: [{ methods: [PUT, PATCH], path: /password, any_extension: true }], window: 15m, link_window: 1h, link_elsewhere_window: 5m, max_update_attempts: 3 }
+    after_reset: { outbound: [{ method: POST, path: /messages }], email_change: [{ method: PUT, path: /email }], password_change: [{ method: PUT, path: /settings/password }], link_change: [{ method: POST, path: /links }], account_update: [{ method: PUT, path: /account }] }
+    relogin: { states: [locked], via: [oauth], window: 1h }
+  user_multi_source: { sources: [app], high_wide: 5, critical_wide: 4, new_within: 24h, relay_ranges: true, high_countries: 3, high_orgs: 8, high_hosting: true, origin_max_age: 62d }
+  trap_hit: { sources: [app], names: [admin_link], waf_paths: [/trap] }
+  dest_fanout: { sources: [app], ops: [reset], min_dests: 3, high_dests: 6, group_min_dests: 8, shared_min_dests: 15, strong_ip_reasons: [waf_block], anonymous: true }
+  account_suspension: { sources: [app], baseline_days: 14, factor: 3, min_count: 5, min_baseline_days: 7, api_key_min_count: 20, open_days: 30, max_open: { admin: 50, api_key: 50, other: 50, system: 200 } }
+  client_mismatch:
+    sources: [waf]
+    families: [{ name: app_ios, kind: app, claim: ExampleApp/, shape: 'ExampleApp/[0-9.]+ iOS', ja4: [t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb] }, { name: chrome, kind: browser, claim: Mozilla/5 }]
+    min_count: 20
+    max_ip_lookups: 6
+    baseline_days: 14
+    min_baseline_days: 7
+    exclude_waf_labels: ["awswaf:managed:aws:bot-control:bot:verified"]
+    exclude_waf_rules: [ExampleRule]
+  waf_managed_labels: { sources: [waf], labels: ["awswaf:managed:aws:atp:signal:missing_credential", "awswaf:managed:aws:acfp:risk_score:high"], missing_credential_share: 0.95, missing_credential_min: 20 }
+  waf_label_spike: { labels: ["awswaf:managed:aws:acfp:risk_score:high"], baseline_days: 14, factor: 3, min_count: 20, min_baseline_days: 7 }
+  signup_waf: { sources: [waf], creation_paths: [/users] }
+  signup_waf_risk: { labels: ["awswaf:managed:aws:acfp:risk_score:high"], join_window: 2m, follow_days: 3 }
+  credential_hygiene: { unused_days: 90 }
+  posture: { min_password_length: 14 }
+  log_hygiene: { sources: [app], kinds: [unfiltered_param, url_param], param_fields: [address], url_param_fields: [reset_password_token] }
+  source_volume_drop: { sources: all, baseline_days: 14, weekday_weeks: 4, min_weekday_points: 2, drop_ratio: 0.3, stop_ratio: 0.05, min_lines: 1000 }

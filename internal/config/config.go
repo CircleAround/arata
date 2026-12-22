@@ -16,32 +16,32 @@ import (
 
 // Config は arata の設定全体。
 type Config struct {
-	Name     string `yaml:"name"`
+	Name     string `yaml:"name" jsonschema:"required" desc:"監査対象の名前。レポートと通知に出る"`
 	Store    Store  `yaml:"-"`
-	StoreURL string `yaml:"store"`
+	StoreURL string `yaml:"store" jsonschema:"required" pattern:"@storeURL" desc:"ストア (JSONL 原本 + SQLite) の場所。dir:///<ディレクトリ> か s3://<バケット>/<接頭辞>。毎回消える実行環境 (GitHub Actions など) では s3:// に置く"`
 	// StoreProfile / StoreRegion は s3:// のストアのバケットに使う認証とリージョン (監査対象の aws: とは別。ADR 0034)。
 	// StoreProfile の省略時は SDK の標準の連鎖、StoreRegion の省略時は aws.region。dir:// では書けない。
-	StoreProfile string `yaml:"store_profile"`
-	StoreRegion  string `yaml:"store_region"`
-	Allowlist    string `yaml:"allowlist"`
+	StoreProfile string `yaml:"store_profile" unset:"SDK の標準の認証の連鎖 (実行用のロールなど) を使う。aws.profile は使わない" desc:"s3:// のストアのバケットに使う AWS のプロファイル。dir:// のストアでは書けない"`
+	StoreRegion  string `yaml:"store_region" unset:"aws.region と同じ" desc:"s3:// のストアのバケットのリージョン。dir:// のストアでは書けない"`
+	Allowlist    string `yaml:"allowlist" default:"allowlist.yaml" desc:"既知リスト (人が承認した主体・送信元) のファイル。相対パスはこの設定ファイルから。ファイルが無ければ空として扱う"`
 	// AuditAccount は監査する側のアカウント: 12 桁の ID (別のアカウントのロールが監査対象の読み取り専用ロールを引き受ける) か
 	// none (外から監査しない)。`arata config init --audit-account` が書く。空は「選んでいない」(この項目より前の版の設定)。
 	// 決定 (ADR 0045): 判定には使わない (承認は allowlist だけが持つ)。config check / doctor が allowlist との食い違いを確かめる材料。
-	AuditAccount string             `yaml:"audit_account"`
-	AWS          AWS                `yaml:"aws"`
-	Sources      []Source           `yaml:"sources"`
-	Profiles     map[string]Profile `yaml:"profiles"`
-	Retention    Retention          `yaml:"retention"`
+	AuditAccount string             `yaml:"audit_account" unset:"選んでいない扱い。run は止まらず、arata config init --diff が選ぶよう知らせる" pattern:"@auditAccount" desc:"監査する側のアカウント。別のアカウントのロールが読み取り専用ロールを引き受けて監査するなら 12 桁の ID (引用符で囲む)、外から監査しないなら none。判定には使わず、既知リストとの食い違いを config check と doctor が確かめる (ADR 0045)"`
+	AWS          AWS                `yaml:"aws" desc:"監査対象の AWS への繋ぎ方"`
+	Sources      []Source           `yaml:"sources" jsonschema:"required" desc:"記録の収集元。1 つ以上"`
+	Profiles     map[string]Profile `yaml:"profiles" jsonschema:"required" desc:"周期ごとの窓と、実行するチェック。key はプロファイルの名前 (arata run --profile で選ぶ。/ と \\ は使えない)。実行されるのはここに書いたチェックだけ (ADR 0014)"`
+	Retention    Retention          `yaml:"retention" desc:"ストアの保持の期間"`
 	// IPList は怪しい IP の一覧 (ADR 0069)。nil なら一覧を作らない。
-	IPList *IPList `yaml:"ip_list"`
+	IPList *IPList `yaml:"ip_list" unset:"怪しい IP の一覧を作らない" desc:"怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ。報告と通知には IP を出さない"`
 	// IPRanges はクラウドの事業者の IP の範囲をまとめたファイル (`arata ipranges build` の出力。ADR 0095)。設定のファイルからの相対。
 	// 空なら引かない (rate_limited_ip・login_bruteforce の data に cloud を添えない。ADR 0014)。ファイルの形は run の起動時と config check が確かめる。
-	IPRanges string `yaml:"ip_ranges"`
+	IPRanges string `yaml:"ip_ranges" unset:"引かない (data に cloud を添えず、クラウド・中継・Tor の出口を見分けない)" desc:"クラウドの事業者などの IP の範囲のファイル (arata ipranges build の出力。ADR 0095)。相対パスはこの設定ファイルから"`
 	// IPOrgs は IP の組織 (AS の会社名) と国の表 (`arata iporgs build` の出力。ADR 0129)。設定のファイルからの相対。書かなければ引かない。
 	// 読めなくても run は止めない (user_multi_source を今までの判定に倒す)。config check は ng を出す
-	IPOrgs string `yaml:"ip_orgs"`
+	IPOrgs string `yaml:"ip_orgs" unset:"引かない (user_multi_source は high を絞らない)" desc:"IP の組織 (会社名) と国の表 (arata iporgs build の出力。ADR 0129)。相対パスはこの設定ファイルから"`
 	// Checks はアプリ層チェックのパス・閾値 (省略時は既定値)。
-	Checks Checks `yaml:"checks"`
+	Checks Checks `yaml:"checks" desc:"チェックの条件と閾値。すべてのプロファイルに効く。ここに書いてもチェックは実行されない (実行するものは profiles に書く)"`
 	// checksRaw は既定値を埋める前の checks: (パラメータの由来の判定に使う)。
 	checksRaw Checks
 
@@ -70,67 +70,67 @@ func (s Store) String() string {
 
 // AWS は SDK の標準認証チェーンに渡す最小限の指定。
 type AWS struct {
-	Region  string `yaml:"region"`
-	Profile string `yaml:"profile"`
+	Region  string `yaml:"region" default:"@DefaultRegion" desc:"監査対象のリージョン。regions を書かないソースの既定になる"`
+	Profile string `yaml:"profile" unset:"SDK の標準の認証の連鎖 (環境変数・ロールなど) に従う" desc:"監査の読み取りに使う AWS のプロファイル"`
 }
 
 // Source は収集元 1 つ。
 type Source struct {
-	ID   string `yaml:"id"`
-	Kind string `yaml:"kind"`
+	ID   string `yaml:"id" jsonschema:"required" pattern:"@sourceID" desc:"ソースの名前。設定の中で重ならない。checks の sources から指し、ストアのディレクトリの名前にもなる (/ と \\ は使えない)"`
+	Kind string `yaml:"kind" jsonschema:"required,enum=@sourceKinds" desc:"収集元の種類。cloudtrail-* は CloudTrail、cloudwatch-logs はアプリと WAF のログ、ほかはアカウント単位の状態"`
 	// Regions は引くリージョン。決定: 既定は [aws.region, us-east-1] (IAM / ConsoleLogin / STS の一部は us-east-1 に記録されるため)。
 	// `region:` (単数) も後方互換で受け付け、1 要素にする。
-	Regions   []string `yaml:"regions"`
-	RegionRaw string   `yaml:"region"`
+	Regions   []string `yaml:"regions" unset:"種類ごとの既定。cloudtrail-lookup は [aws.region, us-east-1]、cloudwatch-logs とアカウント単位の状態は aws.region、cost-anomaly は us-east-1。cloudtrail-s3 では誤り (必須)" desc:"引くリージョン。cloudwatch-logs は 1 つだけ。cloudtrail-unused-regions には書けない。IAM・ConsoleLogin・STS の一部は us-east-1 にしか記録されない"`
+	RegionRaw string   `yaml:"region" unset:"regions の書き方に従う" desc:"引くリージョンを 1 つだけ書くときの、regions の別の書き方。regions と一緒には書けない"`
 	// 以下は cloudwatch-logs 用 (設計書 2 章、cwlogs.go)。
-	LogGroup     string            `yaml:"log_group"`
-	StreamPrefix string            `yaml:"stream_prefix"`
-	Format       string            `yaml:"format"`
-	Regex        string            `yaml:"regex"`
-	Yields       string            `yaml:"yields"`
-	Fields       map[string]string `yaml:"fields"`
+	LogGroup     string            `yaml:"log_group" unset:"cloudwatch-logs では誤り (必須)" desc:"読むロググループの名前 (例 prod-nginx-access)。cloudwatch-logs 用"`
+	StreamPrefix string            `yaml:"stream_prefix" unset:"すべてのストリームを読む" desc:"読むログストリームの名前の接頭辞 (例 web/)。混在したロググループを絞る。cloudwatch-logs 用"`
+	Format       string            `yaml:"format" jsonschema:"enum=@formats" unset:"cloudwatch-logs では誤り (必須)" desc:"ログの形式。nginx_access・alb_access・wafv2 は決まった形、json は fields、regex は regex、request_lines は request で読み方を書く。text は行を解釈せず log_hygiene だけが読む。cloudwatch-logs 用"`
+	Regex        string            `yaml:"regex" unset:"format: regex では誤り (必須)" desc:"format: regex の、行を読む正規表現 (RE2)。名前付きキャプチャ (?P<ip>...) と (?P<path>...) は必須"`
+	Yields       string            `yaml:"yields" jsonschema:"enum=@yields" unset:"形式が出す種類の 1 つ目 (request_lines は http_access)" desc:"ソースが出す記録の種類。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)"`
+	Fields       map[string]string `yaml:"fields" unset:"format: json では誤り (ip と path が必須)" desc:"format: json の、項目の対応表。key は arata の項目 (ip・path・method・status・ua・duration・time・user_id)、値はログの項目の名前"`
 	// ExpectedMatchRate は解釈率の閾値 (既定 0.8)。下回ると FORMAT_MISMATCH。
 	ExpectedMatchRate    float64  `yaml:"-"`
-	ExpectedMatchRateRaw *float64 `yaml:"expected_match_rate"`
+	ExpectedMatchRateRaw *float64 `yaml:"expected_match_rate" default:"@DefaultExpectedMatchRate" exclusiveMinimum:"0" maximum:"1" desc:"解釈できた行の割合の閾値。下回ると FORMAT_MISMATCH。別の行が混ざるロググループでは下げる。cloudwatch-logs 用"`
 	// SampleLines は FORMAT_MISMATCH のエラーに解釈できなかった行の例 (マスク済み) を添えるか (既定 true)。
 	SampleLines    bool  `yaml:"-"`
-	SampleLinesRaw *bool `yaml:"sample_lines"`
+	SampleLinesRaw *bool `yaml:"sample_lines" default:"true" desc:"FORMAT_MISMATCH のログに、解釈できなかった行の例 (伏せたもの) を添えるか。個人情報を含み得るログでは false。cloudwatch-logs 用"`
 	// StripPathPrefix は wafv2 のログの httpRequest.uri の前に付く接頭辞 (API Gateway の REST API のステージ名 `/prod` など)。
 	// 探索パス・パスの群の判定とパスの正規化の前に外す (ADR 0023)。集計条件。wafv2 のときだけ。
-	StripPathPrefix string `yaml:"strip_path_prefix"`
+	StripPathPrefix string `yaml:"strip_path_prefix" unset:"何も外さない" pattern:"@stripPathPrefix" desc:"パスの判定の前に外す接頭辞 (例 /prod。API Gateway の REST API のステージの名前)。/ で始まり / で終わらない。集計条件。format: wafv2 用"`
 	// Resources は wafv2 のログのうち集計する資源 (httpSourceId の完全一致か、`*` / `?` の glob)。空なら全部。
 	// 1 つの WebACL を本番と staging の資源が共有するときに本番だけを監査する (ADR 0028)。集計条件。スキャン量 (費用) は減らない。
-	Resources []string `yaml:"resources"`
+	Resources []string `yaml:"resources" unset:"すべての資源を集計する" pattern:"@resourcePattern" desc:"集計する資源 (ログの httpSourceId。glob 可。例 [\"app/app-alb/*\"])。WebACL を本番と staging で共有するときに絞る。読む量と費用は減らない。集計条件。format: wafv2 用"`
 	// MaxScanGB は 1 回の収集でこのソースが Insights でスキャンしてよい量 (GB)。0 なら無制限。超えたら QUERY_LIMIT。
-	MaxScanGB float64 `yaml:"max_scan_gb"`
+	MaxScanGB float64 `yaml:"max_scan_gb" unset:"上限なし" minimum:"0" desc:"1 回の収集で Logs Insights に読ませてよい量 (GB)。超えたら QUERY_LIMIT。cloudwatch-logs 用"`
 	// Request は request_lines 形式のまとめ方 (request.go、ADR 0051)。request_lines のときだけ。
-	Request *Request `yaml:"request"`
+	Request *Request `yaml:"request" unset:"format: request_lines では誤り (必須)" desc:"format: request_lines の、複数行のログを 1 リクエストにまとめる書き方 (ADR 0051)"`
 	// PathIDs はパスの中の ID の位置 (pathids.go、ADR 0071・0087)。http_access か http_user を出すソースだけ。
-	PathIDs *PathIDs `yaml:"path_ids"`
+	PathIDs *PathIDs `yaml:"path_ids" unset:"パスの型の要るチェック (user_id_enumeration・user_path_breadth) を skip する" desc:"パスの中の ID の位置 (ADR 0071)。http_access か http_user を出すソース用"`
 	// ExpectedCompleteRate は request_lines の「まとめられた割合」(最初の行のあるリクエスト / request_id の数) の閾値 (既定 0.8)。下回ると FORMAT_MISMATCH。
 	ExpectedCompleteRate    float64  `yaml:"-"`
-	ExpectedCompleteRateRaw *float64 `yaml:"expected_complete_rate"`
+	ExpectedCompleteRateRaw *float64 `yaml:"expected_complete_rate" default:"@DefaultExpectedCompleteRate" exclusiveMinimum:"0" maximum:"1" desc:"まとめられた割合 (最初の行のあるリクエスト / request_id の数) の閾値。下回ると FORMAT_MISMATCH。format: request_lines 用"`
 	// 以下は cloudtrail-s3 用 (trail の S3 への配信。ADR 0063、trail_s3.go)。
-	Bucket         string `yaml:"bucket"`
-	Prefix         string `yaml:"prefix"`
-	OrganizationID string `yaml:"organization_id"`
+	Bucket         string `yaml:"bucket" unset:"cloudtrail-s3 では誤り (必須)" pattern:"@bucketName" desc:"trail の配信先のバケットの名前 (ARN や s3:// ではない)。cloudtrail-s3 用"`
+	Prefix         string `yaml:"prefix" unset:"接頭辞なし" pattern:"@trailPrefix" desc:"trail の S3 キーの接頭辞 (AWSLogs/ の手前まで)。cloudtrail-s3 用"`
+	OrganizationID string `yaml:"organization_id" unset:"組織の trail ではないものとして読む" pattern:"@orgID" desc:"組織の trail のキーに入る組織の ID (o- で始まる)。cloudtrail-s3 用"`
 	// AccountID は記録を読むアカウント (監査されるアカウント。キーに入る)。
-	AccountID string `yaml:"account_id"`
+	AccountID string `yaml:"account_id" unset:"cloudtrail-s3 では誤り (必須)" pattern:"@accountID" desc:"記録を読むアカウント (監査されるアカウント) の 12 桁の ID。引用符で囲む。cloudtrail-s3 用"`
 	// BucketRegion はバケットのリージョン (既定は aws.region)。
-	BucketRegion string `yaml:"bucket_region"`
+	BucketRegion string `yaml:"bucket_region" unset:"aws.region と同じ" desc:"バケットのリージョン。cloudtrail-s3 用"`
 	// Collect は cloudwatch-logs の読み方。"hourly" なら時の単位で続きだけを読み、部分の行から日の値を作る (ADR 0065)。空なら日の頭から読み直す (今まで)。
-	Collect string `yaml:"collect"`
+	Collect string `yaml:"collect" jsonschema:"enum=@collectModes" unset:"run のたびに日の頭から読み直す" desc:"ログの読み方。hourly なら時の単位で続きだけを読む (ADR 0065)。request_lines と text には書けない。cloudwatch-logs 用"`
 	// Parts は時の部品の長さ (15m か 1h。書かなければ 1 時間)。cloudwatch-logs だけ (ADR 0101 の 1 節、parts.go)。
-	Parts string `yaml:"parts"`
+	Parts string `yaml:"parts" jsonschema:"enum=@partLengths" default:"@PartsHour" desc:"続きから読む部品の長さ。15m なら 15 分ごとの判定が早まる (ADR 0101)。cloudwatch-logs 用"`
 	// MaxCollect は 1 回の収集でこのソースが集める範囲の上限 (0 なら上限なし)。超えたら上限まで集めて位置を進め、run は partial。
 	// 決定 (ADR 0064): 資格情報が 1 時間で切れる環境 (GitHub Actions の役割の連鎖) で、止まった後の追いつきが毎回途中で失敗し続けないため。
 	// CloudTrail の種類 (cloudtrail-lookup・cloudtrail-s3・cloudtrail-unused-regions) だけ。1h 以上
 	MaxCollect    time.Duration `yaml:"-"`
-	MaxCollectRaw string        `yaml:"max_collect"`
+	MaxCollectRaw string        `yaml:"max_collect" unset:"上限なし" pattern:"@duration" desc:"1 回の収集で集める範囲の上限 (1h 以上)。超えたら上限まで集めて run は partial になる (ADR 0064)。CloudTrail の種類と、collect: hourly の cloudwatch-logs 用"`
 	// IngestDelay はイベントが起きてから取得できるようになるまでの遅延の見込み。収集は [From - IngestDelay, To) を引き、
 	// 前回の窓の末尾に起きて遅れて記録されたイベントを拾う (設計書 3 章、ADR 0013)。既定は kind ごと (DefaultIngestDelay)。0 で再走査しない。
 	IngestDelay    time.Duration `yaml:"-"`
-	IngestDelayRaw string        `yaml:"ingest_delay"`
+	IngestDelayRaw string        `yaml:"ingest_delay" unset:"種類ごとの既定。CloudTrail の種類は 15m、cloudwatch-logs は 5m、ほかは 0" pattern:"@delay" desc:"記録が届くまでの遅れの見込み。run は窓の前をこの分だけ引き直す (0 で引き直さない。ADR 0013)"`
 }
 
 // DefaultIngestDelay は kind ごとの ingest_delay の既定。
@@ -140,17 +140,17 @@ var DefaultIngestDelay = map[string]time.Duration{KindCloudTrailLookup: 15 * tim
 // Profile は周期ごとの窓とチェック集合。
 type Profile struct {
 	Window    time.Duration `yaml:"-"`
-	WindowRaw string        `yaml:"window"`
+	WindowRaw string        `yaml:"window" jsonschema:"required" pattern:"@duration" desc:"run が評価する窓の長さ (例 1h・24h・7d)"`
 	// MaxCatchup は前回 run からの追いつきの上限 (既定 7d)。決定: 設計書 3 章。
 	MaxCatchup    time.Duration `yaml:"-"`
-	MaxCatchupRaw string        `yaml:"max_catchup"`
-	Checks        []string      `yaml:"checks"`
+	MaxCatchupRaw string        `yaml:"max_catchup" default:"7d" pattern:"@duration" desc:"実行が遅れたとき、前回の窓の終わりから追いつく上限"`
+	Checks        []string      `yaml:"checks" jsonschema:"required" desc:"実行するチェックの名前。default-<周期> (default-daily など) はその周期のチェック全部になり、版を上げると増えたチェックも入る"`
 	// Records は、プロファイルのチェックが必要としなくても、この run で引く記録の種類 (ADR 0075)。今は http_user だけ書ける。
 	// 決定: http_user を要るチェックがまだ無い間も、http_user だけを出すソースの日次の集計と coverage を毎日貯めるため。暗黙の既定は持たない (ADR 0014)。
-	Records []string `yaml:"records"`
+	Records []string `yaml:"records" jsonschema:"enum=@ProfileRecords" unset:"チェックが必要とする種類だけを引く" desc:"チェックが必要としなくても、この run で引く記録の種類 (ADR 0075)"`
 	// Silenced は報告に「黙らせているもの」の節 (ack・snooze 中の finding、期日の近い snooze、期限の近い allowlist の項目) を出す (ADR 0068)。
 	// 暗黙の既定は持たない (ADR 0014)。雛形では weekly に書く。
-	Silenced bool `yaml:"silenced"`
+	Silenced bool `yaml:"silenced" unset:"節を出さない" desc:"報告に「黙らせているもの」(ack・snooze 中の finding、期日の近い snooze、期限の近い allowlist の項目) の節を出すか (ADR 0068)"`
 	// MinSeverity は重大度の下限 (ADR 0082)。この重大度より下の観測は、この run では差分判定に渡さず、記録も報告もしない
 	// (次の下限なしのプロファイル、ふつうは daily が新規として報告する)。書かなければ下限なし。暗黙の既定は持たない (ADR 0014)。雛形では hourly に書く。
 	// 決定: 入れられるのは event 型のチェックだけ (state 型は観測を捨てると既存の finding を解消してしまう)。チェックの型はこのパッケージから見えないので、
@@ -158,10 +158,10 @@ type Profile struct {
 	// 決定: 書いたかどうかを区別するため、YAML の節のまま受け取る (MinSeverityRaw)。空文字・null も誤り (書いたのに下限なし、を受け取らない。
 	// repo check --flash と config init --diff が同じに見えるように)。
 	MinSeverity    string    `yaml:"-"`
-	MinSeverityRaw yaml.Node `yaml:"min_severity"`
+	MinSeverityRaw yaml.Node `yaml:"min_severity" jsonschema:"nonempty,enum=@MinSeverities" unset:"下限なし" desc:"重大度の下限。これより下の観測は、この run では記録も報告もしない (ADR 0082)。event 型のチェックだけのプロファイルに書ける。空の値は誤り"`
 	// Overrides はこのプロファイルでだけ変える判定パラメータ (書かなければ全体の checks: の値)。
 	// 決定: 集計条件 (CollectionParams) は書けない (params.go)。
-	Overrides Checks `yaml:"overrides"`
+	Overrides Checks `yaml:"overrides" desc:"このプロファイルでだけ変える、チェックの判定のパラメータ。書いた項目だけが checks: の値に代わる (書かない項目は既定値でなく checks: の値)。集計条件 (sources・paths・statuses など) は変えられない"`
 }
 
 // DefaultMaxCatchup は max_catchup の既定値。
@@ -191,16 +191,16 @@ type Retention struct {
 	// (解除されないまま消した凍結の数は日の値 suspension_open_dropped に残す)。
 	SuspensionOpen time.Duration `yaml:"-"`
 
-	RawJSONLRaw       string `yaml:"raw_jsonl"`
-	EventsRaw         string `yaml:"events"`
-	MetricsRaw        string `yaml:"metrics"`
-	FindingsRaw       string `yaml:"findings"`
-	RunsRaw           string `yaml:"runs"`
-	IPListRaw         string `yaml:"ip_list"`
-	UserLastSeenRaw   string `yaml:"user_last_seen"`
-	IPUserDaysRaw     string `yaml:"ip_user_days"`
-	UserIPDaysRaw     string `yaml:"user_ip_days"`
-	SuspensionOpenRaw string `yaml:"suspension_open"`
+	RawJSONLRaw       string `yaml:"raw_jsonl" default:"365d" pattern:"@duration" desc:"取った記録の原本 (JSONL)"`
+	EventsRaw         string `yaml:"events" default:"90d" pattern:"@duration" desc:"CloudTrail の注目イベント"`
+	MetricsRaw        string `yaml:"metrics" default:"400d" pattern:"@duration" desc:"日ごと・時ごとの集計の値。endpoint_denied_spike を使うなら 2 × baseline_days + 2 日以上"`
+	FindingsRaw       string `yaml:"findings" default:"180d" pattern:"@duration" desc:"解消した finding (resolved になってからの長さ)"`
+	RunsRaw           string `yaml:"runs" default:"400d" pattern:"@duration" desc:"run の記録"`
+	IPListRaw         string `yaml:"ip_list" default:"30d" pattern:"@duration" desc:"怪しい IP の一覧。これより前の日の行は書くときに消す。ip_list.active より短くできない"`
+	UserLastSeenRaw   string `yaml:"user_last_seen" default:"400d" pattern:"@duration" desc:"利用者の最後の活動の日 (user_inactive_access の休眠の材料)。日の単位。dormant_days より短くできない"`
+	IPUserDaysRaw     string `yaml:"ip_user_days" default:"15d" pattern:"@duration" desc:"IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠)。日の単位で 15d 以上"`
+	UserIPDaysRaw     string `yaml:"user_ip_days" unset:"15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日を足す) のほうが長ければ、その日数" pattern:"@duration" desc:"利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131)"`
+	SuspensionOpenRaw string `yaml:"suspension_open" default:"400d" pattern:"@duration" desc:"解除されていない凍結の状態。日の単位。最後の動きがこれより古い行は消す"`
 }
 
 // DefaultRetention は保持期間の既定値 (設計書 5-3)。

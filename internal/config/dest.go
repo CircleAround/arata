@@ -13,7 +13,7 @@ var RequestDestFields = []string{"dest_op", "dest_h"}
 
 // RequestDest は request.dest (宛先の行)。
 type RequestDest struct {
-	Regex string `yaml:"regex"`
+	Regex string `yaml:"regex" jsonschema:"required" desc:"行を読む正規表現 (RE2)。dest_op と dest_h を取り出し、$ で終える"`
 }
 
 // DestGroups は request.dest を検証し、正規表現の名前付きキャプチャを返す。書いていなければ nil。
@@ -44,21 +44,21 @@ func ValidDestOp(s string) bool { return destOpPattern.MatchString(s) }
 //   - strong_ip_reasons・anonymous は既定を持たない (雛形が [waf_block, probe] と true を書く。user_inactive_access の X の強さと同じ。ADR 0107 の 2 節)
 type DestFanout struct {
 	// Sources は dest の行を読む request_lines のソース (request.dest を書いたもの。D を時の単位で続きから読む)。空なら読まない。
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"読まない" desc:"送り元ごとの宛先の数を数えるソースの id (request_lines で request.dest を書き、ip を取り出すもの)。空なら読まない。宛先の値は部品の行にだけ残す。集計条件 (ADR 0117。arata help ai dest)"`
 	// Ops は数える入口 (dest の行の op。例 reset_request・confirm_resend・login_failure)。sources を書いたら要る。
-	Ops []string `yaml:"ops"`
+	Ops []string `yaml:"ops" unset:"sources を書いたら誤り (必須)" pattern:"@destOpPattern" maxItems:"@MaxDestOps" desc:"数える入口 (アプリの dest の行の op。例 [reset_request, confirm_resend, login_failure]。小文字と _ の 32 文字まで、16 まで)。sources を書いたら要る。集計条件"`
 	// MinDests は IP の 60 分の窓の宛先の数の下限 (medium)。判定だけ。
-	MinDests float64 `yaml:"min_dests"`
+	MinDests float64 `yaml:"min_dests" default:"3" minimum:"2" maximum:"@maxDestThreshold" desc:"IP の 60 分の窓の宛先の数がこれ以上で medium (ふつうの送り元は 2 まで。案の値)"`
 	// HighDests は IP の窓の宛先の数がこれ以上で high。判定だけ。
-	HighDests float64 `yaml:"high_dests"`
+	HighDests float64 `yaml:"high_dests" default:"6" minimum:"2" maximum:"@maxDestThreshold" desc:"IP の窓の宛先の数がこれ以上で high"`
 	// GroupMinDests はまとまり (IPv4 の /24・IPv6 の /64。IP が 2 つ以上の窓) の宛先の数の下限 (medium)。判定だけ。
-	GroupMinDests float64 `yaml:"group_min_dests"`
+	GroupMinDests float64 `yaml:"group_min_dests" default:"8" minimum:"2" maximum:"@maxDestThreshold" desc:"まとまり (IPv4 の /24・IPv6 の /64。窓の IP が 2 つ以上) の宛先の数がこれ以上で medium (携帯の網は多くの利用者が同じ /24 にいるので高めに)。中継の出口・shared_sources はまとまりに入れない"`
 	// SharedMinDests は shared_sources (人の多い送信元) の IP の下限 (medium。上げない)。判定だけ。
-	SharedMinDests float64 `yaml:"shared_min_dests"`
+	SharedMinDests float64 `yaml:"shared_min_dests" default:"15" minimum:"2" maximum:"@maxDestThreshold" desc:"shared_sources (人の多い送信元) の IP の下限 (medium。上げない)"`
 	// StrongIPReasons は、min_dests 以上の IP を high に上げる怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない。判定だけ。
-	StrongIPReasons []string `yaml:"strong_ip_reasons"`
+	StrongIPReasons []string `yaml:"strong_ip_reasons" jsonschema:"enum=@ipListReasons" unset:"怪しい IP の一覧では上げない" template:"waf_block|probe" desc:"min_dests 以上の IP を high に上げる、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない"`
 	// Anonymous は、匿名のネットワークの出口 (ip_ranges の tor_exit) の min_dests 以上の IP を high に上げるか。判定だけ。
-	Anonymous bool `yaml:"anonymous"`
+	Anonymous bool `yaml:"anonymous" unset:"匿名のネットワークの出口でも上げない" template:"true" desc:"匿名のネットワークの出口 (ip_ranges の tor_exit) の min_dests 以上の IP を high に上げる。中継の出口は上げない。一覧が無ければ使わない (coverage に出す)"`
 }
 
 // maxDestThreshold は閾値の上限 (1 つの送り元の 60 分の窓の宛先の数として、これより大きい値は誤り)。

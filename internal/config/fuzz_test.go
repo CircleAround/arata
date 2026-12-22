@@ -4,6 +4,7 @@ import (
 	"github.com/CircleAround/arata/internal/pathids"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 // ファズテスト (ADR 0041)。設定は利用者が書くファイル。壊れた値でもパニックせず、受け入れた値は書いたとおりの意味になる。
 
 func FuzzParseDuration(f *testing.F) {
+	durationRe, delayRe := regexp.MustCompile(durationPattern), regexp.MustCompile(delayPattern) // 設定のスキーマの pattern (ADR 0137)
 	for _, s := range []string{"26h", "30d", "1d", "90m", "0d", "0", "-1d", "1.5h", "1h30m", "d", "", "106751d", "106752d", "213504d", "9223372036854775807d", "1e3d", " 1d", "+1d", "1dd"} {
 		f.Add(s)
 	}
@@ -35,11 +37,17 @@ func FuzzParseDuration(f *testing.F) {
 		}
 		if d2, err := parseDelay(s); err == nil && d2 < 0 {
 			t.Fatalf("parseDelay(%q) = %v: 負", s, d2)
+		} else if err == nil && !delayRe.MatchString(s) {
+			t.Fatalf("parseDelay(%q) は受け入れるが、設定のスキーマの形に合わない", s)
+		}
+		if err == nil && !durationRe.MatchString(s) {
+			t.Fatalf("ParseDuration(%q) は受け入れるが、設定のスキーマの形に合わない", s)
 		}
 	})
 }
 
 func FuzzParseStore(f *testing.F) {
+	storeRe := regexp.MustCompile(storePattern)
 	for _, s := range []string{"dir:///var/lib/arata/acme", "dir://", "s3://example-bucket/arata/acme", "s3://example-bucket", "s3://example-bucket/", "s3:///x", "s3://b//x", "s3://b/a//c/",
 		"s3://b/../x", "file:///x", "", "S3://b/x", "s3://b/a/"} {
 		f.Add(s)
@@ -51,6 +59,9 @@ func FuzzParseStore(f *testing.F) {
 				t.Fatalf("parseStore(%q) がエラーなのに %+v を返した", u, st)
 			}
 			return
+		}
+		if !storeRe.MatchString(u) {
+			t.Fatalf("parseStore(%q) は受け入れるが、設定のスキーマの形に合わない", u)
 		}
 		switch st.Scheme {
 		case "dir":
@@ -119,6 +130,8 @@ func FuzzLoad(f *testing.F) {
 			}
 			return
 		}
+		// Load が通す設定は、スキーマにも合う (例外は asRead に書いた 3 つだけ。ADR 0137)
+		checkSchemaAccepts(t, path)
 		if cfg.Store.Scheme != "dir" && cfg.Store.Scheme != "s3" {
 			t.Fatalf("store を検証せずに受け入れた: %+v", cfg.Store)
 		}

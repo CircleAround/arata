@@ -43,25 +43,25 @@ var RequestLineFields = []string{"ip", "method", "path", "status", "ua", "durati
 // Request は request_lines 形式のまとめ方。
 type Request struct {
 	// ID はまとめる鍵 (request_id) を取り出す正規表現。名前付きキャプチャは (?P<request_id>...) だけ。
-	ID string `yaml:"id"`
+	ID string `yaml:"id" jsonschema:"required" desc:"行をまとめる鍵を取り出す正規表現 (RE2)。名前付きキャプチャは (?P<request_id>...) だけ"`
 	// MaxDuration は 1 リクエストの行が出終わるまでの長さの見込み。問い合わせ範囲の後ろにこの長さの余白を足す (既定 60s。0 で足さない)。
 	MaxDuration    time.Duration `yaml:"-"`
-	MaxDurationRaw string        `yaml:"max_duration"`
-	Lines          []RequestLine `yaml:"lines"`
+	MaxDurationRaw string        `yaml:"max_duration" default:"60s" pattern:"@delay" desc:"1 リクエストの行が出終わるまでの長さの見込み (0s〜1h)。問い合わせの範囲の後ろに足す"`
+	Lines          []RequestLine `yaml:"lines" jsonschema:"required" maxItems:"@MaxRequestLines" desc:"行の種類ごとの取り出し方。ip と path は同じ行で取り出す (その行でリクエストを数える)"`
 	// UserID はユーザー ID の取り方 (ADR 0051 の 4 節・0052)。書かなければ取らない (from: none と同じ)。
-	UserID *RequestUserID `yaml:"user_id"`
+	UserID *RequestUserID `yaml:"user_id" unset:"ユーザー ID を読まない (要るチェックは skip する)" desc:"ユーザー ID を出す行の読み方 (ADR 0052)。書いたソースは http_user も出す"`
 	// Auth はログインの結果の行 (auth) の読み方 (ADR 0052)。書かなければ読まない。
-	Auth *RequestAuth `yaml:"auth"`
+	Auth *RequestAuth `yaml:"auth" unset:"読まない" desc:"ログインの結果の行の読み方 (ADR 0052)"`
 	// Signup は登録の行 (signup) の読み方 (ADR 0098 の 1 節)。書かなければ読まない。
-	Signup *RequestSignup `yaml:"signup"`
+	Signup *RequestSignup `yaml:"signup" unset:"読まない" desc:"登録の行の読み方 (ADR 0098)。user_id が要る"`
 	// Trap は罠の当たりの行 (trap) の読み方 (ADR 0106 の 1 節)。書かなければ読まない。
-	Trap *RequestTrap `yaml:"trap"`
+	Trap *RequestTrap `yaml:"trap" unset:"読まない" desc:"罠の当たりの行の読み方 (ADR 0106)。user_id が要る。trap_hit が使う"`
 	// Suspension は凍結の行 (suspension) の読み方 (ADR 0106 の 2 節)。書かなければ読まない。
-	Suspension *RequestSuspension `yaml:"suspension"`
+	Suspension *RequestSuspension `yaml:"suspension" unset:"読まない" desc:"凍結・解除の行の読み方 (ADR 0106)。user_id が要る。account_suspension が使う"`
 	// Dest は宛先の行 (dest) の読み方 (ADR 0117 の 2 節)。書かなければ読まない。
-	Dest *RequestDest `yaml:"dest"`
+	Dest *RequestDest `yaml:"dest" unset:"読まない" desc:"宛先の行の読み方 (ADR 0117)。dest_fanout が使う"`
 	// RejectedPaths は、アプリが認証などで弾いた要求の行に書くパス (glob。ADR 0122)。当たった 3xx を「通った」に数えない (2xx は通ったまま)。既定は空。
-	RejectedPaths []string `yaml:"rejected_paths"`
+	RejectedPaths []string `yaml:"rejected_paths" unset:"3xx をすべて今までどおり数える" pattern:"@exemptPath" maxItems:"@MaxRejectedPaths" desc:"アプリが弾いた要求の行に書くパス (例 [/unauthenticated]。最後の区間は決まった文字)。当たった 3xx を「通った」に数えない (ADR 0122)"`
 }
 
 // request.user_id.from の値。
@@ -95,26 +95,26 @@ var RequestSignupFields = []string{"signup_result", "signup_kind", "signup_id", 
 //   - 正規表現は $ で終える (行の途中の同じ並び = 利用者の入力を、アプリが出した行として読まない)。config check が確かめる
 //   - 取り出した値の形 (種類は小文字と _、ID は英数字と _ - の 64 文字まで) は、設定の正規表現がどう書かれていても collector が絞る (cwlogs の user.go)
 type RequestUserID struct {
-	From  string `yaml:"from"`
-	Regex string `yaml:"regex"`
+	From  string `yaml:"from" jsonschema:"required,enum=@userIDFrom" desc:"ユーザー ID の取り方。app_line はアプリが意図して出す行 (勧める)、debug_sql は debug の SQL の行 (予告なく消えうる)、none は取らない"`
+	Regex string `yaml:"regex" unset:"from: none のほかは誤り (必須)" desc:"行を読む正規表現 (RE2)。user_kind と user_id を取り出し、$ で終える。user_state・by_kind・by_id は任意"`
 }
 
 // RequestAuth は request.auth。
 type RequestAuth struct {
-	Regex string `yaml:"regex"`
+	Regex string `yaml:"regex" jsonschema:"required" desc:"行を読む正規表現 (RE2)。auth_result を取り出し、$ で終える。auth_kind・auth_id・auth_via・auth_by_kind・auth_by_id・auth_reason は任意"`
 }
 
 // RequestSignup は request.signup。
 type RequestSignup struct {
-	Regex string `yaml:"regex"`
+	Regex string `yaml:"regex" jsonschema:"required" desc:"行を読む正規表現 (RE2)。signup_result・signup_kind・signup_id を取り出し、$ で終える。signup_via・signup_by_kind・signup_by_id は任意"`
 }
 
 // RequestLine は行の種類 1 つ。
 type RequestLine struct {
-	Name  string `yaml:"name"`
-	Regex string `yaml:"regex"`
+	Name  string `yaml:"name" jsonschema:"required" pattern:"@requestLineName" desc:"行の種類の名前 (小文字で始まる小文字・数字・_ の 32 文字まで)"`
+	Regex string `yaml:"regex" jsonschema:"required" desc:"行を読む正規表現 (RE2)。取り出せる項目は ip・method・path・status・ua・duration。同じ項目を 2 つの行で取り出せない"`
 	// Set はこの行があり、項目の値がほかの行から取れなかったリクエストに補う値 (status だけ)。
-	Set map[string]int `yaml:"set"`
+	Set map[string]int `yaml:"set" unset:"補わない" minimum:"100" maximum:"599" desc:"この行があり、ほかの行から値が取れなかったリクエストに補う値。key は status だけ (例 { status: 404 })"`
 }
 
 var requestLineName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)

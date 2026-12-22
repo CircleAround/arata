@@ -1,4 +1,4 @@
-// Package schemas は、機械が読む出力の JSON Schema (draft 2020-12) をバイナリに埋め込む。
+// Package schemas は、機械が読む出力と、設定ファイル (config。ADR 0137) の JSON Schema (draft 2020-12) をバイナリに埋め込む。
 //
 // 決定 (ADR 0054): スキーマのファイルは Go の型から作り (internal/jsonschema)、ここにゴールデンとして置く。手で編集しない。
 // 直すときは型を直し、その型のパッケージのテストを -update で流す。
@@ -79,4 +79,7 @@ const Long = `機械が読む出力 (--format json、report.json) の JSON Schem
   - enum のある項目 (閉じた語彙) で知らない値を見たら止める
   - schema_version が自分の知る版より大きければ止める (項目を消す・名前や型や意味を変えるときに上がり、Release の本文に書かれる)
 
-スキーマは開いた形 (additionalProperties を縛らない) なので、古いスキーマで新しい出力を確かめても、足した項目では落ちない。`
+スキーマは開いた形 (additionalProperties を縛らない) なので、古いスキーマで新しい出力を確かめても、足した項目では落ちない。
+
+config だけは出力でなく、人が書く設定ファイル (arata.yaml) のスキーマ。知らないキーを誤りにする閉じた形で、エディタの補完と、
+書き間違いの早い発見に使う。項目どうしの規則は持たないので、書いた後は arata config check で確かめる。`

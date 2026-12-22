@@ -14,13 +14,8 @@ func ParseAuditAccount(s string) (id string, none bool, err error) {
 	if s == AuditAccountNone {
 		return "", true, nil
 	}
-	if len(s) != 12 {
+	if !accountID.MatchString(s) {
 		return "", false, auditAccountErr(s)
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return "", false, auditAccountErr(s)
-		}
 	}
 	return s, false, nil
 }

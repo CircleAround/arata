@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -36,13 +37,13 @@ const (
 // 4 つとも収集の条件 (スナップショットは全プロファイルで共有) なので、overrides では変えられない (CollectionParams)。
 type LogHygiene struct {
 	// Sources は見る cloudwatch-logs のソースの id。
-	Sources []string `yaml:"sources"`
+	Sources []string `yaml:"sources" unset:"何も読まない" desc:"見る cloudwatch-logs のソースの id (例 [app_prod])。空なら何も読まない。weekly の run ごとに 1 本、種類ごとの行数だけを数える。集計条件"`
 	// Kinds は数える種類 (LogHygieneKinds の名前)。
-	Kinds []string `yaml:"kinds"`
+	Kinds []string `yaml:"kinds" jsonschema:"enum=@hygieneKinds" unset:"何も数えない" desc:"数える種類: secret_aws_access_key / secret_slack_token / secret_private_key / presigned_url_long_term_key / presigned_url / unfiltered_param / url_param / debug_sql。集計条件"`
 	// ParamFields は unfiltered_param が見る送信項目の名前 (1〜64 字の英数字・`_`・`-`、32 個まで)。
-	ParamFields []string `yaml:"param_fields"`
+	ParamFields []string `yaml:"param_fields" unset:"kinds に unfiltered_param があれば誤り (必須)" pattern:"@hygieneParamField" maxItems:"@MaxHygieneParamFields" desc:"unfiltered_param が見る送信項目の名前 (例 [name, address, tel]。1〜64 字の英数字・_・-、32 個まで)。集計条件"`
 	// URLParamFields は url_param が見る URL のクエリの項目の名前 (形と数の規則は ParamFields と同じ。ADR 0114)。
-	URLParamFields []string `yaml:"url_param_fields"`
+	URLParamFields []string `yaml:"url_param_fields" unset:"kinds に url_param があれば誤り (必須)" pattern:"@hygieneParamField" maxItems:"@MaxHygieneParamFields" desc:"url_param が見る URL のクエリの項目の名前 (例 [reset_password_token]。?名前=値 の値が空でない行を数える。値は読まない。形と数は param_fields と同じ)。集計条件"`
 }
 
 // Covers はソース id を log_hygiene が読むか (sources にあり、kinds が空でない)。
@@ -55,18 +56,9 @@ func (h LogHygiene) HasKind(kind string) bool { return contains(h.Kinds, kind) }
 
 // ValidHygieneParamField は項目名が形の規則 (1〜64 字の英数字・`_`・`-`) どおりか。
 // 決定 (ADR 0050): 項目名は Insights の正規表現に入る。形をここで絞り、クエリの組み立てでも文字どおりにする (二重の守り)。
-func ValidHygieneParamField(s string) bool {
-	if len(s) < 1 || len(s) > MaxHygieneParamFieldLen {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
-			return false
-		}
-	}
-	return true
-}
+func ValidHygieneParamField(s string) bool { return hygieneParamField.MatchString(s) }
+
+var hygieneParamField = regexp.MustCompile(fmt.Sprintf(`^[0-9A-Za-z_-]{1,%d}$`, MaxHygieneParamFieldLen))
 
 // validate は種類と項目名を確かめる (ソースの id は Config.validateLogHygiene)。
 //
