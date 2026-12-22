@@ -86,6 +86,8 @@ const (
 // arata と aratam の両方が出す code。
 const (
 	ConfigInvalid = "CONFIG_INVALID"
+	// ConfigIgnored は、設定に書いてあるが読み込みが使わない行 (キーが null の行、ソースの kind が読まない項目。ADR 0139)。
+	ConfigIgnored = "CONFIG_IGNORED"
 )
 
 // aratam (要約と通知) の code。
@@ -206,6 +208,7 @@ var All = []Code{
 	{GitHubAPIFailed, arataOnly, "GitHub の API を読めなかった (認証・権限・リポジトリの名前。repo check --github)"},
 	{ListedQueryFailed, arataOnly, "一覧の IP に絞った問い合わせ (count_rule_status の listed。ADR 0069) が失敗し、その日の listed を作っていない (次の run で流し直す。警告)"},
 	{IPOrgsUnreadable, arataOnly, "組織と国の表 (ip_orgs) を読めず、user_multi_source の high を絞っていない (今までの判定のまま。警告。ADR 0129)"},
+	{ConfigIgnored, both, "設定ファイルに、書いてあるが読み込みが使わない行がある (キーが null の行、ソースの kind が読まない項目。config check は行ごと、run は 1 行。警告。ADR 0139)"},
 
 	{InputMissing, aratamOnly, "report.json が無い・読めない (その旨を緊急用に送る)"},
 	{InputInvalid, aratamOnly, "report.json を解釈できない・知らない版 (その旨を緊急用に送る)"},

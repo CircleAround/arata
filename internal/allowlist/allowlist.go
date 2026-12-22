@@ -4,6 +4,7 @@ package allowlist
 import (
 	"errors"
 	"fmt"
+	"github.com/CircleAround/arata/internal/yamlkeys"
 	"net"
 	"os"
 	"regexp"
@@ -231,6 +232,9 @@ type List struct {
 	// ClientFingerprints は、ブラウザ・アプリの UA を名乗る正規の道具の JA4 (ADR 0100 の 4 節。client.go)。client_mismatch で外す。
 	ClientFingerprints []ClientFingerprintEntry `yaml:"client_fingerprints" desc:"ブラウザ・アプリの UA を名乗る正規の道具 (表示の監視など) の JA4。client_mismatch で外す (ADR 0100)" unset:"どの JA4 も外さない"`
 
+	// Ignored は、書いてあるが読み込みが使わない行 (キーが null の行。ADR 0139)。config check が warn にする。
+	Ignored []yamlkeys.Ignored `yaml:"-"`
+
 	byARN map[string]*PrincipalEntry
 	// broad は account / arn_pattern のエントリ
 	broad []*PrincipalEntry
@@ -261,6 +265,11 @@ func Parse(b []byte) (*List, error) {
 		if err := dec.Decode(&l); err != nil {
 			return nil, err
 		}
+		ig, err := yamlkeys.NullKeys(b)
+		if err != nil {
+			return nil, err
+		}
+		l.Ignored = ig
 	}
 	l.byARN = make(map[string]*PrincipalEntry, len(l.Principals))
 	for i := range l.Principals {

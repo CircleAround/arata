@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/CircleAround/arata/internal/yamlkeys"
 	"io"
 	"math"
 	"os"
@@ -32,6 +33,8 @@ type Config struct {
 	Slack    SlackConfig `yaml:"slack" desc:"通知先の Slack。送り方は bot トークンか、非推奨の Incoming Webhook のどちらか 1 つ" jsonschema:"required"`
 
 	path string // 読んだ設定ファイルのパス (context_file の相対パスの基準)
+	// Ignored は、書いてあるが読み込みが使わない行 (キーが null の行。ADR 0139)。
+	Ignored []yamlkeys.Ignored `yaml:"-"`
 }
 
 // LLMConfig は要約に使う LLM。
@@ -125,6 +128,12 @@ func LoadConfig(path string) (*Config, error) {
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	// 読み込みが使わない行 (キーが null の行。ADR 0139)。止めずに残し、config check と run が warn にする
+	ig, err := yamlkeys.NullKeys(b)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	c.Ignored = ig
 	c.path = path
 	return &c, nil
 }

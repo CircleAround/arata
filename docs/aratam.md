@@ -739,6 +739,7 @@ aratam test-notify [-c aratam.yaml] # Slack に試験メッセージを 1 通送
 | code | 意味 |
 |---|---|
 | `CONFIG_INVALID` | 設定ファイル・引数・環境変数の誤り |
+| `CONFIG_IGNORED` | 設定ファイルに、書いてあるが読み込みが使わない行 (キーが null の行) がある (警告。config check が行ごと、run は 1 行。終了コードは変えない。arata の ADR 0139) |
 | `INPUT_MISSING` | report.json が無い・読めない (その旨を緊急用に送る) |
 | `INPUT_INVALID` | report.json を解釈できない・知らない版 (その旨を緊急用に送る) |
 | `INPUT_STALE` | report.json が max_age より古い (その旨を緊急用に送る) |

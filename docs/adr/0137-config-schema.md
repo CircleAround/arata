@@ -67,3 +67,8 @@ YAML の `.nan`・`.inf` は JSON で表せないので、対象の外。
 - エディタで項目の説明・補完・綴りの誤りが見える。LLM も設定の書き方を 1 つのファイルから読める
 - 設定の項目を足すときは、説明と書かないときの動きを書かないとテストが落ちる
 - `arata help ai config` と項目の一覧の文書、`allowlist.yaml`・`aratam.yaml` のスキーマは、この後の PR で足す
+
+## 追記
+
+- 2026-12-22: 3 つ目の例外 (cloudwatch-logs でないソースに書いた cloudwatch-logs 用の項目) と、対象の外とした null のキーの行は、
+  `config check` と run が warn (`CONFIG_IGNORED`) で知らせるようにした (読み込みは止めない)。[0139](0139-config-ignored-lines.md)

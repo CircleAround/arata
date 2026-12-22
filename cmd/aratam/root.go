@@ -162,6 +162,14 @@ func loadConfig(d *Deps, g *globalFlags) (*notify.Config, error) {
 	if err != nil {
 		return nil, configErr(d, err)
 	}
+	// 決定 (arata の ADR 0139): 書いてあるが読み込みが使わない行は、WARN を 1 行 (行は config check が出す)。止めない
+	if len(cfg.Ignored) > 0 {
+		keys := make([]string, 0, len(cfg.Ignored))
+		for _, i := range cfg.Ignored {
+			keys = append(keys, i.Path)
+		}
+		d.Logger.Warn("the config has lines aratam ignores (a null key)", "code", codes.ConfigIgnored, "keys", keys, "hint", "`aratam config check` shows each line")
+	}
 	return cfg, nil
 }
 
@@ -258,6 +266,8 @@ type configCheckRow struct {
 	Item    string `json:"item" desc:"検査した項目 (config = 設定ファイルの形、context = llm.context_file)。開いた語彙"`
 	Code    string `json:"code,omitempty" desc:"ログと同じ固定語彙の code (あるときだけ)"`
 	Message string `json:"message" desc:"人向けの文。文言は固定しない (機械で読まない)"`
+	Line    int    `json:"line,omitempty" desc:"設定ファイルの中の行 (code が CONFIG_IGNORED の行だけ)"`
+	Key     string `json:"key,omitempty" desc:"code が CONFIG_IGNORED の行の、読み込みが使わない項目の場所 (キーが null なら ~。arata の ADR 0139)"`
 }
 
 func newConfigCheckCmd(d *Deps, g *globalFlags) *subcmd.Command {
@@ -312,6 +322,10 @@ func newConfigCheckCmd(d *Deps, g *globalFlags) *subcmd.Command {
 				if out.Slack.Method == notify.SlackWebhook {
 					// 非推奨 (ADR 0061)。動き続けるので warn (終了コードは変えない)
 					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "slack", Code: codeWebhookDeprecated, Message: webhookDeprecated})
+				}
+				// 決定 (arata の ADR 0139): 書いてあるが読み込みが使わない行は warn (段 A。終了コードは変えない)
+				for _, i := range cfg.Ignored {
+					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "config", Code: codes.ConfigIgnored, Line: i.Line, Key: i.Path, Message: i.String()})
 				}
 				if r, ok := contextRow(cfg); ok {
 					out.Rows = append(out.Rows, configCheckRow{Status: r.status, Item: r.item, Code: r.code, Message: r.detail})

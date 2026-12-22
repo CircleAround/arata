@@ -81,7 +81,8 @@ const (
 	// CodeVolumeUnjudged は source_volume_drop の見るソースのうち、量を判定できないものがある (警告。ADR 0135)。
 	CodeVolumeUnjudged = codes.VolumeUnjudged
 	// CodeSourceUnread はどのプロファイルのどのチェックも読まないソースがある (警告。ADR 0135)。
-	CodeSourceUnread = codes.SourceUnread
+	CodeSourceUnread  = codes.SourceUnread
+	CodeConfigIgnored = codes.ConfigIgnored
 	// CodeIPOrgsUnreadable は設定の ip_orgs を読めず、user_multi_source の high を絞っていない (警告。ADR 0129)。
 	CodeIPOrgsUnreadable = codes.IPOrgsUnreadable
 	// CodeReportNotFound は report で再表示するレポートが無い (そのプロファイルの run がまだ無い)。
@@ -1165,11 +1166,31 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		}
 	}
 	e.warnIdleChecks(profileName, res.ChecksSkipped)
+	e.warnIgnored()
 	res.SourcesUnjudged = e.sourcesUnjudged(res.ChecksRun)
 	e.warnVolumeUnjudged(profileName, res.SourcesUnjudged)
 	e.warnNoInput(profileName, res.Inputs)
 	e.warnMissingUserIPs(profileName, noPairs)
 	return res, nil
+}
+
+// warnIgnored は、設定と既知リストの、書いてあるが読み込みが使わない行を、WARN の 1 行 (CONFIG_IGNORED) にまとめる (ADR 0139 の段 A)。
+// 行と理由は config check が出すので、ログには場所 (「ファイルの種類: 項目」) だけを出す。終了コードと判定は変えない。
+func (e *Engine) warnIgnored() {
+	var keys []string
+	for _, i := range e.cfg.Ignored {
+		keys = append(keys, "config: "+i.Path)
+	}
+	if e.al != nil {
+		for _, i := range e.al.Ignored {
+			keys = append(keys, "allowlist: "+i.Path)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	e.log.Warn("the config has lines arata ignores (a null key, or a setting the source's kind does not read)", "code", CodeConfigIgnored, "keys", keys,
+		"hint", "`arata config check` shows each line; remove the line or fix its place")
 }
 
 // warnIdleChecks は、この run で設定のせいで何も見なかったチェック (cause: idle) を、WARN の 1 行 (CHECK_IDLE) にまとめる (ADR 0118)。

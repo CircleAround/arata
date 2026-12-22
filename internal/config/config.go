@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/CircleAround/arata/internal/yamlkeys"
 	"math"
 	"os"
 	"path/filepath"
@@ -47,6 +48,8 @@ type Config struct {
 
 	// Path は読み込んだ設定ファイルの絶対パス。
 	Path string `yaml:"-"`
+	// Ignored は、書いてあるが読み込みが使わない行 (キーが null の行、ソースの kind が読まない項目。ADR 0139)。
+	Ignored []yamlkeys.Ignored `yaml:"-"`
 }
 
 // Store はストアのバックエンド指定。dir:// は Dir、s3:// は Bucket と Prefix を使う。
@@ -83,45 +86,45 @@ type Source struct {
 	Regions   []string `yaml:"regions" unset:"種類ごとの既定。cloudtrail-lookup は [aws.region, us-east-1]、cloudwatch-logs とアカウント単位の状態は aws.region、cost-anomaly は us-east-1。cloudtrail-s3 では誤り (必須)" desc:"引くリージョン。cloudwatch-logs は 1 つだけ。cloudtrail-unused-regions には書けない。IAM・ConsoleLogin・STS の一部は us-east-1 にしか記録されない"`
 	RegionRaw string   `yaml:"region" unset:"regions の書き方に従う" desc:"引くリージョンを 1 つだけ書くときの、regions の別の書き方。regions と一緒には書けない"`
 	// 以下は cloudwatch-logs 用 (設計書 2 章、cwlogs.go)。
-	LogGroup     string            `yaml:"log_group" unset:"cloudwatch-logs では誤り (必須)" desc:"読むロググループの名前 (例 prod-nginx-access)。cloudwatch-logs 用"`
-	StreamPrefix string            `yaml:"stream_prefix" unset:"すべてのストリームを読む" desc:"読むログストリームの名前の接頭辞 (例 web/)。混在したロググループを絞る。cloudwatch-logs 用"`
-	Format       string            `yaml:"format" jsonschema:"enum=@formats" unset:"cloudwatch-logs では誤り (必須)" desc:"ログの形式。nginx_access・alb_access・wafv2 は決まった形、json は fields、regex は regex、request_lines は request で読み方を書く。text は行を解釈せず log_hygiene だけが読む。cloudwatch-logs 用"`
-	Regex        string            `yaml:"regex" unset:"format: regex では誤り (必須)" desc:"format: regex の、行を読む正規表現 (RE2)。名前付きキャプチャ (?P<ip>...) と (?P<path>...) は必須"`
-	Yields       string            `yaml:"yields" jsonschema:"enum=@yields" unset:"形式が出す種類の 1 つ目 (request_lines は http_access)" desc:"ソースが出す記録の種類。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)"`
-	Fields       map[string]string `yaml:"fields" unset:"format: json では誤り (ip と path が必須)" desc:"format: json の、項目の対応表。key は arata の項目 (ip・path・method・status・ua・duration・time・user_id)、値はログの項目の名前"`
+	LogGroup     string            `yaml:"log_group" kinds:"cloudwatch-logs" unset:"cloudwatch-logs では誤り (必須)" desc:"読むロググループの名前 (例 prod-nginx-access)。cloudwatch-logs 用"`
+	StreamPrefix string            `yaml:"stream_prefix" kinds:"cloudwatch-logs" unset:"すべてのストリームを読む" desc:"読むログストリームの名前の接頭辞 (例 web/)。混在したロググループを絞る。cloudwatch-logs 用"`
+	Format       string            `yaml:"format" kinds:"cloudwatch-logs" jsonschema:"enum=@formats" unset:"cloudwatch-logs では誤り (必須)" desc:"ログの形式。nginx_access・alb_access・wafv2 は決まった形、json は fields、regex は regex、request_lines は request で読み方を書く。text は行を解釈せず log_hygiene だけが読む。cloudwatch-logs 用"`
+	Regex        string            `yaml:"regex" kinds:"cloudwatch-logs" unset:"format: regex では誤り (必須)" desc:"format: regex の、行を読む正規表現 (RE2)。名前付きキャプチャ (?P<ip>...) と (?P<path>...) は必須"`
+	Yields       string            `yaml:"yields" kinds:"cloudwatch-logs" jsonschema:"enum=@yields" unset:"形式が出す種類の 1 つ目 (request_lines は http_access)" desc:"ソースが出す記録の種類。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)"`
+	Fields       map[string]string `yaml:"fields" kinds:"cloudwatch-logs" unset:"format: json では誤り (ip と path が必須)" desc:"format: json の、項目の対応表。key は arata の項目 (ip・path・method・status・ua・duration・time・user_id)、値はログの項目の名前"`
 	// ExpectedMatchRate は解釈率の閾値 (既定 0.8)。下回ると FORMAT_MISMATCH。
 	ExpectedMatchRate    float64  `yaml:"-"`
-	ExpectedMatchRateRaw *float64 `yaml:"expected_match_rate" default:"@DefaultExpectedMatchRate" exclusiveMinimum:"0" maximum:"1" desc:"解釈できた行の割合の閾値。下回ると FORMAT_MISMATCH。別の行が混ざるロググループでは下げる。cloudwatch-logs 用"`
+	ExpectedMatchRateRaw *float64 `yaml:"expected_match_rate" kinds:"cloudwatch-logs" default:"@DefaultExpectedMatchRate" exclusiveMinimum:"0" maximum:"1" desc:"解釈できた行の割合の閾値。下回ると FORMAT_MISMATCH。別の行が混ざるロググループでは下げる。cloudwatch-logs 用"`
 	// SampleLines は FORMAT_MISMATCH のエラーに解釈できなかった行の例 (マスク済み) を添えるか (既定 true)。
 	SampleLines    bool  `yaml:"-"`
-	SampleLinesRaw *bool `yaml:"sample_lines" default:"true" desc:"FORMAT_MISMATCH のログに、解釈できなかった行の例 (伏せたもの) を添えるか。個人情報を含み得るログでは false。cloudwatch-logs 用"`
+	SampleLinesRaw *bool `yaml:"sample_lines" kinds:"cloudwatch-logs" default:"true" desc:"FORMAT_MISMATCH のログに、解釈できなかった行の例 (伏せたもの) を添えるか。個人情報を含み得るログでは false。cloudwatch-logs 用"`
 	// StripPathPrefix は wafv2 のログの httpRequest.uri の前に付く接頭辞 (API Gateway の REST API のステージ名 `/prod` など)。
 	// 探索パス・パスの群の判定とパスの正規化の前に外す (ADR 0023)。集計条件。wafv2 のときだけ。
-	StripPathPrefix string `yaml:"strip_path_prefix" unset:"何も外さない" pattern:"@stripPathPrefix" desc:"パスの判定の前に外す接頭辞 (例 /prod。API Gateway の REST API のステージの名前)。/ で始まり / で終わらない。集計条件。format: wafv2 用"`
+	StripPathPrefix string `yaml:"strip_path_prefix" kinds:"cloudwatch-logs" unset:"何も外さない" pattern:"@stripPathPrefix" desc:"パスの判定の前に外す接頭辞 (例 /prod。API Gateway の REST API のステージの名前)。/ で始まり / で終わらない。集計条件。format: wafv2 用"`
 	// Resources は wafv2 のログのうち集計する資源 (httpSourceId の完全一致か、`*` / `?` の glob)。空なら全部。
 	// 1 つの WebACL を本番と staging の資源が共有するときに本番だけを監査する (ADR 0028)。集計条件。スキャン量 (費用) は減らない。
-	Resources []string `yaml:"resources" unset:"すべての資源を集計する" pattern:"@resourcePattern" desc:"集計する資源 (ログの httpSourceId。glob 可。例 [\"app/app-alb/*\"])。WebACL を本番と staging で共有するときに絞る。読む量と費用は減らない。集計条件。format: wafv2 用"`
+	Resources []string `yaml:"resources" kinds:"cloudwatch-logs" unset:"すべての資源を集計する" pattern:"@resourcePattern" desc:"集計する資源 (ログの httpSourceId。glob 可。例 [\"app/app-alb/*\"])。WebACL を本番と staging で共有するときに絞る。読む量と費用は減らない。集計条件。format: wafv2 用"`
 	// MaxScanGB は 1 回の収集でこのソースが Insights でスキャンしてよい量 (GB)。0 なら無制限。超えたら QUERY_LIMIT。
-	MaxScanGB float64 `yaml:"max_scan_gb" unset:"上限なし" minimum:"0" desc:"1 回の収集で Logs Insights に読ませてよい量 (GB)。超えたら QUERY_LIMIT。cloudwatch-logs 用"`
+	MaxScanGB float64 `yaml:"max_scan_gb" kinds:"cloudwatch-logs" unset:"上限なし" minimum:"0" desc:"1 回の収集で Logs Insights に読ませてよい量 (GB)。超えたら QUERY_LIMIT。cloudwatch-logs 用"`
 	// Request は request_lines 形式のまとめ方 (request.go、ADR 0051)。request_lines のときだけ。
-	Request *Request `yaml:"request" unset:"format: request_lines では誤り (必須)" desc:"format: request_lines の、複数行のログを 1 リクエストにまとめる書き方 (ADR 0051)"`
+	Request *Request `yaml:"request" kinds:"cloudwatch-logs" unset:"format: request_lines では誤り (必須)" desc:"format: request_lines の、複数行のログを 1 リクエストにまとめる書き方 (ADR 0051)"`
 	// PathIDs はパスの中の ID の位置 (pathids.go、ADR 0071・0087)。http_access か http_user を出すソースだけ。
-	PathIDs *PathIDs `yaml:"path_ids" unset:"パスの型の要るチェック (user_id_enumeration・user_path_breadth) を skip する" desc:"パスの中の ID の位置 (ADR 0071)。http_access か http_user を出すソース用"`
+	PathIDs *PathIDs `yaml:"path_ids" kinds:"cloudwatch-logs" unset:"パスの型の要るチェック (user_id_enumeration・user_path_breadth) を skip する" desc:"パスの中の ID の位置 (ADR 0071)。http_access か http_user を出すソース用"`
 	// ExpectedCompleteRate は request_lines の「まとめられた割合」(最初の行のあるリクエスト / request_id の数) の閾値 (既定 0.8)。下回ると FORMAT_MISMATCH。
 	ExpectedCompleteRate    float64  `yaml:"-"`
-	ExpectedCompleteRateRaw *float64 `yaml:"expected_complete_rate" default:"@DefaultExpectedCompleteRate" exclusiveMinimum:"0" maximum:"1" desc:"まとめられた割合 (最初の行のあるリクエスト / request_id の数) の閾値。下回ると FORMAT_MISMATCH。format: request_lines 用"`
+	ExpectedCompleteRateRaw *float64 `yaml:"expected_complete_rate" kinds:"cloudwatch-logs" default:"@DefaultExpectedCompleteRate" exclusiveMinimum:"0" maximum:"1" desc:"まとめられた割合 (最初の行のあるリクエスト / request_id の数) の閾値。下回ると FORMAT_MISMATCH。format: request_lines 用"`
 	// 以下は cloudtrail-s3 用 (trail の S3 への配信。ADR 0063、trail_s3.go)。
-	Bucket         string `yaml:"bucket" unset:"cloudtrail-s3 では誤り (必須)" pattern:"@bucketName" desc:"trail の配信先のバケットの名前 (ARN や s3:// ではない)。cloudtrail-s3 用"`
-	Prefix         string `yaml:"prefix" unset:"接頭辞なし" pattern:"@trailPrefix" desc:"trail の S3 キーの接頭辞 (AWSLogs/ の手前まで)。cloudtrail-s3 用"`
-	OrganizationID string `yaml:"organization_id" unset:"組織の trail ではないものとして読む" pattern:"@orgID" desc:"組織の trail のキーに入る組織の ID (o- で始まる)。cloudtrail-s3 用"`
+	Bucket         string `yaml:"bucket" kinds:"cloudtrail-s3" unset:"cloudtrail-s3 では誤り (必須)" pattern:"@bucketName" desc:"trail の配信先のバケットの名前 (ARN や s3:// ではない)。cloudtrail-s3 用"`
+	Prefix         string `yaml:"prefix" kinds:"cloudtrail-s3" unset:"接頭辞なし" pattern:"@trailPrefix" desc:"trail の S3 キーの接頭辞 (AWSLogs/ の手前まで)。cloudtrail-s3 用"`
+	OrganizationID string `yaml:"organization_id" kinds:"cloudtrail-s3" unset:"組織の trail ではないものとして読む" pattern:"@orgID" desc:"組織の trail のキーに入る組織の ID (o- で始まる)。cloudtrail-s3 用"`
 	// AccountID は記録を読むアカウント (監査されるアカウント。キーに入る)。
-	AccountID string `yaml:"account_id" unset:"cloudtrail-s3 では誤り (必須)" pattern:"@accountID" desc:"記録を読むアカウント (監査されるアカウント) の 12 桁の ID。引用符で囲む。cloudtrail-s3 用"`
+	AccountID string `yaml:"account_id" kinds:"cloudtrail-s3" unset:"cloudtrail-s3 では誤り (必須)" pattern:"@accountID" desc:"記録を読むアカウント (監査されるアカウント) の 12 桁の ID。引用符で囲む。cloudtrail-s3 用"`
 	// BucketRegion はバケットのリージョン (既定は aws.region)。
-	BucketRegion string `yaml:"bucket_region" unset:"aws.region と同じ" desc:"バケットのリージョン。cloudtrail-s3 用"`
+	BucketRegion string `yaml:"bucket_region" kinds:"cloudtrail-s3" unset:"aws.region と同じ" desc:"バケットのリージョン。cloudtrail-s3 用"`
 	// Collect は cloudwatch-logs の読み方。"hourly" なら時の単位で続きだけを読み、部分の行から日の値を作る (ADR 0065)。空なら日の頭から読み直す (今まで)。
-	Collect string `yaml:"collect" jsonschema:"enum=@collectModes" unset:"run のたびに日の頭から読み直す" desc:"ログの読み方。hourly なら時の単位で続きだけを読む (ADR 0065)。request_lines と text には書けない。cloudwatch-logs 用"`
+	Collect string `yaml:"collect" kinds:"cloudwatch-logs" jsonschema:"enum=@collectModes" unset:"run のたびに日の頭から読み直す" desc:"ログの読み方。hourly なら時の単位で続きだけを読む (ADR 0065)。request_lines と text には書けない。cloudwatch-logs 用"`
 	// Parts は時の部品の長さ (15m か 1h。書かなければ 1 時間)。cloudwatch-logs だけ (ADR 0101 の 1 節、parts.go)。
-	Parts string `yaml:"parts" jsonschema:"enum=@partLengths" default:"@PartsHour" desc:"続きから読む部品の長さ。15m なら 15 分ごとの判定が早まる (ADR 0101)。cloudwatch-logs 用"`
+	Parts string `yaml:"parts" kinds:"cloudwatch-logs" jsonschema:"enum=@partLengths" default:"@PartsHour" desc:"続きから読む部品の長さ。15m なら 15 分ごとの判定が早まる (ADR 0101)。cloudwatch-logs 用"`
 	// MaxCollect は 1 回の収集でこのソースが集める範囲の上限 (0 なら上限なし)。超えたら上限まで集めて位置を進め、run は partial。
 	// 決定 (ADR 0064): 資格情報が 1 時間で切れる環境 (GitHub Actions の役割の連鎖) で、止まった後の追いつきが毎回途中で失敗し続けないため。
 	// CloudTrail の種類 (cloudtrail-lookup・cloudtrail-s3・cloudtrail-unused-regions) だけ。1h 以上
@@ -254,6 +257,10 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: parse %s: %w", abs, err)
 	}
 	cfg.Path = abs
+	// 読み込みが使わない行 (ADR 0139)。止めずに残し、config check と run が warn にする
+	if cfg.Ignored, err = ignoredKeys(b); err != nil {
+		return nil, fmt.Errorf("config: parse %s: %w", abs, err)
+	}
 	if err := cfg.applyDefaults(); err != nil {
 		return nil, err
 	}
