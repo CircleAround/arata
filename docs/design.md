@@ -2397,6 +2397,8 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
     例外は、0137 の 3 つのうち「並びの中の null」だけ。既知リストは必須の節が無く、空のファイルも読めるので、スキーマも最上位の null を通す。
     キーが null の行 (`~: 5`。読み込みは黙って捨てる) は、`.nan`・`.inf` と同じく JSON で表せないので、突き合わせの対象の外 (外すのは、それを含む入力だけ)。設定 (`config`) も同じ
     読み込みとスキーマを突き合わせる部品は `schematest.Input` に 1 つだけ置き、3 つのファイルで使う
+  - 決定: この 2 つの項目の一覧も、同じ部品でスキーマから作る。`arata help ai allowlist`・`arata help ai aratam-config` (名前はスキーマと同じ) と `docs/allowlist.md`・`docs/aratam-config.md`。
+    どちらも 1 トピック 150 行に収まるので、`config` のように節ごとには分けない。書く人も時期も違うので、docs のファイルも分ける
   - **`review` と `config init --diff` は、最上位が配列のまま版 1 として固定した** (`schema` / `schema_version` の項目は無い)。オブジェクトで包むのは互換を壊す変更で、
     `review --format json` は playbook が LLM に読ませている。包むのは、ほかの理由でその出力の版を上げるときに一緒に行う。これから足す出力は、最上位を必ずオブジェクトにする
   - `arata config check --format json` (`arata-config-check`): text と同じ行を `rows` (`status`・`item`・`path`・`line`・`message`) に出す。text の「ファイル:行」は `path` と `line` に分かれる。

@@ -135,7 +135,7 @@ shared_sources: [{ cidr: 198.51.100.0/24, note: 試験の会場, approved_by: al
 ## 次に読むもの
 
 - `arata help ai report`: report.json の構造と要約の手順。`arata help ai approve`: 承認判断の基準
-- `arata help ai config [<節>]`: 設定ファイルの項目の一覧 (型と範囲・書かないとき・説明)。設定を書く・直すときに、その節だけを読む
+- `arata help ai config [<節>]`: 設定ファイルの項目の一覧 (型と範囲・書かないとき・説明)。設定を書く・直すときに、その節だけを読む。`arata help ai allowlist`: 既知リスト (allowlist.yaml) の項目、`arata help ai aratam-config`: aratam の設定 (aratam.yaml) の項目
 - `arata help ai onboarding`: 導入の流れ。init の後の最初の run は通知せずに流し、review で 1 件ずつ片付けてから定時の通知を始める。チェックやソースを後から足すとき、設定の値 (`failure_statuses` など) を決めるときにも読む
 - `arata help ai logs`: 記録の集め方。チェックが skip される・解釈率が低い・ロググループが無いときに読む (チェックと記録の対応表、ALB・WAF・nginx・アプリのログの出し方)
 - `arata help ai request_lines`: 複数行のアプリのログ (Rails の既定のログなど) をリクエスト単位にまとめて読む設定。見本の行から `request:` を書くとき、`requests` が `FORMAT_MISMATCH` のときに読む。`arata help ai user_id`: アプリにユーザー ID の行 (actor / auth) を足して読む。足す行の形と出し方 (種類と内部の ID だけ)、`request.user_id` / `request.auth` の書き方、doctor の `requests` の行にユーザー ID の warn が出たときに読む

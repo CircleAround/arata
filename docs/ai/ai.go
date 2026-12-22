@@ -17,7 +17,7 @@ var files embed.FS
 
 // Topic は文書 1 つ。
 type Topic struct {
-	Name string // "ai" / "ai report" / "ai approve" / "ai runtime" / "ai onboarding" / "ai logs" / "ai request_lines" / "ai user_id" / "ai dest" / "ai ip_ranges" / "ai ip_orgs" / "ai config" / "ai config <節>" / "ai playbook" / "ai playbook <check>" / "ai threats" / "ai threats <id>"
+	Name string // "ai" / "ai report" / "ai approve" / "ai runtime" / "ai onboarding" / "ai logs" / "ai request_lines" / "ai user_id" / "ai dest" / "ai ip_ranges" / "ai ip_orgs" / "ai config" / "ai config <節>" / "ai allowlist" / "ai aratam-config" / "ai playbook" / "ai playbook <check>" / "ai threats" / "ai threats <id>"
 	File string // 空なら埋め込んだ文書・スキーマから作る一覧 (gen)
 	gen  func() string
 }
@@ -36,6 +36,8 @@ var Topics = []Topic{
 	{Name: "ai ip_ranges", File: "ip_ranges.md"},
 	{Name: "ai ip_orgs", File: "ip_orgs.md"},
 	{Name: "ai config", gen: configIndex},
+	fileTopic("allowlist"),
+	fileTopic("aratam-config"),
 	{Name: "ai playbook", gen: playbookIndex},
 	{Name: "ai threats", gen: threatIndex},
 }
@@ -114,7 +116,7 @@ type Doc struct {
 	Sections      []Section `json:"sections"`
 }
 
-// Lookup は sub ("" / "report" / "approve" / "runtime" / "onboarding" / "logs" / "request_lines" / "user_id" / "dest" / "ip_ranges" / "ip_orgs" / "config" / "config <節>" / "playbook" / "playbook <check>" / "threats" / "threats <id>") の文書を返す。
+// Lookup は sub ("" / "report" / "approve" / "runtime" / "onboarding" / "logs" / "request_lines" / "user_id" / "dest" / "ip_ranges" / "ip_orgs" / "config" / "config <節>" / "allowlist" / "aratam-config" / "playbook" / "playbook <check>" / "threats" / "threats <id>") の文書を返す。
 func Lookup(sub string) (Topic, error) {
 	if name, ok := strings.CutPrefix(strings.TrimSpace(sub), "config "); ok {
 		name = strings.TrimSpace(name)

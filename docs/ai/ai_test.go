@@ -22,6 +22,8 @@ func TestSections(t *testing.T) {
 		"ai ip_ranges":     {"使い方", "取る一覧と取り出す範囲", "手で取る", "監査のリポジトリで取り直す", "設定の書き方", "読み方", "確かめ方と古さ"},
 		"ai ip_orgs":       {"使い方", "手で取る", "build が止まったとき", "監査のリポジトリで取り直す", "設定の書き方", "読み方", "絞れなかったとき", "ホスティングの事業者の一覧", "古さ"},
 		"ai config":        {"使い方", "表の読み方", "最上位の項目", "節の一覧"},
+		"ai allowlist":     {"使い方", "表の読み方", "最上位の項目", "principals", "source_ips", "secrets_access", "assume_destinations", "assume_pairs", "oidc_subjects", "shared_sources", "client_fingerprints"},
+		"ai aratam-config": {"使い方", "表の読み方", "最上位の項目", "llm", "slack"},
 		"ai playbook":      {"使い方", "一覧"},
 		"ai threats":       {"使い方", "事例の一覧", "チェックごとの事例", "保守の決まり"},
 	}
@@ -47,7 +49,7 @@ func TestSections(t *testing.T) {
 }
 
 func TestLookup(t *testing.T) {
-	for _, sub := range []string{"", "report", "approve", "runtime", "onboarding", "logs", "request_lines", "user_id", "dest", "ip_ranges", "ip_orgs", "config", "config sources", "playbook", "playbook root_usage", "threats", "threats wfx-loot-2026-11"} {
+	for _, sub := range []string{"", "report", "approve", "runtime", "onboarding", "logs", "request_lines", "user_id", "dest", "ip_ranges", "ip_orgs", "config", "config sources", "allowlist", "aratam-config", "playbook", "playbook root_usage", "threats", "threats wfx-loot-2026-11"} {
 		if _, err := Lookup(sub); err != nil {
 			t.Fatal(err)
 		}

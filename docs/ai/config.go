@@ -23,25 +23,28 @@ const configTemplateLabel = "雛形 (config init) が書く値 (既定ではな�
 
 // configNode はスキーマのうち、一覧に要るところ。
 type configNode struct {
-	Description string           `json:"description"`
-	Default     json.RawMessage  `json:"default"`
-	Unset       string           `json:"x-arata-unset"`
-	Template    json.RawMessage  `json:"x-arata-template"`
-	Ref         string           `json:"$ref"`
-	Type        json.RawMessage  `json:"type"`
-	Enum        []any            `json:"enum"`
-	AnyOf       []*configNode    `json:"anyOf"`
-	Pattern     string           `json:"pattern"`
-	Minimum     *float64         `json:"minimum"`
-	ExMinimum   *float64         `json:"exclusiveMinimum"`
-	Maximum     *float64         `json:"maximum"`
-	ExMaximum   *float64         `json:"exclusiveMaximum"`
-	MaxItems    int              `json:"maxItems"`
-	Items       *configNode      `json:"items"`
-	Values      json.RawMessage  `json:"additionalProperties"` // 対応表の値のスキーマか false
-	Properties  configProperties `json:"properties"`
-	Required    []string         `json:"required"`
-	Defs        map[string]*configNode
+	Description string                 `json:"description"`
+	Default     json.RawMessage        `json:"default"`
+	Unset       string                 `json:"x-arata-unset"`
+	Template    json.RawMessage        `json:"x-arata-template"`
+	Ref         string                 `json:"$ref"`
+	Type        json.RawMessage        `json:"type"`
+	Enum        []any                  `json:"enum"`
+	AnyOf       []*configNode          `json:"anyOf"`
+	Pattern     string                 `json:"pattern"`
+	Minimum     *float64               `json:"minimum"`
+	ExMinimum   *float64               `json:"exclusiveMinimum"`
+	Maximum     *float64               `json:"maximum"`
+	ExMaximum   *float64               `json:"exclusiveMaximum"`
+	MaxItems    int                    `json:"maxItems"`
+	Items       *configNode            `json:"items"`
+	Values      json.RawMessage        `json:"additionalProperties"` // 対応表の値のスキーマか false
+	Properties  configProperties       `json:"properties"`
+	Required    []string               `json:"required"`
+	Defs        map[string]*configNode `json:"$defs"`
+
+	target *configNode // $ref の指す先
+	value  *configNode // 対応表の値 (対応表でなければ nil)
 }
 
 // configProperties は項目を、スキーマに書いてある順 (設定の型の順) で持つ。
@@ -71,24 +74,47 @@ func (p *configProperties) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-var configRoot = sync.OnceValue(func() *configNode {
-	b, _ := schemas.Lookup("config")
-	var n struct {
-		configNode
-		Defs map[string]*configNode `json:"$defs"`
-	}
-	if err := json.Unmarshal(b, &n); err != nil {
+var configRoot = sync.OnceValue(func() *configNode { return schemaRoot("config") })
+
+// schemaRoot は、埋め込んだスキーマ name を読む。
+func schemaRoot(name string) *configNode {
+	b, _ := schemas.Lookup(name)
+	n := &configNode{}
+	if err := json.Unmarshal(b, n); err != nil {
 		panic(err) // 埋め込んだスキーマなので起きない (テストが読む)
 	}
-	n.configNode.Defs = n.Defs
-	return &n.configNode
-})
+	n.link(n.Defs)
+	for _, d := range n.Defs {
+		d.link(n.Defs)
+	}
+	return n
+}
+
+// link は、中の $ref の指す先と、対応表の値を引けるようにする ($ref の先へは降りない)。
+func (n *configNode) link(defs map[string]*configNode) {
+	n.target = defs[strings.TrimPrefix(n.Ref, "#/$defs/")]
+	if len(n.Values) > 0 && string(n.Values) != "false" {
+		n.value = &configNode{}
+		if err := json.Unmarshal(n.Values, n.value); err != nil {
+			panic(err)
+		}
+		n.value.link(defs)
+	}
+	for _, p := range n.Properties {
+		p.node.link(defs)
+	}
+	for _, a := range n.AnyOf {
+		a.link(defs)
+	}
+	if n.Items != nil {
+		n.Items.link(defs)
+	}
+}
 
 // def は n が構造体の節 ($defs の Go の型) を指すとき、その名前と中身。
 func (n *configNode) def() (string, *configNode) {
-	name := strings.TrimPrefix(n.Ref, "#/$defs/")
-	if d := configRoot().Defs[name]; d != nil && len(d.Properties) > 0 {
-		return name, d
+	if n.target != nil && len(n.target.Properties) > 0 {
+		return strings.TrimPrefix(n.Ref, "#/$defs/"), n.target
 	}
 	return "", nil
 }
@@ -103,24 +129,12 @@ func (n *configNode) inner() (suffix, name string, d *configNode) {
 			return "[]", name, d
 		}
 	}
-	if v := n.values(); v != nil {
+	if v := n.value; v != nil {
 		if name, d = v.def(); d != nil {
 			return ".<名前>", name, d
 		}
 	}
 	return "", "", nil
-}
-
-// values は対応表の値のスキーマ (対応表でなければ nil)。
-func (n *configNode) values() *configNode {
-	if len(n.Values) == 0 || string(n.Values) == "false" {
-		return nil
-	}
-	v := &configNode{}
-	if err := json.Unmarshal(n.Values, v); err != nil {
-		panic(err)
-	}
-	return v
 }
 
 // configSection は節 1 つ (`arata help ai config <name>`)。
@@ -133,9 +147,11 @@ type configSection struct {
 const checksDef = "Checks"
 
 // configSections は節の一覧: 最上位の節、続けて checks の中の節 (どちらもスキーマの順)。
-func configSections() []configSection {
+func configSections() []configSection { return sectionsOf(configRoot()) }
+
+func sectionsOf(root *configNode) []configSection {
 	var top, checks []configSection
-	for _, p := range configRoot().Properties {
+	for _, p := range root.Properties {
 		_, name, d := p.node.inner()
 		switch {
 		case name == checksDef:
@@ -263,7 +279,7 @@ func (n *configNode) kind() string {
 		}
 		return s
 	}
-	if v := n.values(); v != nil {
+	if v := n.value; v != nil {
 		return "対応表 (名前 → " + v.kind() + ")"
 	}
 	if n.Enum != nil {
@@ -354,22 +370,30 @@ func alnum(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-const configReading = `| 列 | 意味 |
+// configReading は表の読み方。tail は後ろに足す箇条。雛形の値の読み方は、雛形の値を持つスキーマだけに書く。
+func configReading(check string, template bool, tail string) string {
+	desc := "何を決める項目か"
+	if template {
+		desc += "。「雛形 (config init) が書く値」とあるのは勧める値で、**既定ではない** (書かなければ効かない)"
+	}
+	return `| 列 | 意味 |
 |---|---|
 | 項目 | ` + "`親.子`" + ` は入れ子、` + "`親[].子`" + ` は並びの 1 つずつ、` + "`親.<名前>.子`" + ` は自分で付ける名前ごと |
-| 型と範囲 | 受け取る値。期間は ` + "`7d`" + `・` + "`24h`" + `・` + "`1h30m`" + ` の形 (取れる幅と、項目どうしの決まりは ` + "`arata config check`" + ` が確かめる) |
+| 型と範囲 | 受け取る値。期間は ` + "`7d`" + `・` + "`24h`" + `・` + "`1h30m`" + ` の形 (取れる幅と、項目どうしの決まりは ` + "`" + check + "`" + ` が確かめる) |
 | 書かないとき | **必須**: 書かなければ誤り (入れ子の中なら、親を書いたとき)。既定: 書かなくても効く値。ほかの文: 既定の値は無く、書かないときの動き (見ない・skip する・ほかの項目から決まる、など) |
-| 説明 | 何を決める項目か。「雛形 (config init) が書く値」とあるのは勧める値で、**既定ではない** (書かなければ効かない) |
+| 説明 | ` + desc + ` |
 
 - 0・空文字・null を書くのは、多くの項目で「書かない」のと同じ
-- チェックは profiles に書いたものだけが動く。checks に条件を書いても、それだけでは動かない
-`
+` + tail
+}
 
-func configTop(esc func(string) string) string {
+const configProfilesNote = "- チェックは profiles に書いたものだけが動く。checks に条件を書いても、それだけでは動かない\n"
+
+func configTop(root *configNode, esc func(string) string) string {
 	var b strings.Builder
 	b.WriteString(configTableHead)
-	for _, p := range configRoot().Properties {
-		p.row(&b, "", slices.Contains(configRoot().Required, p.name), esc)
+	for _, p := range root.Properties {
+		p.row(&b, "", slices.Contains(root.Required, p.name), esc)
 	}
 	return b.String()
 }
@@ -396,10 +420,10 @@ func configIndex() string {
 
 ## 表の読み方
 
-` + configReading + `
+` + configReading("arata config check", true, configProfilesNote) + `
 ## 最上位の項目
 
-` + configTop(cell) + `
+` + configTop(configRoot(), cell) + `
 ## 節の一覧
 
 条件を持たないチェックには、節が無い。
@@ -420,10 +444,10 @@ func ConfigDoc() string {
 
 ## 表の読み方
 
-` + configReading + `
+` + configReading("arata config check", true, configProfilesNote) + `
 ## 最上位の項目
 
-` + configTop(docCell) + `
+` + configTop(configRoot(), docCell) + `
 ## 節の一覧
 
 条件を持たないチェックには、節が無い。
