@@ -9,6 +9,7 @@ import (
 	"github.com/CircleAround/arata/internal/allowlist"
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/collect/cwmetrics"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
@@ -93,6 +94,22 @@ func (c SourceVolumeDrop) EvaluateWithNotes(ctx context.Context, q store.Query, 
 			}
 		}
 	}
+	// 決定 (ADR 0136): 日の行の数 (lines_total) が残らないソースは、ロググループに届いた行の数 (incoming_events。CloudWatch の
+	// IncomingLogEvents を engine が書く) で同じ判定をする。値のある日は読み終えた日 (engine は読み終えた日だけを書く)
+	incoming := map[string]map[string]*volumeDay{}
+	ims, err := q.Metrics(ctx, store.MetricFilter{Metric: cwmetrics.MetricIncomingEvents, From: from, To: to, Sources: cfg.Sources})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, m := range ims {
+		if !cfg.Covers(m.Source) {
+			continue
+		}
+		if incoming[m.Source] == nil {
+			incoming[m.Source] = map[string]*volumeDay{}
+		}
+		incoming[m.Source][m.Date] = &volumeDay{lines: m.Value, complete: true}
+	}
 	prev, err := q.Findings(ctx, c.Name(), []string{store.FindingOpen, store.FindingAcked, store.FindingSnoozed})
 	if err != nil {
 		return nil, nil, err
@@ -117,6 +134,17 @@ func (c SourceVolumeDrop) EvaluateWithNotes(ctx context.Context, q store.Query, 
 			if d := per[dates[i]]; d != nil && d.complete {
 				day = dates[i]
 				break
+			}
+		}
+		basis, unit := "lines", "行の数"
+		if day == "" {
+			if inc := incoming[src]; inc != nil {
+				for i := len(dates) - 1; i >= 0; i-- {
+					if inc[dates[i]] != nil {
+						day, per, basis, unit = dates[i], inc, "incoming_events", "届いた行の数"
+						break
+					}
+				}
 			}
 		}
 		if day == "" {
@@ -167,13 +195,13 @@ func (c SourceVolumeDrop) EvaluateWithNotes(ctx context.Context, q store.Query, 
 			continue
 		}
 		pct := int(math.Round(ratio * 100))
-		summary := fmt.Sprintf("ソース %s の %s の行の数が平常の %d%% (%s 行、平常 %s 行)", src, day, pct, countDigits(v), countDigits(base))
+		summary := fmt.Sprintf("ソース %s の %s の%sが平常の %d%% (%s 行、平常 %s 行)", src, day, unit, pct, countDigits(v), countDigits(base))
 		if v == 0 {
 			summary = fmt.Sprintf("ソース %s の %s に行が無い (平常 %s 行。ログの出力が止まった疑い)", src, day, countDigits(base))
 		}
 		obs = append(obs, Observation{Check: c.Name(), Key: src, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil),
 			Data: map[string]any{"source": src, "date": day, "lines": v, "baseline_14d": m14, "baseline_weekday": mw, "ratio": math.Round(ratio*1000) / 1000,
-				"collected_days": len(recent), "weekday": weekday}})
+				"collected_days": len(recent), "weekday": weekday, "basis": basis}})
 	}
 	return obs, notes, nil
 }

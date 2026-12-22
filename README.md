@@ -269,7 +269,7 @@ arata config check                # 設定と allowlist.yaml の形だけを検�
 `examples/arata.yaml` と `examples/allowlist.yaml` を顧客ごとのディレクトリにコピーして編集してもよい (雛形より短い、アプリ層を含む例)。
 AWS の認証は SDK の標準チェーン (環境変数 / `~/.aws/config` の profile / ロール) に従う。読み取り専用の権限があればよい
 (`cloudtrail:LookupEvents`。cloudwatch-logs ソースがあれば `logs:DescribeLogGroups`, `logs:StartQuery`, `logs:GetQueryResults`, `logs:StopQuery`。
-週次のソースは下の「週次チェック」。必要な action は `arata doctor` の表の最後に出る)。
+日次で形式を読まないソースの量を `source_volume_drop` で見るなら `cloudwatch:GetMetricData` (ADR 0136)。週次のソースは下の「週次チェック」。必要な action は `arata doctor` の表の最後に出る)。
 
 `aws login` (ブラウザでのサインイン) のセッションは Go SDK から直接読めない。試用時は `credential_process` で CLI にクレデンシャルを出させる
 profile を `~/.aws/config` に作り、設定の `aws.profile` (または `AWS_PROFILE`) で指定する。本番は Roles Anywhere / インスタンスロールを使う。

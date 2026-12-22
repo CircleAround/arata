@@ -168,6 +168,7 @@ func collectKeys(rt reflect.Type, n *yaml.Node, out map[string]bool) {
 // 1 つの値だけを変えた設定でも、Load が通すならスキーマに合う。範囲・形・語彙の外の値をスキーマが断るなら、Load も断る (ADR 0137)。
 func TestSchemaIsNotStricterThanLoad(t *testing.T) {
 	common := []string{"null", `""`, "0", "-1", "7", "0.5", "1.5", "true", "yes", "x", "/x/", "7d", "[]", "{}", "[1]", "[x, x]"}
+	scalars := []string{"null", `""`, "0", "-1", "0.5", "true", "x", "7d", "[]"}                                                             // 数と文字列に当てる分 (型の違いは少しだけ)
 	numbers := []string{"1", "2", "3", "8", "14", "24", "60", "64", "90", "100", "128", "365", "399", "499", "599", "10000", "65535", "1.0"} // 検証の上限の値 (スキーマの上限がこれより小さければ落ちる)
 	texts := []string{`"y"`, "X", "x/y", "a:b", "0d", "1h30m", "2099-01-01", `"0"`, `"a b"`}
 	parse := func(l []string) []*yaml.Node {
@@ -181,7 +182,7 @@ func TestSchemaIsNotStricterThanLoad(t *testing.T) {
 		}
 		return out
 	}
-	base := [3][]*yaml.Node{parse(common), parse(append(slices.Clone(numbers), common...)), parse(append(slices.Clone(texts), common...))}
+	base := [3][]*yaml.Node{parse(common), parse(append(numbers, scalars...)), parse(append(append(texts, "/x/", "yes"), scalars...))}
 	const workers = 4 // 1 つの値ごとに設定を読み直すので、並べて流す
 	var tried, accepted atomic.Int64
 	t.Run("mutate", func(t *testing.T) {

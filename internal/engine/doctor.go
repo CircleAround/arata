@@ -22,6 +22,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect/account"
 	"github.com/CircleAround/arata/internal/collect/cloudtrail"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/collect/cwmetrics"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/pathids"
 	"github.com/CircleAround/arata/internal/record"
@@ -149,6 +150,11 @@ func Doctor(ctx context.Context, cfg *config.Config, deps Deps, window time.Dura
 				d.costAnomalyCost(src)
 			}
 		}
+	}
+	// 決定 (ADR 0136): 日の行の数が残らないソースは、run が IncomingLogEvents を読む。その権限を要る権限に入れ、読めるかを確かめる
+	if targets := VolumeUnjudgedSources(cfg, deps.Registry); len(targets) > 0 {
+		actions[cwmetrics.ActionGetMetricData] = true
+		d.volumeMetrics(ctx, targets)
 	}
 	d.checks()
 	for a := range actions {
@@ -372,6 +378,38 @@ func (d *doctor) costAnomalyCost(src config.Source) {
 			perDay, perDay*30, perRun*account.CostExplorerUSDPerRequest)
 	}
 	d.add(src, "cost", DoctorOK, "", detail)
+}
+
+// volumeMetrics は、日の行の数が残らないソースの IncomingLogEvents (前の日) を読めるかを確かめる (ADR 0136)。
+// 読めなくても監査は止まらない (そのソースは「分からない」) ので warn。
+func (d *doctor) volumeMetrics(ctx context.Context, targets []UnjudgedSource) {
+	byID := map[string]config.Source{}
+	for _, s := range d.cfg.Sources {
+		byID[s.ID] = s
+	}
+	to := d.now.UTC().Add(-IncomingDelay).Truncate(24 * time.Hour)
+	for _, u := range targets {
+		src := byID[u.Source]
+		warn := func(detail string) { d.add(src, "volume_metrics", DoctorWarn, CodeVolumeUnjudged, detail) }
+		if d.deps.CloudWatch == nil {
+			warn("no CloudWatch client")
+			continue
+		}
+		api, err := d.deps.CloudWatch(ctx, d.cfg, src, src.Regions[0])
+		if err != nil {
+			warn(err.Error())
+			continue
+		}
+		got, err := cwmetrics.Daily(ctx, api, []string{src.LogGroup}, to.AddDate(0, 0, -1), to)
+		switch {
+		case cwmetrics.IsAccessDenied(err):
+			warn(fmt.Sprintf("source_volume_drop cannot read IncomingLogEvents of %s: add %s to the read-only role (until then this source is not judged)", src.LogGroup, cwmetrics.ActionGetMetricData))
+		case err != nil:
+			warn("IncomingLogEvents: " + err.Error())
+		default:
+			d.add(src, "volume_metrics", DoctorOK, "", fmt.Sprintf("IncomingLogEvents of %s: %.0f on %s (source_volume_drop judges this source from it)", src.LogGroup, got[src.LogGroup][to.AddDate(0, 0, -1).Format(record.DateLayout)], to.AddDate(0, 0, -1).Format(record.DateLayout)))
+		}
+	}
 }
 
 func (d *doctor) logs(ctx context.Context, src config.Source) {

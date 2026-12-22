@@ -3,9 +3,11 @@ package engine
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/CircleAround/arata/internal/checks"
+	"github.com/CircleAround/arata/internal/collect/cwmetrics"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/report"
@@ -45,18 +47,25 @@ func profileReads(cfg *config.Config, reg *checks.Registry, pname string) map[re
 	return out
 }
 
+// volumeInProfile は、プロファイル pname で source_volume_drop が動くか (入っていて、sources が空でない)。
+func volumeInProfile(cfg *config.Config, reg *checks.Registry, pname string) bool {
+	prof, ok := cfg.Profiles[pname]
+	if !ok || !slices.Contains(prof.ExpandChecks(reg.Defaults()), "source_volume_drop") {
+		return false
+	}
+	c, ok := configuredRegistry(cfg, pname).Get("source_volume_drop")
+	if !ok {
+		return false
+	}
+	d, isD := c.(checks.Disabler)
+	return !isD || d.Disabled() == ""
+}
+
 // volumeRuns は source_volume_drop が動く (どれかのプロファイルに入り、sources が空でない) か。
 func volumeRuns(cfg *config.Config, reg *checks.Registry) bool {
-	for pname, prof := range cfg.Profiles {
-		for _, name := range prof.ExpandChecks(reg.Defaults()) {
-			if name != "source_volume_drop" {
-				continue
-			}
-			if c, ok := configuredRegistry(cfg, pname).Get(name); ok {
-				if d, ok := c.(checks.Disabler); !ok || d.Disabled() == "" {
-					return true
-				}
-			}
+	for pname := range cfg.Profiles {
+		if volumeInProfile(cfg, reg, pname) {
+			return true
 		}
 	}
 	return false
@@ -118,6 +127,10 @@ func (e *Engine) sourcesUnjudged(ran []string) []report.SourceUnjudged {
 	if !slices.Contains(ran, "source_volume_drop") {
 		return nil
 	}
+	// この run が IncomingLogEvents を読んだなら、読めなかったソースだけ (ADR 0136)。読んでいない (evaluate だけ) なら設定で決まる一覧
+	if e.incoming != nil {
+		return *e.incoming
+	}
 	var out []report.SourceUnjudged
 	for _, u := range VolumeUnjudgedSources(e.cfg, e.deps.Registry) {
 		out = append(out, report.SourceUnjudged{Check: "source_volume_drop", Source: u.Source, Reason: u.Reason})
@@ -134,6 +147,14 @@ func (e *Engine) warnVolumeUnjudged(profileName string, rows []report.SourceUnju
 	for _, r := range rows {
 		names = append(names, r.Source)
 	}
-	e.log.Warn("source_volume_drop cannot judge some sources: no profile with a window of 24h or less reads them with their format", "code", CodeVolumeUnjudged, "profile", profileName, "sources", names,
-		"hint", "see coverage.sources_unjudged in report.json; add a daily check that reads the source, or remove it from source_volume_drop.sources")
+	attrs := []any{"code", CodeVolumeUnjudged, "profile", profileName, "sources", names,
+		"hint", "see coverage.sources_unjudged in report.json; allow " + cwmetrics.ActionGetMetricData + " to the read-only role, or remove the sources from source_volume_drop.sources"}
+	// 決定 (ADR 0136): 権限が無くて指標を読めなかったなら、足りない権限を機械が読める形で添える (ACCESS_DENIED と同じ action)
+	for _, r := range rows {
+		if strings.Contains(r.Reason, cwmetrics.ActionGetMetricData) {
+			attrs = append(attrs, "action", cwmetrics.ActionGetMetricData)
+			break
+		}
+	}
+	e.log.Warn("source_volume_drop cannot judge some sources: they have no daily line count and their IncomingLogEvents could not be read", attrs...)
 }
