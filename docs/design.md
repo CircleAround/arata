@@ -351,6 +351,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `CHECK_IDLE` | 決定 (ADR 0118): プロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。設定が空・要る記録を出すソースが無い。run / evaluate は `profile` と `checks` に名前、doctor と config check は行ごと。3 章) |
 | `VOLUME_UNJUDGED` | 決定 (ADR 0135 の 2 節・0136): `source_volume_drop` の見るソースのうち、日の行の数が残らず (窓が 24h 以下のどのプロファイルも形式を読まない)、CloudWatch の `IncomingLogEvents` も読めなかったもの (量を判定できない) がある (警告。run は `source_volume_drop` が走った回に `profile` と `sources` に名前、権限が無ければ `action` に `cloudwatch:GetMetricData`、行ごとの理由は `coverage.sources_unjudged`。evaluate だけの回は設定で決まる一覧。doctor は行ごと) |
 | `SOURCE_UNREAD` | 決定 (ADR 0135 の 2 節): 設定のソースのうち、どのプロファイルのどのチェックも読まないもの (run が引かない) がある (警告。config check が行ごと) |
+| `CONFIG_IGNORED` | 決定 (ADR 0139): 設定ファイル (arata.yaml・allowlist.yaml) に、書いてあるが読み込みが使わない行 (キーが null の行、ソースの kind が読まない項目) がある (警告。config check が行ごと、run / evaluate は 1 行。終了コードは変えない) |
 
 決定 (ADR 0054): ログの行で機械が読んでよい (安定な) 項目は、`time`・`level` (`DEBUG` / `INFO` / `WARN` / `ERROR`。大文字)・`code`・`source`・`run_id` と、
 aratam の `slack_error`。スキーマは `arata schema log` (`schemas/log.schema.json`)。`msg` は人向けの文で、文言は固定しない。`error` などほかの属性は
@@ -1318,6 +1319,8 @@ profiles:
     ただし `expires`・`tags`・`dynamic_source` は 1 つの項目のものしか使われないので、片方だけ直した誤りに気づけるよう知らせる
   - allowlist.yaml が無いのも `warn` (run は空として動く。init の直後)。設定が読めないときは allowlist の場所が決まらないので `skip` と出す
   - 権限・ロググループ・ログの形式は見ない (`doctor` の仕事で、AWS に問い合わせる)
+  - 決定 (ADR 0139): 書いてあるが読み込みが使わない行 (キーが null の行、ソースの kind が読まない項目。対応は `Source` の型のタグ `kinds`) は、行ごとに `warn`
+    (`code: CONFIG_IGNORED`・`line`・`key`)。arata.yaml と allowlist.yaml の両方。`run` / `evaluate` は WARN を 1 行 (`keys`)。終了コードは変えない (段 A。誤りに上げるかは別に決める)
 - `arata profiles [--format table|json]` は、プロファイルごとに実際に走るチェック (省略記法は展開済み、`via` に explicit / default-<cadence>) と、
   そのチェックのパラメータの値と由来 (`overrides` / `checks:` / 既定値) を出す。どのプロファイルにも入っていないチェックも示す。
 - どのプロファイルにも入っていないチェックがあれば、`run` / `evaluate` は標準エラーに WARN (`code: CHECK_UNUSED`、`checks` に名前) を出し、`doctor` は表に warn 行を出す。終了コードは変えない。

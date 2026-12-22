@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/CircleAround/arata/internal/yamlkeys"
 	"io/fs"
 	"net/netip"
 	"os"
@@ -195,10 +196,18 @@ type configCheckRow struct {
 	Path     string   `json:"path,omitempty" desc:"その行が指すファイル (カレントディレクトリの下なら相対パス)。検査していない行 (skip) には無い"`
 	Line     int      `json:"line,omitempty" desc:"ファイルの中の行 (分かるときだけ)"`
 	Message  string   `json:"message" desc:"人向けの文。文言は固定しない (機械で読まない)"`
-	Code     string   `json:"code,omitempty" desc:"機械が読む種類 (分かる行だけ。CHECK_IDLE = プロファイルに入っているが設定のせいで何も見ないチェック。ADR 0118。VOLUME_UNJUDGED = source_volume_drop が量を判定できないソース、SOURCE_UNREAD = どのチェックも読まないソース。ADR 0135)。開いた語彙"`
+	Code     string   `json:"code,omitempty" desc:"機械が読む種類 (分かる行だけ。CHECK_IDLE = プロファイルに入っているが設定のせいで何も見ないチェック。ADR 0118。CONFIG_IGNORED = 書いてあるが読み込みが使わない行 (ADR 0139)。VOLUME_UNJUDGED = source_volume_drop が量を判定できないソース、SOURCE_UNREAD = どのチェックも読まないソース。ADR 0135)。開いた語彙"`
 	Check    string   `json:"check,omitempty" desc:"item が check の行の、チェックの名前。item が source の行では、そのソースを判定できないチェック (VOLUME_UNJUDGED)"`
 	Source   string   `json:"source,omitempty" desc:"item が source の行の、ソースの id"`
 	Profiles []string `json:"profiles,omitempty" desc:"item が check の行の、そのチェックが入っているプロファイル (名前の順)"`
+	Key      string   `json:"key,omitempty" desc:"code が CONFIG_IGNORED の行の、読み込みが使わない項目の場所 (例 sources[0].format。キーが null なら ~)"`
+}
+
+// ignoredRows は、読み込みが使わない行を 1 つずつ warn の行にする (code CONFIG_IGNORED。ADR 0139)。
+func ignoredRows(out *configCheckOutput, item, path string, ig []yamlkeys.Ignored) {
+	for _, i := range ig {
+		out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: item, Path: path, Line: i.Line, Code: engine.CodeConfigIgnored, Key: i.Path, Message: i.String()})
+	}
 }
 
 func newConfigCheckCmd(d *Deps, g *globalFlags) *subcmd.Command {
@@ -282,6 +291,8 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 				row("skip", "allowlist", "", 0, "設定を読めないので検査していません (設定を直してからもう一度)")
 				return finish()
 			}
+			// 決定 (ADR 0139): 書いてあるが読み込みが使わない行は warn (段 A。ng にしない。今通っている設定を急に止めない)
+			ignoredRows(&out, "config", abs, cfg.Ignored)
 			reg := checks.NewRegistryFor(cfg.Checks)
 			// 決定 (ADR 0082): 重大度の下限を書いたプロファイルの state 型のチェックも、run が止まる誤りなので同じ行で出す
 			// 利用者ごとのチェックのクエリの長さも、AWS に繋がずに決まる誤り (ADR 0087 の実装)
@@ -358,6 +369,9 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 						status = "warn"
 					}
 					row(status, "allowlist", alPath, p.Line, p.Msg)
+				}
+				if l != nil {
+					ignoredRows(&out, "allowlist", alPath, l.Ignored)
 				}
 				list, alOK = l, l != nil
 				if l != nil && ranges != nil {

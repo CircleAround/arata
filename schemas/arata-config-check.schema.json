@@ -61,7 +61,7 @@
           "type": "string"
         },
         "code": {
-          "description": "機械が読む種類 (分かる行だけ。CHECK_IDLE = プロファイルに入っているが設定のせいで何も見ないチェック。ADR 0118。VOLUME_UNJUDGED = source_volume_drop が量を判定できないソース、SOURCE_UNREAD = どのチェックも読まないソース。ADR 0135)。開いた語彙",
+          "description": "機械が読む種類 (分かる行だけ。CHECK_IDLE = プロファイルに入っているが設定のせいで何も見ないチェック。ADR 0118。CONFIG_IGNORED = 書いてあるが読み込みが使わない行 (ADR 0139)。VOLUME_UNJUDGED = source_volume_drop が量を判定できないソース、SOURCE_UNREAD = どのチェックも読まないソース。ADR 0135)。開いた語彙",
           "type": "string"
         },
         "check": {
@@ -78,6 +78,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "key": {
+          "description": "code が CONFIG_IGNORED の行の、読み込みが使わない項目の場所 (例 sources[0].format。キーが null なら ~)",
+          "type": "string"
         }
       },
       "required": [

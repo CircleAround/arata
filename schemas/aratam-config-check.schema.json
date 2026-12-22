@@ -89,6 +89,14 @@
         "message": {
           "description": "人向けの文。文言は固定しない (機械で読まない)",
           "type": "string"
+        },
+        "line": {
+          "description": "設定ファイルの中の行 (code が CONFIG_IGNORED の行だけ)",
+          "type": "integer"
+        },
+        "key": {
+          "description": "code が CONFIG_IGNORED の行の、読み込みが使わない項目の場所 (キーが null なら ~。arata の ADR 0139)",
+          "type": "string"
         }
       },
       "required": [

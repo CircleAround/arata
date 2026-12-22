@@ -19,6 +19,7 @@ var allowedDeps = []string{
 	"github.com/CircleAround/arata/docs/ai",                 // LLM の system に埋め込む文書 (標準ライブラリだけに依存)
 	"github.com/CircleAround/arata/internal/aratamscaffold", // 設定の雛形の本文 (標準ライブラリだけに依存。arata repo init も使う。ADR 0059)
 	"github.com/CircleAround/arata/internal/codes",          // ログの code の一覧 (標準ライブラリだけに依存。ADR 0054)
+	"github.com/CircleAround/arata/internal/yamlkeys",       // 読み込みが使わない YAML の行を見つける (YAML の読み込みだけに依存。ADR 0139)
 	"github.com/CircleAround/arata/schemas",                 // 機械が読む出力の JSON Schema のファイル (標準ライブラリだけに依存。ADR 0054)
 	"gopkg.in/yaml.v3",
 	// bedrock プロバイダ (aratam 設計書 1 章で AWS SDK を使ってよいとしたもの)。Converse と、標準の認証チェーンが使う STS / SSO だけ
