@@ -2,6 +2,7 @@ package repoinit
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/CircleAround/arata/internal/checks"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/jsonschema/schematest"
+	"github.com/CircleAround/arata/schemas"
 )
 
 // 例の値はすべて架空 (CLAUDE.md「顧客の情報を書かない」)。
@@ -834,6 +836,34 @@ func TestDiffSchemaIsFixed(t *testing.T) {
 
 // exampleDir は見本。決まった架空の引数 (exampleParams) での出力そのもの (ADR 0059: 見本と雛形を二重に持たない)。
 const exampleDir = "../../examples/audit-repo"
+
+// TestSeedsPointToTheirSchema は、アカウントごとの 3 つのファイルが、1 行目で自分のスキーマの、一式の版のタグを指し、中身がそのスキーマに合うことを固定する。
+func TestSeedsPointToTheirSchema(t *testing.T) {
+	names := map[string]string{"arata.yaml": "config", "allowlist.yaml": "allowlist", "aratam.yaml": "aratam-config"}
+	n := 0
+	for _, f := range mustFiles(t, exampleParams()) {
+		name := names[filepath.Base(f.Path)]
+		if f.Kind != Seed || name == "" {
+			continue
+		}
+		n++
+		if !strings.HasPrefix(string(f.Body), schemas.EditorLine("v0.15.0", name)) || strings.Count(string(f.Body), "yaml-language-server") != 1 {
+			t.Errorf("%s: %.200s", f.Path, f.Body)
+		}
+		var v any
+		if err := yaml.Unmarshal(f.Body, &v); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schematest.Matches(t, name, b)
+	}
+	if n != 6 {
+		t.Errorf("%d files", n)
+	}
+}
 
 // TestExampleIsTheOutput は、見本 (examples/audit-repo) が、雛形から作った一式と 1 バイトも違わないことを固定する。
 // 雛形 (templates/) が正で、見本を手で直すとここで落ちる。雛形を直したら -update で見本を作り直し、PR に理由を書く。

@@ -16,6 +16,7 @@ import (
 	"github.com/CircleAround/arata/internal/checks"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/schemas"
 )
 
 // Descriptions はチェックの 1 行説明 (雛形のコメントに出す)。登録済みのチェックは全部ここに書く (テストで保証する)。
@@ -162,6 +163,7 @@ type Options struct {
 	Store        string // store (s3://バケット/prefix)。書くと、dir:// の例の行は出さない
 	Region       string // aws.region
 	Profile      string // aws.profile
+	Version      string // 書き出す arata の版。1 行目の、エディタ用のスキーマの URL に入る (リリースの版でなければ main)
 	// IPRangesPath と IPRangesNote は、ip_ranges (ADR 0095) のコメントの例のパスと、手順の 1 行。空なら ip-ranges.tsv と config init の手順
 	// (監査のリポジトリでは、直下のファイルと、取り直すワークフローの案内。repo init)。ip_ranges は書かない (書かなければ引かない)
 	IPRangesPath string
@@ -178,6 +180,7 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
 	cm := func(text, comment string) { w("%-48s # %s\n", text, comment) }
 	ctDelay, logsDelay := dur(config.DefaultIngestDelay[config.KindCloudTrailLookup]), dur(config.DefaultIngestDelay[config.KindCloudWatchLogs])
+	b.WriteString(schemas.EditorLine(o.Version, "config"))
 	w(`# arata の設定 (arata config init が書き出した雛形)。監査対象ごとに 1 ファイル。allowlist.yaml と一緒に git 管理する。
 #
 # arata は実行時に暗黙の既定を持たない: 実行されるのは profiles に書いたチェックだけ。
@@ -454,9 +457,10 @@ principals:
 //   - approved_at は today (UTC) の日付。期限 (expires) は付けない (監査が続く限り要る)
 //   - dynamic_source は書かない。principal_new_source が見るのは IAM ユーザーとロールで、外部アカウントそのものは対象でない
 //   - 既にある既知リストは、approve と同じ差し込み (ADR 0010) で末尾に足す。ほかの行は変えない
-func AuditAllowlist(src []byte, id, by string, today time.Time) ([]byte, string, error) {
+//   - 新しく作るときは、1 行目に、version のスキーマの URL を書く (schemas.EditorLine)。既にある既知リストには足さない
+func AuditAllowlist(src []byte, id, by string, today time.Time, version string) ([]byte, string, error) {
 	if len(strings.TrimSpace(string(src))) == 0 {
-		src = []byte(allowlistHeader)
+		src = []byte(schemas.EditorLine(version, "allowlist") + allowlistHeader)
 	}
 	return allowlist.AppendBytes(src, allowlist.NewEntry{Account: id, Note: AuditAccountNote, ApprovedBy: by, ApprovedAt: today.UTC().Format("2006-01-02")})
 }

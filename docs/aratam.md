@@ -452,7 +452,7 @@ finding を 1 件ずつ出す行に ID を出す。組み立ては `internal/not
 
 ## 4. 設定
 
-arata と同じく暗黙の既定を持たない。`aratam config init` で全項目を明示した雛形を出す。
+arata と同じく暗黙の既定を持たない。`aratam config init` で全項目を明示した雛形を出す。1 行目は、エディタが使うスキーマの URL (コメント。設計書 8 章の「決定:」)。
 
 ```yaml
 name: example                     # 通知に出す監査対象の名前 (report.json の name と違えば警告)

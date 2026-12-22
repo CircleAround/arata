@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/CircleAround/arata/v0.15.0/schemas/aratam-config.schema.json
 # aratam の設定 (aratam config init が書き出した雛形)。暗黙の既定は持たないので、全項目をここで明示する。
 # 使い方: arata run ... --out <dir> の後に aratam notify --in <dir> を実行する (docs/aratam.md)。
 

@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/CircleAround/arata/v0.15.0/schemas/config.schema.json
 # arata の設定 (arata config init が書き出した雛形)。監査対象ごとに 1 ファイル。allowlist.yaml と一緒に git 管理する。
 #
 # arata は実行時に暗黙の既定を持たない: 実行されるのは profiles に書いたチェックだけ。

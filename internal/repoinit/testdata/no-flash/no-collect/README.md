@@ -335,4 +335,6 @@ terraform -chdir=github plan
   arata の版だけを上げると、例えば表が許さない ack (high 以上など) は止まるのに、Actions から `force` で通す入力が無くなります
 - **`aws/<アカウント>/arata.yaml` は書き直されません**。新しい版で雛形が足した設定は、`arata config init --diff -c aws/<アカウント>/arata.yaml` に `missing_key` として出るので、手で足します。
   例: weekly の `silenced: true` (週次の報告と通知に「黙らせているもの」を出す。ADR 0068)
+- 同じ場所の `arata.yaml`・`allowlist.yaml`・`aratam.yaml` の 1 行目 (`# yaml-language-server: …`) は、エディタが補完と検査に使うスキーマの URL です。版を上げたら、URL の版も書き換えます
+  (`arata.yaml` の行が古ければ、同じ `--diff` に `schema_url` として出ます)。コメントなので監査には影響せず、要らなければ消せます
 - アカウントを足したら、1 の `AuditRoleArns`、4 の `ARATA_AUDIT_ROLE_ARNS` (同じ `gh secret set` で入れ直します)、足したアカウントの読み取り専用ロールと `arata init`、bot の招待も要ります

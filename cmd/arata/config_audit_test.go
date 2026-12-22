@@ -12,6 +12,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect/cloudtrail/cloudtrailtest"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/scaffold"
+	"github.com/CircleAround/arata/schemas"
 )
 
 // 監査する側のアカウント (架空)。acct (123456789012) が監査対象。
@@ -100,7 +101,7 @@ func TestConfigInitAuditAccountID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `# 既知リスト (arata config init が書き出した雛形)。人が承認したものだけを書く。arata.yaml と一緒に git 管理する。
+	want := schemas.EditorLine("", "allowlist") + `# 既知リスト (arata config init が書き出した雛形)。人が承認したものだけを書く。arata.yaml と一緒に git 管理する。
 # 主体の指定は arn (完全一致) / account (そのアカウントの全主体) / arn_pattern (glob) のどれか 1 つ。
 # 書き方と承認の手順: arata help ai approve
 principals:
