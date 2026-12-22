@@ -27,7 +27,7 @@ defaults:
     shell: bash     # -eo pipefail で動く
 
 env:
-  ARATA_VERSION: v0.15.0       # arata-audit.yml と同じ版 (PR の検査 arata-check.yml が揃っていることを確かめる)
+  ARATA_VERSION: v0.68.0       # arata-audit.yml と同じ版 (PR の検査 arata-check.yml が揃っていることを確かめる)
   ORGS_FILE: ip-orgs.tsv               # aws/<アカウント>/arata.yaml の ip_orgs: ../../ip-orgs.tsv が指すファイル
   BRANCH: arata-iporgs/update
   ISSUE_TITLE: '[arata-iporgs] IP の組織と国の表の更新'

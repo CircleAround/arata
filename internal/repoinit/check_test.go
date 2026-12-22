@@ -109,7 +109,7 @@ func TestCheckFilesPassesOnTheFreshSet(t *testing.T) {
 // 生成物の違い・無いファイル・残りもの (古いスクリプト、秘密の箱、手で作った .tf) は ng。
 func TestCheckFilesReportsDifferences(t *testing.T) {
 	dir, _, run := checkSet(t)
-	edit(t, filepath.Join(dir, workflowPaths[0]), "ARATA_VERSION: v0.15.0", "ARATA_VERSION: v0.14.0")
+	edit(t, filepath.Join(dir, workflowPaths[0]), "ARATA_VERSION: "+exampleParams().Version, "ARATA_VERSION: v0.14.0")
 	if err := os.Remove(filepath.Join(dir, ".gitignore")); err != nil {
 		t.Fatal(err)
 	}

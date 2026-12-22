@@ -10,7 +10,7 @@ import (
 )
 
 // exampleVersion は、見本の一式を書き出した版 (ワークフローの ARATA_VERSION)。
-const exampleVersion = "v0.15.0"
+const exampleVersion = "v0.68.0"
 
 // exampleRepo は見本の一式 (arata repo init の出力そのもの)。
 const exampleRepo = "../audit-repo"

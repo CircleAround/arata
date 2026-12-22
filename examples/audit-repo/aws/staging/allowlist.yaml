@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/CircleAround/arata/v0.15.0/schemas/allowlist.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/CircleAround/arata/v0.68.0/schemas/allowlist.schema.json
 # 既知リスト (arata config init が書き出した雛形)。人が承認したものだけを書く。arata.yaml と一緒に git 管理する。
 # 主体の指定は arn (完全一致) / account (そのアカウントの全主体) / arn_pattern (glob) のどれか 1 つ。
 # 書き方と承認の手順: arata help ai approve

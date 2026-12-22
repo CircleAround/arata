@@ -1,13 +1,13 @@
 # security-audit
 
 AWS のログを [arata](https://github.com/CircleAround/arata) で定時に監査し、aratam で Slack に通知するリポジトリです。
-この一式は `arata repo init` (arata v0.15.0) が書き出しました。
+この一式は `arata repo init` (arata v0.68.0) が書き出しました。
 
 ```sh
 arata repo init --owner example-org --repo security-audit --accounts prod,staging --audit-account 111122223333 --store-bucket example-arata-store --region ap-northeast-1 --alert-channel C0123456782 --schedule --collect-every 1h --out .
 ```
 
-- 手順の理由と、設定の点検のしかたは、arata のリポジトリの [examples/github-actions/README.md](https://github.com/CircleAround/arata/blob/v0.15.0/examples/github-actions/README.md) (以下「説明書」) にあります
+- 手順の理由と、設定の点検のしかたは、arata のリポジトリの [examples/github-actions/README.md](https://github.com/CircleAround/arata/blob/v0.68.0/examples/github-actions/README.md) (以下「説明書」) にあります
 - AI (LLM) に手伝わせるときは、`arata help ai runtime` と `arata help ai onboarding` を読ませます
 
 ## 入っているもの
@@ -42,7 +42,7 @@ GITHUB_TOKEN="$(gh auth token)" arata repo check --owner example-org --repo secu
 
 ### 1. AWS のスタックと、Slack アプリ
 
-arata のリポジトリの v0.15.0 のタグから、2 つのテンプレートを取得して置きます (説明書の「用意するもの」の 1 と 2)。
+arata のリポジトリの v0.68.0 のタグから、2 つのテンプレートを取得して置きます (説明書の「用意するもの」の 1 と 2)。
 
 ```sh
 # 実行の仕組み (OIDC プロバイダ・ストアのバケット・実行用ロール)。arata を動かす側のアカウントに 1 つ
