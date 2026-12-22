@@ -50,6 +50,8 @@ func TestHelpAI(t *testing.T) {
 		{[]string{"ai", "playbook", "access_denied"}, "playbook access_denied"},
 		{[]string{"help", "ai", "threats"}, "threats"},
 		{[]string{"ai", "threats", "wfx-loot-2026-11"}, "threats wfx-loot-2026-11"},
+		{[]string{"help", "ai", "config"}, "config"},
+		{[]string{"ai", "config", "user_inactive_access"}, "config user_inactive_access"},
 	} {
 		if code := c.run(tc.args...); code != 0 {
 			t.Fatalf("%v: exit %d %s", tc.args, code, c.stderr)

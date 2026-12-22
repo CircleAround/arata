@@ -2390,6 +2390,9 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   - 決定 (ADR 0137): `config` だけは出力でなく、設定ファイル (arata.yaml) のスキーマ (`schemas/config.schema.json`)。項目の説明・既定値・範囲は設定の型のタグに書き、雛形のコメントも同じ説明から作る。
     知らないキーを断る閉じた形。`default` は書かないときに効く値だけに付け、書かなければ見ない項目は `x-arata-unset` に動きを文で、雛形が書く勧める値は `x-arata-template` に置く (0014)。
     `config check` が通る設定はスキーマにも合う (例外は 3 つ。ADR 0137 の 5 節)。逆は求めず、項目どうしの規則は `config check` だけが見る
+  - 決定: 設定の項目の一覧は、このスキーマから作る (手書きの一覧は持たない)。`arata help ai config` は読み方・最上位の項目・節の一覧、`arata help ai config <節>` はその節の表
+    (項目は 400 を超え、1 トピック 150 行の目安 (ADR 0012) に収まらないので、playbook と同じく分ける)。`docs/config.md` は同じ関数で全部の節を 1 ファイルに並べ、ずれたらテストが落ちる。
+    雛形が書く値は「書かないとき」の列に出さず、説明の後ろに「既定ではない」と添える (0014)
   - **`review` と `config init --diff` は、最上位が配列のまま版 1 として固定した** (`schema` / `schema_version` の項目は無い)。オブジェクトで包むのは互換を壊す変更で、
     `review --format json` は playbook が LLM に読ませている。包むのは、ほかの理由でその出力の版を上げるときに一緒に行う。これから足す出力は、最上位を必ずオブジェクトにする
   - `arata config check --format json` (`arata-config-check`): text と同じ行を `rows` (`status`・`item`・`path`・`line`・`message`) に出す。text の「ファイル:行」は `path` と `line` に分かれる。

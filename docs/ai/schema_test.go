@@ -8,7 +8,7 @@ import (
 	"github.com/CircleAround/arata/internal/jsonschema/schematest"
 )
 
-var update = flag.Bool("update", false, "スキーマのゴールデン (schemas/help-ai.schema.json) を更新する")
+var update = flag.Bool("update", false, "ゴールデン (schemas/help-ai.schema.json・docs/config.md) を更新する")
 
 // arata help ai --format json の型から作ったスキーマを、schemas/ のファイルで固定する (ADR 0054)。
 func TestDocSchemaIsFixed(t *testing.T) {
@@ -21,6 +21,13 @@ func TestEveryDocConforms(t *testing.T) {
 	topics := append([]Topic(nil), Topics...)
 	for _, name := range PlaybookNames() {
 		tp, err := Lookup("playbook " + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		topics = append(topics, tp)
+	}
+	for _, name := range ConfigSections() {
+		tp, err := Lookup("config " + name)
 		if err != nil {
 			t.Fatal(err)
 		}
