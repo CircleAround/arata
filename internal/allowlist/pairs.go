@@ -24,15 +24,15 @@ import (
 // (外部アカウントが自アカウントのロールを引き受ける) にだけ効き、caller / caller_pattern の項目は内部の向きにだけ効く。
 // ロール側の記録には呼び出した主体が残らないので、内向きはアカウントで当てる。外部アカウントを主体として承認しない
 type PairEntry struct {
-	Caller        string   `yaml:"caller"`
-	CallerPattern string   `yaml:"caller_pattern"`
-	CallerAccount string   `yaml:"caller_account"`
-	Roles         []string `yaml:"roles"`
-	RequireMFA    *bool    `yaml:"require_mfa"`
-	Note          string   `yaml:"note"`
-	ApprovedBy    string   `yaml:"approved_by"`
-	ApprovedAt    string   `yaml:"approved_at"`
-	Expires       string   `yaml:"expires"`
+	Caller        string   `yaml:"caller" desc:"呼び出し元の ARN (完全一致。自アカウントの主体。root は書けない)。caller・caller_pattern・caller_account のどれか 1 つだけを書く" unset:"caller_pattern か caller_account に書く (どれか 1 つが必須)" pattern:"@caller"`
+	CallerPattern string   `yaml:"caller_pattern" desc:"呼び出し元の ARN の glob。アカウントと種類は固定する (例 arn:aws:iam::123456789012:role/ops-*)" unset:"caller か caller_account に書く (どれか 1 つが必須)" pattern:"@callerPattern"`
+	CallerAccount string   `yaml:"caller_account" desc:"内向きの引き受けの、呼び出し元の外部アカウント ID (12 桁。引用符で囲む。ADR 0121)" unset:"caller か caller_pattern に書く (どれか 1 つが必須)" pattern:"@account"`
+	Roles         []string `yaml:"roles" desc:"引き受けるロールの名前の glob (ARN の role/ より後ろ)。* だけは書けない" pattern:"@roleGlob" jsonschema:"required"`
+	RequireMFA    *bool    `yaml:"require_mfa" desc:"true なら、MFA ありと確かめられた引き受けだけを既知とする。false なら、MFA なし・不明も既知とする" jsonschema:"required"`
+	Note          string   `yaml:"note" desc:"この引き受けが通常の業務である理由" jsonschema:"required"`
+	ApprovedBy    string   `yaml:"approved_by" desc:"承認した人 (短い名前。メールアドレスや氏名は書かない)" unset:"記録しない"`
+	ApprovedAt    string   `yaml:"approved_at" desc:"承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない" unset:"記録しない"`
+	Expires       string   `yaml:"expires" desc:"承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたらまた報告される" unset:"期限なし" pattern:"@date"`
 
 	expires time.Time
 	pattern *regexp.Regexp

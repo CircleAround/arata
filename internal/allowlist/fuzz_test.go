@@ -76,6 +76,7 @@ func FuzzParse(f *testing.F) {
 			}
 			return
 		}
+		schemaInput.Accepts(t, b) // Parse が通す既知リストは、スキーマにも合う (ADR 0137)
 		for i := range l.Principals {
 			e := &l.Principals[i]
 			n := 0

@@ -1,0 +1,21 @@
+# スキーマのテスト用: bot の方式で、全部の項目を書いたもの (値は架空。schema_test.go)
+name: example
+max_age: 26h
+urgent_severity: high
+on_quiet: short
+timezone: Asia/Tokyo
+llm:
+  provider: bedrock
+  model: us.example.model-v1
+  region: us-east-1
+  profile: aratam-llm
+  timeout: 120s
+  command: /usr/local/bin/claude
+  context_file: aratam-context.md
+slack:
+  bot_token_env: ARATAM_SLACK_BOT_TOKEN
+  channel: C0123456789
+  urgent_channel: C0123456780
+  urgent_mention: "<!channel>"
+  format: blocks
+  details: thread

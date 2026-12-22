@@ -18,11 +18,11 @@ import (
 //   - 効くのは login_bruteforce (平常帯の下限と new_top_ip) と rate_limited_ip (下限と理由) だけ。endpoint_abuse・probe_paths には効かせない
 //   - 広すぎる範囲 (IPv4 は /24、IPv6 は /48 より広い) は、run は受け付けるが config check が warn にし、approve は書かない (SharedCIDRTooBroad)
 type SharedSourceEntry struct {
-	CIDR       string `yaml:"cidr"`
-	Note       string `yaml:"note"`
-	ApprovedBy string `yaml:"approved_by"`
-	ApprovedAt string `yaml:"approved_at"`
-	Expires    string `yaml:"expires"`
+	CIDR       string `yaml:"cidr" desc:"送信元の範囲 (CIDR)。IPv4 は /24、IPv6 は /48 より広いと config check が警告する" pattern:"@cidr" jsonschema:"required"`
+	Note       string `yaml:"note" desc:"なぜ人が多いのか (学校・会場・社内の回線など)" jsonschema:"required"`
+	ApprovedBy string `yaml:"approved_by" desc:"承認した人 (短い名前。メールアドレスや氏名は書かない)" unset:"記録しない"`
+	ApprovedAt string `yaml:"approved_at" desc:"承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない" unset:"記録しない"`
+	Expires    string `yaml:"expires" desc:"承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら普通の送信元に戻る" unset:"期限なし" pattern:"@date"`
 
 	expires time.Time
 	net     *net.IPNet

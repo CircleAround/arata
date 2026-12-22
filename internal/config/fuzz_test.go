@@ -130,8 +130,8 @@ func FuzzLoad(f *testing.F) {
 			}
 			return
 		}
-		// Load が通す設定は、スキーマにも合う (例外は asRead に書いた 3 つだけ。ADR 0137)
-		checkSchemaAccepts(t, path)
+		// Load が通す設定は、スキーマにも合う (例外は schematest.Input の asRead と logsOnlyFields の 3 つだけ。ADR 0137)
+		schemaInput.Accepts(t, b)
 		if cfg.Store.Scheme != "dir" && cfg.Store.Scheme != "s3" {
 			t.Fatalf("store を検証せずに受け入れた: %+v", cfg.Store)
 		}

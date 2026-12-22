@@ -21,12 +21,12 @@ import (
 //   - note は必須。行き先を既知にするのは「このアカウントに入るのは通常業務」という判断で、理由 (契約・受託の内容) の無い項目は後から外せない
 //   - 同じアカウントの項目は複数書ける (ロールごとに理由と期限を分けられる)。期限内の項目が 1 つでも一致すれば既知
 type DestinationEntry struct {
-	Account    string   `yaml:"account"`
-	Roles      []string `yaml:"roles"`
-	Note       string   `yaml:"note"`
-	ApprovedBy string   `yaml:"approved_by"`
-	ApprovedAt string   `yaml:"approved_at"`
-	Expires    string   `yaml:"expires"`
+	Account    string   `yaml:"account" desc:"行き先のアカウント ID (12 桁。引用符で囲む)" pattern:"@account" jsonschema:"required"`
+	Roles      []string `yaml:"roles" desc:"行き先のロールの名前の glob (ARN の role/ より後ろ。例 [ReadOnly, ops-*])" unset:"アカウントのすべてのロール" pattern:"@roleGlob"`
+	Note       string   `yaml:"note" desc:"このアカウントに入るのが通常の業務である理由" jsonschema:"required"`
+	ApprovedBy string   `yaml:"approved_by" desc:"承認した人 (短い名前。メールアドレスや氏名は書かない)" unset:"記録しない"`
+	ApprovedAt string   `yaml:"approved_at" desc:"承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない" unset:"記録しない"`
+	Expires    string   `yaml:"expires" desc:"承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。契約の終わりに合わせる。過ぎたらまた報告される" unset:"期限なし" pattern:"@date"`
 
 	expires time.Time
 	roles   []*regexp.Regexp

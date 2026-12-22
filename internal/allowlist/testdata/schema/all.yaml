@@ -1,0 +1,72 @@
+# スキーマのテスト用: 既知リストの全部の項目を書いたもの (値は架空。schema_test.go)
+principals:
+  - arn: arn:aws:iam::123456789012:role/github-actions-deploy
+    note: デプロイのロール
+    approved_by: alice
+    approved_at: 2026-10-21
+    expires: 2026-12-31
+    tags: [deploy]
+    expected_denied: ["logs:StartQuery", "logs:Get*"]
+    dynamic_source: true
+  - account: "111122223333"
+  - arn_pattern: arn:aws:iam::123456789012:role/github-actions-*
+source_ips:
+  - cidr: 203.0.113.0/24
+    note: 本社オフィス
+admin_users: [113, "2048"]
+secrets_access:
+  - principal: arn:aws:iam::123456789012:role/example-app-task
+    secrets: ["prod/app/*"]
+  - principal_pattern: arn:aws:iam::123456789012:role/example-app-prod-AppTaskDefExecutionRole1A2B3C4D-*
+    secrets: ["/example-app/prod/secrets/*"]
+    bulk: exempt
+    note: 起動時に ECS が読む
+assume_destinations:
+  - account: "111122223333"
+    roles: ["ReadOnly", "ops-*"]
+    note: 運用を受託しているアカウント
+    approved_by: alice
+    approved_at: 2026-11-13
+    expires: 2027-03-31
+assume_pairs:
+  - caller: arn:aws:iam::123456789012:user/alice
+    roles: ["cdk-hnb659fds-deploy-role-*"]
+    require_mfa: false
+    note: cdk deploy
+    approved_by: alice
+    approved_at: 2026-12-09
+    expires: 2027-03-31
+  - caller_pattern: arn:aws:iam::123456789012:role/ops-*
+    roles: [ops-admin]
+    require_mfa: true
+    note: 運用のロール
+  - caller_account: "111122223333"
+    roles: [partner-developers]
+    require_mfa: false
+    note: 取引先の社員のスイッチロール
+oidc_subjects:
+  - provider: token.actions.githubusercontent.com
+    role: arn:aws:iam::123456789012:role/github-actions-deploy
+    repo: example-org/example-repo
+    refs: ["refs/heads/main", "*"]
+    environments: ["production"]
+    pull_request: true
+    hours: ["18:00-19:00"]
+    source_ips: ["203.0.113.0/24"]
+    note: 本番のデプロイ
+    approved_by: alice
+    approved_at: 2026-11-14
+    expires: 2027-03-31
+shared_sources:
+  - cidr: 198.51.100.0/24
+    note: 試験の会場
+    approved_by: alice
+    approved_at: 2026-11-28
+    expires: 2026-12-20
+client_fingerprints:
+  - ja4: t13d311100_eeeeeeeeeeee_ffffffffffff
+    families: [browser]
+    note: 表示の監視
+    approved_by: alice
+    approved_at: 2026-12-05
+    expires: 2027-06-05
