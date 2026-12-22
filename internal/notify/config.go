@@ -22,47 +22,47 @@ import (
 
 // Config は aratam.yaml (aratam 設計書 4 章)。arata と同じく暗黙の既定を持たず、`aratam config init` の雛形で全項目を明示する。
 type Config struct {
-	Name           string `yaml:"name"`
-	MaxAge         string `yaml:"max_age"`
-	UrgentSeverity string `yaml:"urgent_severity"`
-	OnQuiet        string `yaml:"on_quiet"`
+	Name           string `yaml:"name" desc:"通知に出す監査対象の名前 (report.json の name と違えば警告)" jsonschema:"required"`
+	MaxAge         string `yaml:"max_age" desc:"report.json がこれより古ければ「実行されていない」と緊急用に通知する" pattern:"@duration" template:"26h" jsonschema:"required"`
+	UrgentSeverity string `yaml:"urgent_severity" desc:"この重大度以上 (critical | high | medium | low) の新規・変化・再発は緊急用に送る" template:"high" jsonschema:"required,enum=@severity"`
+	OnQuiet        string `yaml:"on_quiet" desc:"新規・変化・再発が無く、取れなかったソースも無いとき。short = 1 行だけ送る | silent = 送らない" template:"short" jsonschema:"required,enum=@onQuiet"`
 	// Timezone は通知に出す時刻のタイムゾーン (IANA 名。例 Asia/Tokyo)。空なら UTC (aratam 設計書 4-3 章)。
-	Timezone string      `yaml:"timezone"`
-	LLM      LLMConfig   `yaml:"llm"`
-	Slack    SlackConfig `yaml:"slack"`
+	Timezone string      `yaml:"timezone" desc:"通知に出す時刻のタイムゾーン (IANA 名。例 Asia/Tokyo)。表示だけを変える。日付だけの値 (日次集計の日、期間レポートの期間) は UTC の日のまま" default:"UTC" pattern:"@timezone"`
+	LLM      LLMConfig   `yaml:"llm" desc:"要約に使う LLM" jsonschema:"required"`
+	Slack    SlackConfig `yaml:"slack" desc:"通知先の Slack。送り方は bot トークンか、非推奨の Incoming Webhook のどちらか 1 つ" jsonschema:"required"`
 
 	path string // 読んだ設定ファイルのパス (context_file の相対パスの基準)
 }
 
 // LLMConfig は要約に使う LLM。
 type LLMConfig struct {
-	Provider string `yaml:"provider"`
-	Model    string `yaml:"model"`
-	Region   string `yaml:"region"`
-	Profile  string `yaml:"profile"`
-	Timeout  string `yaml:"timeout"`
+	Provider string `yaml:"provider" desc:"bedrock | claude-cli | none (後続で openai-api)。none は LLM を呼ばず report.md を整形して送る" template:"none" jsonschema:"required,enum=@provider"`
+	Model    string `yaml:"model" desc:"bedrock: 推論プロファイル ID (必須)。claude-cli: 空なら claude の既定のモデル" unset:"bedrock では誤り (必須)。claude-cli では claude の既定のモデル"`
+	Region   string `yaml:"region" desc:"bedrock: リージョン (必須。例 us-east-1)" unset:"bedrock では誤り (必須)"`
+	Profile  string `yaml:"profile" desc:"bedrock: AWS の名前付きプロファイル。空なら標準の認証チェーン" unset:"標準の認証チェーンを使う"`
+	Timeout  string `yaml:"timeout" desc:"LLM 呼び出し 1 回の時間切れ。失敗時の再試行は 1 回まで" unset:"provider が none のほかは誤り (必須)" template:"120s"`
 	// Command は claude-cli の実行ファイル (空なら PATH から claude を探す。cron の PATH が狭いときに絶対パスで書く)。
-	Command string `yaml:"command"`
+	Command string `yaml:"command" desc:"claude-cli: claude の実行ファイル。空なら PATH から探す (cron の PATH が狭いなら絶対パスで書く)" unset:"PATH の claude を使う"`
 	// ContextFile は利用者が書いた「この監査対象の前提」(Markdown) のパス。LLM の system に足す (provider: none では使わない)。
 	// 相対パスは設定ファイルのディレクトリ基準。空なら使わない (ADR 0024)。
-	ContextFile string `yaml:"context_file"`
+	ContextFile string `yaml:"context_file" desc:"この監査対象の前提 (Markdown。決済画面はリクエストが多い、など) のパス。LLM に参考として渡す。空なら使わない。相対パスは設定ファイル基準。16 KiB まで" unset:"前提を渡さない"`
 }
 
 // SlackConfig は通知先。送り方は Incoming Webhook か bot トークン (chat.postMessage) のどちらか 1 つ (aratam 設計書 4-1 章)。
 // Webhook の URL と bot トークンは秘密なので、設定ファイルには環境変数の名前だけを書く。チャンネル ID は秘密ではないので値を書く。
 type SlackConfig struct {
-	WebhookEnv       string `yaml:"webhook_env"`
-	UrgentWebhookEnv string `yaml:"urgent_webhook_env"`
+	WebhookEnv       string `yaml:"webhook_env" desc:"通常用の Webhook URL を入れる環境変数の名前" unset:"bot の方式を使う (bot_token_env と channel を書く)" pattern:"@envName"`
+	UrgentWebhookEnv string `yaml:"urgent_webhook_env" desc:"緊急用の Webhook URL を入れる環境変数の名前" unset:"緊急の通知も webhook_env に送り、冒頭に urgent_mention を付ける" pattern:"@envName"`
 	// BotTokenEnv は bot トークン (xoxb-...) を入れる環境変数の名前。
-	BotTokenEnv string `yaml:"bot_token_env"`
+	BotTokenEnv string `yaml:"bot_token_env" desc:"bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない" unset:"Webhook の方式を使う (webhook_env が要る)" template:"ARATAM_SLACK_BOT_TOKEN" pattern:"@envName"`
 	// Channel / UrgentChannel は通常用・緊急用のチャンネル ID (名前ではない)。UrgentChannel が空なら Channel に送り、冒頭に UrgentMention を付ける。
-	Channel       string `yaml:"channel"`
-	UrgentChannel string `yaml:"urgent_channel"`
-	UrgentMention string `yaml:"urgent_mention"`
+	Channel       string `yaml:"channel" desc:"必須。通常用のチャンネル ID (例 C0123456789。名前ではなく ID)" unset:"bot の方式では誤り (必須)" pattern:"@channelID"`
+	UrgentChannel string `yaml:"urgent_channel" desc:"緊急用のチャンネル ID。空にすると channel に送り、冒頭に urgent_mention を付ける" unset:"緊急の通知も channel に送り、冒頭に urgent_mention を付ける" pattern:"@channelID"`
+	UrgentMention string `yaml:"urgent_mention" desc:"緊急用を通常用に送るときのメンション (空なら付けない)" unset:"メンションを付けない" template:"<!channel>"`
 	// Format は通知の書式。blocks = Block Kit / text = mrkdwn の本文だけ (v0.3.0 までの書式)。ADR 0029
-	Format string `yaml:"format"`
+	Format string `yaml:"format" desc:"blocks = Block Kit (見出し・件数・まず対応・まとめて確認) | text = mrkdwn の本文だけ (v0.3.0 までの書式)" template:"blocks" jsonschema:"required,enum=@format"`
 	// Details は詳細の送り方。inline = 1 通にまとめる / thread = 1 通目のスレッドへの返信に詳細を送る (bot の方式だけ)。空なら inline (ADR 0093)
-	Details string `yaml:"details"`
+	Details string `yaml:"details" desc:"thread = 1 通目にまず対応と確認推奨の概要、詳細は 1 通目のスレッドへの返信 (3 通まで。bot の方式だけ) | inline = 1 通にまとめる (書かなければ inline)" default:"inline" template:"thread" jsonschema:"enum=@details"`
 }
 
 // 詳細の送り方 (slack.details。ADR 0093)。

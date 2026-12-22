@@ -16,12 +16,12 @@ import (
 //   - JA4 と名乗りの系統の組で外す。families を省くと全部の系統 (同じ JA4 の道具が別の系統を名乗る誤報も外す)
 //   - ja4 と note は必須。ja4 は JA4 の全体 (完全一致)、a 部と b 部 (`<a>_<b>`)、b 部だけ (`*_<b>`) (ADR 0100 の追記。束で数えるので外すのも束で)。expires は任意で、期限日の終わりまで有効 (ほかの節と同じ)
 type ClientFingerprintEntry struct {
-	JA4        string   `yaml:"ja4"`
-	Families   []string `yaml:"families"`
-	Note       string   `yaml:"note"`
-	ApprovedBy string   `yaml:"approved_by"`
-	ApprovedAt string   `yaml:"approved_at"`
-	Expires    string   `yaml:"expires"`
+	JA4        string   `yaml:"ja4" desc:"JA4 の全体、a 部と b 部 (<a>_<b>)、b 部だけ ('*_<b>') のどれか" pattern:"@ja4" jsonschema:"required"`
+	Families   []string `yaml:"families" desc:"外す名乗りの系統の名前 (設定の checks.client_mismatch.families の name)" unset:"すべての系統で外す" pattern:"@familyName"`
+	Note       string   `yaml:"note" desc:"どの正規の道具か" jsonschema:"required"`
+	ApprovedBy string   `yaml:"approved_by" desc:"承認した人 (短い名前。メールアドレスや氏名は書かない)" unset:"記録しない"`
+	ApprovedAt string   `yaml:"approved_at" desc:"承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない" unset:"記録しない"`
+	Expires    string   `yaml:"expires" desc:"承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたらまた報告される" unset:"期限なし" pattern:"@date"`
 
 	expires time.Time
 }

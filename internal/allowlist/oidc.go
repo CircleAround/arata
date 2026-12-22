@@ -25,18 +25,18 @@ import (
 //   - note は必須。expires は期限日の終わりまで有効 (assume_destinations と同じ)
 //   - 同じ引き受けに一致する期限内の項目が 1 つでもあれば既知。一致するものが全部期限切れなら expired
 type OIDCSubjectEntry struct {
-	Provider     string   `yaml:"provider"`
-	Role         string   `yaml:"role"`
-	Repo         string   `yaml:"repo"`
-	Refs         []string `yaml:"refs"`
-	Environments []string `yaml:"environments"`
-	PullRequest  bool     `yaml:"pull_request"`
-	Hours        []string `yaml:"hours"`
-	SourceIPs    []string `yaml:"source_ips"`
-	Note         string   `yaml:"note"`
-	ApprovedBy   string   `yaml:"approved_by"`
-	ApprovedAt   string   `yaml:"approved_at"`
-	Expires      string   `yaml:"expires"`
+	Provider     string   `yaml:"provider" desc:"プロバイダの名前 (ARN の oidc-provider/ より後ろ。例 token.actions.githubusercontent.com)" pattern:"@oidcProvider" jsonschema:"required"`
+	Role         string   `yaml:"role" desc:"引き受けるロールの ARN (完全一致)" pattern:"@oidcRole" jsonschema:"required"`
+	Repo         string   `yaml:"repo" desc:"組織/リポジトリ (完全一致。例 example-org/example-repo)。GitHub (token.actions.githubusercontent.com) だけ" unset:"GitHub では誤り (必須)。ほかのプロバイダでは書けない" pattern:"@githubRepo"`
+	Refs         []string `yaml:"refs" desc:"許すブランチ・タグの glob (例 [refs/heads/main, refs/tags/v*]。全部なら *)。GitHub (token.actions.githubusercontent.com) だけ" unset:"ブランチ・タグでは許さない (GitHub では refs・environments・pull_request のどれかが必須)" pattern:"@refGlob"`
+	Environments []string `yaml:"environments" desc:"許す environment の名前 (完全一致。例 [production])。GitHub (token.actions.githubusercontent.com) だけ" unset:"environment では許さない (GitHub では refs・environments・pull_request のどれかが必須)" pattern:"@githubEnv"`
+	PullRequest  bool     `yaml:"pull_request" desc:"pull request の実行からの引き受けを許すか。GitHub (token.actions.githubusercontent.com) だけ" default:"false"`
+	Hours        []string `yaml:"hours" desc:"許す時間帯 (UTC の HH:MM-HH:MM。例 [18:00-19:00]。日をまたいでよい)。外の引き受けは medium" unset:"どの時間帯も許す" pattern:"@hours"`
+	SourceIPs    []string `yaml:"source_ips" desc:"許す送信元の CIDR (自前のランナーなど)。外からの引き受けは medium" unset:"どの送信元も許す" pattern:"@cidr"`
+	Note         string   `yaml:"note" desc:"何の入り口か" jsonschema:"required"`
+	ApprovedBy   string   `yaml:"approved_by" desc:"承認した人 (短い名前。メールアドレスや氏名は書かない)" unset:"記録しない"`
+	ApprovedAt   string   `yaml:"approved_at" desc:"承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない" unset:"記録しない"`
+	Expires      string   `yaml:"expires" desc:"承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたらまた報告される" unset:"期限なし" pattern:"@date"`
 
 	expires time.Time
 	refs    []*regexp.Regexp

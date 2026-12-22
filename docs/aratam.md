@@ -483,6 +483,11 @@ slack:
   urgent_webhook_env: ""          # 緊急用。空なら通常用に送り、冒頭にメンションを付ける
 ```
 
+決定 (arata の ADR 0137): 設定の JSON Schema は `aratam schema aratam-config` (`schemas/aratam-config.schema.json`) で出る。`internal/notify` の設定の型のタグから、テストで作る
+(`go test ./internal/notify -run TestConfigSchema -update`)。aratam のバイナリにはスキーマの生成器をつながない (依存の許可リスト)。
+- 雛形 (`internal/aratamscaffold/scaffold.yaml`) は手で書くファイルのまま残す。各項目のコメントと型のタグの説明が同じ文であること、雛形が書く値がタグの `template` (勧める値) と同じことを、テストが確かめる
+- `llm.timeout` は `provider: none` では検証しない (今の動き) ので、スキーマも形を縛らない。ほかの provider での誤りは `aratam config check` が見つける
+
 - bot トークン (と、非推奨の Webhook の URL) は秘密なので設定ファイルに書かせない (環境変数の名前だけを書く。4-2 章)。チャンネル ID は秘密ではないので値を書く。
 
 決定 (実装順 1):

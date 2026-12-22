@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 )
 
 // 版 1 で持つスキーマ。足したらここにも足す (ファイルを置き忘れた・消したことに気づく)。
-var want = []string{"arata-config-check", "arata-role-params", "aratam-config-check", "aratam-doctor", "aratam-dry-run", "config", "config-diff", "doctor", "help-ai", "log", "profiles", "purge-user-ip", "rebuild", "repo-check", "repo-diff", "report", "report-period", "review", "triage-result"}
+var want = []string{"allowlist", "arata-config-check", "arata-role-params", "aratam-config", "aratam-config-check", "aratam-doctor", "aratam-dry-run", "config", "config-diff", "doctor", "help-ai", "log", "profiles", "purge-user-ip", "rebuild", "repo-check", "repo-diff", "report", "report-period", "review", "triage-result"}
 
 func TestNames(t *testing.T) {
 	got := Names()
@@ -45,8 +46,8 @@ func TestEverySchemaHasTheAgreedHeader(t *testing.T) {
 			t.Errorf("%s: title %q", name, head.Title)
 		}
 		// 開いた形: 足した項目で、古いスキーマの検証が落ちないようにする。
-		// config だけは人が書く入力のスキーマで、閉じた形にする (設定の読み込みも、知らないキーを誤りにする。ADR 0137)
-		if name == "config" {
+		// 人が書く入力 (config・allowlist・aratam-config) のスキーマだけは、閉じた形にする (読み込みも、知らないキーを誤りにする。ADR 0137)
+		if slices.Contains([]string{"config", "allowlist", "aratam-config"}, name) {
 			if !bytes.Contains(b, []byte(`"additionalProperties": false`)) {
 				t.Errorf("%s: the schema of the input must be closed", name)
 			}
@@ -77,7 +78,7 @@ func TestWrite(t *testing.T) {
 	}
 	for _, bad := range []string{"none", "../schemas", "report.schema.json", "report/"} {
 		err := Write(&bytes.Buffer{}, bad)
-		if err == nil || !strings.Contains(err.Error(), "arata-config-check, arata-role-params, aratam-config-check") {
+		if err == nil || !strings.Contains(err.Error(), "allowlist, arata-config-check, arata-role-params, aratam-config, aratam-config-check") {
 			t.Errorf("%q: want an error that lists the names, got %v", bad, err)
 		}
 	}

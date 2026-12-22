@@ -40,6 +40,7 @@ AWS のログと設定を定期的に改め、**前回から新しく発生し�
 公開された攻撃の事例ごとに、どの段階が arata のどのチェックで見え、どの段階は見えないかは [docs/threats.md](docs/threats.md) (`arata help ai threats`。出典の URL 付き)。
 チェックが skip される・解釈率が低いなど、記録が足りないときは `arata help ai logs` (チェックと記録の対応表、ログの出し方) を読ませる。
 設定ファイルの項目 (型と範囲・書かないときの動き・説明) は [docs/config.md](docs/config.md)。LLM には `arata help ai config` と、直す節の `arata help ai config <節>` を読ませる。
+エディタの補完には、人が書くファイルの JSON Schema を使える (`arata schema config` = arata.yaml、`allowlist` = allowlist.yaml、`aratam-config` = aratam.yaml)。
 GitHub Actions で動かす利用者の環境 (リポジトリの設定・OIDC の信頼・secrets) を作る・見直すときは `arata help ai runtime` を読ませる (チェックリスト。設定を変えるのは人)。
 
 ## 通知 (aratam)

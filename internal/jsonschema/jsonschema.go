@@ -144,7 +144,9 @@ func Generate(v any, o Options) ([]byte, error) {
 	if t.Kind() == reflect.Struct && t != timeType {
 		// 最上位の構造体は $defs に置かず、その場に書く
 		if o.YAML {
-			root, err = g.yamlObject(t)
+			if root, err = g.yamlObject(t); err == nil && len(root.Required) == 0 {
+				root.Type = []string{"object", "null"} // 必須の項目が無ければ、空のファイルも読める
+			}
 		} else if err = unsupported(t); err == nil {
 			root, err = g.object(t)
 		}

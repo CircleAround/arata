@@ -15,6 +15,13 @@ const GitHubOIDCProvider = "token.actions.githubusercontent.com"
 // OIDCProviderUnparsed は、プロバイダの名前が決まった形でないときに代わりに使う値 (名前には `.` が要るので、実在の名前と重ならない)。
 const OIDCProviderUnparsed = "unparsed"
 
+// 名前の形 (既知リストの oidc_subjects の検証と、そのスキーマが同じものを使う)。プロバイダの名前には、このほかに `.` が要る。
+const (
+	OIDCProviderPattern      = `^[A-Za-z0-9][A-Za-z0-9._/:-]{0,254}\z`
+	GitHubRepoPattern        = `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}\z`
+	GitHubEnvironmentPattern = `^[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,253}[A-Za-z0-9._-])?\z`
+)
+
 // sub の形 (data.oidc_sub_form)。
 const (
 	OIDCSubGitHub   = "github"   // GitHub の決まった形として読めた
@@ -34,15 +41,15 @@ const MaxOIDCSub = 512
 
 var (
 	// プロバイダの名前はホスト名 (とパス)。`.` を 1 つ以上含む
-	oidcProviderRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:-]{0,254}\z`)
+	oidcProviderRe    = regexp.MustCompile(OIDCProviderPattern)
 	oidcProviderARNRe = regexp.MustCompile(`^arn:aws[a-z-]*:iam::([0-9]{12}):oidc-provider/(.+)\z`)
 	// GitHub が組織 (利用者) とリポジトリの名前に許す文字
-	githubRepoRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}\z`)
+	githubRepoRe = regexp.MustCompile(GitHubRepoPattern)
 	githubSubRe  = regexp.MustCompile(`^repo:([A-Za-z0-9][A-Za-z0-9-]{0,38})(?:@([0-9]{1,20}))?/([A-Za-z0-9._-]{1,100})(?:@([0-9]{1,20}))?:(.+)\z`)
 	// ref は refs/ で始まり、英数字と `._/@+=-` だけ (git が許す文字はもっと広いが、通知にそのまま出す値なので絞る。外れたら「読めない」)
 	gitRefRe = regexp.MustCompile(`^refs/[A-Za-z0-9._/@+=-]{1,250}\z`)
 	// environment の名前は英数字と `._-`、途中の空白
-	githubEnvRe = regexp.MustCompile(`^[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,253}[A-Za-z0-9._-])?\z`)
+	githubEnvRe = regexp.MustCompile(GitHubEnvironmentPattern)
 	runIDRe     = regexp.MustCompile(`(?:^|\s)md/run_id#([0-9]{1,20})(?:\s|\z)`)
 )
 

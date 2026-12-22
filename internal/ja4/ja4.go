@@ -49,9 +49,14 @@ var (
 	bPattern  = regexp.MustCompile(`^\*_[0-9a-f]{12}$`)
 )
 
+// ListPattern は一覧の書き方の 3 つを合わせた形 (検証と、既知リストのスキーマが使う)。
+const ListPattern = `^([tqd][0-9a-z]{2}[di][0-9]{4}[0-9a-z]{2}_[0-9a-f]{12}(_[0-9a-f]{12})?|\*_[0-9a-f]{12})$`
+
+var listPattern = regexp.MustCompile(ListPattern)
+
 // ValidPattern は s が一覧の書き方のどれかか。
 func ValidPattern(s string) bool {
-	return Valid(s) || abPattern.MatchString(s) || bPattern.MatchString(s)
+	return listPattern.MatchString(s)
 }
 
 // MatchPattern は JA4 の fp が一覧の書き方 pattern に当たるか。どちらかの形が違えば当たらない。

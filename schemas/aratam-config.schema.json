@@ -1,0 +1,267 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:arata:schema:aratam-config:1",
+  "title": "aratam-config",
+  "description": "aratam の設定ファイル (aratam.yaml) の書き方。エディタの補完と、書き間違いの早い発見に使う。ここに合っても、項目どうしの規則 (provider ごとに要る項目、Slack への送り方は 1 つだけ、など) は aratam config check だけが確かめる。default は書かないときに効く値、x-arata-unset は default で表せない、書かないときの動き、x-arata-template は aratam config init が書く勧める値 (既定ではない)",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "通知に出す監査対象の名前 (report.json の name と違えば警告)",
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "minLength": 1
+    },
+    "max_age": {
+      "description": "report.json がこれより古ければ「実行されていない」と緊急用に通知する",
+      "x-arata-template": "26h",
+      "type": "string",
+      "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+    },
+    "urgent_severity": {
+      "description": "この重大度以上 (critical | high | medium | low) の新規・変化・再発は緊急用に送る",
+      "x-arata-template": "high",
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "on_quiet": {
+      "description": "新規・変化・再発が無く、取れなかったソースも無いとき。short = 1 行だけ送る | silent = 送らない",
+      "x-arata-template": "short",
+      "type": "string",
+      "enum": [
+        "short",
+        "silent"
+      ]
+    },
+    "timezone": {
+      "description": "通知に出す時刻のタイムゾーン (IANA 名。例 Asia/Tokyo)。表示だけを変える。日付だけの値 (日次集計の日、期間レポートの期間) は UTC の日のまま",
+      "default": "UTC",
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9][A-Za-z0-9_+-]*)*$"
+        },
+        {
+          "$ref": "#/$defs/unset_text"
+        }
+      ]
+    },
+    "llm": {
+      "description": "要約に使う LLM",
+      "$ref": "#/$defs/LLMConfig"
+    },
+    "slack": {
+      "description": "通知先の Slack。送り方は bot トークンか、非推奨の Incoming Webhook のどちらか 1 つ",
+      "$ref": "#/$defs/SlackConfig"
+    }
+  },
+  "required": [
+    "name",
+    "max_age",
+    "urgent_severity",
+    "on_quiet",
+    "llm",
+    "slack"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "LLMConfig": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "provider": {
+          "description": "bedrock | claude-cli | none (後続で openai-api)。none は LLM を呼ばず report.md を整形して送る",
+          "x-arata-template": "none",
+          "type": "string",
+          "enum": [
+            "bedrock",
+            "claude-cli",
+            "none"
+          ]
+        },
+        "model": {
+          "description": "bedrock: 推論プロファイル ID (必須)。claude-cli: 空なら claude の既定のモデル",
+          "x-arata-unset": "bedrock では誤り (必須)。claude-cli では claude の既定のモデル",
+          "$ref": "#/$defs/text"
+        },
+        "region": {
+          "description": "bedrock: リージョン (必須。例 us-east-1)",
+          "x-arata-unset": "bedrock では誤り (必須)",
+          "$ref": "#/$defs/text"
+        },
+        "profile": {
+          "description": "bedrock: AWS の名前付きプロファイル。空なら標準の認証チェーン",
+          "x-arata-unset": "標準の認証チェーンを使う",
+          "$ref": "#/$defs/text"
+        },
+        "timeout": {
+          "description": "LLM 呼び出し 1 回の時間切れ。失敗時の再試行は 1 回まで",
+          "x-arata-unset": "provider が none のほかは誤り (必須)",
+          "x-arata-template": "120s",
+          "$ref": "#/$defs/text"
+        },
+        "command": {
+          "description": "claude-cli: claude の実行ファイル。空なら PATH から探す (cron の PATH が狭いなら絶対パスで書く)",
+          "x-arata-unset": "PATH の claude を使う",
+          "$ref": "#/$defs/text"
+        },
+        "context_file": {
+          "description": "この監査対象の前提 (Markdown。決済画面はリクエストが多い、など) のパス。LLM に参考として渡す。空なら使わない。相対パスは設定ファイル基準。16 KiB まで",
+          "x-arata-unset": "前提を渡さない",
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "additionalProperties": false
+    },
+    "SlackConfig": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "webhook_env": {
+          "description": "通常用の Webhook URL を入れる環境変数の名前",
+          "x-arata-unset": "bot の方式を使う (bot_token_env と channel を書く)",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "boolean"
+              ],
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "urgent_webhook_env": {
+          "description": "緊急用の Webhook URL を入れる環境変数の名前",
+          "x-arata-unset": "緊急の通知も webhook_env に送り、冒頭に urgent_mention を付ける",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "boolean"
+              ],
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "bot_token_env": {
+          "description": "bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない",
+          "x-arata-unset": "Webhook の方式を使う (webhook_env が要る)",
+          "x-arata-template": "ARATAM_SLACK_BOT_TOKEN",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "boolean"
+              ],
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "channel": {
+          "description": "必須。通常用のチャンネル ID (例 C0123456789。名前ではなく ID)",
+          "x-arata-unset": "bot の方式では誤り (必須)",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[CGD][A-Z0-9]{8,20}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "urgent_channel": {
+          "description": "緊急用のチャンネル ID。空にすると channel に送り、冒頭に urgent_mention を付ける",
+          "x-arata-unset": "緊急の通知も channel に送り、冒頭に urgent_mention を付ける",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[CGD][A-Z0-9]{8,20}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "urgent_mention": {
+          "description": "緊急用を通常用に送るときのメンション (空なら付けない)",
+          "x-arata-unset": "メンションを付けない",
+          "x-arata-template": "\u003c!channel\u003e",
+          "$ref": "#/$defs/text"
+        },
+        "format": {
+          "description": "blocks = Block Kit (見出し・件数・まず対応・まとめて確認) | text = mrkdwn の本文だけ (v0.3.0 までの書式)",
+          "x-arata-template": "blocks",
+          "type": "string",
+          "enum": [
+            "blocks",
+            "text"
+          ]
+        },
+        "details": {
+          "description": "thread = 1 通目にまず対応と確認推奨の概要、詳細は 1 通目のスレッドへの返信 (3 通まで。bot の方式だけ) | inline = 1 通にまとめる (書かなければ inline)",
+          "default": "inline",
+          "x-arata-template": "thread",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "inline",
+                "thread"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "format"
+      ],
+      "additionalProperties": false
+    },
+    "text": {
+      "description": "文字列。引用符の無い数や真偽値も、書いたとおりの文字列として読む",
+      "type": [
+        "string",
+        "number",
+        "boolean",
+        "null"
+      ]
+    },
+    "unset_text": {
+      "description": "書かないのと同じ値",
+      "enum": [
+        "",
+        null
+      ]
+    }
+  }
+}

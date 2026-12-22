@@ -1,0 +1,13 @@
+# スキーマのテスト用: 非推奨の Webhook の方式 (値は架空。schema_test.go)
+name: example
+max_age: 2d
+urgent_severity: low
+on_quiet: silent
+llm:
+  provider: none
+  timeout: ""
+slack:
+  webhook_env: ARATAM_SLACK_WEBHOOK
+  urgent_webhook_env: ARATAM_SLACK_URGENT_WEBHOOK
+  format: text
+  details: inline

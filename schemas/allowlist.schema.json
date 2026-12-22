@@ -1,0 +1,757 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:arata:schema:allowlist:1",
+  "title": "allowlist",
+  "description": "既知リスト (allowlist.yaml) の書き方。人が承認した主体・送信元だけを書く。エディタの補完と、書き間違いの早い発見に使う。ここに合っても、項目どうしの規則 (どれか 1 つだけ、note が要る組など) は arata config check だけが確かめる。x-arata-unset は、書かないときの動き",
+  "type": [
+    "object",
+    "null"
+  ],
+  "properties": {
+    "principals": {
+      "description": "承認した主体 (new_principal・iam_changes などが、呼び出し元として既知とみなす)",
+      "x-arata-unset": "承認した主体なし",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/PrincipalEntry"
+      }
+    },
+    "source_ips": {
+      "description": "既知の送信元の範囲 (オフィスなど)。送信元を見るチェックが丸ごと外す",
+      "x-arata-unset": "既知の送信元なし",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/SourceIPEntry"
+      }
+    },
+    "admin_users": {
+      "description": "アプリの管理者の ID。今は使うチェックが無い",
+      "x-arata-unset": "管理者なし",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "secrets_access": {
+      "description": "主体 × 読んでよい秘匿値の組 (secret_access。ADR 0027)",
+      "x-arata-unset": "すべての組を、初めて読んだら報告する",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/SecretsAccessEntry"
+      }
+    },
+    "assume_destinations": {
+      "description": "外向きの引き受け (自アカウントの主体が、別のアカウントのロールを引き受ける) で、行き先として既知のアカウント。MFA ありの引き受けだけを報告しない。主体は承認しない (ADR 0047)",
+      "x-arata-unset": "外向きの引き受けをすべて報告する",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/DestinationEntry"
+      }
+    },
+    "assume_pairs": {
+      "description": "既知の、呼び出し元 × 自アカウントのロールの組 (unknown_assume_role。ADR 0120・0121)。呼び出し元は主体として承認しない",
+      "x-arata-unset": "既知の組なし",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/PairEntry"
+      }
+    },
+    "oidc_subjects": {
+      "description": "OIDC でのロールの引き受け (GitHub Actions など) の、既知の入り口 (oidc_assume_role。ADR 0055)。主体の承認とは別",
+      "x-arata-unset": "既知の入り口なし。OIDC の引き受けをすべて報告する",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/OIDCSubjectEntry"
+      }
+    },
+    "shared_sources": {
+      "description": "NAT の内側に多くの利用者がいる送信元 (学校・会場など。ADR 0094)。外さず、高い下限 (shared_min_count) で見る。source_ips とも当たる IP は source_ips が優先",
+      "x-arata-unset": "どの送信元も普通の下限で見る",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/SharedSourceEntry"
+      }
+    },
+    "client_fingerprints": {
+      "description": "ブラウザ・アプリの UA を名乗る正規の道具 (表示の監視など) の JA4。client_mismatch で外す (ADR 0100)",
+      "x-arata-unset": "どの JA4 も外さない",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ClientFingerprintEntry"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ClientFingerprintEntry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "ja4": {
+          "description": "JA4 の全体、a 部と b 部 (\u003ca\u003e_\u003cb\u003e)、b 部だけ ('*_\u003cb\u003e') のどれか",
+          "type": "string",
+          "pattern": "^([tqd][0-9a-z]{2}[di][0-9]{4}[0-9a-z]{2}_[0-9a-f]{12}(_[0-9a-f]{12})?|\\*_[0-9a-f]{12})$"
+        },
+        "families": {
+          "description": "外す名乗りの系統の名前 (設定の checks.client_mismatch.families の name)",
+          "x-arata-unset": "すべての系統で外す",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "note": {
+          "description": "どの正規の道具か",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "approved_by": {
+          "description": "承認した人 (短い名前。メールアドレスや氏名は書かない)",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "approved_at": {
+          "description": "承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "expires": {
+          "description": "承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたらまた報告される",
+          "x-arata-unset": "期限なし",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ja4",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "DestinationEntry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "account": {
+          "description": "行き先のアカウント ID (12 桁。引用符で囲む)",
+          "type": [
+            "string",
+            "number"
+          ],
+          "pattern": "^\\d{12}$"
+        },
+        "roles": {
+          "description": "行き先のロールの名前の glob (ARN の role/ より後ろ。例 [ReadOnly, ops-*])",
+          "x-arata-unset": "アカウントのすべてのロール",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "pattern": "^[A-Za-z0-9+=,.@_/*?-]+$"
+          }
+        },
+        "note": {
+          "description": "このアカウントに入るのが通常の業務である理由",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "approved_by": {
+          "description": "承認した人 (短い名前。メールアドレスや氏名は書かない)",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "approved_at": {
+          "description": "承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "expires": {
+          "description": "承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。契約の終わりに合わせる。過ぎたらまた報告される",
+          "x-arata-unset": "期限なし",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "account",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "OIDCSubjectEntry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "provider": {
+          "description": "プロバイダの名前 (ARN の oidc-provider/ より後ろ。例 token.actions.githubusercontent.com)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]{0,254}$"
+        },
+        "role": {
+          "description": "引き受けるロールの ARN (完全一致)",
+          "type": "string",
+          "pattern": "^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$"
+        },
+        "repo": {
+          "description": "組織/リポジトリ (完全一致。例 example-org/example-repo)。GitHub (token.actions.githubusercontent.com) だけ",
+          "x-arata-unset": "GitHub では誤り (必須)。ほかのプロバイダでは書けない",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "refs": {
+          "description": "許すブランチ・タグの glob (例 [refs/heads/main, refs/tags/v*]。全部なら *)。GitHub (token.actions.githubusercontent.com) だけ",
+          "x-arata-unset": "ブランチ・タグでは許さない (GitHub では refs・environments・pull_request のどれかが必須)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^(\\*|refs/[A-Za-z0-9._/@+=*?-]*)$"
+          }
+        },
+        "environments": {
+          "description": "許す environment の名前 (完全一致。例 [production])。GitHub (token.actions.githubusercontent.com) だけ",
+          "x-arata-unset": "environment では許さない (GitHub では refs・environments・pull_request のどれかが必須)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "pattern": "^[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,253}[A-Za-z0-9._-])?$"
+          }
+        },
+        "pull_request": {
+          "description": "pull request の実行からの引き受けを許すか。GitHub (token.actions.githubusercontent.com) だけ",
+          "default": false,
+          "$ref": "#/$defs/flag"
+        },
+        "hours": {
+          "description": "許す時間帯 (UTC の HH:MM-HH:MM。例 [18:00-19:00]。日をまたいでよい)。外の引き受けは medium",
+          "x-arata-unset": "どの時間帯も許す",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^([0-9]{2}):([0-9]{2})-([0-9]{2}):([0-9]{2})$"
+          }
+        },
+        "source_ips": {
+          "description": "許す送信元の CIDR (自前のランナーなど)。外からの引き受けは medium",
+          "x-arata-unset": "どの送信元も許す",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f:.]+/[0-9]+$"
+          }
+        },
+        "note": {
+          "description": "何の入り口か",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "approved_by": {
+          "description": "承認した人 (短い名前。メールアドレスや氏名は書かない)",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "approved_at": {
+          "description": "承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "expires": {
+          "description": "承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたらまた報告される",
+          "x-arata-unset": "期限なし",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "role",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "PairEntry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "caller": {
+          "description": "呼び出し元の ARN (完全一致。自アカウントの主体。root は書けない)。caller・caller_pattern・caller_account のどれか 1 つだけを書く",
+          "x-arata-unset": "caller_pattern か caller_account に書く (どれか 1 つが必須)",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^arn:aws[a-z-]*:(?:iam|sts)::[0-9]{12}:(?:user|role|assumed-role|federated-user)/[A-Za-z0-9+=,.@_/-]+$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "caller_pattern": {
+          "description": "呼び出し元の ARN の glob。アカウントと種類は固定する (例 arn:aws:iam::123456789012:role/ops-*)",
+          "x-arata-unset": "caller か caller_account に書く (どれか 1 つが必須)",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^arn:aws[a-z-]*:(?:iam|sts)::[0-9]{12}:(?:user|role|assumed-role|federated-user)/([A-Za-z0-9+=,.@_/*?-]+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "caller_account": {
+          "description": "内向きの引き受けの、呼び出し元の外部アカウント ID (12 桁。引用符で囲む。ADR 0121)",
+          "x-arata-unset": "caller か caller_pattern に書く (どれか 1 つが必須)",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "number"
+              ],
+              "pattern": "^\\d{12}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "roles": {
+          "description": "引き受けるロールの名前の glob (ARN の role/ より後ろ)。* だけは書けない",
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "pattern": "^[A-Za-z0-9+=,.@_/*?-]+$"
+          }
+        },
+        "require_mfa": {
+          "description": "true なら、MFA ありと確かめられた引き受けだけを既知とする。false なら、MFA なし・不明も既知とする",
+          "$ref": "#/$defs/flag"
+        },
+        "note": {
+          "description": "この引き受けが通常の業務である理由",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "approved_by": {
+          "description": "承認した人 (短い名前。メールアドレスや氏名は書かない)",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "approved_at": {
+          "description": "承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "expires": {
+          "description": "承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたらまた報告される",
+          "x-arata-unset": "期限なし",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "roles",
+        "require_mfa",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "PrincipalEntry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "arn": {
+          "description": "主体の ARN (完全一致)。arn・account・arn_pattern のどれか 1 つだけを書く",
+          "x-arata-unset": "account か arn_pattern に書く (どれか 1 つが必須)",
+          "$ref": "#/$defs/text"
+        },
+        "account": {
+          "description": "アカウント ID (12 桁。引用符で囲む)。そのアカウントの全主体を承認する。監視の SaaS などの外部アカウント用",
+          "x-arata-unset": "arn か arn_pattern に書く (どれか 1 つが必須)",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "number"
+              ],
+              "pattern": "^\\d{12}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "arn_pattern": {
+          "description": "主体の ARN の glob (* は / や : も含む任意の文字列、? は 1 文字)。12 桁のアカウントは固定する (例 arn:aws:iam::123456789012:role/github-actions-*)",
+          "x-arata-unset": "arn か account に書く (どれか 1 つが必須)",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^arn:[^:]*:[^:]*:[^:]*:[0-9]{12}:"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "note": {
+          "description": "承認した理由",
+          "x-arata-unset": "理由なし。expected_denied を書いたら誤り (必須)",
+          "$ref": "#/$defs/text"
+        },
+        "approved_by": {
+          "description": "承認した人 (短い名前。メールアドレスや氏名は書かない)",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "approved_at": {
+          "description": "承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "expires": {
+          "description": "承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら expired として再び報告される",
+          "x-arata-unset": "期限なし",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "tags": {
+          "description": "任意のタグ。deploy なら iam_changes を info に下げる (下げない変更は ADR 0056)",
+          "x-arata-unset": "タグなし",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "expected_denied": {
+          "description": "access_denied で数えない、想定済みの拒否 (サービス:操作 の glob。例 [logs:StartQuery, logs:Get*])。項目そのものは主体を承認する (ADR 0022)",
+          "x-arata-unset": "この主体の拒否をすべて数える",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[^:\\s]+:[^:\\s]+$"
+          }
+        },
+        "dynamic_source": {
+          "description": "送信元が毎回変わる主体 (CI のランナーなど) か。true なら principal_new_source の low (新しい送信元だけ) を出さない。medium 以上は出す (ADR 0027)",
+          "default": false,
+          "$ref": "#/$defs/flag"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SecretsAccessEntry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "principal": {
+          "description": "読む主体の ARN (完全一致)。principal_pattern とどちらか 1 つだけを書く",
+          "x-arata-unset": "principal_pattern に書く (どちらかが必須)",
+          "$ref": "#/$defs/text"
+        },
+        "principal_pattern": {
+          "description": "CloudFormation が付ける末尾の乱数だけを -* にしたロールの ARN (例 arn:aws:iam::123456789012:role/example-app-prod-AppTaskRole1A2B3C4D-*。ADR 0079)",
+          "x-arata-unset": "principal に書く (どちらかが必須)",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^arn:[a-z][a-z0-9-]*:iam::\\d{12}:role/[A-Za-z0-9+=,.@_/-]+-\\*$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "secrets": {
+          "description": "読んでよい秘匿値の名前かパスの glob (例 [prod/app/*, /example/prod/*])。secret_access が、初めて読む秘匿値に数えない (一括読み出しの数には数える)",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "bulk": {
+          "description": "一括読み出しの数の扱い。exempt なら、ECS の起動のときの読み取りを一括読み出しの数からも外す (ロールだけ。note も要る。ADR 0073・0076)",
+          "x-arata-unset": "一括読み出しの数に数える",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "exempt"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "note": {
+          "description": "読んでよい理由",
+          "x-arata-unset": "理由なし。bulk: exempt を書いたら誤り (必須)",
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "secrets"
+      ],
+      "additionalProperties": false
+    },
+    "SharedSourceEntry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "cidr": {
+          "description": "送信元の範囲 (CIDR)。IPv4 は /24、IPv6 は /48 より広いと config check が警告する",
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f:.]+/[0-9]+$"
+        },
+        "note": {
+          "description": "なぜ人が多いのか (学校・会場・社内の回線など)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "approved_by": {
+          "description": "承認した人 (短い名前。メールアドレスや氏名は書かない)",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "approved_at": {
+          "description": "承認した日 (YYYY-MM-DD)。記録だけで、判定には使わない",
+          "x-arata-unset": "記録しない",
+          "$ref": "#/$defs/text"
+        },
+        "expires": {
+          "description": "承認の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら普通の送信元に戻る",
+          "x-arata-unset": "期限なし",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cidr",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "SourceIPEntry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "cidr": {
+          "description": "送信元の範囲 (CIDR。例 203.0.113.0/24)。この範囲の IP は、送信元を見るチェックが丸ごと外す",
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f:.]+/[0-9]+$"
+        },
+        "note": {
+          "description": "何の送信元か",
+          "x-arata-unset": "理由なし",
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "cidr"
+      ],
+      "additionalProperties": false
+    },
+    "flag": {
+      "description": "真偽値。YAML 1.1 の書き方 (yes / no / on / off) も読む",
+      "anyOf": [
+        {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        {
+          "enum": [
+            "y",
+            "Y",
+            "yes",
+            "Yes",
+            "YES",
+            "on",
+            "On",
+            "ON",
+            "n",
+            "N",
+            "no",
+            "No",
+            "NO",
+            "off",
+            "Off",
+            "OFF"
+          ]
+        }
+      ]
+    },
+    "text": {
+      "description": "文字列。引用符の無い数や真偽値も、書いたとおりの文字列として読む",
+      "type": [
+        "string",
+        "number",
+        "boolean",
+        "null"
+      ]
+    },
+    "unset_text": {
+      "description": "書かないのと同じ値",
+      "enum": [
+        "",
+        null
+      ]
+    }
+  }
+}
