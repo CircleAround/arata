@@ -18,6 +18,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # codeql-action の init・analyze・upload-sarif は同じ版でないと CodeQL が失敗する。1 本の PR でそろえて上げる
+    groups:
+      codeql-action:
+        patterns: ["github/codeql-action*"]
   # deploy/sandbox (CDK)。pnpm-lock.yaml を更新する。pnpm 側の minimumReleaseAge と 2 段構え (ADR 0020)
   - package-ecosystem: npm
     directory: /deploy/sandbox
