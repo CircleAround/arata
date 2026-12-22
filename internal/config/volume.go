@@ -1,17 +1,24 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+
+	"gopkg.in/yaml.v3"
+)
 
 // SourceVolumeDrop は source_volume_drop (ソースの日の量の急落。ADR 0109) の設定。
 //
 // 決定 (ADR 0109):
-//   - sources は既定で空 (暗黙の既定を持たない。ADR 0014)。雛形も空で書く (雛形はソースの一覧を知らない)
+//   - sources は既定で空 (暗黙の既定を持たない。ADR 0014)。雛形は all を書く (ADR 0135。以前は空で書いていた)
 //   - 判定だけのパラメータで、日の値 (lines_total・lines_hours) はソースによらず残すので、収集の条件ではない (overrides で変えられる。
 //     ただし sources の名前は全部のチェックで共通の収集の条件なので、overrides では変えられない)
 //   - 閾値は暫定の値。試験環境と利用者のアカウントで 2 週間動かして見直す
+//
+// 決定 (ADR 0135 の 1 節): sources に all と書けば、設定の cloudwatch-logs のソースを全部見る (読み込みで一覧に広げる)。
+// 書いた物だけが動く (ADR 0014) はそのまま (書かなければ何も見ない)。雛形は all を書く
 type SourceVolumeDrop struct {
-	// Sources は量を見る cloudwatch-logs のソース。空なら何もしない。
-	Sources []string `yaml:"sources"`
+	// Sources は量を見る cloudwatch-logs のソース。空なら何もしない。all は読み込みで全部の cloudwatch-logs のソースに広げる。
+	Sources VolumeSources `yaml:"sources"`
 	// BaselineDays は直近の平常帯 (中央値) の日数。
 	BaselineDays int `yaml:"baseline_days"`
 	// WeekdayWeeks は同じ曜日の平常帯 (中央値) の週の数。
@@ -25,6 +32,41 @@ type SourceVolumeDrop struct {
 	// MinLines は、平常帯の行の数がこれ未満のソースを判定しない (少ないソースの割合は揺れで大きく動く)。
 	MinLines int `yaml:"min_lines"`
 }
+
+// VolumeSourcesAll は source_volume_drop.sources に書ける、全部の cloudwatch-logs のソースを表す値 (ADR 0135)。
+const VolumeSourcesAll = "all"
+
+// VolumeSources は source_volume_drop.sources の値。ソースの id の一覧か、all の 1 語 (YAML のスカラー)。
+// all は読み込みの間だけ [all] で持ち、Config の読み込みが cloudwatch-logs のソースの一覧に広げる。
+type VolumeSources []string
+
+// UnmarshalYAML は一覧と、スカラーの all を受け取る。
+func (v *VolumeSources) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && n.Tag != "!!null" {
+		if n.Value != VolumeSourcesAll {
+			return fmt.Errorf("line %d: source_volume_drop: sources must be a list of source ids or %s (got %q)", n.Line, VolumeSourcesAll, n.Value)
+		}
+		*v = VolumeSources{VolumeSourcesAll}
+		return nil
+	}
+	var ids []string
+	if err := n.Decode(&ids); err != nil {
+		return err
+	}
+	*v = ids
+	return nil
+}
+
+// MarshalYAML は [all] をスカラーの all に戻す (雛形の出力)。
+func (v VolumeSources) MarshalYAML() (any, error) {
+	if v.All() {
+		return VolumeSourcesAll, nil
+	}
+	return []string(v), nil
+}
+
+// All は all と書いたまま (広げる前) か。
+func (v VolumeSources) All() bool { return len(v) == 1 && v[0] == VolumeSourcesAll }
 
 // VolumeMinBaselineDays は止まった (high) を判定し始める、読み終えた日の数。VolumeFullBaselineDays は medium も判定し始める日の数 (ADR 0109 の 4 節)。
 const (
@@ -63,6 +105,26 @@ func (v SourceVolumeDrop) validate() error {
 	if v.MinLines < 0 {
 		return fmt.Errorf("min_lines must be 0 or more (got %d)", v.MinLines)
 	}
+	return nil
+}
+
+// expandVolumeSources は sources: all を、設定の cloudwatch-logs のソースの id (設定の順) に広げる (ADR 0135)。
+// all をほかの名前と混ぜたものは誤り。
+func (c *Config) expandVolumeSources() error {
+	v := &c.Checks.SourceVolumeDrop
+	if !v.Sources.All() {
+		if containsString(v.Sources, VolumeSourcesAll) {
+			return fmt.Errorf("config: checks: source_volume_drop: sources: write %s alone (not in a list with other ids)", VolumeSourcesAll)
+		}
+		return nil
+	}
+	ids := VolumeSources{}
+	for _, s := range c.Sources {
+		if s.Kind == KindCloudWatchLogs {
+			ids = append(ids, s.ID)
+		}
+	}
+	v.Sources = ids
 	return nil
 }
 

@@ -33,6 +33,7 @@ type (
 	SuspensionCoverage = schema.SuspensionCoverage
 	SkippedCheck       = schema.SkippedCheck
 	CheckInput         = schema.CheckInput
+	SourceUnjudged     = schema.SourceUnjudged
 )
 
 // Input は Build への入力。

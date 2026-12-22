@@ -521,7 +521,7 @@ checks:
     param_fields: []                             # unfiltered_param が見る送信項目の名前 (例 [name, address, tel]。1〜64 字の英数字・_・-、32 個まで)。集計条件
     url_param_fields: []                         # url_param が見る URL のクエリの項目の名前 (例 [reset_password_token]。?名前=値 の値が空でない行を数える。値は読まない。形と数は param_fields と同じ)。集計条件
   source_volume_drop:
-    sources: []                                  # 量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。空なら何も見ない。ほかのチェックが読むソースだけが判定できる (どれも読まなければ coverage.notes に出る)。集計条件
+    sources: all                                 # 量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。all なら設定の cloudwatch-logs のソースを全部見る。空なら何も見ない。24h 以下の窓のプロファイルが形式を読むソースだけが判定できる (読まないソースは config check と run が warn。ADR 0135)。集計条件
     baseline_days: 14                            # 平常帯 (中央値) に使う直近の日数 (7〜60)。読み終えた日だけを数える
     weekday_weeks: 4                             # 同じ曜日の平常帯 (中央値) に使う週の数 (1〜8)。直近の平常帯と小さいほうで比べる
     min_weekday_points: 2                        # 同じ曜日の平常帯を使うのに要る、読み終えた同じ曜日の日の数。足りなければ直近の平常帯だけと比べる

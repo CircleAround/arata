@@ -39,6 +39,8 @@ const (
 	CheckUnused            = "CHECK_UNUSED"
 	CheckIdle              = "CHECK_IDLE"
 	CheckNoInput           = "CHECK_NO_INPUT"
+	VolumeUnjudged         = "VOLUME_UNJUDGED"
+	SourceUnread           = "SOURCE_UNREAD"
 	UserIPUnavailable      = "USER_IP_UNAVAILABLE"
 	UserIPPurgeDiffers     = "USER_IP_PURGE_DIFFERS"
 	UserIPPurgeFailed      = "USER_IP_PURGE_FAILED"
@@ -165,6 +167,8 @@ var All = []Code{
 	{CheckNoInput, arataOnly, "走ったチェックの材料 (判定に使う行) が、収集した日の 7 日続けて 0 (警告。何も見ていない。ADR 0118 の 2 節)"},
 	{UserIPUnavailable, arataOnly, "チェックの読む利用者の ID と IP の組の記録が無い日がある。指摘が出ない・軽く出ることがある (警告。ADR 0131)"},
 	{CheckIdle, arataOnly, "プロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。設定が空・要る記録を出すソースが無い)"},
+	{VolumeUnjudged, arataOnly, "source_volume_drop の見るソースのうち、窓が 24h 以下のどのプロファイルも形式を読まず、量を判定できないものがある (警告。ADR 0135)"},
+	{SourceUnread, arataOnly, "設定のソースのうち、どのプロファイルのどのチェックも読まないものがある (警告。config check だけ。ADR 0135)"},
 	{ReportNotFound, arataOnly, "arata report で出す報告が無い (そのプロファイルの run がまだ無い)"},
 	{SourceCatchup, arataOnly, "前に失敗したソースを、取れていた位置から引き直している (警告)"},
 	{SourceCatchupTruncated, arataOnly, "ソースの遅れが max_catchup を超え、古い分を取りこぼした (警告)"},

@@ -345,6 +345,8 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `CHECK_NO_INPUT` | 決定 (ADR 0118 の 2 節): 走ったチェックの材料 (判定に使う行) が、収集した日の 7 日続けて 0 (警告。run / evaluate が `profile` と `checks` に名前。3 章) |
 | `USER_IP_UNAVAILABLE` | 決定 (ADR 0131): チェックの読む利用者の ID と IP の組の記録が、窓の中の日に無い (警告。run / evaluate が `profile` と `checks` に名前、日と影響は `coverage.notes`。組が 0 件の日には出さない。5-2・5-3) |
 | `CHECK_IDLE` | 決定 (ADR 0118): プロファイルに入っているが、設定のせいで何も見ないチェックがある (警告。設定が空・要る記録を出すソースが無い。run / evaluate は `profile` と `checks` に名前、doctor と config check は行ごと。3 章) |
+| `VOLUME_UNJUDGED` | 決定 (ADR 0135 の 2 節): `source_volume_drop` の見るソースのうち、窓が 24h 以下のどのプロファイルも形式を読まないもの (日の行の数が残らず、量を判定できない) がある (警告。run / evaluate は `source_volume_drop` が走った回に `profile` と `sources` に名前、行ごとの理由は `coverage.sources_unjudged`。config check は行ごと) |
+| `SOURCE_UNREAD` | 決定 (ADR 0135 の 2 節): 設定のソースのうち、どのプロファイルのどのチェックも読まないもの (run が引かない) がある (警告。config check が行ごと) |
 
 決定 (ADR 0054): ログの行で機械が読んでよい (安定な) 項目は、`time`・`level` (`DEBUG` / `INFO` / `WARN` / `ERROR`。大文字)・`code`・`source`・`run_id` と、
 aratam の `slack_error`。スキーマは `arata schema log` (`schemas/log.schema.json`)。`msg` は人向けの文で、文言は固定しない。`error` などほかの属性は
@@ -1929,7 +1931,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | posture (決定: posture_* ではなく 1 チェックで項目ごとに finding) | weekly | posture_item | CloudTrail 有効・検証 ON、GuardDuty 有効、ルート MFA、S3 Public Access Block、パスワードポリシー、インターネット向けの ALB の WebACL | high (検証・パスワードポリシー・ALB の WebACL は medium) |
 | waf_review | weekly | waf_config (+ 保存済みの waf_action の日次集計) | WAF の修正提案の候補を report.json の `proposals` に (finding ではない)。決定: ADR 0023 | 正規の画面での多数の IP の BLOCK だけ low |
 | log_hygiene | weekly | log_hygiene (設定に書いた cloudwatch-logs のソース) | ログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。決定: ADR 0050・0114 | 秘密の値は high、署名付き URL と送信項目と URL のクエリの項目は medium、debug は low |
-| source_volume_drop | daily | (ログを引かない。ほかのチェックの収集が残した `lines_total`・`lines_hours` を読む。設定の `sources` に書いた cloudwatch-logs のソース) | 読み終えた日の行の数が、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 5% 以下 (止まった) か 30% 以下 (大きく減った)。state 型で Key はソースの ID。判定できない日は開いている finding を保つ (ADR 0109) | high (止まった) / medium |
+| source_volume_drop | daily | (ログを引かない。ほかのチェックの収集が残した `lines_total`・`lines_hours` を読む。設定の `sources` に書いた cloudwatch-logs のソース。`all` で全部。窓が 24h 以下のプロファイルが形式を読まないソースは判定できず `VOLUME_UNJUDGED`。ADR 0135) | 読み終えた日の行の数が、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 5% 以下 (止まった) か 30% 以下 (大きく減った)。state 型で Key はソースの ID。判定できない日は開いている finding を保つ (ADR 0109) | high (止まった) / medium |
 | allowlist_stale | quarterly (report) | principals | 90 日未観測の approved 主体 | info |
 
 決定 (Step 1 の 4 チェックの Mode と Fingerprint。ADR 0005):

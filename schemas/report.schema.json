@@ -289,6 +289,12 @@
           "items": {
             "$ref": "#/$defs/TruncatedDay"
           }
+        },
+        "sources_unjudged": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceUnjudged"
+          }
         }
       },
       "required": [
@@ -1014,6 +1020,25 @@
       "required": [
         "source",
         "code"
+      ]
+    },
+    "SourceUnjudged": {
+      "type": "object",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "check",
+        "source",
+        "reason"
       ]
     },
     "Summary": {

@@ -1,0 +1,139 @@
+package engine
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/CircleAround/arata/internal/checks"
+	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/report"
+)
+
+// VolumeDailyWindow は、量の日の値 (lines_total・lines_hours) を毎日残せるプロファイルの窓の上限 (ADR 0135 の 2 節)。
+// 決定: 窓が 24h 以下のプロファイル (hourly・daily) が形式を読むソースだけが、source_volume_drop の評価する日 (前の日) を読み終えている。
+// weekly (7d) だけが読むソースは、日の値が 7 日ごとにまとめて残り、daily の評価には間に合わない。
+const VolumeDailyWindow = 24 * time.Hour
+
+// UnjudgedSource は、チェックが見るはずなのに設定のせいで判定できないソース (ADR 0135)。
+type UnjudgedSource struct {
+	Source string
+	Reason string
+}
+
+// profileReads は、プロファイル pname が引く記録の種類 (設定で組んだチェックの CollectKinds と records。engine.neededKinds と同じ判定)。
+func profileReads(cfg *config.Config, reg *checks.Registry, pname string) map[record.Kind]bool {
+	out := map[record.Kind]bool{}
+	r := configuredRegistry(cfg, pname)
+	prof := cfg.Profiles[pname]
+	for _, name := range prof.ExpandChecks(reg.Defaults()) {
+		c, ok := r.Get(name)
+		if !ok {
+			continue
+		}
+		if d, ok := c.(checks.Disabler); ok && d.Disabled() != "" {
+			continue
+		}
+		for _, k := range checks.CollectKinds(c) {
+			out[k] = true
+		}
+	}
+	for _, k := range prof.Records {
+		out[record.Kind(k)] = true
+	}
+	return out
+}
+
+// volumeRuns は source_volume_drop が動く (どれかのプロファイルに入り、sources が空でない) か。
+func volumeRuns(cfg *config.Config, reg *checks.Registry) bool {
+	for pname, prof := range cfg.Profiles {
+		for _, name := range prof.ExpandChecks(reg.Defaults()) {
+			if name != "source_volume_drop" {
+				continue
+			}
+			if c, ok := configuredRegistry(cfg, pname).Get(name); ok {
+				if d, ok := c.(checks.Disabler); !ok || d.Disabled() == "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// VolumeUnjudgedSources は、source_volume_drop の見るソースのうち、窓が 24h 以下のどのプロファイルも形式を読まないものを、
+// 設定の順に返す (ADR 0135 の 2 節)。そのソースは日の行の数が残らず、量の急落を判定できない (止まっても知らせない)。
+// source_volume_drop が動かないなら空。設定だけで決まり、AWS にもストアにも繋がない。config check・doctor・run が同じ判定を使う。
+func VolumeUnjudgedSources(cfg *config.Config, reg *checks.Registry) []UnjudgedSource {
+	if !volumeRuns(cfg, reg) {
+		return nil
+	}
+	daily := map[record.Kind]bool{}
+	for pname, prof := range cfg.Profiles {
+		if prof.Window > VolumeDailyWindow {
+			continue
+		}
+		for k := range profileReads(cfg, reg, pname) {
+			daily[k] = true
+		}
+	}
+	var out []UnjudgedSource
+	for _, src := range cfg.Sources {
+		if !cfg.Checks.SourceVolumeDrop.Covers(src.ID) || anyNeeded(formatKinds(src), daily) {
+			continue
+		}
+		reason := fmt.Sprintf("no profile with a window of 24h or less reads source %s with its format, so its daily line count is not kept", src.ID)
+		if len(formatKinds(src)) == 0 {
+			reason = fmt.Sprintf("source %s has format text, so no check reads its lines with a format and its daily line count is not kept", src.ID)
+		}
+		if cfg.Checks.LogHygiene.Covers(src.ID) {
+			reason += " (log_hygiene reads it, but only for its own counts)"
+		}
+		out = append(out, UnjudgedSource{Source: src.ID, Reason: reason})
+	}
+	return out
+}
+
+// UnreadSources は、どのプロファイルのどのチェックも読まないソースの id を、設定の順に返す (ADR 0135 の 2 節の b)。
+// そのソースは run で引かれず、指摘も量も見えない。設定の書き損じ (チェックの sources に書き忘れた) か、使わなくなったソース。
+func UnreadSources(cfg *config.Config, reg *checks.Registry) []string {
+	all := map[record.Kind]bool{}
+	for pname := range cfg.Profiles {
+		for k := range profileReads(cfg, reg, pname) {
+			all[k] = true
+		}
+	}
+	var out []string
+	for _, src := range cfg.Sources {
+		if !anyNeeded(kindsOf(cfg, src), all) {
+			out = append(out, src.ID)
+		}
+	}
+	return out
+}
+
+// sourcesUnjudged は、この run で走ったチェックの判定できないソース (report.json の coverage.sources_unjudged)。
+func (e *Engine) sourcesUnjudged(ran []string) []report.SourceUnjudged {
+	if !slices.Contains(ran, "source_volume_drop") {
+		return nil
+	}
+	var out []report.SourceUnjudged
+	for _, u := range VolumeUnjudgedSources(e.cfg, e.deps.Registry) {
+		out = append(out, report.SourceUnjudged{Check: "source_volume_drop", Source: u.Source, Reason: u.Reason})
+	}
+	return out
+}
+
+// warnVolumeUnjudged は、判定できないソースを WARN の 1 行 (VOLUME_UNJUDGED) にまとめる (ADR 0135)。終了コードは変えない。
+func (e *Engine) warnVolumeUnjudged(profileName string, rows []report.SourceUnjudged) {
+	if len(rows) == 0 {
+		return
+	}
+	var names []string
+	for _, r := range rows {
+		names = append(names, r.Source)
+	}
+	e.log.Warn("source_volume_drop cannot judge some sources: no profile with a window of 24h or less reads them with their format", "code", CodeVolumeUnjudged, "profile", profileName, "sources", names,
+		"hint", "see coverage.sources_unjudged in report.json; add a daily check that reads the source, or remove it from source_volume_drop.sources")
+}

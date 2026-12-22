@@ -350,6 +350,10 @@ func (c *Config) applyDefaults() error {
 	}
 	c.checksRaw = c.Checks
 	c.Checks.applyDefaults()
+	// sources: all は書いたまま checksRaw に残し (config init --diff が雛形と比べる)、効く値だけを一覧に広げる (ADR 0135)
+	if err := c.expandVolumeSources(); err != nil {
+		return err
+	}
 	defaults := []struct {
 		raw *string
 		dst *time.Duration
