@@ -31,6 +31,8 @@ type SourceVolumeDrop struct {
 	StopRatio float64 `yaml:"stop_ratio" default:"0.05" minimum:"0" exclusiveMaximum:"1" desc:"行の数が平常帯のこの割合以下で high (止まった)。drop_ratio より小さく"`
 	// MinLines は、平常帯の行の数がこれ未満のソースを判定しない (少ないソースの割合は揺れで大きく動く)。
 	MinLines int `yaml:"min_lines" default:"1000" minimum:"0" desc:"平常帯の行の数がこれ未満のソースは判定しない (少ないソースの割合は揺れで大きく動く)"`
+	// RiseRatio は、行の数が平常帯 (直近と同じ曜日の中央値の大きいほう) のこの倍率以上で medium (急増)。0 なら見ない。
+	RiseRatio float64 `yaml:"rise_ratio" unset:"増える方を見ない (減る方だけ)" template:"5" minimum:"0" maximum:"@maxVolumeRiseRatio" desc:"行の数が平常帯 (直近と同じ曜日の中央値の大きいほう) のこの倍率以上で medium (急増。攻撃・ボット・消し忘れたデバッグのログ)。2〜1000。high にはしない。平常帯が 7 日に満たない間と min_lines 未満のソースは見ない"`
 }
 
 // VolumeSourcesAll は source_volume_drop.sources に書ける、全部の cloudwatch-logs のソースを表す値 (ADR 0135)。
@@ -101,6 +103,9 @@ func (v SourceVolumeDrop) validate() error {
 	}
 	if !(v.StopRatio >= 0 && v.StopRatio < v.DropRatio) {
 		return fmt.Errorf("stop_ratio must be 0 or more and less than drop_ratio (%v) (got %v)", v.DropRatio, v.StopRatio)
+	}
+	if v.RiseRatio != 0 && !(v.RiseRatio >= minVolumeRiseRatio && v.RiseRatio <= maxVolumeRiseRatio) {
+		return fmt.Errorf("rise_ratio must be %v to %v, or left out (got %v)", minVolumeRiseRatio, maxVolumeRiseRatio, v.RiseRatio)
 	}
 	if v.MinLines < 0 {
 		return fmt.Errorf("min_lines must be 0 or more (got %d)", v.MinLines)

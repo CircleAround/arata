@@ -1,4 +1,4 @@
-この版の雛形との差分: 30 件
+この版の雛形との差分: 31 件
   [missing_profile] profiles.fast (雛形では root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, signup_waf_risk) — 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
   [missing_key] profiles.weekly.silenced (雛形では true) — 雛形は silenced: true を書く。報告に「黙らせているもの」(ack・snooze 中の finding、7 日以内に期日の snooze、30 日以内に期限の allowlist の項目) の節を出す。aratam の通知にも件数の 1 行が出る (ADR 0068)。出したくなければ silenced: false を書く
   [missing_key] profiles.hourly.min_severity (雛形では high) — 雛形は min_severity: high を書く。この重大度より下の観測は、この run では記録も報告もしない (次の daily が新規として報告する。ADR 0082)。event 型のチェックだけを入れられる。書かなければ下限なし (medium 以下もこの run で記録・報告し、daily では本日報告済みに回る)
@@ -26,6 +26,7 @@
   [missing_param] checks.dest_fanout.strong_ip_reasons (雛形では [waf_block, probe]) — 既定が無いので、書くまで使わない (チェックは動く)。min_dests 以上の IP を high に上げる、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない
   [missing_param] checks.dest_fanout.anonymous (雛形では true) — 既定が無いので、書くまで使わない (チェックは動く)。匿名のネットワークの出口 (ip_ranges の tor_exit) の min_dests 以上の IP を high に上げる。中継の出口は上げない。一覧が無ければ使わない (coverage に出す)
   [missing_param] checks.source_volume_drop.sources (雛形では all) — 既定が無いので、書くまでこのチェックは skip される (run の coverage に理由が出る)。量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。all なら設定の cloudwatch-logs のソースを全部見る。空なら何も見ない。24h 以下の窓のプロファイルが形式を読むソースだけが判定できる (読まないソースは config check と run が warn。ADR 0135)。集計条件
+  [missing_param] checks.source_volume_drop.rise_ratio (雛形では 5) — 既定が無いので、書くまで使わない (チェックは動く)。行の数が平常帯 (直近と同じ曜日の中央値の大きいほう) のこの倍率以上で medium (急増。攻撃・ボット・消し忘れたデバッグのログ)。2〜1000。high にはしない。平常帯が 7 日に満たない間と min_lines 未満のソースは見ない
   [missing_key] ip_list (雛形では active: 7d, reasons: waf_block / probe / sign_in_failure) — 怪しい IP の一覧を作らない (ADR 0069)。作るなら雛形の ip_list: を写す (書いた理由だけが効く)
   [missing_key] retention.user_ip_days (雛形では 15d) — 利用者の ID と IP の組を残す日数を書いていない (この版の既定が効いている。window・max_catchup・follow_days が長ければ、その分まで延びる。実際の日数は arata config check)。期限より前の組は run のたびに消す
   [unknown_key] profiles.hourly.max_catchupp — arata が知らないキー (綴りの誤りか、この版で無くなったキー。設定の読み込みは失敗する)

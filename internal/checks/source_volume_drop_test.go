@@ -301,3 +301,95 @@ func TestSourceVolumeDropIncoming(t *testing.T) {
 		t.Fatalf("%v %v", obs, notes)
 	}
 }
+
+func (f *volFixture) evalRise(ratio float64) ([]Observation, []string) {
+	f.t.Helper()
+	cfg := config.DefaultChecks().SourceVolumeDrop
+	cfg.Sources = []string{"web"}
+	cfg.RiseRatio = ratio
+	obs, notes, err := SourceVolumeDrop{Config: cfg}.EvaluateWithNotes(context.Background(), f.st,
+		collect.Window{From: volDay.Add(9 * time.Hour), To: volDay.Add(33 * time.Hour)}, &allowlist.List{})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return obs, notes
+}
+
+// 急増 (ADR 0136 の追記・段 3): rise_ratio を書いたときだけ、平常帯の大きいほうの rise_ratio 倍以上で medium。Key は rise:<ソース>。
+func TestSourceVolumeDropRise(t *testing.T) {
+	f := newVolFixture(t)
+	f.history("web", 28, 10000, 0)
+	f.day("web", 0, 50000, 24)
+	if obs, _ := f.evalRise(0); len(obs) != 0 {
+		t.Fatalf("rise_ratio を書かなければ見ない: %+v", obs)
+	}
+	obs, _ := f.evalRise(5)
+	if len(obs) != 1 || obs[0].Key != RiseKeyPrefix+"web" || obs[0].Severity != Medium {
+		t.Fatalf("5 倍で medium: %+v", obs)
+	}
+	d := obs[0].Data
+	if d["direction"] != "rise" || d["ratio"] != 5.0 || d["baseline"] != 10000.0 || d["basis"] != "lines" {
+		t.Fatalf("data: %+v", d)
+	}
+	if !strings.Contains(obs[0].Summary, "5.0 倍") || !strings.Contains(obs[0].Summary, "50,000") {
+		t.Fatalf("summary: %s", obs[0].Summary)
+	}
+	f.day("web", 0, 49999, 24)
+	if obs, _ := f.evalRise(5); len(obs) != 0 {
+		t.Fatalf("5 倍未満で鳴った: %+v", obs)
+	}
+}
+
+// 増える方は、直近と同じ曜日の中央値の大きいほうと比べる (ふだん多い曜日で鳴らさない)。
+func TestSourceVolumeDropRiseWeekday(t *testing.T) {
+	f := newVolFixture(t)
+	f.history("web", 28, 10000, 30000) // 日曜日だけ 30,000 行
+	f.day("web", 0, 60000, 24)
+	if obs, _ := f.evalRise(5); len(obs) != 0 {
+		t.Fatalf("ふだん多い曜日で鳴った: %+v", obs)
+	}
+	f.day("web", 0, 150000, 24)
+	obs, _ := f.evalRise(5)
+	if len(obs) != 1 || obs[0].Data["baseline"] != 30000.0 || obs[0].Data["baseline_weekday"] != 30000.0 {
+		t.Fatalf("obs: %+v", obs)
+	}
+}
+
+// 平常帯が 7 日に満たない間と、平常帯が min_lines 未満のソースは、増える方を見ない。止まった (high) は今までどおり。
+func TestSourceVolumeDropRiseGates(t *testing.T) {
+	f := newVolFixture(t)
+	f.history("web", 5, 10000, 0)
+	f.day("web", 0, 100000, 24)
+	if obs, _ := f.evalRise(5); len(obs) != 0 {
+		t.Fatalf("初めの日に急増で鳴った: %+v", obs)
+	}
+	f2 := newVolFixture(t)
+	f2.history("web", 28, 100, 0)
+	f2.day("web", 0, 100000, 24)
+	if obs, _ := f2.evalRise(5); len(obs) != 0 {
+		t.Fatalf("min_lines 未満で鳴った: %+v", obs)
+	}
+	// 止まった日は rise を書いても high のまま (Key は今までどおりソースの名前)
+	f3 := newVolFixture(t)
+	f3.history("web", 28, 10000, 0)
+	f3.day("web", 0, 0, 24)
+	if obs, _ := f3.evalRise(5); len(obs) != 1 || obs[0].Key != "web" || obs[0].Severity != High {
+		t.Fatalf("止まった: %+v", obs)
+	}
+}
+
+// 開いている急増の finding は、読み終えた日が無い run でも保つ (止まったの finding と同じ)。
+func TestSourceVolumeDropRiseKeepsFinding(t *testing.T) {
+	f := newVolFixture(t)
+	f.history("web", 28, 10000, 0)
+	f.day("web", 0, 90000, 20)
+	prev := store.Finding{ID: "f1", Check: "source_volume_drop", Key: RiseKeyPrefix + "web", Status: store.FindingOpen, Severity: string(Medium), Summary: "前の急増",
+		Fingerprint: fingerprint(Medium, nil), Data: map[string]any{"source": "web"}, FirstSeen: volDay, LastSeen: volDay}
+	if err := f.st.UpsertFinding(context.Background(), prev); err != nil {
+		t.Fatal(err)
+	}
+	obs, _ := f.evalRise(5)
+	if len(obs) != 1 || obs[0].Key != RiseKeyPrefix+"web" || obs[0].Summary != "前の急増" {
+		t.Fatalf("前の急増を保つ: %+v", obs)
+	}
+}

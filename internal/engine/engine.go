@@ -255,10 +255,14 @@ func loadAWSConfig(ctx context.Context, cfg *config.Config, region string, extra
 type Engine struct {
 	// incoming は、この run が IncomingLogEvents を読んだときの、読めなかったソース (ADR 0136)。読まなかった (evaluate だけ) なら nil。
 	incoming *[]report.SourceUnjudged
-	cfg      *config.Config
-	deps     Deps
-	st       store.Store
-	al       *allowlist.List
+	// successors は、この run で source_volume_drop の止まった観測に引っ越しの見込みを添えるか (AWS に繋ぐ run だけ。ADR 0138)。
+	successors bool
+	// successorHook はテストの差し込み口 (候補を引く直前に呼ぶ)。
+	successorHook func()
+	cfg           *config.Config
+	deps          Deps
+	st            store.Store
+	al            *allowlist.List
 	// ranges はクラウドの事業者の範囲 (設定の ip_ranges。ADR 0095)。書いていなければ nil (引かない)。
 	ranges *ipranges.Table
 	// orgs は IP の組織と国の表 (設定の ip_orgs。ADR 0129)。使うプロファイルを評価するときに 1 度だけ読む (loadOrgs)。orgsUnreadable は読めなかった印。
@@ -1118,6 +1122,9 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		if err != nil {
 			return EvalResult{}, fmt.Errorf("check %s: %w", name, err)
 		}
+		if name == "source_volume_drop" && e.successors {
+			obs = e.addSuccessors(ctx, profileName, obs)
+		}
 		if e.observe != nil {
 			e.observe(name, obs)
 		}
@@ -1576,8 +1583,8 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 	// 決定 (ADR 0136): 日の行の数が残らないソースは、評価の前に IncomingLogEvents を日の値に書く (source_volume_drop の走るプロファイルだけ)
 	if volumeInProfile(e.cfg, e.deps.Registry, profileName) {
 		inc := e.collectIncoming(ctx, profileName)
-		e.incoming = &inc
-		defer func() { e.incoming = nil }()
+		e.incoming, e.successors = &inc, true
+		defer func() { e.incoming, e.successors = nil, false }()
 	}
 	ev, err := e.Evaluate(ctx, profileName, w, &cr)
 	if err != nil {

@@ -31,6 +31,9 @@ func TestSourceVolumeDrop(t *testing.T) {
 		{"weekday_weeks が 0 以下", vol + "    weekday_weeks: -1\n", "weekday_weeks"},
 		{"min_weekday_points が weekday_weeks より多い", vol + "    min_weekday_points: 5\n", "min_weekday_points"},
 		{"min_lines が負", vol + "    min_lines: -1\n", "min_lines"},
+		{"rise_ratio が 2 未満", vol + "    rise_ratio: 1.5\n", "rise_ratio"},
+		{"rise_ratio が負", vol + "    rise_ratio: -5\n", "rise_ratio"},
+		{"rise_ratio が上限より大きい", vol + "    rise_ratio: 1001\n", "rise_ratio"},
 	} {
 		_, err := Load(write(t, logsSource("    format: nginx_access\n")+"checks:\n"+c.checks))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -38,7 +41,14 @@ func TestSourceVolumeDrop(t *testing.T) {
 		}
 	}
 	// 判定のパラメータは overrides で変えられる (sources は全部のチェックで共通の収集の条件の名前なので、変えられない)
-	for _, k := range []string{"drop_ratio", "stop_ratio", "min_lines", "weekday_weeks", "min_weekday_points"} {
+	// 急増 (rise_ratio) は書かなければ見ない (0)。2〜1000 の倍率
+	if d.RiseRatio != 0 {
+		t.Fatalf("rise_ratio の既定は 0 (見ない): %v", d.RiseRatio)
+	}
+	if cfg, err := Load(write(t, logsSource("    format: nginx_access\n")+"checks:\n"+vol+"    rise_ratio: 5\n")); err != nil || cfg.Checks.SourceVolumeDrop.RiseRatio != 5 {
+		t.Fatalf("rise_ratio: 5: %v", err)
+	}
+	for _, k := range []string{"drop_ratio", "stop_ratio", "min_lines", "weekday_weeks", "min_weekday_points", "rise_ratio"} {
 		if CollectionParams[k] {
 			t.Errorf("%s は収集の条件ではない", k)
 		}

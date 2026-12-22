@@ -108,4 +108,4 @@ checks:
   credential_hygiene: { unused_days: 90 }
   posture: { min_password_length: 14 }
   log_hygiene: { sources: [app], kinds: [unfiltered_param, url_param], param_fields: [address], url_param_fields: [reset_password_token] }
-  source_volume_drop: { sources: all, baseline_days: 14, weekday_weeks: 4, min_weekday_points: 2, drop_ratio: 0.3, stop_ratio: 0.05, min_lines: 1000 }
+  source_volume_drop: { sources: all, baseline_days: 14, weekday_weeks: 4, min_weekday_points: 2, drop_ratio: 0.3, stop_ratio: 0.05, min_lines: 1000, rise_ratio: 5 }
