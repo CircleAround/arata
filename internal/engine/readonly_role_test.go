@@ -14,6 +14,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/collect/account"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/collect/cwmetrics"
 )
 
 // 顧客に配る読み取り専用ロール (deploy/iam/readonly-role.yaml) の権限が、doctor が列挙する action と過不足なく一致することを固定する。
@@ -26,6 +27,7 @@ func TestReadonlyRoleActionsMatchRequiredActions(t *testing.T) {
 	for _, a := range cwlogs.RequiredActions {
 		want[a] = true
 	}
+	want[cwmetrics.ActionGetMetricData] = true // 日の行の数が残らないソースの量 (IncomingLogEvents。ADR 0136)
 	for _, as := range account.RequiredActions {
 		for _, a := range as {
 			want[a] = true

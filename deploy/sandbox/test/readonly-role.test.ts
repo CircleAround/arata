@@ -18,6 +18,7 @@ const EXPECTED_ACTIONS = [
   'cloudtrail:GetEventSelectors',
   'cloudtrail:GetTrailStatus',
   'cloudtrail:LookupEvents',
+  'cloudwatch:GetMetricData',
   'elasticloadbalancing:DescribeLoadBalancers',
   'guardduty:GetDetector',
   'guardduty:GetFindings',

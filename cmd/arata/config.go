@@ -15,6 +15,7 @@ import (
 	"github.com/CircleAround/arata/internal/allowlist"
 	"github.com/CircleAround/arata/internal/checks"
 	"github.com/CircleAround/arata/internal/codes"
+	"github.com/CircleAround/arata/internal/collect/cwmetrics"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/engine"
 	"github.com/CircleAround/arata/internal/ipranges"
@@ -291,11 +292,13 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "check", Path: abs, Code: engine.CodeCheckIdle, Check: ic.Check, Profiles: ic.Profiles,
 						Message: fmt.Sprintf("%s watches nothing (reports 0 findings without looking): %s (profile %s)", ic.Check, ic.Reason, strings.Join(ic.Profiles, ", "))})
 				}
-				// 決定 (ADR 0135 の 2 節): 量を判定できないソースと、どのチェックも読まないソースも warn (ng にしない。CHECK_IDLE と同じ考え)
+				// 決定 (ADR 0136): 日の行の数が残らないソースは、run が CloudWatch の IncomingLogEvents で量を見る。権限 (cloudwatch:GetMetricData) は
+				// AWS に繋がないと分からないので、ここでは ok の行で知らせるだけ (読めなければ run が VOLUME_UNJUDGED を出す。確かめるのは doctor)
 				for _, u := range engine.VolumeUnjudgedSources(cfg, reg) {
-					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "source", Path: abs, Code: engine.CodeVolumeUnjudged, Check: "source_volume_drop", Source: u.Source,
-						Message: "source_volume_drop cannot judge the volume of this source: " + u.Reason})
+					out.Rows = append(out.Rows, configCheckRow{Status: "ok", Item: "source", Path: abs, Check: "source_volume_drop", Source: u.Source,
+						Message: fmt.Sprintf("source_volume_drop judges %s from CloudWatch IncomingLogEvents (%s); the read-only role needs %s (arata doctor checks it)", u.Source, u.Reason, cwmetrics.ActionGetMetricData)})
 				}
+				// 決定 (ADR 0135 の 2 節): どのチェックも読まないソースは warn (ng にしない。CHECK_IDLE と同じ考え)
 				for _, id := range engine.UnreadSources(cfg, reg) {
 					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "source", Path: abs, Code: engine.CodeSourceUnread, Source: id,
 						Message: fmt.Sprintf("no check in any profile reads source %s (run never collects it): add it to a check's sources, or remove it", id)})

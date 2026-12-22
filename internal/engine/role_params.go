@@ -18,7 +18,7 @@ const (
 	rolePolicyMax = 10240
 	// rolePolicyBase は、AllowedLogGroupNames が無い (全部 `*`) ときのポリシーの大きさ (空白を除いた JSON の文字数) の上限の見積もり。
 	// rolePolicyPerName は名前 1 つあたりに足される文字数 (名前の長さの 2 倍を除く)。readonly_role_test.go が実際のテンプレートと突き合わせる
-	rolePolicyBase    = 1600
+	rolePolicyBase    = 1663
 	rolePolicyPerName = 60
 	// rolePolicyTrail は CloudTrailBucketName を渡したときに足される文 (ListBucket・GetObject) の文字数 (バケットの名前の 2 倍と接頭辞の 2 倍を除く。ADR 0063)
 	rolePolicyTrail = 260
