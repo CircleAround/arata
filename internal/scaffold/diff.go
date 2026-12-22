@@ -10,6 +10,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/checks"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/schemas"
 )
 
 // 差分の種類。
@@ -22,6 +23,9 @@ const (
 	DiffMissingKey     = "missing_key"     // 雛形が必ず書くのに設定に無いキー (audit_account。ADR 0045)
 	DiffMissingParam   = "missing_param"   // 雛形が書くのに、設定のそのチェックの節に無いパラメータ (この版の既定値が効いている)
 )
+
+// DiffSchemaURL は、エディタ用の行 (schemas.EditorLine) が、この版と別の版のスキーマを指している。
+const DiffSchemaURL = "schema_url"
 
 // DiffItem は差分 1 件。
 // config init --diff --format json のスキーマの名前と版 (ADR 0054)。名前は `arata schema <名前>` の名前。
@@ -174,6 +178,18 @@ func Diff(current []byte, reg *checks.Registry) ([]DiffItem, error) {
 		out = append(out, DiffItem{Kind: DiffUnknownKey, Path: k, Detail: "arata が知らないキー (綴りの誤りか、この版で無くなったキー。設定の読み込みは失敗する)"})
 	}
 	return out, nil
+}
+
+// DiffEditorLine は、設定の、エディタ用の行が指す版を、この arata の版と比べる。
+// 決定: 別の版を指す行だけを 1 件で知らせる (古いスキーマは、新しい項目をエディタで誤りと示す)。行が無いのは出さない
+// (書くかは利用者が選ぶ。run に影響しない)。手元のファイルや別の URL を指す行も、版の付かないビルドも比べない。
+func DiffEditorLine(current []byte, version string) []DiffItem {
+	ref := schemas.EditorRef(current, "config")
+	if ref == "" || ref == version || !schemas.Released(version) {
+		return nil
+	}
+	return []DiffItem{{Kind: DiffSchemaURL, Path: "yaml-language-server", Current: ref, Template: version,
+		Detail: "エディタが読むスキーマの版が、この arata と違う。行の URL の版を書き換える (コメントなので run には影響しない)。同じ場所の allowlist.yaml・aratam.yaml の行も同じ"}}
 }
 
 // WriteDiff は人向けに差分を書く。

@@ -127,6 +127,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzSessionMatch` | 秘匿値の読み取りのキーのハッシュ・ECS の発行の時刻とロールの任意の組 | 外せるのは同じキー・同じロールの発行の 5 秒前から `bulk_exempt_within` 後までだけ。`no_issuance` は読み取りの 12 時間前より新しい発行が無いときだけ。それより古い発行・別のロール・別のキーの発行を足しても結果が変わらない (ADR 0076 の追記) |
 | | `FuzzALBsWithoutWAF` | posture_item の `without_waf` (ストアから戻した JSON。ALB の名前は利用者が決める) | 返す名前は空でなく、finding の key の区切り (`\|`) を含まない |
 | | `FuzzLogHygieneSnapshot` | log_hygiene のスナップショットの項目 (ストアから戻した値) | key は設定のソース id と種類、重大度は種類で決まる。行数は 1 以上の整数、`retention` は決まった 3 つ、`fields` は設定の項目名だけ (`unfiltered_param` は `param_fields`、`url_param` は `url_param_fields`)。項目の中の文字列が finding に残らない |
+| `schemas` | `FuzzEditorRef` | 設定の 1 行目の、エディタ用のスキーマの URL (`config init --diff` が読む) | 返す版は英数字と `._-` だけで 100 字以内。書いた行は、どの版の文字列でも 1 行のコメントで、読み戻せる |
 | `internal/config` | `FuzzLogHygieneParamField` | `checks.log_hygiene.param_fields`・`url_param_fields` の項目名 | 検査を通った名前は 1〜64 字の英数字・`_`・`-` だけ。2 つの設定で受け入れが同じ |
 | `internal/engine` | `FuzzBuildRoleParams` | 設定の `log_group` の並び | 出す `AllowedLogGroupNames` は読み取り専用ロールの AllowedPattern に合い (空・`*` にならない)、4,096 バイト以内。カンマで分けると重複を除いた設定の順に戻る。受け付けない名前があれば値を出さない (ADR 0062) |
 | `internal/engine` | `FuzzValidateTriageInput` | 片付けの `--by` と `--reason` (ワークフローの入力・実行した人を含む) | 受け付けた `--by` は空でなく 64 バイト以内の ASCII で、`@`・空白・改行を含まない。受け付けた `--reason` は正しい UTF-8・300 文字以内で、制御文字 (Cc)・書式の文字 (Cf)・行と段落の区切りを含まない (ADR 0068) |

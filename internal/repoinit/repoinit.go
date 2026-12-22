@@ -21,6 +21,7 @@ import (
 	"github.com/CircleAround/arata/internal/checks"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/scaffold"
+	"github.com/CircleAround/arata/schemas"
 )
 
 //go:embed templates
@@ -463,7 +464,7 @@ func Files(p Params, reg *checks.Registry, today time.Time) ([]File, error) {
 		dir := "aws/" + a + "/"
 		files = append(files,
 			File{Path: dir + "arata.yaml", Mode: 0o644, Kind: Seed, Body: scaffold.GenerateWith(reg, scaffold.Options{
-				AuditAccount: p.AuditAccount, Name: a, Store: "s3://" + p.StoreBucket + "/" + a, Region: p.Region, Profile: AuditProfile,
+				AuditAccount: p.AuditAccount, Name: a, Store: "s3://" + p.StoreBucket + "/" + a, Region: p.Region, Profile: AuditProfile, Version: p.Version,
 				IPRangesPath: "../../" + IPRangesFile,
 				IPRangesNote: "arata-ipranges.yml が月に 1 度このリポジトリの直下の " + IPRangesFile + " を取り直し、Issue で知らせる。最初の PR をマージした後に、次の行のコメントを外す (手順: arata help ai ip_ranges)。",
 				IPOrgsPath:   "../../" + IPOrgsFile,
@@ -473,7 +474,7 @@ func Files(p Params, reg *checks.Registry, today time.Time) ([]File, error) {
 		)
 		if !none {
 			// 監査する側のアカウントを既知リストに書く (config init と同じ。ADR 0045)。none なら書かない
-			al, _, err := scaffold.AuditAllowlist(nil, id, "", today)
+			al, _, err := scaffold.AuditAllowlist(nil, id, "", today, p.Version)
 			if err != nil {
 				return nil, err
 			}
@@ -497,7 +498,7 @@ func aratamSeed(p Params, account string) File {
 	if urgent == SameChannel {
 		urgent = ""
 	}
-	f.Body = aratamscaffold.Bot(account, channel, urgent)
+	f.Body = append([]byte(schemas.EditorLine(p.Version, "aratam-config")), aratamscaffold.Bot(account, channel, urgent)...)
 	return f
 }
 

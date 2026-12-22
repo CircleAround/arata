@@ -180,10 +180,13 @@ func newConfigCmd(d *Deps, g *globalFlags) *subcmd.Command {
 		Long: `全項目を明示した設定の雛形を YAML で書き出す。aratam は暗黙の既定を持たない。
 
   aratam config init              ./aratam.yaml に書き出す (既存ファイルは --force が無ければ上書きしない)
-  aratam config init --out -      標準出力に出す`,
+  aratam config init --out -      標準出力に出す
+
+1 行目は、エディタ (yaml-language-server) が補完と検査に使うスキーマの URL (この版のタグのファイル)。コメントなので通知には影響しない。
+要らなければ消してよい`,
 		Args: subcmd.NoArgs,
 		Run: func(context.Context, []string) error {
-			body := notify.Scaffold()
+			body := append([]byte(schemas.EditorLine(version, "aratam-config")), notify.Scaffold()...)
 			if out == "-" {
 				_, err := d.Stdout.Write(body)
 				return err

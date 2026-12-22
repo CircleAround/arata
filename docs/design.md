@@ -2399,6 +2399,12 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
     読み込みとスキーマを突き合わせる部品は `schematest.Input` に 1 つだけ置き、3 つのファイルで使う
   - 決定: この 2 つの項目の一覧も、同じ部品でスキーマから作る。`arata help ai allowlist`・`arata help ai aratam-config` (名前はスキーマと同じ) と `docs/allowlist.md`・`docs/aratam-config.md`。
     どちらも 1 トピック 150 行に収まるので、`config` のように節ごとには分けない。書く人も時期も違うので、docs のファイルも分ける
+  - 決定: `arata config init`・`aratam config init`・`arata repo init` が新しく書く arata.yaml・allowlist.yaml・aratam.yaml の 1 行目に、エディタがスキーマを見つける行
+    (`# yaml-language-server: $schema=…`。`schemas.EditorLine`) を書く。コメントなので、読み込みの結果は変わらない。
+    - URL は、書き出した版のタグのファイル。版の付かないビルド (dev、`git describe` の形、`-dirty`) には対応するタグが無いので `main` を指す
+    - 既にあるファイルは書き直さない (既知リストの末尾に足すときも、この行は足さない)
+    - `config init --diff` は、arata.yaml の行が別の版を指すときだけ `schema_url` を 1 件出す (古いスキーマは、新しい項目をエディタで誤りと示すため)。
+      行が無いこと、手元のファイルや別の URL を指すこと、版の付かないビルドでは出さない。`repo init --diff` は、この 3 つを利用者が育てるファイルとして中身を比べないままにする
   - **`review` と `config init --diff` は、最上位が配列のまま版 1 として固定した** (`schema` / `schema_version` の項目は無い)。オブジェクトで包むのは互換を壊す変更で、
     `review --format json` は playbook が LLM に読ませている。包むのは、ほかの理由でその出力の版を上げるときに一緒に行う。これから足す出力は、最上位を必ずオブジェクトにする
   - `arata config check --format json` (`arata-config-check`): text と同じ行を `rows` (`status`・`item`・`path`・`line`・`message`) に出す。text の「ファイル:行」は `path` と `line` に分かれる。

@@ -18,6 +18,7 @@ import (
 	"github.com/CircleAround/arata/internal/codes/codestest"
 	"github.com/CircleAround/arata/internal/llm"
 	"github.com/CircleAround/arata/internal/notify"
+	"github.com/CircleAround/arata/schemas"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 )
@@ -297,6 +298,17 @@ func TestNotifyLLMOverride(t *testing.T) {
 	}
 }
 
+// リリース版は、自分の版のタグのスキーマを指す。
+func TestConfigInitPointsToItsOwnSchema(t *testing.T) {
+	old := version
+	t.Cleanup(func() { version = old })
+	version = "v0.68.0"
+	c := newCLI(t)
+	if code := c.run("config", "init", "--out", "-"); code != 0 || !strings.HasPrefix(c.stdout.String(), schemas.EditorLine("v0.68.0", "aratam-config")) {
+		t.Fatalf("exit %d %.200s", code, c.stdout)
+	}
+}
+
 func TestConfigInit(t *testing.T) {
 	c := newCLI(t)
 	t.Chdir(t.TempDir())
@@ -304,7 +316,8 @@ func TestConfigInit(t *testing.T) {
 		t.Fatalf("exit %d %s %s", code, c.stdout, c.stderr)
 	}
 	b, _ := os.ReadFile("aratam.yaml")
-	if string(b) != string(notify.Scaffold()) {
+	want := schemas.EditorLine("", "aratam-config") + string(notify.Scaffold()) // 版の無いビルドなので main を指す
+	if string(b) != want {
 		t.Fatal("config init must write the scaffold")
 	}
 	if code := c.run("config", "init"); code != 2 || !strings.Contains(c.stderr.String(), "already exists; use --force") {
@@ -313,7 +326,7 @@ func TestConfigInit(t *testing.T) {
 	if code := c.run("config", "init", "--force"); code != 0 {
 		t.Fatalf("--force: exit %d %s", code, c.stderr)
 	}
-	if code := c.run("config", "init", "--out", "-"); code != 0 || c.stdout.String() != string(notify.Scaffold()) {
+	if code := c.run("config", "init", "--out", "-"); code != 0 || c.stdout.String() != want {
 		t.Fatalf("--out -: exit %d", code)
 	}
 	if code := c.run("config", "init", "--out", "sub/x.yaml"); code != 0 || !strings.Contains(c.stdout.String(), "aratam notify -c sub/x.yaml --in") {

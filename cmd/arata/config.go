@@ -57,7 +57,11 @@ func newConfigInitCmd(d *Deps, g *globalFlags) *subcmd.Command {
   arata config init --audit-account 111122223333          ./arata.yaml と ./allowlist.yaml (監査する側のアカウントの項目)
   arata config init --audit-account none --out -          雛形を標準出力に出す (ID を選んでも既知リストは書かず、足す項目を標準エラーに出す)
   arata config init --diff           今の設定 (-c、省略時は ARATA_CONFIG か ./arata.yaml) とこの版の雛形の差分
-                                     (どのプロファイルにも入っていないチェック、既定値と違うパラメータ、未知のキー) を表示する`,
+                                     (どのプロファイルにも入っていないチェック、既定値と違うパラメータ、未知のキー、
+                                     エディタ用の行が指す別の版のスキーマ) を表示する
+
+書き出すファイルの 1 行目は、エディタ (yaml-language-server) が補完と検査に使うスキーマの URL (この版のタグのファイル)。
+コメントなので run には影響しない。要らなければ消してよい。既にあるファイルには足さない`,
 		Args: subcmd.NoArgs,
 		Run: func(ctx context.Context, _ []string) error {
 			reg := checks.NewRegistry()
@@ -75,14 +79,14 @@ func newConfigInitCmd(d *Deps, g *globalFlags) *subcmd.Command {
 					"init writes audit_account to the config and the account to the allowlist (account:), so that unknown_assume_role does not report the audit itself as high. "+
 					"--audit-account none = the audit runs inside the target account or directly with your own credentials; nothing is written to the allowlist", reason))
 			}
-			body := scaffold.Generate(reg, auditAccount)
+			body := scaffold.GenerateWith(reg, scaffold.Options{AuditAccount: auditAccount, Version: version})
 			now := time.Now
 			if d.Engine.Now != nil {
 				now = d.Engine.Now
 			}
 			if out == "-" {
 				if !none {
-					_, entry, err := scaffold.AuditAllowlist(nil, id, by, now())
+					_, entry, err := scaffold.AuditAllowlist(nil, id, by, now(), version)
 					if err != nil {
 						return configErr(d, err)
 					}
@@ -112,7 +116,7 @@ func newConfigInitCmd(d *Deps, g *globalFlags) *subcmd.Command {
 				if err != nil && !errors.Is(err, fs.ErrNotExist) {
 					return configErr(d, err)
 				}
-				alBody, _, err = scaffold.AuditAllowlist(src, id, by, now())
+				alBody, _, err = scaffold.AuditAllowlist(src, id, by, now(), version)
 				switch {
 				case errors.Is(err, allowlist.ErrAlreadyListed):
 					alBody = nil
@@ -161,6 +165,7 @@ func configDiff(d *Deps, g *globalFlags, reg *checks.Registry, format string) er
 	if err != nil {
 		return configErr(d, err)
 	}
+	items = append(items, scaffold.DiffEditorLine(b, version)...)
 	switch format {
 	case "text":
 		return scaffold.WriteDiff(d.Stdout, items)

@@ -19,6 +19,7 @@ import (
 	"github.com/CircleAround/arata/internal/checks"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/jsonschema/schematest"
+	"github.com/CircleAround/arata/schemas"
 )
 
 var update = flag.Bool("update", false, "ゴールデンファイルを更新する")
@@ -289,7 +290,7 @@ func TestDiffAuditAccount(t *testing.T) {
 // TestAuditAllowlist は init が既知リストに書く「監査する側のアカウント」の項目を固定する。
 func TestAuditAllowlist(t *testing.T) {
 	day := time.Date(2026, 11, 13, 23, 30, 0, 0, time.UTC)
-	out, added, err := AuditAllowlist(nil, "111122223333", "", day)
+	out, added, err := AuditAllowlist(nil, "111122223333", "", day, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +301,7 @@ func TestAuditAllowlist(t *testing.T) {
 	if added != wantEntry {
 		t.Fatalf("added:\n%s", added)
 	}
-	if !strings.HasPrefix(string(out), "# 既知リスト") || !strings.HasSuffix(string(out), "principals:\n"+wantEntry) {
+	if !strings.HasPrefix(string(out), schemas.EditorLine("", "allowlist")+"# 既知リスト") || !strings.HasSuffix(string(out), "principals:\n"+wantEntry) {
 		t.Fatalf("new file:\n%s", out)
 	}
 	l, err := allowlist.Parse(out)
@@ -315,22 +316,22 @@ func TestAuditAllowlist(t *testing.T) {
 		t.Fatalf("%+v", l.Principals[0])
 	}
 	// --by を付けたときだけ approved_by を書く
-	if _, added, err := AuditAllowlist(nil, "111122223333", "alice", day); err != nil || !strings.Contains(added, "    approved_by: alice\n    approved_at: 2026-11-13\n") {
+	if _, added, err := AuditAllowlist(nil, "111122223333", "alice", day, ""); err != nil || !strings.Contains(added, "    approved_by: alice\n    approved_at: 2026-11-13\n") {
 		t.Fatalf("%v\n%s", err, added)
 	}
 	// 既にある既知リストには末尾に足し、ほかの行は変えない
 	src := "# 手で書いた既知リスト\nprincipals:\n  - arn: arn:aws:iam::123456789012:role/Deploy   # デプロイ\n    tags: [deploy]\nsource_ips:\n  - cidr: 203.0.113.0/24\n"
-	out, _, err = AuditAllowlist([]byte(src), "111122223333", "", day)
+	out, _, err = AuditAllowlist([]byte(src), "111122223333", "", day, "")
 	want := "# 手で書いた既知リスト\nprincipals:\n  - arn: arn:aws:iam::123456789012:role/Deploy   # デプロイ\n    tags: [deploy]\n" + wantEntry + "source_ips:\n  - cidr: 203.0.113.0/24\n"
 	if err != nil || string(out) != want {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	// 同じアカウントが既に書いてあれば足さない
-	if _, _, err := AuditAllowlist(out, "111122223333", "", day); !errors.Is(err, allowlist.ErrAlreadyListed) {
+	if _, _, err := AuditAllowlist(out, "111122223333", "", day, ""); !errors.Is(err, allowlist.ErrAlreadyListed) {
 		t.Fatalf("err = %v", err)
 	}
 	// 壊れた既知リストは書き換えない
-	if _, _, err := AuditAllowlist([]byte("principals:\n  - note: x\n"), "111122223333", "", day); err == nil || errors.Is(err, allowlist.ErrAlreadyListed) {
+	if _, _, err := AuditAllowlist([]byte("principals:\n  - note: x\n"), "111122223333", "", day, ""); err == nil || errors.Is(err, allowlist.ErrAlreadyListed) {
 		t.Fatalf("err = %v", err)
 	}
 }

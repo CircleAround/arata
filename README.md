@@ -235,7 +235,7 @@ arata run --profile daily --out /tmp/arata-out   # 最初の run は通知をつ
 arata run --profile daily --dry-run --window 1h --out /tmp/arata-try   # 試しの実行: ストアに何も書かず、いま流したら何が出るかを見る (下の「試しの実行」)
 
 arata profiles                    # プロファイルごとに実際に走るチェックとパラメータ、その由来 (overrides / checks: / 既定値)
-arata config init --diff          # 版を上げたら: 入っていないチェック・既定値と違う値・未知のキー・選んでいない audit_account
+arata config init --diff          # 版を上げたら: 入っていないチェック・既定値と違う値・未知のキー・選んでいない audit_account・古い版のスキーマの URL
 arata config check                # 設定と allowlist.yaml の形だけを検査 (AWS・ストアに繋がない。PR の CI 向け。問題があれば終了コード 2)
 ```
 
@@ -257,6 +257,15 @@ arata config check                # 設定と allowlist.yaml の形だけを検�
 - **この項目より前の版で作った設定**: `audit_account` が無くても `run` / `doctor` は今までどおり動く。`config check` は warn (終了コード 0)、
   `config init --diff` は `[missing_key] audit_account` を出す。設定に `audit_account: none` か `audit_account: "<12 桁の ID>"` を 1 行足せば消える
   (ID を書くなら既知リストにも `account: "<同じ ID>"` を足す)
+
+`config init` (arata・aratam) と `repo init` が書く設定と既知リストの 1 行目は、エディタ (yaml-language-server) が補完と検査に使うスキーマの URL (書き出した版のタグのファイル)。
+コメントなので run には影響せず、要らなければ消してよい。既にあるファイルには足さないので、使うなら自分で書く (`<版>` は使っている arata の版。例 `v1.2.3`):
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/CircleAround/arata/<版>/schemas/config.schema.json
+```
+
+`allowlist.yaml` は `allowlist.schema.json`、`aratam.yaml` は `aratam-config.schema.json`。
 
 設定ファイルは `-c` (`--config`) で指定する。省略時は環境変数 `ARATA_CONFIG`、それも無ければカレントディレクトリの `./arata.yaml` を読む
 (`-c` > `ARATA_CONFIG` > `./arata.yaml`)。どれも無ければ探した場所を並べて `CONFIG_INVALID` (終了コード 2)。
