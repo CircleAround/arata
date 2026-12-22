@@ -1,0 +1,839 @@
+# 設定ファイル (arata.yaml) の項目の一覧
+
+<!-- 手で直さない。設定の型 (internal/config) のタグ → schemas/config.schema.json から作る。
+     作り直し: go test ./internal/config -run TestConfigSchema -update の後に go test ./docs/ai -run TestConfigDocIsGenerated -update -->
+
+同じ内容を、使っている版の arata から節ごとに引ける (`arata help ai config <節>`)。エディタの補完には JSON Schema (`arata schema config`) を使う。
+書いた後は `arata config check` で確かめる。
+
+## 表の読み方
+
+| 列 | 意味 |
+|---|---|
+| 項目 | `親.子` は入れ子、`親[].子` は並びの 1 つずつ、`親.<名前>.子` は自分で付ける名前ごと |
+| 型と範囲 | 受け取る値。期間は `7d`・`24h`・`1h30m` の形 (取れる幅と、項目どうしの決まりは `arata config check` が確かめる) |
+| 書かないとき | **必須**: 書かなければ誤り (入れ子の中なら、親を書いたとき)。既定: 書かなくても効く値。ほかの文: 既定の値は無く、書かないときの動き (見ない・skip する・ほかの項目から決まる、など) |
+| 説明 | 何を決める項目か。「雛形 (config init) が書く値」とあるのは勧める値で、**既定ではない** (書かなければ効かない) |
+
+- 0・空文字・null を書くのは、多くの項目で「書かない」のと同じ
+- チェックは profiles に書いたものだけが動く。checks に条件を書いても、それだけでは動かない
+
+## 最上位の項目
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `name` | 文字列 | **必須** | 監査対象の名前。レポートと通知に出る |
+| `store` | 文字列 (形 `^(dir://\|s3://[^/])`) | **必須** | ストア (JSONL 原本 + SQLite) の場所。dir:///&lt;ディレクトリ&gt; か s3://&lt;バケット&gt;/&lt;接頭辞&gt;。毎回消える実行環境 (GitHub Actions など) では s3:// に置く |
+| `store_profile` | 文字列 | SDK の標準の認証の連鎖 (実行用のロールなど) を使う。aws.profile は使わない | s3:// のストアのバケットに使う AWS のプロファイル。dir:// のストアでは書けない |
+| `store_region` | 文字列 | aws.region と同じ | s3:// のストアのバケットのリージョン。dir:// のストアでは書けない |
+| `allowlist` | 文字列 | 既定 `allowlist.yaml` | 既知リスト (人が承認した主体・送信元) のファイル。相対パスはこの設定ファイルから。ファイルが無ければ空として扱う |
+| `audit_account` | 文字列 (形 `^(none\|[0-9]{12})$`) | 選んでいない扱い。run は止まらず、arata config init --diff が選ぶよう知らせる | 監査する側のアカウント。別のアカウントのロールが読み取り専用ロールを引き受けて監査するなら 12 桁の ID (引用符で囲む)、外から監査しないなら none。判定には使わず、既知リストとの食い違いを config check と doctor が確かめる (ADR 0045) |
+| `aws` | 節 | 中の項目による | 監査対象の AWS への繋ぎ方 |
+| `sources` | 節の並び | **必須** | 記録の収集元。1 つ以上 |
+| `profiles` | 対応表 (名前 → 節) | **必須** | 周期ごとの窓と、実行するチェック。key はプロファイルの名前 (arata run --profile で選ぶ。/ と \\ は使えない)。実行されるのはここに書いたチェックだけ (ADR 0014) |
+| `retention` | 節 | 中の項目による | ストアの保持の期間 |
+| `ip_list` | 節 | 怪しい IP の一覧を作らない | 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ。報告と通知には IP を出さない |
+| `ip_ranges` | 文字列 | 引かない (data に cloud を添えず、クラウド・中継・Tor の出口を見分けない) | クラウドの事業者などの IP の範囲のファイル (arata ipranges build の出力。ADR 0095)。相対パスはこの設定ファイルから |
+| `ip_orgs` | 文字列 | 引かない (user_multi_source は high を絞らない) | IP の組織 (会社名) と国の表 (arata iporgs build の出力。ADR 0129)。相対パスはこの設定ファイルから |
+| `checks` | 節 (チェックごと) | 中の項目による | チェックの条件と閾値。すべてのプロファイルに効く。ここに書いてもチェックは実行されない (実行するものは profiles に書く) |
+
+## 節の一覧
+
+条件を持たないチェックには、節が無い。
+
+| 節 | 書く場所 | 内容 |
+|---|---|---|
+| [aws](#aws) | `aws` | 監査対象の AWS への繋ぎ方 |
+| [sources](#sources) | `sources` | 記録の収集元。1 つ以上 |
+| [profiles](#profiles) | `profiles` | 周期ごとの窓と、実行するチェック。key はプロファイルの名前 (arata run --profile で選ぶ。/ と \\ は使えない)。実行されるのはここに書いたチェックだけ (ADR 0014) |
+| [retention](#retention) | `retention` | ストアの保持の期間 |
+| [ip_list](#ip_list) | `ip_list` | 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ。報告と通知には IP を出さない |
+| [login_bruteforce](#login_bruteforce) | `checks.login_bruteforce` | login_bruteforce (sign-in の失敗の急増) の条件と閾値 |
+| [probe_paths](#probe_paths) | `checks.probe_paths` | probe_paths (機密パスの探索) の条件と閾値 |
+| [waf_block_trend](#waf_block_trend) | `checks.waf_block_trend` | waf_block_trend (WAF の BLOCK の変化) の閾値 |
+| [waf_review](#waf_review) | `checks.waf_review` | wafv2 の日次集計の条件と、waf_review (WAF の改善の提案) の閾値 (ADR 0023) |
+| [access_denied](#access_denied) | `checks.access_denied` | access_denied (拒否された API 呼び出しの急増) の条件と閾値 (ADR 0021) |
+| [defense_evasion](#defense_evasion) | `checks.defense_evasion` | defense_evasion (監査・検知の仕組みを止める操作) の条件 (ADR 0026) |
+| [public_exposure](#public_exposure) | `checks.public_exposure` | public_exposure (外部に開く設定の変更) の条件 (ADR 0026) |
+| [principal_new_source](#principal_new_source) | `checks.principal_new_source` | principal_new_source (既知の主体の初めての送信元) の閾値 (ADR 0027) |
+| [secret_access](#secret_access) | `checks.secret_access` | secret_access (秘匿値の読み取りの異常) の閾値 (ADR 0027) |
+| [signin_session](#signin_session) | `checks.signin_session` | signin_session (aws login のセッションの出し直し) の条件と閾値 (ADR 0092) |
+| [oidc_assume_role](#oidc_assume_role) | `checks.oidc_assume_role` | oidc_assume_role (OIDC でのロールの引き受け) の、既知の入り口の回数の平常帯 (ADR 0055) |
+| [endpoint_abuse](#endpoint_abuse) | `checks.endpoint_abuse` | endpoint_abuse (画面への短時間の集中と連鎖) の条件と閾値 (ADR 0030) |
+| [unused_region_activity](#unused_region_activity) | `checks.unused_region_activity` | unused_region_activity (ふだん使わないリージョンでの書き込み) の条件 (ADR 0032) |
+| [cost_anomaly](#cost_anomaly) | `checks.cost_anomaly` | cost_anomaly (AWS Cost Anomaly Detection の異常) の条件と閾値 (ADR 0032) |
+| [user_denied](#user_denied) | `checks.user_denied` | user_denied (利用者ごとの拒否の多さ) の条件と閾値 (ADR 0071) |
+| [user_id_enumeration](#user_id_enumeration) | `checks.user_id_enumeration` | user_id_enumeration (利用者ごとの ID の総当たり) の条件と閾値 (ADR 0071) |
+| [user_path_breadth](#user_path_breadth) | `checks.user_path_breadth` | user_path_breadth (利用者ごとの触ったパスの型の多さ) の条件と閾値 (ADR 0071) |
+| [rate_limited_ip](#rate_limited_ip) | `checks.rate_limited_ip` | rate_limited_ip (429 の集まった IP) の条件と閾値 (ADR 0094) |
+| [signup_burst](#signup_burst) | `checks.signup_burst` | signup_burst (短い時間の登録の集中) の条件と閾値 (ADR 0098) |
+| [endpoint_denied_spike](#endpoint_denied_spike) | `checks.endpoint_denied_spike` | endpoint_denied_spike (入口の束ごとの拒否の急増) の条件と閾値 (ADR 0112) |
+| [user_inactive_access](#user_inactive_access) | `checks.user_inactive_access` | user_inactive_access (有効でない利用者の身元で来た要求) の条件 (ADR 0098) |
+| [user_multi_source](#user_multi_source) | `checks.user_multi_source` | user_multi_source (同じ利用者が 1 時間に多数の送り元から使われた) の条件と閾値 (ADR 0099) |
+| [trap_hit](#trap_hit) | `checks.trap_hit` | trap_hit (アプリの罠に当たった送り元) の条件 (ADR 0106) |
+| [dest_fanout](#dest_fanout) | `checks.dest_fanout` | dest_fanout (送り元ごとの宛先の数) の条件と閾値 (ADR 0117) |
+| [account_suspension](#account_suspension) | `checks.account_suspension` | account_suspension (凍結の急増) と account_suspension_open (解除されないまま残る凍結) の条件と閾値 (ADR 0106) |
+| [client_mismatch](#client_mismatch) | `checks.client_mismatch` | client_mismatch (TLS の指紋と User-Agent の名乗りの食い違い) の条件と閾値 (ADR 0100) |
+| [waf_managed_labels](#waf_managed_labels) | `checks.waf_managed_labels` | WAF のマネージドのルールグループのラベルの件数を記録する条件 (ADR 0106)。チェックではない |
+| [waf_label_spike](#waf_label_spike) | `checks.waf_label_spike` | waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 0106) |
+| [signup_waf](#signup_waf) | `checks.signup_waf` | WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない |
+| [signup_waf_risk](#signup_waf_risk) | `checks.signup_waf_risk` | signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106) |
+| [credential_hygiene](#credential_hygiene) | `checks.credential_hygiene` | credential_hygiene (認証情報の衛生) の閾値 |
+| [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
+| [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
+| [source_volume_drop](#source_volume_drop) | `checks.source_volume_drop` | source_volume_drop (ログの量の急落) の条件と閾値 (ADR 0109) |
+
+## aws
+
+監査対象の AWS への繋ぎ方。
+
+設定ファイルの最上位の `aws:`。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `aws.region` | 文字列 | 既定 `ap-northeast-1` | 監査対象のリージョン。regions を書かないソースの既定になる |
+| `aws.profile` | 文字列 | SDK の標準の認証の連鎖 (環境変数・ロールなど) に従う | 監査の読み取りに使う AWS のプロファイル |
+
+## sources
+
+記録の収集元。1 つ以上。
+
+設定ファイルの最上位の `sources:`。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources[].id` | 文字列 (形 `^[^/\\\x00]+$`) | **必須** | ソースの名前。設定の中で重ならない。checks の sources から指し、ストアのディレクトリの名前にもなる (/ と \\ は使えない) |
+| `sources[].kind` | `access-analyzer` / `cloudtrail-lookup` / `cloudtrail-s3` / `cloudtrail-unused-regions` / `cloudwatch-logs` / `cost-anomaly` / `guardduty` / `iam-credential-report` / `posture` / `waf-config` | **必須** | 収集元の種類。cloudtrail-\* は CloudTrail、cloudwatch-logs はアプリと WAF のログ、ほかはアカウント単位の状態 |
+| `sources[].regions` | 文字列の並び | 種類ごとの既定。cloudtrail-lookup は [aws.region, us-east-1]、cloudwatch-logs とアカウント単位の状態は aws.region、cost-anomaly は us-east-1。cloudtrail-s3 では誤り (必須) | 引くリージョン。cloudwatch-logs は 1 つだけ。cloudtrail-unused-regions には書けない。IAM・ConsoleLogin・STS の一部は us-east-1 にしか記録されない |
+| `sources[].region` | 文字列 | regions の書き方に従う | 引くリージョンを 1 つだけ書くときの、regions の別の書き方。regions と一緒には書けない |
+| `sources[].log_group` | 文字列 | cloudwatch-logs では誤り (必須) | 読むロググループの名前 (例 prod-nginx-access)。cloudwatch-logs 用 |
+| `sources[].stream_prefix` | 文字列 | すべてのストリームを読む | 読むログストリームの名前の接頭辞 (例 web/)。混在したロググループを絞る。cloudwatch-logs 用 |
+| `sources[].format` | `alb_access` / `json` / `nginx_access` / `regex` / `request_lines` / `text` / `wafv2` | cloudwatch-logs では誤り (必須) | ログの形式。nginx_access・alb_access・wafv2 は決まった形、json は fields、regex は regex、request_lines は request で読み方を書く。text は行を解釈せず log_hygiene だけが読む。cloudwatch-logs 用 |
+| `sources[].regex` | 文字列 | format: regex では誤り (必須) | format: regex の、行を読む正規表現 (RE2)。名前付きキャプチャ (?P&lt;ip&gt;...) と (?P&lt;path&gt;...) は必須 |
+| `sources[].yields` | `http_access` / `http_user` / `waf_action` | 形式が出す種類の 1 つ目 (request_lines は http_access) | ソースが出す記録の種類。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075) |
+| `sources[].fields` | 対応表 (名前 → 文字列) | format: json では誤り (ip と path が必須) | format: json の、項目の対応表。key は arata の項目 (ip・path・method・status・ua・duration・time・user_id)、値はログの項目の名前 |
+| `sources[].expected_match_rate` | 数 (0 より大きく、1 以下) | 既定 `0.8` | 解釈できた行の割合の閾値。下回ると FORMAT_MISMATCH。別の行が混ざるロググループでは下げる。cloudwatch-logs 用 |
+| `sources[].sample_lines` | 真偽値 | 既定 `true` | FORMAT_MISMATCH のログに、解釈できなかった行の例 (伏せたもの) を添えるか。個人情報を含み得るログでは false。cloudwatch-logs 用 |
+| `sources[].strip_path_prefix` | 文字列 (形 `^/[\s\S]*[^/]$`) | 何も外さない | パスの判定の前に外す接頭辞 (例 /prod。API Gateway の REST API のステージの名前)。/ で始まり / で終わらない。集計条件。format: wafv2 用 |
+| `sources[].resources` | 文字列 (形 `^[A-Za-z0-9\-_.:/#@*?]+$`) の並び | すべての資源を集計する | 集計する資源 (ログの httpSourceId。glob 可。例 ["app/app-alb/\*"])。WebACL を本番と staging で共有するときに絞る。読む量と費用は減らない。集計条件。format: wafv2 用 |
+| `sources[].max_scan_gb` | 数 (0 以上) | 上限なし | 1 回の収集で Logs Insights に読ませてよい量 (GB)。超えたら QUERY_LIMIT。cloudwatch-logs 用 |
+| `sources[].request` | 節 | format: request_lines では誤り (必須) | format: request_lines の、複数行のログを 1 リクエストにまとめる書き方 (ADR 0051) |
+| `sources[].request.id` | 文字列 | **必須** | 行をまとめる鍵を取り出す正規表現 (RE2)。名前付きキャプチャは (?P&lt;request_id&gt;...) だけ |
+| `sources[].request.max_duration` | 期間 | 既定 `60s` | 1 リクエストの行が出終わるまでの長さの見込み (0s〜1h)。問い合わせの範囲の後ろに足す |
+| `sources[].request.lines` | 節の並び (8 個まで) | **必須** | 行の種類ごとの取り出し方。ip と path は同じ行で取り出す (その行でリクエストを数える) |
+| `sources[].request.lines[].name` | 文字列 (形 `^[a-z][a-z0-9_]{0,31}$`) | **必須** | 行の種類の名前 (小文字で始まる小文字・数字・\_ の 32 文字まで) |
+| `sources[].request.lines[].regex` | 文字列 | **必須** | 行を読む正規表現 (RE2)。取り出せる項目は ip・method・path・status・ua・duration。同じ項目を 2 つの行で取り出せない |
+| `sources[].request.lines[].set` | 対応表 (名前 → 整数 (100〜599)) | 補わない | この行があり、ほかの行から値が取れなかったリクエストに補う値。key は status だけ (例 { status: 404 }) |
+| `sources[].request.user_id` | 節 | ユーザー ID を読まない (要るチェックは skip する) | ユーザー ID を出す行の読み方 (ADR 0052)。書いたソースは http_user も出す |
+| `sources[].request.user_id.from` | `none` / `app_line` / `debug_sql` | **必須** | ユーザー ID の取り方。app_line はアプリが意図して出す行 (勧める)、debug_sql は debug の SQL の行 (予告なく消えうる)、none は取らない |
+| `sources[].request.user_id.regex` | 文字列 | from: none のほかは誤り (必須) | 行を読む正規表現 (RE2)。user_kind と user_id を取り出し、$ で終える。user_state・by_kind・by_id は任意 |
+| `sources[].request.auth` | 節 | 読まない | ログインの結果の行の読み方 (ADR 0052) |
+| `sources[].request.auth.regex` | 文字列 | **必須** | 行を読む正規表現 (RE2)。auth_result を取り出し、$ で終える。auth_kind・auth_id・auth_via・auth_by_kind・auth_by_id・auth_reason は任意 |
+| `sources[].request.signup` | 節 | 読まない | 登録の行の読み方 (ADR 0098)。user_id が要る |
+| `sources[].request.signup.regex` | 文字列 | **必須** | 行を読む正規表現 (RE2)。signup_result・signup_kind・signup_id を取り出し、$ で終える。signup_via・signup_by_kind・signup_by_id は任意 |
+| `sources[].request.trap` | 節 | 読まない | 罠の当たりの行の読み方 (ADR 0106)。user_id が要る。trap_hit が使う |
+| `sources[].request.trap.regex` | 文字列 | **必須** | 行を読む正規表現 (RE2)。trap_result・trap_name・trap_kind・trap_id を取り出し、$ で終える。trap_reason は任意 |
+| `sources[].request.suspension` | 節 | 読まない | 凍結・解除の行の読み方 (ADR 0106)。user_id が要る。account_suspension が使う |
+| `sources[].request.suspension.regex` | 文字列 | **必須** | 行を読む正規表現 (RE2)。susp_action・susp_id・susp_by_kind・susp_by_id を取り出し、$ で終える |
+| `sources[].request.dest` | 節 | 読まない | 宛先の行の読み方 (ADR 0117)。dest_fanout が使う |
+| `sources[].request.dest.regex` | 文字列 | **必須** | 行を読む正規表現 (RE2)。dest_op と dest_h を取り出し、$ で終える |
+| `sources[].request.rejected_paths` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) の並び (5 個まで) | 3xx をすべて今までどおり数える | アプリが弾いた要求の行に書くパス (例 [/unauthenticated]。最後の区間は決まった文字)。当たった 3xx を「通った」に数えない (ADR 0122) |
+| `sources[].path_ids` | 節 | パスの型の要るチェック (user_id_enumeration・user_path_breadth) を skip する | パスの中の ID の位置 (ADR 0071)。http_access か http_user を出すソース用 |
+| `sources[].path_ids.segments` | 文字列の並び (8 個まで) | 形では見分けない (templates が要る) | 区間の全体に当たれば ID とみなす正規表現 (例 '[0-9]{1,20}')。^ と $ は arata が付ける |
+| `sources[].path_ids.templates` | 文字列 (形 `^/`) の並び (50 個まで) | 位置では見分けない (segments が要る) | 区間の形では分からない位置 (例 /users/:id/profile)。:id は ID、:any は形を問わない区間 |
+| `sources[].path_ids.formats` | 文字列の並び (20 個まで) | 拡張子を外さない | 最後の区間の末尾から外す拡張子 (例 [json, csv]。小文字と数字の 8 文字まで、点は書かない) |
+| `sources[].path_ids.max_segments` | 整数 (1〜12) | **必須** | これより深い区間は /… にまとめる |
+| `sources[].expected_complete_rate` | 数 (0 より大きく、1 以下) | 既定 `0.8` | まとめられた割合 (最初の行のあるリクエスト / request_id の数) の閾値。下回ると FORMAT_MISMATCH。format: request_lines 用 |
+| `sources[].bucket` | 文字列 (形 `^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`) | cloudtrail-s3 では誤り (必須) | trail の配信先のバケットの名前 (ARN や s3:// ではない)。cloudtrail-s3 用 |
+| `sources[].prefix` | 文字列 (形 `^[A-Za-z0-9!_.'()/-]*$`) | 接頭辞なし | trail の S3 キーの接頭辞 (AWSLogs/ の手前まで)。cloudtrail-s3 用 |
+| `sources[].organization_id` | 文字列 (形 `^o-[a-z0-9]{10,32}$`) | 組織の trail ではないものとして読む | 組織の trail のキーに入る組織の ID (o- で始まる)。cloudtrail-s3 用 |
+| `sources[].account_id` | 文字列 (形 `^\d{12}$`) | cloudtrail-s3 では誤り (必須) | 記録を読むアカウント (監査されるアカウント) の 12 桁の ID。引用符で囲む。cloudtrail-s3 用 |
+| `sources[].bucket_region` | 文字列 | aws.region と同じ | バケットのリージョン。cloudtrail-s3 用 |
+| `sources[].collect` | `hourly` | run のたびに日の頭から読み直す | ログの読み方。hourly なら時の単位で続きだけを読む (ADR 0065)。request_lines と text には書けない。cloudwatch-logs 用 |
+| `sources[].parts` | `15m` / `1h` | 既定 `1h` | 続きから読む部品の長さ。15m なら 15 分ごとの判定が早まる (ADR 0101)。cloudwatch-logs 用 |
+| `sources[].max_collect` | 期間 | 上限なし | 1 回の収集で集める範囲の上限 (1h 以上)。超えたら上限まで集めて run は partial になる (ADR 0064)。CloudTrail の種類と、collect: hourly の cloudwatch-logs 用 |
+| `sources[].ingest_delay` | 期間 | 種類ごとの既定。CloudTrail の種類は 15m、cloudwatch-logs は 5m、ほかは 0 | 記録が届くまでの遅れの見込み。run は窓の前をこの分だけ引き直す (0 で引き直さない。ADR 0013) |
+
+## profiles
+
+周期ごとの窓と、実行するチェック。key はプロファイルの名前 (arata run --profile で選ぶ。/ と \\ は使えない)。実行されるのはここに書いたチェックだけ (ADR 0014)。
+
+設定ファイルの最上位の `profiles:`。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `profiles.<名前>.window` | 期間 | **必須** | run が評価する窓の長さ (例 1h・24h・7d) |
+| `profiles.<名前>.max_catchup` | 期間 | 既定 `7d` | 実行が遅れたとき、前回の窓の終わりから追いつく上限 |
+| `profiles.<名前>.checks` | 文字列の並び | **必須** | 実行するチェックの名前。default-&lt;周期&gt; (default-daily など) はその周期のチェック全部になり、版を上げると増えたチェックも入る |
+| `profiles.<名前>.records` | `http_user` の並び | チェックが必要とする種類だけを引く | チェックが必要としなくても、この run で引く記録の種類 (ADR 0075) |
+| `profiles.<名前>.silenced` | 真偽値 | 節を出さない | 報告に「黙らせているもの」(ack・snooze 中の finding、期日の近い snooze、期限の近い allowlist の項目) の節を出すか (ADR 0068) |
+| `profiles.<名前>.min_severity` | `critical` / `high` / `medium` / `low` | 下限なし | 重大度の下限。これより下の観測は、この run では記録も報告もしない (ADR 0082)。event 型のチェックだけのプロファイルに書ける。空の値は誤り |
+| `profiles.<名前>.overrides` | 節 (`checks` と同じ形) | 中の項目による | このプロファイルでだけ変える、チェックの判定のパラメータ。書いた項目だけが checks: の値に代わる (書かない項目は既定値でなく checks: の値)。集計条件 (sources・paths・statuses など) は変えられない |
+
+## retention
+
+ストアの保持の期間。
+
+設定ファイルの最上位の `retention:`。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `retention.raw_jsonl` | 期間 | 既定 `365d` | 取った記録の原本 (JSONL) |
+| `retention.events` | 期間 | 既定 `90d` | CloudTrail の注目イベント |
+| `retention.metrics` | 期間 | 既定 `400d` | 日ごと・時ごとの集計の値。endpoint_denied_spike を使うなら 2 × baseline_days + 2 日以上 |
+| `retention.findings` | 期間 | 既定 `180d` | 解消した finding (resolved になってからの長さ) |
+| `retention.runs` | 期間 | 既定 `400d` | run の記録 |
+| `retention.ip_list` | 期間 | 既定 `30d` | 怪しい IP の一覧。これより前の日の行は書くときに消す。ip_list.active より短くできない |
+| `retention.user_last_seen` | 期間 | 既定 `400d` | 利用者の最後の活動の日 (user_inactive_access の休眠の材料)。日の単位。dormant_days より短くできない |
+| `retention.ip_user_days` | 期間 | 既定 `15d` | IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠)。日の単位で 15d 以上 |
+| `retention.user_ip_days` | 期間 | 15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日を足す) のほうが長ければ、その日数 | 利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131) |
+| `retention.suspension_open` | 期間 | 既定 `400d` | 解除されていない凍結の状態。日の単位。最後の動きがこれより古い行は消す |
+
+## ip_list
+
+怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ。報告と通知には IP を出さない。
+
+設定ファイルの最上位の `ip_list:`。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `ip_list.active` | 期間 | 既定 `7d` | 判定に使う期間。最後に見てからこれを過ぎた IP は使わない。日の単位で、retention.ip_list 以下 |
+| `ip_list.reasons` | 節 | **必須** | 一覧に載せる理由。書いた理由だけで載せる。1 つ以上 |
+| `ip_list.reasons.waf_block` | 節 | この理由では載せない | wafv2 の BLOCK (レートベース・既定の action・sign-in のパス・trusted_cidrs は除く) が多い IP |
+| `ip_list.reasons.waf_block.min_count` | 数 (1 以上) | waf_block は 1、probe は 3 | 日の件数の下限 |
+| `ip_list.reasons.probe` | 節 | この理由では載せない | 機密パスの探索 (http_access の探索と、wafv2 が許可した探索) が多い IP |
+| `ip_list.reasons.probe.min_count` | 数 (1 以上) | waf_block は 1、probe は 3 | 日の件数の下限 |
+| `ip_list.reasons.sign_in_failure` | 節 | この理由では載せない | sign-in の失敗が多い IP。日の件数か、直近 active の窓の合計のどちらかで載る |
+| `ip_list.reasons.sign_in_failure.min_count` | 数 (1 以上) | 既定 `20` | 日の失敗の件数の下限。その IP の平常帯も超えたときに載せる |
+| `ip_list.reasons.sign_in_failure.baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 (その IP の日の値の中央値) に使う過去の日数 |
+| `ip_list.reasons.sign_in_failure.factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の倍率 |
+| `ip_list.reasons.sign_in_failure.min_baseline_days` | 整数 (0 以上) | 既定 `7` | 平常帯を使うのに要る、データのある過去の日数。足りなければ件数だけで判定する |
+| `ip_list.reasons.sign_in_failure.min_count_window` | 数 (1 以上) | 既定 `50` | 直近 active の窓の失敗の合計の下限 (ゆっくりした総当たり) |
+| `ip_list.reasons.sign_in_failure.min_days` | 整数 (1 以上) | 既定 `3` | 窓の中で失敗のあった日の数の下限。active の日数以下 |
+| `ip_list.count_suspect` | 節 | 問い合わせない | 一覧の IP からの一致を、waf_review の count_rule_status に足す問い合わせ。1 本ごとに wafv2 の 1 日分を読む |
+| `ip_list.count_suspect.reasons` | `waf_block` / `probe` / `sign_in_failure` の並び | ip_list.reasons に書いた理由の全部 | 使う理由。ip_list.reasons に書いたものだけ |
+| `ip_list.count_suspect.max_ips` | 整数 (1 以上) | 既定 `1000` | 渡す IP の数の上限 (並べた上位から) |
+| `ip_list.count_suspect.max_queries` | 整数 (1〜10) | 既定 `2` | 1 日に流す問い合わせの本数の上限 |
+| `ip_list.count_suspect.min_block_share` | 数 (0〜1) | 既定 `0.5` | 渡した IP が占める BLOCK の割合がこれより低い日は、下限の意味が弱いと報告に書く |
+
+## login_bruteforce
+
+login_bruteforce (sign-in の失敗の急増) の条件と閾値。
+
+`checks.login_bruteforce:` の下。判定のパラメータは `profiles.<名前>.overrides.login_bruteforce` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `paths` | 文字列 (形 `^/`) の並び | 既定 `[/users/sign_in, /login, /signin]` | sign-in の送信先。前方一致ではなく完全一致 (クエリ文字列は除いて比べる)。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件なので overrides では変えられない |
+| `methods` | 文字列の並び | 既定 `[POST]` | sign-in 試行とみなす HTTP メソッド |
+| `failure_statuses` | 整数の並び | 既定 `[401, 403, 422]` | 失敗とみなすステータス (Devise の再表示は、生成された initializer の既定なら 422、古い initializer のままなら 200。arata help ai logs の「よく詰まる点」。成功は 302 / 303) |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = その IP 自身の直近 baseline_days 日の中央値 × factor |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の倍率 |
+| `min_count` | 数 (0 以上) | 既定 `20` | 平常帯の下限 (中央値 0 の IP もこの件数までは鳴らさない) |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 「初出」判定に要る、データのある過去日数 (導入直後に全部が初出になるのを防ぐ) |
+| `top_ip_min_count` | 数 | 既定 `5` | その日の最多 IP が初出なら、この件数以上で報告 |
+| `shared_min_count` | 数 (0 以上) | checks: の min_count の 5 倍 (overrides の min_count には従わない) | allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない |
+
+## probe_paths
+
+probe_paths (機密パスの探索) の条件と閾値。
+
+`checks.probe_paths:` の下。判定のパラメータは `profiles.<名前>.overrides.probe_paths` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `paths` | 文字列 (形 `^/`) の並び | 既定 `[/.env, /.git/, /.aws/, /.ssh/, /wp-login.php, /wp-admin, /xmlrpc.php, /phpmyadmin, /pma, /server-status, /actuator, /config.json, /backup, /.DS_Store]` | 機密パスの接頭辞。集計条件なので overrides では変えられない |
+| `exclude_paths` | 文字列 (形 `^/`) の並び | 何も外さない | 対象から外す接頭辞 (正規の管理画面など) |
+| `statuses` | 整数の並び | 既定 `[403, 404]` | 探索とみなすステータス |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯の日数 |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の倍率 |
+| `min_count` | 数 (0 以上) | 既定 `10` | 平常帯の下限 |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 「初出」判定に要る過去日数 |
+| `top_ip_min_count` | 数 | 既定 `5` | その日の最多 IP が初出なら、この件数以上で報告 |
+
+## waf_block_trend
+
+waf_block_trend (WAF の BLOCK の変化) の閾値。
+
+`checks.waf_block_trend:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_block_trend` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `top_n` | 整数 (1 以上) | 既定 `5` | BLOCK 件数の Top IP の入れ替わりを見る数 |
+| `min_count` | 数 | 既定 `10` | Top IP の新顔として報告する BLOCK 件数の下限 |
+| `new_rule_min_count` | 数 | 既定 `1` | 新しく鳴り始めたルールとして報告する BLOCK 件数の下限 |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 過去と比べる日数 |
+| `min_baseline_days` | 整数 | 既定 `7` | 「初出」判定に要る過去日数 |
+
+## waf_review
+
+wafv2 の日次集計の条件と、waf_review (WAF の改善の提案) の閾値 (ADR 0023)。
+
+`checks.waf_review:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_review` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `top_paths` | 整数 (1 以上) | 既定 `50` | wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので overrides では変えられない |
+| `rate_path_groups` | 文字列 (形 `^/`) の並び | 既定 `[/login, /api/]` | 1 IP あたりの件数を分けて測るパスの接頭辞 (どれにも当たらなければ「その他」)。集計条件 |
+| `trusted_cidrs` | 文字列の並び | 何も外さない | 監視・開発会社などの正規の送信元 (例 [203.0.113.0/24])。wafv2 の新しい集計と候補から外す。集計条件 |
+| `expected_high_rate_paths` | 文字列 (形 `^/`) の並び | 何も外さない | リクエストが多いのが仕様のパスの接頭辞 (決済など)。レート制限の候補から外す (observation には残る) |
+| `intended_block_rules` | 文字列 (形 `^[0-9A-Za-z_-]{1,128}(/[0-9A-Za-z_-]{1,128})?$`) の並び | どのルールも候補から外さない | 多数の IP を止めるのが意図のルール名 (グループの中は &lt;グループ&gt;/&lt;中のルール&gt;)。そのルールが止めるパスすべてを誤検知の候補にしない (observation には残る)。あるパスだけが意図なら下の intended_block_paths に書く |
+| `intended_block_paths` | 節の並び (100 個まで) | どのパスも候補から外さない | あるルールがあるパスを止めるのは意図、と書く一覧 (例 [{ rule: block-unused-paths, path: /old-admin }])。当たった BLOCK だけを誤検知の候補にしない (observation には残る)。同じルールが止めたほかのパスは候補のまま。path は完全一致で、候補 (通知・report の proposals) に出たパスの形のまま書く (数字・UUID の区間は :id。glob・接頭辞は書けない)。method は任意 (無ければ全メソッド)。理由はコメントに書く。100 件まで (ADR 0084 の追記) |
+| `intended_block_paths[].rule` | 文字列 (形 `^[0-9A-Za-z_-]{1,128}(/[0-9A-Za-z_-]{1,128})?$`) | **必須** | ルールの名前。グループの中は &lt;グループ&gt;/&lt;中のルール&gt;、グループの名前だけなら中のルールすべて |
+| `intended_block_paths[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()+,;=:@%/<>-]*$`) | **必須** | 止めるのが意図のパス。完全一致で、候補 (proposals) に出た形のまま書く (数字・UUID の区間は :id) |
+| `intended_block_paths[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | すべてのメソッド | HTTP メソッド (大文字。例 GET) |
+| `days` | 整数 (1 以上) | 既定 `7` | 候補を作るのに見る直近の日数 (daily が貯めた日次集計を読む。weekly は wafv2 を引かない) |
+| `min_distinct_ips` | 数 (1 以上) | 既定 `10` | 誤検知の疑いに要る異なり IP 数 (日ごとの最大。下限の見積もり) |
+| `finding_distinct_ips` | 数 (1 以上) | 既定 `50` | 誤検知の疑いを low の finding にもする異なり IP 数 |
+| `min_count` | 数 (1 以上) | 既定 `10` | すり抜けている探索の件数の下限。誤検知の observation (異なり IP が足りない) の件数の下限にも使う |
+| `rate_factor` | 数 (1 より大きい) | 既定 `10` | レート制限が無いとみなす条件: 1 IP の 5 分あたりの最大が p99 のこの倍を超える |
+| `rate_margin` | 数 (0 より大きい) | 既定 `3` | 提案する limit = max(p99 × rate_margin, rate_floor) (5 分あたり) |
+| `rate_floor` | 数 (1 以上) | 既定 `100` | 提案する limit の下限 |
+| `rate_loose_factor` | 数 (1 より大きい) | 既定 `10` | 既存のレート制限が観測の最大のこの倍より高ければ緩すぎる (p99 より低ければ厳しすぎる) |
+| `unused_days` | 整数 (1 以上) | 既定 `30` | 使われていないルールとみなす一致 0 の日数 (この日数分のデータが要る) |
+| `max_proposals` | 整数 (1 以上) | 既定 `20` | 候補の種類ごとに出す上限 (根拠の強い順) |
+| `challenge_min_distinct_ips` | 数 (1 以上) | 既定 `10` | 正規の画面への Challenge / CAPTCHA の提案に要る、出した異なり IP (日ごとの最大) |
+| `challenge_solve_ratio` | 数 (0 より大きく、1 以下) | 既定 `0.5` | 同じ提案に要る、解かれた割合 (解いた IP / 出した IP) の下限。高い = 人が解いている |
+| `challenge_top_rules` | 整数 (1 以上) | 既定 `10` | Challenge / CAPTCHA の状況 (challenge_impact) を毎回載せるルールの数 |
+
+## access_denied
+
+access_denied (拒否された API 呼び出しの急増) の条件と閾値 (ADR 0021)。
+
+`checks.access_denied:` の下。判定のパラメータは `profiles.<名前>.overrides.access_denied` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `error_codes` | 文字列の並び | 既定 `[AccessDenied, AccessDeniedException, UnauthorizedOperation, Client.UnauthorizedOperation]` | 拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる |
+| `min_distinct_apis` | 整数 (1 以上) | 既定 `5` | 拒否された API の種類がこれ以上 (かつ平常帯超え) で報告 (medium) |
+| `high_distinct_apis` | 整数 (1 以上) | 既定 `20` | 種類がこれ以上なら high (列挙ツールは数十種類を叩く) |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = その主体自身の直近 baseline_days 日の中央値 × factor (件数・種類それぞれ) |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の倍率 |
+| `min_count` | 数 (0 以上) | 既定 `50` | 件数の条件の下限 (同じ API を叩き続ける設定ミスなど。medium 止まり) |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 平常帯を使うのに要る、拒否のある過去日数 (それ未満は平常帯 0 として絶対の閾値だけで判定) |
+
+## defense_evasion
+
+defense_evasion (監査・検知の仕組みを止める操作) の条件 (ADR 0026)。
+
+`checks.defense_evasion:` の下。判定のパラメータは `profiles.<名前>.overrides.defense_evasion` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `min_log_retention_days` | 整数 (1 以上) | 既定 `90` | ロググループの保持期間の下限。PutRetentionPolicy でこれより短くしたら報告 (arata の監査対象のロググループなら critical) |
+| `trail_buckets` | 文字列の並び | 保存済みの CreateTrail / UpdateTrail の宛先だけを見る | CloudTrail の証跡の宛先バケット (例 [example-trail-bucket])。バケットポリシーの削除・ライフサイクルの設定を報告する。保存済みの CreateTrail / UpdateTrail の宛先も自動で加わる |
+| `expected_log_retention` | 節の並び (100 個まで) | どれも下げない | 想定済みの短い保持期間の一覧 (例 [{ log_group: /example-app/staging/\*, principal: "arn:aws:iam::123456789012:role/example-deploy", min_days: 30 }])。作り直すたびに短い保持が付く試験環境など。3 つとも必須で、全部合う PutRetentionPolicy だけを low に下げる (消さない)。log_group は glob、principal は ARN か allowlist の arn_pattern と同じ形、min_days は想定する日数の下限 (min_log_retention_days より小さく)。arata の監査対象のロググループとほかの操作は下げない。理由はコメントに書く。100 件まで (ADR 0026 の追記) |
+| `expected_log_retention[].log_group` | 文字列 (形 `^[A-Za-z0-9_./#*?-]+$`) | **必須** | ロググループの名前の glob (例 /example-app/staging/\*。\* は / も含む) |
+| `expected_log_retention[].principal` | 文字列 (形 `^[A-Za-z0-9+=,.@_/:*?-]+$`) | **必須** | 主体の ARN か、allowlist の arn_pattern と同じ形の glob (アカウントは 12 桁で書く) |
+| `expected_log_retention[].min_days` | 整数 (1 以上) | **必須** | 想定する保持の期間の下限 (日)。これより短い保持は下げない。min_log_retention_days より小さく |
+
+## public_exposure
+
+public_exposure (外部に開く設定の変更) の条件 (ADR 0026)。
+
+`checks.public_exposure:` の下。判定のパラメータは `profiles.<名前>.overrides.public_exposure` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sensitive_ports` | 整数 (0〜65535) の並び | 既定 `[22, 3389, 3306, 5432, 1433, 1521, 6379, 11211, 27017, 9200, 5601, 2375]` | 0.0.0.0/0・::/0 に開けたら high にするポート (範囲が重なれば該当。全ポートは常に high、他のポートは low) |
+
+## principal_new_source
+
+principal_new_source (既知の主体の初めての送信元) の閾値 (ADR 0027)。
+
+`checks.principal_new_source:` の下。判定のパラメータは `profiles.<名前>.overrides.principal_new_source` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `baseline_days` | 整数 (1 以上) | 既定 `30` | 「初めて」とみなすために比べる過去の日数 (送信元は /24・/48、リージョンは書き込みのあったもの) |
+| `min_baseline_days` | 整数 (1 以上) | baseline_days の半分 (切り上げ) | 判定に要る、CloudTrail を収集し終えた過去日数 (活動の無い日も数える (導入直後は報告しない。既定は baseline_days の半分) |
+| `min_writes` | 整数 (1 以上) | 既定 `5` | 新しい送信元からの書き込みがこれ以上なら medium (未満は low。allowlist の dynamic_source: true の主体は low を出さない) |
+
+## secret_access
+
+secret_access (秘匿値の読み取りの異常) の閾値 (ADR 0027)。
+
+`checks.secret_access:` の下。判定のパラメータは `profiles.<名前>.overrides.secret_access` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 「主体 × 秘匿値」の初出と、一括読み出しの平常帯に使う過去の日数 |
+| `min_baseline_days` | 整数 (1 以上) | baseline_days の半分 (切り上げ) | 初出の判定に要る、CloudTrail を収集し終えた過去日数 (活動の無い日も数える (導入直後は初出を報告しない。一括読み出しは報告する) |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 一括読み出しの平常帯 = その主体の日ごとの異なる秘匿値の数の中央値 × factor |
+| `min_distinct` | 整数 (1 以上) | 既定 `10` | 1 日に読んだ異なる秘匿値の数がこれを超えたら一括読み出し (high)。GetParametersByPath はパス単位で 1 と数える |
+| `bulk_exempt_within` | 期間 | 既定 `2m` | allowlist の bulk: exempt で外すのは、ECS が認証情報を発行してからこの時間内の読み取りだけ (上限 15m。ADR 0076) |
+
+## signin_session
+
+signin_session (aws login のセッションの出し直し) の条件と閾値 (ADR 0092)。
+
+`checks.signin_session:` の下。判定のパラメータは `profiles.<名前>.overrides.signin_session` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 主体の平常帯 (送信元の /24・/48 と 1 日のセッションの数) に使う過去の日数 |
+| `min_baseline_days` | 整数 (1 以上) | 7 と baseline_days の小さいほう | 平常帯を使うのに要る、CloudTrail を収集し終えた過去日数 (足りない間は high を medium に下げ、セッションの数は判定しない) |
+| `session_lookback` | 期間 | signin_session を skip する | そのセッションの過去の出し直しを遡って見る長さ。既定は無い (書かなければ skip)。そのアカウントの IAM ユーザーのサインインの長さの上限に合わせる (上限 90d)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `3d` |
+| `min_failures` | 整数 (1 以上) | 既定 `3` | 主体 × 日の失敗した出し直しがこれ以上なら low (失敗の記録の形は未確認) |
+| `min_sessions` | 整数 (1 以上) | 既定 `3` | 主体の 1 日のログインのセッションの数が、平常帯の最大より多く、これ以上なら low |
+| `near_prefix` | 真偽値 | 下げない (high のまま) | true なら、平常帯に無い新しい送信元が、平常帯の送信元と同じ広い帯 (IPv4 は /16、IPv6 は /32) の中のとき high でなく medium にする (携帯の回線のように /24 が日ごとに変わる利用者の誤報を減らす。同じ /16 からの悪用も medium になり、min_severity: high の回には出ない。ADR 0126)。既定は無い (書かなければ下げない)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `false` |
+
+## oidc_assume_role
+
+oidc_assume_role (OIDC でのロールの引き受け) の、既知の入り口の回数の平常帯 (ADR 0055)。
+
+`checks.oidc_assume_role:` の下。判定のパラメータは `profiles.<名前>.overrides.oidc_assume_role` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 既知の入り口の回数の平常帯 = その組 (プロバイダ・sub・ロール) 自身の直近 baseline_days 日の日次の回数の中央値 × factor |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の倍率 |
+| `min_count` | 数 (0 以上) | 既定 `20` | 平常帯の下限 (1 日の回数がこれ以下なら、中央値が小さくても報告しない) |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 回数の判定に要る、CloudTrail を収集し終えた過去日数 (導入直後は回数を判定しない。既知リストとの比較は導入直後からする) |
+| `medium_ratio` | 数 (1 より大きい) | 既定 `3` | 回数が平常帯のしきい値のこの倍を超えたら medium (超えただけなら low) |
+
+## endpoint_abuse
+
+endpoint_abuse (画面への短時間の集中と連鎖) の条件と閾値 (ADR 0030)。
+
+`checks.endpoint_abuse:` の下。判定のパラメータは `profiles.<名前>.overrides.endpoint_abuse` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `endpoints` | 節の並び | 何もしない (Logs Insights も流さない) | 見る画面 (例 [{ name: signup, paths: [/signup], methods: [POST] }])。空なら何もしない。paths は glob (\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID)。sources: [&lt;ソース ID&gt;] で数えるソースを選ぶ (http_access のみ)。集計条件 |
+| `endpoints[].name` | 文字列 (形 `^[A-Za-z0-9_-]+$`) | **必須** | 画面の名前 (英数字・\_・-)。報告に出し、follow_ups から指す |
+| `endpoints[].paths` | 文字列 (形 `^/`) の並び | **必須** | 対象のパスの glob (\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは落として比べる |
+| `endpoints[].methods` | 文字列の並び | すべてのメソッド | 数える HTTP メソッド |
+| `endpoints[].statuses` | 整数の並び | すべてのステータス | 数えるステータス |
+| `endpoints[].sources` | 文字列の並び | http_access を出すソース全部 | 数えるソースの id。複数のソースが同じ画面を数えると件数が重なる |
+| `window` | 期間 | 既定 `10m` | 集計の時間幅 (1 日を割り切る 1m〜1h)。集計条件 |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = 過去 baseline_days 日の全部の時間幅の p99 |
+| `min_baseline_days` | 整数 (0 以上) | baseline_days の半分 (切り上げ) | 平常帯を使うのに要る、ログを収集した過去日数 (足りない間は min\_\* の絶対の閾値だけで判定) |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 閾値 = 平常帯 × factor (と min\_\* の大きいほう) |
+| `min_distinct_ips` | 数 (1 以上) | 既定 `10` | 時間幅ごとの異なり IP 数の下限 (分散した集中。medium) |
+| `min_count` | 数 (1 以上) | 既定 `20` | 時間幅ごとの件数の下限 (量。low) |
+| `ua_concentration` | 節 | 中の項目による | 同じ UA が min_ips 以上の IP にまたがり平常帯も超えたら根拠に添える (単独では報告しない。UA はハッシュだけ保存) |
+| `ua_concentration.min_ips` | 数 (2 以上) | 既定 `5` | 同じ User-Agent が時間幅の中でこれ以上の異なる IP から来て、平常帯も超えたら根拠に添える |
+| `follow_ups` | 節の並び | 連鎖を見ない | 「A のあと B」の連鎖 (例 [{ from: signup, to: message, within: 30m, min_ips: 5 }])。集計条件 |
+| `follow_ups[].from` | 文字列 | **必須** | 先に来た画面の名前 (endpoints の name) |
+| `follow_ups[].to` | 文字列 | **必須** | 後に来た画面の名前 (endpoints の name)。from と違うもの |
+| `follow_ups[].within` | 期間 | 既定 `30m` | from の後 to に来るまでの長さの上限 (1m〜24h) |
+| `follow_ups[].min_ips` | 数 (1 以上) | 既定 `5` | 連鎖した異なり IP 数の下限 |
+| `exclude_paths` | 文字列 (形 `^/`) の並び | 何も外さない | endpoints に当たっても数えないパス (glob)。集計条件 |
+
+## unused_region_activity
+
+unused_region_activity (ふだん使わないリージョンでの書き込み) の条件 (ADR 0032)。
+
+`checks.unused_region_activity:` の下。判定のパラメータは `profiles.<名前>.overrides.unused_region_activity` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `compute_apis` | 文字列 (形 `^[a-z0-9-]+:[A-Za-z0-9]+$`) の並び | 既定 `[ec2:RunInstances, ec2:RequestSpotInstances, ec2:RequestSpotFleet, ec2:CreateFleet, lambda:CreateFunction, ecs:CreateCluster, ecs:RunTask, ecs:CreateService, eks:CreateCluster, eks:CreateNodegroup, batch:CreateComputeEnvironment, sagemaker:CreateNotebookInstance, sagemaker:CreateTrainingJob, lightsail:CreateInstances, autoscaling:CreateAutoScalingGroup]` | 計算資源の作成とみなす操作 (&lt;サービス&gt;:&lt;操作&gt;。Lambda の版の接尾辞は吸収)。成功は critical、失敗 (試行) は medium |
+| `ignore_event_sources` | 文字列の並び | 既定 `[iam.amazonaws.com, sts.amazonaws.com, signin.amazonaws.com, organizations.amazonaws.com, support.amazonaws.com, health.amazonaws.com, ce.amazonaws.com]` | 数えない eventSource (グローバルサービス。記録が us-east-1 に入るので、us-east-1 を cloudtrail-lookup の regions に入れていないときの誤報を防ぐ) |
+
+## cost_anomaly
+
+cost_anomaly (AWS Cost Anomaly Detection の異常) の条件と閾値 (ADR 0032)。
+
+`checks.cost_anomaly:` の下。判定のパラメータは `profiles.<名前>.overrides.cost_anomaly` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `lookback_days` | 整数 (1〜90) | 既定 `7` | 直近何日に終わった (続いている) 異常を引くか。問い合わせの条件 |
+| `min_impact_usd` | 数 (0 より大きい) | 既定 `10` | 影響額 (USD) がこれ未満は割合が大きくても報告しない (1 USD → 5 USD の +400% のような誤報を防ぐ)。問い合わせの絞り込みにも使う |
+| `medium_impact_ratio` | 数 (0 より大きい) | 既定 `0.5` | 予想に対する増加の割合 (影響額 / 予想額) がこれ以上で medium (0.5 = 予想の 1.5 倍)。固定の金額ではなく比で見る |
+| `high_impact_ratio` | 数 (0 より大きい) | 既定 `1` | これ以上で high (1.0 = 予想の 2 倍) |
+
+## user_denied
+
+user_denied (利用者ごとの拒否の多さ) の条件と閾値 (ADR 0071)。
+
+`checks.user_denied:` の下。判定のパラメータは `profiles.<名前>.overrides.user_denied` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 数えない (チェックは何も報告しない) | 数えるソースの id (request_lines で request.user_id のあるもの)。空なら数えない (Logs Insights も流さない)。集計条件 |
+| `statuses` | 整数 (400〜599) の並び | 既定 `[401, 403]` | 拒否として数えるステータス (4xx・5xx。3xx は書けない)。集計条件 |
+| `store_min` | 整数 (1 以上) | 既定 `3` | ストアに残す利用者の日の件数の下限。集計条件 |
+| `store_top` | 整数 (1〜10000) | 既定 `200` | 日ごとに残す利用者の数 (件数の多い順)。集計条件 |
+| `min_count` | 数 (1 以上) | 既定 `30` | 1 日の拒否の件数の下限 (仮の値。実データで見直す) |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = 直近 baseline_days 日の日の値の中央値 |
+| `min_baseline_days` | 整数 (1 以上) | 既定 `7` | アプリの記録のある日がこれに満たない間は判定しない。本人の値の残った日がこれに満たない利用者は、本人の帯を使わない |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 本人の平常帯の倍率 |
+| `app_factor` | 数 (0 より大きい) | 既定 `2` | アプリの平常帯 (ふだんの日の、いちばん多い利用者の値の中央値) の倍率 |
+| `window` | 期間 | 既定 `7d` | ゆっくりした試しを見る窓 (日の値を足し上げる日数) |
+| `min_count_window` | 数 (1 以上) | 既定 `100` | 窓の和の下限 (仮の値) |
+| `min_days` | 整数 (1〜31) | 既定 `3` | 窓の中で値のあった日の数の下限 |
+
+## user_id_enumeration
+
+user_id_enumeration (利用者ごとの ID の総当たり) の条件と閾値 (ADR 0071)。
+
+`checks.user_id_enumeration:` の下。判定のパラメータは `profiles.<名前>.overrides.user_id_enumeration` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 数えない (チェックは何も報告しない) | 数えるソースの id (path_ids も要る)。空なら数えない。集計条件 |
+| `success_statuses` | 整数 (200〜399) の並び | 既定 `[200]` | 成功として数えるステータス。集計条件 |
+| `denied_statuses` | 整数 (301〜599) の並び | 既定 `[401, 403, 404]` | 拒否として数えるステータス。拒否を転送で返すアプリは 302 などを足せる (GET と HEAD だけ数える)。集計条件 |
+| `store_min` | 整数 (1 以上) | 既定 `5` | ストアに残す (利用者, 型) の日の異なる ID の数の下限。集計条件 |
+| `store_top` | 整数 (1〜10000) | 既定 `200` | 日ごとに残す (利用者, 型) の数 (異なる ID の多い順)。集計条件 |
+| `min_distinct` | 数 (1 以上) | 既定 `50` | (利用者, 型) の 1 日の異なる ID の数の下限 (仮の値) |
+| `high_min_denied` | 数 (1 以上) | 既定 `10` | 拒否のあった ID がこれ以上で、成功が 1 つ以上あれば high |
+| `exclude_templates` | 文字列 (形 `^/`) の並び | 何も外さない | 数えない型 (glob。\* は 1 区間。例 [/courses/\*])。だれでも見られる公開の画面 |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = 直近 baseline_days 日の日の値の中央値 |
+| `min_baseline_days` | 整数 (1 以上) | 既定 `7` | アプリの記録のある日がこれに満たない間は判定しない |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 本人の平常帯の倍率 |
+| `app_factor` | 数 (0 より大きい) | 既定 `2` | アプリの平常帯 (その型の、ふだんの日のいちばん多い利用者の値の中央値) の倍率 |
+| `window` | 期間 | 既定 `7d` | ゆっくりした試しを見る窓 |
+| `min_count_window` | 数 (1 以上) | 既定 `150` | 窓の和の下限 (仮の値) |
+| `min_days` | 整数 (1〜31) | 既定 `3` | 窓の中で値のあった日の数の下限 |
+
+## user_path_breadth
+
+user_path_breadth (利用者ごとの触ったパスの型の多さ) の条件と閾値 (ADR 0071)。
+
+`checks.user_path_breadth:` の下。判定のパラメータは `profiles.<名前>.overrides.user_path_breadth` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 数えない (チェックは何も報告しない) | 数えるソースの id (path_ids も要る)。空なら数えない。集計条件 |
+| `store_min` | 整数 (1 以上) | 既定 `20` | ストアに残す利用者の日の型の数の下限。集計条件 |
+| `store_top` | 整数 (1〜10000) | 既定 `200` | 日ごとに残す利用者の数 (型の多い順)。集計条件 |
+| `min_templates` | 数 (1 以上) | 既定 `50` | 1 日に触った型の数の下限 (仮の値) |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = 直近 baseline_days 日の日の値の中央値 |
+| `min_baseline_days` | 整数 (1 以上) | 既定 `7` | アプリの記録のある日がこれに満たない間は判定しない |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 本人の平常帯の倍率 |
+| `app_factor` | 数 (0 より大きい) | 既定 `2` | アプリの平常帯の倍率 |
+
+## rate_limited_ip
+
+rate_limited_ip (429 の集まった IP) の条件と閾値 (ADR 0094)。
+
+`checks.rate_limited_ip:` の下。判定のパラメータは `profiles.<名前>.overrides.rate_limited_ip` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `statuses` | 整数 (400〜599) の並び | 既定 `[429]` | 数えるステータス (アプリの回数の制限が返すもの)。集計条件 |
+| `paths` | 文字列 (形 `^/`) の並び | すべてのパスを数える | 数えるパスの接頭辞。空なら全パス。集計条件 |
+| `user_sources` | 文字列の並び | ip_users を数えず、材料に添えない | 同じ IP からログインできた利用者の数 (ip_users) を数えるソースの id (request_lines で request.user_id と ip のあるもの)。空なら数えない。集計条件 |
+| `ip_users_store_min` | 整数 (1 以上) | 既定 `3` | ストアに残す ip_users の下限 (人)。集計条件 |
+| `ip_users_store_top` | 整数 (1〜10000) | 既定 `200` | 日ごとに残す IP の数 (ip_users の多い順)。集計条件 |
+| `min_count` | 数 (1 以上) | 既定 `20` | 報告する 1 日の件数の下限 (仮の値。平常帯は持たない) |
+| `shared_min_count` | 数 (1 以上) | 既定 `200` | allowlist の shared_sources (人の多い送信元) の IP の下限 (仮の値。超えたら shared_heavy) |
+| `suggest_min_users` | 数 (1 以上) | 既定 `10` | ip_users がこれ以上なら suggest_shared (shared_sources の IP には付けない)、未満なら few_users (仮の値) |
+
+## signup_burst
+
+signup_burst (短い時間の登録の集中) の条件と閾値 (ADR 0098)。
+
+`checks.signup_burst:` の下。判定のパラメータは `profiles.<名前>.overrides.signup_burst` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | signup の行では数えない | 登録の成功を signup の行 (request.signup) で数えるソースの id (作った ID の異なりで数える。path_sources と同じソースは書けない)。集計条件 |
+| `path_sources` | 文字列の並び | パスでは数えない | 登録の成功をパス・メソッド・ステータスで数えるソースの id (http_access で ip・path・method・status を取り出すもの)。空なら読まない。集計条件 |
+| `paths` | 文字列 (形 `^/`) の並び | path_sources を書いたら誤り (必須) | 登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件 |
+| `methods` | 文字列の並び | path_sources を書いたら誤り (必須) | 登録のメソッド。path_sources を書いたら必須。集計条件 |
+| `success_statuses` | 整数 (100〜599) の並び | path_sources を書いたら誤り (必須) | 登録の成功のステータス (アプリが登録の成功に返すもの)。path_sources を書いたら必須。集計条件 |
+| `window` | 期間 | 既定 `10m` | 数える窓 (分の単位、1m〜1h。1 分の箱をずらして数える)。集計条件 |
+| `min_count` | 数 (2 以上) | 既定 `3` | 窓の中の登録の成功の下限 (仮の値。平常帯は持たない) |
+| `shared_min_count` | 数 (2 以上) | 既定 `15` | allowlist の shared_sources (人の多い送信元) の IP の下限 (仮の値) |
+| `prefix_min_count` | 数 (2 以上) | 既定 `6` | 同じ IPv4 の /24・IPv6 の /48 の束の、窓の中の登録の成功の数の下限 (2 つ以上の送り元のときだけ。medium、方法の偏り・罠の当たりが重なれば high。ADR 0106) |
+| `via_baseline_days` | 整数 (1 以上) | 既定 `14` | 登録の方法 (signup の行の via) ごとの時の数の平常帯に使う過去の日数 (登録を読んだ日の、同じ時の中央値。sources のソースだけ) |
+| `via_min_baseline_days` | 整数 (0 以上) | 既定 `7` | 方法の偏りの判定に要る、登録を読んだ過去の日数 |
+| `via_factor` | 数 (0 より大きい) | 既定 `3` | 方法の平常帯の中央値に掛ける倍率 |
+| `via_min_count` | 数 (0 以上) | 既定 `10` | 方法の平常帯の下限 (時の数がこれ以下なら鳴らさない) |
+| `ja4_min_count` | 数 (2 以上) | 既定 `5` | 同じ TLS の指紋 (JA4) の作成の POST の、窓の中の数の下限 (signup_waf を書いたときだけ。medium。ADR 0106) |
+| `ja4_min_ips` | 数 (2 以上) | 既定 `3` | JA4 の束ねに要る、その窓の異なる送り元の数 |
+| `ja4_common_share` | 数 (0 より大きく、1 以下) | 既定 `0.05` | 束ねない JA4 の、平常の作成の POST に占める割合 (これ以上はふつうのブラウザとみなす) |
+| `ja4_baseline_days` | 整数 (1 以上) | 既定 `14` | JA4 の平常の割合に使う過去の日数 (signup_waf を読んだ日だけ) |
+| `ja4_min_baseline_days` | 整数 (0 以上) | 既定 `7` | JA4 の束ねの判定に要る、signup_waf を読んだ過去の日数 |
+
+## endpoint_denied_spike
+
+endpoint_denied_spike (入口の束ごとの拒否の急増) の条件と閾値 (ADR 0112)。
+
+`checks.endpoint_denied_spike:` の下。判定のパラメータは `profiles.<名前>.overrides.endpoint_denied_spike` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 読まない | 入口の束ごとの拒否を数えるソースの id (http_access で ip・path・method・status を取り出すもの。束ごとに 1 つのソースを勧める)。空なら読まない。集計条件 |
+| `statuses` | 整数 (400〜499) の並び | sources と groups を書いたら誤り (必須) | 数える拒否のステータス (400〜499。404 と 429 は書けない。alb_access はターゲットのステータスで数える)。集計条件。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `[400, 401, 403, 422]` |
+| `groups` | 節の並び (8 個まで) | 読まない | 入口の束 (name・paths (glob の全体一致)・methods)。8 つまで、パスは束ごとに 10 個まで。重なるパスは先に書いた束に入れる。空なら読まない。集計条件 |
+| `groups[].name` | 文字列 (形 `^[a-z0-9_]{1,32}$`) | **必須** | 束の名前 (小文字・数字・\_ の 32 文字まで) |
+| `groups[].paths` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) の並び (10 個まで) | **必須** | 束のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間) |
+| `groups[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び | メソッドを問わない | 束のメソッド (大文字。例 [POST]) |
+| `baseline_days` | 整数 (1〜60) | 既定 `14` | 平常帯 (同じ UTC の時の最大) に使う過去の日数。超えた印を作り直すのに 2 倍の日を読む (retention.metrics は 2 × baseline_days + 2 日以上) |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 判定に要る、クエリ B を読んだ過去の日数 |
+| `min_count` | 数 (1 以上) | 既定 `30` | 60 分の窓の件数の下限 (これと平常帯の band_factor 倍の両方以上で medium) |
+| `band_factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の件数 (1 で下支え) に掛ける倍率 |
+| `min_sources` | 数 (1 以上) | 既定 `20` | 窓の異なる送り元の数の下限 (medium に加え、これと平常帯の sources_factor 倍の両方以上で high) |
+| `sources_factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の送り元の数 (1 で下支え) に掛ける倍率 |
+| `min_day_count` | 数 (1 以上) | 既定 `100` | 日の件数の下限 (これ以上かつ平常の日の中央値の day_factor 倍を超えたら medium) |
+| `day_factor` | 数 (0 より大きい) | 既定 `2` | 平常の日の件数の中央値に掛ける倍率 |
+
+## user_inactive_access
+
+user_inactive_access (有効でない利用者の身元で来た要求) の条件 (ADR 0098)。
+
+`checks.user_inactive_access:` の下。判定のパラメータは `profiles.<名前>.overrides.user_inactive_access` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 読まない | 有効でない利用者の要求を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件 |
+| `states` | 文字列 (形 `^[a-z_]{1,32}$`) の並び | sources を書いたら誤り (必須) | 有効でない状態 (アプリが state= に出す値)。通った要求は critical、すべて拒まれたら medium。案の値。アプリの値に合わせる。集計条件。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `[withdrawn, suspended, deleted]` |
+| `ignore_states` | 文字列 (形 `^[a-z_]{1,32}$`) の並び | states に無い状態はすべて unknown_state になる | 数えるだけの状態 (アプリが通す作りの状態。例 [unconfirmed])。states にもここにも無い値は unknown_state (medium)。集計条件 |
+| `dormant_days` | 整数 (1〜365) | 既定 `90` | 休眠 (印 D) の日数。前回の活動の日がこれより前か、記録が無い利用者。D だけでは報告せず、数を coverage に出す。user_last_seen の始まりから、この日数が過ぎるまでは分からない。集計条件 |
+| `reset_window` | 期間 | 既定 `1h` | 再設定の後の利用 (印 R) と、認証の行なしの復帰 (印 N) の窓 (5m〜24h)。R と強い印 1 つか弱い印 2 つで high・弱い印 1 つで medium、N と D と強い X で high (ADR 0107)。集計条件 |
+| `return_gap` | 期間 | 既定 `24h` | 印 N の「間を空けて」(日の単位。1d〜dormant_days)。前の活動の日がその日 − 1 日 − この日数より前で、戻った最初の要求の前の reset_window に auth の成功が無い。集計条件 |
+| `suspect_ip_reasons` | `waf_block` / `probe` / `sign_in_failure` の並び | 怪しい IP の一覧を印 X に使わない | 怪しい送り元 (印 X) に使う、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `[waf_block, probe, sign_in_failure]` |
+| `cloud_ranges` | 真偽値 | クラウドの範囲を印 X に使わない | 怪しい送り元 (印 X) にクラウドの事業者の範囲 (ip_ranges) を使う。ip_ranges が無ければ使わない (coverage に出す)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `true` |
+| `relay_ranges` | 真偽値 | 中継の出口も、ほかの IP と同じに扱う | 中継の出口 (ip_ranges の icloud_relay) を、怪しい送り元 (印 X) の ip_list・cloud の理由にしない (共有の出口。外した理由は data の relay に残す)。中継の一覧が無ければ何もしない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `true` |
+| `strong_ip_reasons` | `waf_block` / `probe` / `sign_in_failure` の並び | 一覧の理由はすべて弱い X にする | suspect_ip_reasons のうち強い X にする理由 (攻撃の一覧の送り元。中継・共有の送り元なら弱い)。ほかの理由は弱い X。R と強い印 1 つ、または弱い印 2 つで high、弱い印 1 つは medium (ADR 0107)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `[waf_block, probe]` |
+| `anonymous` | 真偽値 | 匿名のネットワークの出口は弱い X にする | 匿名のネットワークの出口 (ip_ranges の tor_exit) を強い X にする。false なら弱い X。一覧が無ければ使わない (coverage に出す)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `true` |
+| `passed_exempt` | 節の並び (10 個まで) | どの入口も除外しない | その状態の利用者にもアプリが通す入口 (サインアウト・版の確認など)。当たって通った要求は passed に数えない (例 [{ states: [suspended], method: GET, path: /api/app/version }])。path は glob (全体一致、問い合わせは見ない)。method は必須。10 まで。空なら除外しない。集計条件 (ADR 0105) |
+| `passed_exempt[].states` | 文字列 (形 `^[a-z_]{1,32}$`) の並び | **必須** | この入口を通してよい状態。user_inactive_access.states に書いたもの |
+| `passed_exempt[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | **必須** | HTTP メソッド 1 つ (大文字。例 GET) |
+| `passed_exempt[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `flow` | 節 | 再設定の流れを見ない (本人の形・no_link・update_repeat を決めない) | 再設定の流れの入口 (sources と、request・link・update の段ごとの [{ method, path }]、window、link_window、max_update_attempts)。書けば本人の形 (同じ送り元のまとまりから申し込み → リンク → 更新が窓の中に順に) で弱い X を 1 段下げ、no_link・update_repeat を強い印にする。画面と API の両方の経路を書く。update の行は after_reset と同じく methods と any_extension も書ける。link_window (申し込みとリンクを遡る窓。書かなければ window と同じ) は再設定トークンの有効時間に合わせる。書かなければ見ない。集計条件 (ADR 0107・0113・0124) |
+| `flow.sources` | 文字列の並び | flow のほかの項目を書いたら誤り (必須) | 段の数を数えるソースの id (ip・path・method・status を取り出すもの) |
+| `flow.request` | 節の並び (10 個まで) | flow のほかの項目を書いたら誤り (必須) | 再設定の申し込みの入口。画面と API の両方を書く。methods と any_extension は書けない |
+| `flow.request[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `flow.request[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `flow.request[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `flow.request[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `flow.link` | 節の並び (10 個まで) | flow のほかの項目を書いたら誤り (必須) | メールのリンクを開く入口。methods と any_extension は書けない |
+| `flow.link[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `flow.link[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `flow.link[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `flow.link[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `flow.update` | 節の並び (10 個まで) | flow のほかの項目を書いたら誤り (必須) | 新しいパスワードを送る入口 |
+| `flow.update[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `flow.update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `flow.update[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `flow.update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `flow.window` | 期間 | flow のほかの項目を書いたら誤り (必須) | 再設定の成功の前に update を数える窓 (分の単位で 1m〜1h。例 15m) |
+| `flow.link_window` | 期間 | window と同じ | 再設定の成功の前に request と link を遡って探す窓 (分の単位で window〜24h)。再設定トークンの有効時間に合わせる (ADR 0113) |
+| `flow.link_elsewhere_window` | 期間 | 見ない (no_link のまま) | 同じまとまりにリンクが無いとき、別のまとまりの申し込みとリンクの対を探す窓 (分の単位で 1m〜15m、link_window 以下)。見つかれば no_link の代わりに弱い link_elsewhere (ADR 0134) |
+| `flow.max_update_attempts` | 整数 (1〜100) | flow のほかの項目を書いたら誤り (必須) | 窓の中の update がこの数以上なら update_repeat (強い印) |
+| `after_reset` | 節 | 再設定の後の書き込みを数えない | 再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change・account_update ごとの [{ method, path }])。account_update は名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (アカウントの変更として扱う)。通った要求は印 sensitive_after (強い。本人の形の再設定なら弱い、ただし別のまとまりからのアカウントの変更は強いまま。ADR 0115)。件数と種類だけを data に出す。書いた種類だけ数える。PUT と PATCH の両方を受ける入口は methods: [PUT, PATCH]、/account.json も同じ処理に届くアプリ (Rails など) は any_extension: true を行に足す (例 { methods: [PUT, PATCH], path: /account, any_extension: true })。集計条件 (ADR 0107・0124) |
+| `after_reset.outbound` | 節の並び (8 個まで) | この種類を数えない | 他人に届く書き込み (メッセージの送信など) の入口 |
+| `after_reset.outbound[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `after_reset.outbound[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.outbound[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `after_reset.outbound[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.email_change` | 節の並び (8 個まで) | この種類を数えない | メールアドレスの変更の入口 |
+| `after_reset.email_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `after_reset.email_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.email_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `after_reset.email_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.password_change` | 節の並び (8 個まで) | この種類を数えない | パスワードの変更の入口 |
+| `after_reset.password_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `after_reset.password_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.password_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `after_reset.password_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.link_change` | 節の並び (8 個まで) | この種類を数えない | 外部の ID の連携の付け外しの入口 |
+| `after_reset.link_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `after_reset.link_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.link_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `after_reset.link_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.account_update` | 節の並び (8 個まで) | この種類を数えない | 名前・メール・パスワードなどを 1 つの入口で更新するアプリの、アカウントの更新の入口 (項目を問わない) |
+| `after_reset.account_update[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `after_reset.account_update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.account_update[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `after_reset.account_update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `relogin` | 節 | 入り直しの後も下げない (critical のまま) | 自動でロックされた本人が、ロック中に外部の ID の連携で入り直した後の通った要求を、critical から medium に下げる条件 (例 { states: [locked], via: [oauth], window: 1h })。同じ利用者・同じ IP の auth の成功の後 window の中だけ。via は oauth だけ。前の 24h に after_reset.link_change の要求があれば下げないので、link_change も書く。空なら下げない。集計条件 (ADR 0123) |
+| `relogin.states` | 文字列 (形 `^[a-z_]{1,32}$`) の並び | relogin のほかの項目を書いたら誤り (必須) | 下げてよい状態 (例 [locked])。user_inactive_access.states に書いたもの |
+| `relogin.via` | `oauth` の並び | relogin のほかの項目を書いたら誤り (必須) | 入り直しと認めるログインの手段。oauth だけ |
+| `relogin.window` | 期間 | relogin のほかの項目を書いたら誤り (必須) | ログインの成功の後、入り直しの後と数える窓 (分の単位で 5m〜24h) |
+
+## user_multi_source
+
+user_multi_source (同じ利用者が 1 時間に多数の送り元から使われた) の条件と閾値 (ADR 0099)。
+
+`checks.user_multi_source:` の下。判定のパラメータは `profiles.<名前>.overrides.user_multi_source` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 読まない | 同じ利用者の送り元を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件 |
+| `high_wide` | 整数 (3〜64) | 既定 `5` | 1 時間の広い送り元 (/16・/32) がこれ以上で high (1 つのアプリの実データで、正規の利用者は 4 日で計 2 人。ほかのアプリでは日の値 multi_source_dist で見直す) |
+| `critical_wide` | 整数 (3〜64) | 既定 `4` | これ以上で、id に印 (state・作ってから new_within 以内・user_inactive_access の R・N・D) があれば critical (3〜high_wide) |
+| `new_within` | 期間 | 既定 `24h` | 作ったばかりの id (登録の時刻からの長さ。1h〜7d)。集計条件 |
+| `relay_ranges` | 真偽値 | 中継の出口をまとめず、1 つずつの送り元として数える | 同じ中継の事業者の出口 (ip_ranges の icloud_relay) を、まとめて 1 つの広い送り元として数える (data の relay_sources)。中継の一覧が無ければ何もしない (coverage に出す)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `true` |
+| `high_countries` | 整数 (2〜64) | 国と組織で絞らない (high_wide 以上はすべて high) | high_wide 以上を high にするのを、クラウド・Tor の出口があるか、国がこれ以上のときに絞る (ほかは medium。組織と国の表 ip_orgs と ip_ranges が要る。材料が欠けたら high のまま)。high_orgs と一緒に書く。消せば絞らない。2〜64。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `3` |
+| `high_orgs` | 整数 (3〜64) | 国と組織で絞らない (high_wide 以上はすべて high) | 1 時間の送り元の組織 (会社名) がこれ以上で high (広い送り元が high_wide 未満でも)。high_countries と一緒に書く。3〜64。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `8` |
+| `high_hosting` | 真偽値 | ホスティングの事業者を見ない | high_wide 以上で、ホスティング (VPS・レンタルサーバー) の事業者の IP を 1 つでも含めば high に残す (arata に埋め込んだ AS 番号の一覧。high_countries・high_orgs と一緒のときだけ書ける)。消せば見ない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `true` |
+| `origin_max_age` | 期間 | 既定 `62d` | 組織と国の表の月の 1 日 (と Tor の一覧を取った日) からの期限。過ぎたら絞らず、今までの判定 (high) に戻す。31d〜92d |
+
+## trap_hit
+
+trap_hit (アプリの罠に当たった送り元) の条件 (ADR 0106)。
+
+`checks.trap_hit:` の下。判定のパラメータは `profiles.<名前>.overrides.trap_hit` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 読まない | 罠の当たりの行 (request.trap) を読むソースの id (request_lines で request.user_id と request.trap を書いたもの)。空なら読まない。集計条件 |
+| `names` | 文字列 (形 `^[a-z0-9_-]{1,64}$`) の並び (50 個まで) | 形に合う罠を全部数える | 数える罠の名前 (小文字・数字・\_・- の 64 文字まで。50 個まで)。空なら形に合う全部 |
+| `waf_paths` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) の並び (20 個まで) | 送り元の JA4 を引かない | 罠の入口のパス (glob の全体一致・大小文字を問わない。メソッドは問わない)。signup_waf で送り元の JA4 を引く。signup_waf.sources が要る |
+
+## dest_fanout
+
+dest_fanout (送り元ごとの宛先の数) の条件と閾値 (ADR 0117)。
+
+`checks.dest_fanout:` の下。判定のパラメータは `profiles.<名前>.overrides.dest_fanout` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 読まない | 送り元ごとの宛先の数を数えるソースの id (request_lines で request.dest を書き、ip を取り出すもの)。空なら読まない。宛先の値は部品の行にだけ残す。集計条件 (ADR 0117。arata help ai dest) |
+| `ops` | 文字列 (形 `^[a-z_]{1,32}$`) の並び (16 個まで) | sources を書いたら誤り (必須) | 数える入口 (アプリの dest の行の op。例 [reset_request, confirm_resend, login_failure]。小文字と \_ の 32 文字まで、16 まで)。sources を書いたら要る。集計条件 |
+| `min_dests` | 数 (2〜10000) | 既定 `3` | IP の 60 分の窓の宛先の数がこれ以上で medium (ふつうの送り元は 2 まで。案の値) |
+| `high_dests` | 数 (2〜10000) | 既定 `6` | IP の窓の宛先の数がこれ以上で high |
+| `group_min_dests` | 数 (2〜10000) | 既定 `8` | まとまり (IPv4 の /24・IPv6 の /64。窓の IP が 2 つ以上) の宛先の数がこれ以上で medium (携帯の網は多くの利用者が同じ /24 にいるので高めに)。中継の出口・shared_sources はまとまりに入れない |
+| `shared_min_dests` | 数 (2〜10000) | 既定 `15` | shared_sources (人の多い送信元) の IP の下限 (medium。上げない) |
+| `strong_ip_reasons` | `waf_block` / `probe` / `sign_in_failure` の並び | 怪しい IP の一覧では上げない | min_dests 以上の IP を high に上げる、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `[waf_block, probe]` |
+| `anonymous` | 真偽値 | 匿名のネットワークの出口でも上げない | 匿名のネットワークの出口 (ip_ranges の tor_exit) の min_dests 以上の IP を high に上げる。中継の出口は上げない。一覧が無ければ使わない (coverage に出す)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `true` |
+
+## account_suspension
+
+account_suspension (凍結の急増) と account_suspension_open (解除されないまま残る凍結) の条件と閾値 (ADR 0106)。
+
+`checks.account_suspension:` の下。判定のパラメータは `profiles.<名前>.overrides.account_suspension` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 判定しない | 凍結を判定するソースの id (request_lines で request.suspension を書いたもの)。空なら判定しない (行の読み取りは request.suspension で決まる) |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯に使う過去の日数 (凍結の行を読んだ日だけ。同じ時の値の中央値) |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の中央値に掛ける倍率 |
+| `min_count` | 数 (0 以上) | 既定 `5` | 平常帯の下限 (時の凍結の数がこれ以下なら鳴らさない) |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 急増の判定に要る、凍結の行を読んだ過去の日数 (満たない間は coverage.notes に残りの日数) |
+| `api_key_min_count` | 数 (1 以上) | 既定 `20` | 直近 baseline_days に凍結の無い API の鍵の、日の凍結の数の下限 (これ以上で high) |
+| `open_days` | 整数 (1 以上) | 既定 `30` | account_suspension_open が数える、凍結から解除されないまま過ぎた日数 |
+| `max_open` | 節 | 中の項目による | account_suspension_open の、by の種類ごとの上限 (超えたら報告する。other は知らない種類) |
+| `max_open.admin` | 整数 (0 以上) | 既定 `50` | 管理者による凍結の、残ってよい数 |
+| `max_open.api_key` | 整数 (0 以上) | 既定 `50` | API の鍵による凍結の、残ってよい数 |
+| `max_open.other` | 整数 (0 以上) | 既定 `50` | 知らない種類による凍結の、残ってよい数 |
+| `max_open.system` | 整数 (0 以上) | 既定 `200` | アプリの自動の凍結の、残ってよい数 |
+
+## client_mismatch
+
+client_mismatch (TLS の指紋と User-Agent の名乗りの食い違い) の条件と閾値 (ADR 0100)。
+
+`checks.client_mismatch:` の下。判定のパラメータは `profiles.<名前>.overrides.client_mismatch` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 読まない | JA4 と UA の名乗りを数える wafv2 のソースの id。空なら読まない。集計条件 |
+| `families` | 節の並び (8 個まで) | 何もしない | 名乗りの系統 (8 つまで。例 [{ name: app_ios, kind: app, claim: 'ExampleApp/[^ ]\* \\([^)]\*ios', shape: '&lt;UA の全体の正規表現&gt;', ja4: [&lt;本物のアプリの JA4&gt;] }, { name: browser, kind: browser, claim: 'Mozilla/5\\.0 ' }])。空なら何もしない。選び方は playbook。集計条件 |
+| `families[].name` | 文字列 (形 `^[a-z][a-z0-9_]{0,31}$`) | **必須** | 系統の名前 (小文字で始まる小文字・数字・\_ の 32 文字まで) |
+| `families[].kind` | `app` / `browser` | **必須** | app は本物のアプリ (shape と ja4 も必須)、browser はブラウザ (claim だけ) |
+| `families[].claim` | 文字列 | **必須** | この系統を名乗る User-Agent の、頭からの正規表現 (RE2。/ はそのまま書く。" と名前付きキャプチャは書けない) |
+| `families[].shape` | 文字列 | kind: app では誤り (必須) | 本物のアプリの User-Agent の全体の正規表現 (RE2)。kind: app だけ |
+| `families[].ja4` | 文字列の並び | kind: app では誤り (必須) | 本物のアプリの JA4。全体、a 部と b 部 (&lt;a&gt;\_&lt;b&gt;)、b 部だけ ('\*\_&lt;b&gt;') のどれかで書く。kind: app だけ |
+| `min_count` | 整数 (1 以上) | 既定 `20` | 1 時間の束 (系統, JA4 の a 部と b 部) の件数の下限。これより少ない束は判定しない (仮の値。日の値 client_mix_hour で見直す) |
+| `max_ip_lookups` | 整数 (1〜24) | 既定 `6` | 止める案の IP を知るために WAF のログを 1 時間分引き直す、1 日・1 ソースの回数の上限 (1〜24。high を先に。仮の値)。集計条件 |
+| `baseline_days` | 整数 (1〜90) | 既定 `14` | ブラウザの束が常連か (前の日に 1 時間 min_count 以上の時があったか) を見る日数。常連は low、新顔は medium |
+| `min_baseline_days` | 整数 (1〜90) | 既定 `7` | 常連かを決めるのに要る、記録のある前の日の数。足りない間のブラウザの束は low |
+| `exclude_waf_labels` | 文字列 (形 `^[0-9A-Za-z_:-]+$`) の並び (20 個まで) | ラベルでは外さない | ブラウザの束 (B) から外す要求の WAF のラベル (完全な名前。例 [awswaf:managed:aws:bot-control:bot:verified]。Bot Control の検証済みのボット)。外した数は client_mix_excluded に残る。空なら外さない。集計条件 |
+| `exclude_waf_rules` | 文字列 (形 `^[0-9A-Za-z_-]+$`) の並び (20 個まで) | 規則では外さない | ブラウザの束 (B) から外す要求を終わらせた WAF の規則の名前 (terminatingRuleId。例 [allow-good-bots])。空なら外さない。集計条件 |
+
+## waf_managed_labels
+
+WAF のマネージドのルールグループのラベルの件数を記録する条件 (ADR 0106)。チェックではない。
+
+`checks.waf_managed_labels:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_managed_labels` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 数えない | マネージドのルールグループのラベルの件数を数える wafv2 のソースの id。空なら数えない (クエリは今の形のまま)。チェックではない (日の値 waf_label と coverage の waf_labels。ADR 0106)。集計条件 |
+| `labels` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) の並び (60 個まで) | 数えない | 数えるラベルの完全な名前 (awswaf: から。60 個まで)。雛形は ATP と ACFP の推奨 (入れていないグループのラベルは 0 のまま)。CloudFront の WebACL なら応答の検査のラベル (…:failed_login_response:high など) も足せる。集計条件。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `[awswaf:managed:aws:atp:signal:credential_compromised, awswaf:managed:aws:atp:signal:missing_credential, awswaf:managed:aws:atp:aggregate:volumetric:session:creation:low, awswaf:managed:aws:atp:aggregate:attribute:compromised_credentials, awswaf:managed:aws:atp:aggregate:attribute:username_traversal, awswaf:managed:aws:atp:aggregate:attribute:password_traversal, awswaf:managed:aws:atp:aggregate:volumetric:ip:high, awswaf:managed:aws:atp:aggregate:volumetric:session, awswaf:managed:aws:atp:aggregate:volumetric:session:token_reuse:ip, awswaf:managed:aws:acfp:signal:registration_page, awswaf:managed:aws:acfp:signal:creation_page, awswaf:managed:aws:acfp:signal:missing_credential, awswaf:managed:aws:acfp:risk_score:high, awswaf:managed:aws:acfp:risk_score:medium, awswaf:managed:aws:acfp:signal:automated_browser, awswaf:managed:aws:acfp:signal:browser_inconsistency, awswaf:managed:aws:acfp:signal:credential_compromised, awswaf:managed:aws:acfp:aggregate:volumetric:ip:creation:high, awswaf:managed:aws:acfp:aggregate:volumetric:session:creation:high, awswaf:managed:aws:acfp:aggregate:volumetric:session:creation:token_reuse:ip, awswaf:managed:aws:acfp:aggregate:attribute:username_traversal:creation:high]` |
+| `missing_credential_share` | 数 (0 より大きく、1 以下) | 既定 `0.95` | 守りの設定のずれ: 名前空間 (ATP・ACFP) の要求のうち missing_credential の付いた割合がこれ以上の日に、doctor の warn と waf_review の observation (label_config_drift)。割合は coverage に毎回出る |
+| `missing_credential_min` | 数 (1 以上) | 既定 `20` | 割合を見る分母 (ATP はどれかの ATP のラベルが付いた要求、ACFP は signal:creation_page の要求) の下限 |
+
+## waf_label_spike
+
+waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 0106)。
+
+`checks.waf_label_spike:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_label_spike` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `labels` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) の並び (60 個まで) | 判定しない | 急増を見るラベル (waf_managed_labels.labels の部分集合。例 ACFP の risk_score:high・signal:automated_browser、ATP の aggregate:volumetric:ip:high)。空なら判定しない |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯に使う過去の日数 (ソースを読んだ日のうち、ラベルの名前空間が初めて付いた日以後だけ) |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の中央値に掛ける倍率 |
+| `min_count` | 数 (0 以上) | 既定 `20` | 平常帯の下限 (時の数がこれ以下なら鳴らさない) |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 急増の判定に要る、平常帯に数える過去の日数 |
+
+## signup_waf
+
+WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない。
+
+`checks.signup_waf:` の下。判定のパラメータは `profiles.<名前>.overrides.signup_waf` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | クエリを流さない | WAF のログとの突き合わせのクエリ signup_waf を流す wafv2 のソースの id (1 日に WAF のログ 1 日分を多く読む。時の単位で続きから読む。ADR 0106) |
+| `creation_paths` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) の並び (20 個まで) | sources を書いたら誤り (必須) | 作成のパス (glob の全体一致・大小文字を問わない。\* と \*\* と :id が使える。問い合わせは見ない)。POST だけを数える |
+
+## signup_waf_risk
+
+signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106)。
+
+`checks.signup_waf_risk:` の下。判定のパラメータは `profiles.<名前>.overrides.signup_waf_risk` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `labels` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) の並び (20 個まで) | 判定しない | 危険のラベルの完全な名前 (awswaf: から。signup_waf の列になる。例 ACFP の risk_score:high・signal:automated_browser) |
+| `join_window` | 期間 | 既定 `2m` | 危険な作成の要求と登録の成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m) |
+| `follow_days` | 整数 (1〜14) | 既定 `3` | 後の動き (trap_hit・user_multi_source・user_inactive_access) を見る、登録の日からの日数 (1〜14) |
+
+## credential_hygiene
+
+credential_hygiene (認証情報の衛生) の閾値。
+
+`checks.credential_hygiene:` の下。判定のパラメータは `profiles.<名前>.overrides.credential_hygiene` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `unused_days` | 整数 (1 以上) | 既定 `90` | アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから) |
+
+## posture
+
+posture (アカウントの設定の不備) の閾値。
+
+`checks.posture:` の下。判定のパラメータは `profiles.<名前>.overrides.posture` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `min_password_length` | 整数 (1〜128) | 既定 `14` | IAM パスワードポリシーの最小文字数の下限 |
+
+## log_hygiene
+
+log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050)。
+
+`checks.log_hygiene:` の下。判定のパラメータは `profiles.<名前>.overrides.log_hygiene` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 何も読まない | 見る cloudwatch-logs のソースの id (例 [app_prod])。空なら何も読まない。weekly の run ごとに 1 本、種類ごとの行数だけを数える。集計条件 |
+| `kinds` | `secret_aws_access_key` / `secret_slack_token` / `secret_private_key` / `presigned_url_long_term_key` / `presigned_url` / `unfiltered_param` / `url_param` / `debug_sql` の並び | 何も数えない | 数える種類: secret_aws_access_key / secret_slack_token / secret_private_key / presigned_url_long_term_key / presigned_url / unfiltered_param / url_param / debug_sql。集計条件 |
+| `param_fields` | 文字列 (形 `^[0-9A-Za-z_-]{1,64}$`) の並び (32 個まで) | kinds に unfiltered_param があれば誤り (必須) | unfiltered_param が見る送信項目の名前 (例 [name, address, tel]。1〜64 字の英数字・\_・-、32 個まで)。集計条件 |
+| `url_param_fields` | 文字列 (形 `^[0-9A-Za-z_-]{1,64}$`) の並び (32 個まで) | kinds に url_param があれば誤り (必須) | url_param が見る URL のクエリの項目の名前 (例 [reset_password_token]。?名前=値 の値が空でない行を数える。値は読まない。形と数は param_fields と同じ)。集計条件 |
+
+## source_volume_drop
+
+source_volume_drop (ログの量の急落) の条件と閾値 (ADR 0109)。
+
+`checks.source_volume_drop:` の下。判定のパラメータは `profiles.<名前>.overrides.source_volume_drop` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | `all`、または文字列の並び | 何も見ない (チェックは skip する) | 量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。all なら設定の cloudwatch-logs のソースを全部見る。空なら何も見ない。24h 以下の窓のプロファイルが形式を読むソースだけが判定できる (読まないソースは config check と run が warn。ADR 0135)。集計条件。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `all` |
+| `baseline_days` | 整数 (7〜60) | 既定 `14` | 平常帯 (中央値) に使う直近の日数 (7〜60)。読み終えた日だけを数える |
+| `weekday_weeks` | 整数 (1〜8) | 既定 `4` | 同じ曜日の平常帯 (中央値) に使う週の数 (1〜8)。直近の平常帯と小さいほうで比べる |
+| `min_weekday_points` | 整数 (1〜8) | 既定 `2` | 同じ曜日の平常帯を使うのに要る、読み終えた同じ曜日の日の数。足りなければ直近の平常帯だけと比べる |
+| `drop_ratio` | 数 (0 より大きく、1 より小さい) | 既定 `0.3` | 行の数が平常帯のこの割合以下で medium (大きく減った) |
+| `stop_ratio` | 数 (0 以上、1 より小さい) | 既定 `0.05` | 行の数が平常帯のこの割合以下で high (止まった)。drop_ratio より小さく |
+| `min_lines` | 整数 (0 以上) | 既定 `1000` | 平常帯の行の数がこれ未満のソースは判定しない (少ないソースの割合は揺れで大きく動く) |

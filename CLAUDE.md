@@ -105,7 +105,7 @@ go run ./cmd/arata help ai                               # LLM 向けの使い�
 - `schemas/*.schema.json` は機械が読む出力の JSON Schema。バイナリに埋め込まれる。型 (`internal/jsonschema` が読む) から作るので手で編集せず、
   型を直してその型のパッケージのテストを `-update` で流す。新しい `--format json` を足したら、型・スキーマ・`schematest` のテストも足す (ADR 0054)
 - 設定の項目を足す・変えるときは、型 (`internal/config`) のタグに説明 `desc` と、書かないときの動き (`default` か `unset`) を書く (無ければテストが落ちる)。雛形のコメントも同じ `desc` から作る。
-  上限・形・語彙は検証と同じ定数を `@名前` で引き、`internal/config/testdata/schema` の設定にも足し、`go test ./internal/config -run TestConfigSchema -update` で `schemas/config.schema.json` を作り直す (ADR 0137)
+  上限・形・語彙は検証と同じ定数を `@名前` で引き、`internal/config/testdata/schema` の設定にも足し、`go test ./internal/config -run TestConfigSchema -update` で `schemas/config.schema.json` を、続けて `go test ./docs/ai -run TestConfigDocIsGenerated -update` で `docs/config.md` を作り直す (ADR 0137。どちらも手で直さない)
 - `tools/agegate`・`tools/actionsgate`・`tools/tfprovidergate`・`tools/wordscan` CI 用。`examples/` は架空の値の設定例
 - `examples/audit-repo` は `arata repo init` の出力そのもの (ADR 0059・0060。秘密は書き出さない。送り方は bot だけ)。**手で直さない**。雛形 (`internal/repoinit/templates`) を直し、
   `go test ./internal/repoinit -run TestExampleIsTheOutput -update` で作り直す (テストが 1 バイトの違いも落とす)。ワークフローの中身のテストは `examples/github-actions`。
