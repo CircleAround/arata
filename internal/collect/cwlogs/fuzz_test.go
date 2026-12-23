@@ -151,6 +151,7 @@ func FuzzMatchGlob(f *testing.F) {
 		{"", "/signup", "/signup/"}, {"", "/signup", "/signup//"}, {"", "/api/**", "/api/x/"}, {"", "/**/messages", "/a/messages/?x"},
 		{"", "/", "//"}, {"", "/docs/", "/docs"}, {"", "/users/:id/edit", "/users/42/edit/"}, {"", "/mess*ges", "/mess?ges"},
 		{"/prod", "/signup", "/prod/signup/"}, {"", "/a?b", "/a?b"}, {"", "/*", "/a#b/"}, {"", "/**/**/x", "/x/"}, {"", "/a//b", "/a//b"},
+		{"", "/users/:id", "/users/0f8fad5bd9cb469fa16570867728950e0000"}, {"", "/users/:id", "/users/0f8fad5b-d9cb-469f-a165-70867728950e.json"},
 	} {
 		f.Add(s[0], s[1], s[2])
 	}

@@ -43,7 +43,7 @@ func TestEndpointPathRegex(t *testing.T) {
 		{"/signup", []string{"/signup", "/signup?ref=x"}, []string{"/signup/x", "/signups", "/x/signup"}},
 		{"/messages/*", []string{"/messages/123", "/messages/abc"}, []string{"/messages", "/messages/1/2"}},
 		{"/**/messages", []string{"/messages", "/users/1/messages", "/a/b/messages"}, []string{"/messagesx", "/users/1/messages/2"}},
-		{"/users/:id/messages", []string{"/users/42/messages", "/users/0f8fad5b-d9cb-469f-a165-70867728950e/messages"}, []string{"/users/me/messages"}},
+		{"/users/:id/messages", []string{"/users/42/messages", "/users/0f8fad5b-d9cb-469f-a165-70867728950e/messages"}, []string{"/users/me/messages", "/users/0f8fad5b-d9cb-469f-a165-70867728950/messages", "/users/0f8fad5b-d9cb-469f-a165-70867728950ex/messages"}},
 		// パターンの数字の区間も :id とみなす (正規化したパスと比べるのと同じ)
 		{"/users/1/messages", []string{"/users/42/messages"}, []string{"/users/me/messages"}},
 		{"/a.b", []string{"/a.b"}, []string{"/axb"}},

@@ -42,7 +42,8 @@ func TestActivityQueryLengthCombinations(t *testing.T) {
 	fits := map[combo]bool{
 		{0, 0, true, true}:  true,  // 罠と凍結だけ
 		{2, 2, true, true}:  true,  // ふつうの長さの入口を少し書いた設定
-		{2, 3, true, true}:  false, // 罠と凍結を読むと、after_reset を 3 つ書いた時点で超える
+		{2, 3, true, true}:  true,  // :id の正規表現を短くした (endpoint.go の idSegment) ので、:id を含む after_reset を 3 つまで書ける
+		{4, 4, true, true}:  false, // 罠と凍結を読むと、after_reset を 4 つ書いた時点で超える
 		{4, 4, true, false}: true,
 		{config.MaxPassedExempt, config.MaxAfterResetEndpoints, true, true}: false, // 上限の数を全部書くと超える
 	}
