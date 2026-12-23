@@ -162,6 +162,7 @@ sources:
 #   source_volume_drop       daily   state                  cloudwatch-logs のソースの日の行の数が、同じ曜日と直近の中央値の小さいほうから大きく減った日 (ログの停止・形の変更・権限の外れ)。止まったは high、大きな減りは medium。rise_ratio を書けば急増も medium (ADR 0138)。sources が要る。ログを引かず、ほかのチェックの収集が残した日の値を読む (ADR 0109)
 #   waf_label_spike          hourly  event  waf_action      WAF のマネージドのラベル (ATP・ACFP) の時の数が、時間帯の平常帯を超えた (medium)。labels と、waf_managed_labels の collect: hourly のソースが要る。クエリを足さない (ADR 0106)
 #   waf_rule_shift           hourly  event  waf_action      WAF の終了ルールごとの時の数が、同じ時の平常より増えた・減った (重大度は rules に書いた medium / high)。rules と、collect: hourly の wafv2 のソースが要る。クエリを足さない (ADR 0141)
+#   waf_collateral           hourly  event  waf_action      WAF が止めてはいけない入口・ラベル・ログイン中らしい要求 (セッションの Cookie で推定) を止めた・解けない CAPTCHA や Challenge を出した (重大度は書いた medium / high)。endpoints・labels・session と、collect: hourly の wafv2 のソースが要る。クエリを足さない (session は印の列を 1 つ足す。ADR 0142)
 #   signup_waf_risk          hourly  event  waf_signup,http_signup  危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)
 #   login_waf_risk           hourly  event  waf_signup,http_user_activity  漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
@@ -185,6 +186,7 @@ profiles:
       - account_suspension       # アプリの凍結の急増 (by の種類ごとに時間帯の平常帯と比べる。medium) と、API の鍵による凍結 (鍵ごとの平常帯。平常の無い鍵は api_key_min_count。high)。sources が要る。クエリを足さない (ADR 0106)
       - waf_label_spike          # WAF のマネージドのラベル (ATP・ACFP) の時の数が、時間帯の平常帯を超えた (medium)。labels と、waf_managed_labels の collect: hourly のソースが要る。クエリを足さない (ADR 0106)
       - waf_rule_shift           # WAF の終了ルールごとの時の数が、同じ時の平常より増えた・減った (重大度は rules に書いた medium / high)。rules と、collect: hourly の wafv2 のソースが要る。クエリを足さない (ADR 0141)
+      - waf_collateral           # WAF が止めてはいけない入口・ラベル・ログイン中らしい要求 (セッションの Cookie で推定) を止めた・解けない CAPTCHA や Challenge を出した (重大度は書いた medium / high)。endpoints・labels・session と、collect: hourly の wafv2 のソースが要る。クエリを足さない (session は印の列を 1 つ足す。ADR 0142)
       - signup_waf_risk          # 危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)
       - login_waf_risk           # 漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
   fast:                                          # 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
@@ -206,6 +208,7 @@ profiles:
       - account_suspension       # アプリの凍結の急増 (by の種類ごとに時間帯の平常帯と比べる。medium) と、API の鍵による凍結 (鍵ごとの平常帯。平常の無い鍵は api_key_min_count。high)。sources が要る。クエリを足さない (ADR 0106)
       - waf_label_spike          # WAF のマネージドのラベル (ATP・ACFP) の時の数が、時間帯の平常帯を超えた (medium)。labels と、waf_managed_labels の collect: hourly のソースが要る。クエリを足さない (ADR 0106)
       - waf_rule_shift           # WAF の終了ルールごとの時の数が、同じ時の平常より増えた・減った (重大度は rules に書いた medium / high)。rules と、collect: hourly の wafv2 のソースが要る。クエリを足さない (ADR 0141)
+      - waf_collateral           # WAF が止めてはいけない入口・ラベル・ログイン中らしい要求 (セッションの Cookie で推定) を止めた・解けない CAPTCHA や Challenge を出した (重大度は書いた medium / high)。endpoints・labels・session と、collect: hourly の wafv2 のソースが要る。クエリを足さない (session は印の列を 1 つ足す。ADR 0142)
       - signup_waf_risk          # 危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)
       - login_waf_risk           # 漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
   daily:                                         # 前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる
@@ -226,6 +229,7 @@ profiles:
       - account_suspension       # アプリの凍結の急増 (by の種類ごとに時間帯の平常帯と比べる。medium) と、API の鍵による凍結 (鍵ごとの平常帯。平常の無い鍵は api_key_min_count。high)。sources が要る。クエリを足さない (ADR 0106)
       - waf_label_spike          # WAF のマネージドのラベル (ATP・ACFP) の時の数が、時間帯の平常帯を超えた (medium)。labels と、waf_managed_labels の collect: hourly のソースが要る。クエリを足さない (ADR 0106)
       - waf_rule_shift           # WAF の終了ルールごとの時の数が、同じ時の平常より増えた・減った (重大度は rules に書いた medium / high)。rules と、collect: hourly の wafv2 のソースが要る。クエリを足さない (ADR 0141)
+      - waf_collateral           # WAF が止めてはいけない入口・ラベル・ログイン中らしい要求 (セッションの Cookie で推定) を止めた・解けない CAPTCHA や Challenge を出した (重大度は書いた medium / high)。endpoints・labels・session と、collect: hourly の wafv2 のソースが要る。クエリを足さない (session は印の列を 1 つ足す。ADR 0142)
       - signup_waf_risk          # 危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)
       - login_waf_risk           # 漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
       - new_principal            # allowlist にもベースラインにも無い主体 (medium)
@@ -521,6 +525,11 @@ checks:
     min_baseline_days: 7                         # 判定に要る、平常に数える過去の日数
     drop_ratio: 0.2                              # 減り: 時の数が、平常の中央値のこの割合以下なら報告
     drop_min_median: 20                          # 減りを見る、平常の中央値の下限 (ふだんからこれより少ない時は、減りを判定しない)
+  waf_collateral:
+    endpoints: []                                # 止めてはいけない入口 (例 [{ name: payment-notify, method: POST, path: /webhooks/payment, severity: high }])。method か methods (同じパスへの別のメソッドは数えない)、path は glob の全体一致 (* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)、severity は medium・high (必ず書く)。集計条件
+    labels: []                                   # 止めてはいけない要求に付くラベル (例 [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium }])。waf_managed_labels.labels にあるものだけ。CAPTCHA・Challenge は出した数で数える (解いたかを結べない)
+    min_count: 1                                 # endpoints と labels の時の数 (BLOCK は止めた要求の数、CAPTCHA・Challenge は入口では解けなかった送り元の数、ラベルでは出した数) がこれ以上で報告
+    session: {}                                  # ログイン中らしい要求 (セッションの Cookie を持つ要求) が止まった・解けなかったのを数える (推定。例 { match: cookie_name, cookie: _example_session, countries: [JP], lines: [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }] })。match と lines を書く。クエリ waf_blocks・waf_challenges に印の列を 1 つ足す (Cookie の値は結果に出さない)。集計条件
   signup_waf:
     sources: []                                  # WAF のログとの突き合わせのクエリ signup_waf を流す wafv2 のソースの id (1 日に WAF のログ 1 日分を多く読む。時の単位で続きから読む。ADR 0106)
     creation_paths: []                           # 作成のパス (glob の全体一致・大小文字を問わない。* と ** と :id が使える。問い合わせは見ない)。POST だけを数える

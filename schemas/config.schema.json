@@ -562,6 +562,10 @@
           "description": "waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の条件と閾値 (ADR 0141)",
           "$ref": "#/$defs/WAFRuleShift"
         },
+        "waf_collateral": {
+          "description": "waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や Challenge を出して解けなかった) の条件 (ADR 0142)",
+          "$ref": "#/$defs/WAFCollateral"
+        },
         "signup_waf": {
           "description": "WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない",
           "$ref": "#/$defs/SignupWAF"
@@ -5229,6 +5233,283 @@
             "integer",
             "null"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "WAFCollateral": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "endpoints": {
+          "description": "止めてはいけない入口 (例 [{ name: payment-notify, method: POST, path: /webhooks/payment, severity: high }])。method か methods (同じパスへの別のメソッドは数えない)、path は glob の全体一致 (* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)、severity は medium・high (必ず書く)。集計条件",
+          "x-arata-unset": "入口を見ない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WAFCollateralEndpoint"
+          },
+          "maxItems": 30
+        },
+        "labels": {
+          "description": "止めてはいけない要求に付くラベル (例 [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium }])。waf_managed_labels.labels にあるものだけ。CAPTCHA・Challenge は出した数で数える (解いたかを結べない)",
+          "x-arata-unset": "ラベルを見ない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WAFCollateralLabel"
+          },
+          "maxItems": 60
+        },
+        "min_count": {
+          "description": "endpoints と labels の時の数 (BLOCK は止めた要求の数、CAPTCHA・Challenge は入口では解けなかった送り元の数、ラベルでは出した数) がこれ以上で報告",
+          "default": 1,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "session": {
+          "description": "ログイン中らしい要求 (セッションの Cookie を持つ要求) が止まった・解けなかったのを数える (推定。例 { match: cookie_name, cookie: _example_session, countries: [JP], lines: [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }] })。match と lines を書く。クエリ waf_blocks・waf_challenges に印の列を 1 つ足す (Cookie の値は結果に出さない)。集計条件",
+          "x-arata-unset": "ログイン中らしい要求を見ない",
+          "$ref": "#/$defs/WAFCollateralSession"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WAFCollateralEndpoint": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "入口の名前 (報告の Key と時の値の key に出る。1〜64 文字の英数字・_・-)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "pattern": "^[0-9A-Za-z_-]{1,64}$"
+        },
+        "method": {
+          "description": "HTTP メソッド 1 つ (大文字。例 POST)",
+          "x-arata-unset": "methods に書く (どちらかが必須)",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "boolean"
+              ],
+              "pattern": "^[A-Z]{1,16}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "methods": {
+          "description": "複数の HTTP メソッド (例 [GET, HEAD])。method と一緒には書けない",
+          "x-arata-unset": "method に書く (どちらかが必須)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "pattern": "^[A-Z]{1,16}$"
+          },
+          "maxItems": 5
+        },
+        "path": {
+          "description": "入口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)。問い合わせ (? から後ろ) は見ない",
+          "type": "string",
+          "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
+        },
+        "severity": {
+          "description": "報告の重大度 (medium・high)。上げも下げもしない",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
+    "WAFCollateralLabel": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "label": {
+          "description": "ラベルの完全な名前 (awswaf: から)。waf_managed_labels.labels にあるもの",
+          "type": "string",
+          "pattern": "^awswaf:[A-Za-z0-9_:-]{1,200}$"
+        },
+        "severity": {
+          "description": "報告の重大度 (medium・high)。上げも下げもしない",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        }
+      },
+      "required": [
+        "label",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
+    "WAFCollateralLine": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "行の名前 (報告の Key と時の値の key に出る。1〜64 文字の英数字・_・-)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "pattern": "^[0-9A-Za-z_-]{1,64}$"
+        },
+        "rules": {
+          "description": "この終了ルール (terminatingRuleId。ルールグループなら WebACL に置いたグループの名前) で止まった・出されたときだけ数える",
+          "x-arata-unset": "どの終了ルールでも数える",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "pattern": "^[0-9A-Za-z_-]{1,128}$"
+          },
+          "maxItems": 20
+        },
+        "min_count": {
+          "description": "時の要求の数 (CAPTCHA・Challenge は解けなかった送り元の数) がこれ以上で報告",
+          "x-arata-unset": "要求の数では鳴らさない (min_ips を書く)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "min_ips": {
+          "description": "時の送り元の数 (止めた送り元と、解けなかった送り元を合わせた異なりの数) がこれ以上で報告。1 人が短い時間に多く開くと正しく止まる量のルール用",
+          "x-arata-unset": "送り元の数では鳴らさない (min_count を書く)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "severity": {
+          "description": "報告の重大度 (medium・high)。上げも下げもしない",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
+    "WAFCollateralSession": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "match": {
+          "description": "見方。cookie_name (Cookie のヘッダーに cookie の名前があるか。ログイン中らしい要求の推定) か cookie_header (Cookie のヘッダーがあるかだけ。WAF のログで Cookie の値を伏せているとき。前に来たことのあるブラウザーらしいという弱い推定)",
+          "x-arata-unset": "見ない (session のほかの項目を書いたら誤り)",
+          "$ref": "#/$defs/text"
+        },
+        "cookie": {
+          "description": "セッションの Cookie の名前 (match: cookie_name のとき。英数字・_・.・- の 1〜64 文字)。値は結果に出さない",
+          "x-arata-unset": "match: cookie_name なら誤り (必須)",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "countries": {
+          "description": "WAF のログの国 (httpRequest.country。2 文字の大文字。例 [JP]) がこのどれかの要求だけを数える。海外からの収集の要求を混ぜない",
+          "x-arata-unset": "国で絞らない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "maxItems": 30
+        },
+        "lines": {
+          "description": "数える行 (例 [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }])。rules (終了ルール。空ならどのルールでも)、min_count (要求の数。CAPTCHA・Challenge は解けなかった送り元の数) か min_ips (送り元の数) の少なくとも 1 つ、severity (medium・high) を書く",
+          "x-arata-unset": "match を書いたら誤り (必須)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WAFCollateralLine"
+          },
+          "maxItems": 20
         }
       },
       "additionalProperties": false

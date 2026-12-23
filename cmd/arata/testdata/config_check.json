@@ -321,6 +321,17 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
+      "message": "waf_collateral watches nothing (reports 0 findings without looking): checks.waf_collateral.endpoints, labels and session are empty (nothing to judge; see `arata help ai playbook waf_collateral`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "waf_collateral",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
       "message": "waf_label_spike watches nothing (reports 0 findings without looking): checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`) (profile daily)",
       "code": "CHECK_IDLE",
       "check": "waf_label_spike",

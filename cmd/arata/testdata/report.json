@@ -315,6 +315,11 @@
         "cause": "idle"
       },
       {
+        "check": "waf_collateral",
+        "reason": "checks.waf_collateral.endpoints, labels and session are empty (nothing to judge; see `arata help ai playbook waf_collateral`)",
+        "cause": "idle"
+      },
+      {
         "check": "waf_label_spike",
         "reason": "checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`)",
         "cause": "idle"
