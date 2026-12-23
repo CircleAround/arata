@@ -1097,7 +1097,7 @@
           ]
         },
         "methods": {
-          "description": "複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124)",
+          "description": "複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124)",
           "x-arata-unset": "method に書く (どちらかが必須)",
           "type": [
             "array",
@@ -1118,7 +1118,7 @@
           "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
         },
         "any_extension": {
-          "description": "最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124)",
+          "description": "最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124)",
           "x-arata-unset": "書いたパスだけに当てる",
           "$ref": "#/$defs/flag"
         }
@@ -2191,7 +2191,7 @@
           ]
         },
         "methods": {
-          "description": "複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124)",
+          "description": "複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124)",
           "x-arata-unset": "method に書く (どちらかが必須)",
           "type": [
             "array",
@@ -2212,7 +2212,7 @@
           "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
         },
         "any_extension": {
-          "description": "最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124)",
+          "description": "最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124)",
           "x-arata-unset": "書いたパスだけに当てる",
           "$ref": "#/$defs/flag"
         },
@@ -5421,7 +5421,7 @@
           "maxItems": 20
         },
         "severity": {
-          "description": "max_requests・max_writes を超えたときの重大度 (medium・high)。上げも下げもしない",
+          "description": "max_requests・max_writes・max_actions・waf_actions の max_total を超えたときの重大度 (medium・high)。上げも下げもしない (同じ送り元にほかの利用者がいても下げない)",
           "x-arata-unset": "users を書いたら誤り (必須)",
           "x-arata-template": "high",
           "anyOf": [
@@ -5466,6 +5466,18 @@
               "$ref": "#/$defs/unset_text"
             }
           ]
+        },
+        "waf_actions": {
+          "description": "WAF のログの入口の数で数える操作の種類 (例 [{ name: deletes, entries: [{ methods: [POST], path: '/admin/members/:id/close' }] }])。同じ時・同じ送り元の見張る利用者の数として数える。signup_waf.sources が要る。集計条件",
+          "x-arata-unset": "数えない (クエリ signup_waf の文も変わらない)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/UserWatchWAFAction"
+          },
+          "maxItems": 10
         }
       },
       "additionalProperties": false
@@ -5494,11 +5506,61 @@
             "null"
           ],
           "minimum": 0
+        },
+        "max_actions": {
+          "description": "waf_actions の種類ごとの、1 時間の数の閾値 (例 { deletes: 3, exports: 0 })。0 なら 1 件でも知らせる。書かない種類は数えるだけ",
+          "x-arata-unset": "数えるだけで知らせない",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       },
       "required": [
         "user",
         "max_requests"
+      ],
+      "additionalProperties": false
+    },
+    "UserWatchWAFAction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "種類の名前 (小文字と _ の 1〜32 字。例 deletes)。日の値の key と知らせに出る。users[].max_actions の key",
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "pattern": "^[a-z_]{1,32}$"
+        },
+        "entries": {
+          "description": "入口 ([{ method か methods, path, any_extension }]。login_waf_risk.waf_paths と同じ書き方)。メソッドは WAF で見えるものを書く (画面のフォームを POST で送り _method で読み替えるアプリの削除は、WAF では POST)",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Endpoint"
+          },
+          "maxItems": 10
+        },
+        "max_total": {
+          "description": "見張る利用者と結ばずに、1 時間のこの種類の全体の数 (WAF が通した要求) がこれを超えたら知らせる (0 なら 1 件でも)。見張る人以外のアカウントの乗っ取りも拾うため",
+          "x-arata-unset": "全体の数では知らせない",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "entries"
       ],
       "additionalProperties": false
     },

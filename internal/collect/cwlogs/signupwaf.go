@@ -93,6 +93,12 @@ func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
 func signupWAFQueryText(p Profile, c config.Checks) string {
 	paths := c.SignupWAF.CreationPaths
 	login := loginWAFQueryParts(c.LoginWAFRisk)
+	// user_watch.waf_actions の列は login_waf_risk の後ろに足す (書かなければ何も足さない。ADR 0146。userwatchwaf.go)
+	watch := watchWAFQueryParts(c.UserWatch, len(login.parse) > 0)
+	login.parse = append(login.parse, watch.parse...)
+	login.filter = append(login.filter, watch.filter...)
+	login.fields = append(login.fields, watch.fields...)
+	login.group = append(login.group, watch.group...)
 	group := append([]string{"bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp"}, login.group...)
 	var b strings.Builder
 	b.WriteString(wafHead(p))
@@ -335,6 +341,7 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 	if l := c.checks.LoginWAFRisk; l.Enabled() {
 		logins, wafWrites, pathUsers = loginWAFDays(rows, riskLabelColumns(l.Labels))
 	}
+	watch := watchWAFDays(rows, c.checks.UserWatch)
 	emit := func(day, name, key string, v float64) error {
 		return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindWAFSignup, Metric: name, Key: key, Value: v})
 	}
@@ -373,6 +380,9 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 			return err
 		}
 		if err := c.emitLoginWAF(day, logins[day], wafWrites[day], pathUsers[day], emit); err != nil {
+			return err
+		}
+		if err := c.emitWatchWAF(ctx, d, watch[day], emit); err != nil {
 			return err
 		}
 		if err := c.emitSignupWAFTrap(ctx, day, trap[day], sink); err != nil {

@@ -278,6 +278,7 @@ profile daily (window 24h, max_catchup 7d)
   user_watch.severity                          既定値     (書いていない。既定は無い)
   user_watch.countries                         既定値     []
   user_watch.foreign_severity                  既定値     (書いていない。既定は無い)
+  user_watch.waf_actions                       既定値     []
   source_volume_drop.sources                   既定値     []
   source_volume_drop.baseline_days             既定値     14
   source_volume_drop.weekday_weeks             既定値     4

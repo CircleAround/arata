@@ -33,6 +33,8 @@ type UserWatch struct {
 	// Orgs は国の表 (Registry.SetOrgs)。国を引くのは収集で、ここでは表が無い・古いことを知らせるためだけに見る。
 	Orgs           *iporgs.Table
 	OrgsUnreadable bool
+	// WAF はソース id が signup_waf を流すか (config.SignupWAF.Enabled。waf_actions の材料。ADR 0146)。
+	WAF func(id string) bool
 }
 
 const (
@@ -182,7 +184,11 @@ func (c UserWatch) EvaluateWithNotes(ctx context.Context, q store.Query, w colle
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(d.read) == 0 {
+	wd, err := c.loadWAF(ctx, q, dates)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(d.read) == 0 && len(wd.wafRead) == 0 {
 		return nil, nil, nil // 記録がまだ 1 時も無い (設定を書いた直後)
 	}
 	var obs []Observation
@@ -211,7 +217,8 @@ func (c UserWatch) EvaluateWithNotes(ctx context.Context, q store.Query, w colle
 			}
 		}
 	}
-	return obs, c.notes(d, dates, w), nil
+	actions, actionNotes := c.evaluateActions(d, wd, dates)
+	return append(obs, actions...), append(c.notes(d, dates, w), actionNotes...), nil
 }
 
 func (c UserWatch) observe(u config.UserWatchUser, date, kind string, over map[string]watchHour) Observation {
@@ -264,7 +271,11 @@ func (c UserWatch) observe(u config.UserWatchUser, date, kind string, over map[s
 func (c UserWatch) notes(d *watchData, dates []string, w collect.Window) []string {
 	var out []string
 	note := func(format string, a ...any) { out = append(out, userWatchName+": "+fmt.Sprintf(format, a...)) }
-	note("退会・削除をほかの書き込みと、書き出し (CSV など) を一覧の取得と分けられない。単位は 1 時間で、時を読み終えてから判定する")
+	if c.Config.CountsWAF() {
+		note("操作の種類 (waf_actions) は WAF が通した要求の数で、アプリが成功したかは分からない。同じパスで別の操作をする入口は見分けられない。同じ送り元のほかの利用者の要求も数えうる。単位は 1 時間で、user_activity と signup_waf の両方の時を読み終えてから判定する")
+	} else {
+		note("退会・削除をほかの書き込みと、書き出し (CSV など) を一覧の取得と分けられない。単位は 1 時間で、時を読み終えてから判定する")
+	}
 	switch {
 	case c.Orgs == nil && c.OrgsUnreadable:
 		note("組織と国の表 (ip_orgs) が読めないので、国外を判定できない (送り元はどれも「分からない」。arata help ai ip_orgs)")

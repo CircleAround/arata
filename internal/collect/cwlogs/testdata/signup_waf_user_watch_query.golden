@@ -1,0 +1,11 @@
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| parse path /(?i)^(?<sw_create>(?:\/users\/?|\/api\/signup\/?))([?#].*)?$/
+| parse path /(?i)^(?<sw_trap>(?:\/fake-admin\/?))([?#].*)?$/
+| fields concat(method, " ", path) as sw_mp
+| parse sw_mp /(?i)^(?<sw_ua_deletes>(?:DELETE|POST) \/admin\/members\/<:id>\/close(?:\.[^\/.?#]+)?\/?)(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_ua_exports>GET \/admin\/members\/export\/?)(?:[?#].*)?$/
+| filter (method = "POST" and ispresent(sw_create)) or ispresent(sw_trap) or ispresent(sw_ua_deletes) or ispresent(sw_ua_exports)
+| fields ispresent(sw_create) as cp, ispresent(sw_trap) as tp, ispresent(sw_ua_deletes) as ua_deletes, ispresent(sw_ua_exports) as ua_exports, strcontains(@message, '"name":"awswaf:managed:aws:acfp:risk_score:high"') as rf_1806d6d5c7c4
+| stats count(*) as n, sum(rf_1806d6d5c7c4) as rl_1806d6d5c7c4 by bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp, ua_deletes, ua_exports
+| limit 10000

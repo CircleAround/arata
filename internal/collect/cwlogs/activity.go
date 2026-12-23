@@ -468,7 +468,7 @@ func (c *Collector) collectActivity(ctx context.Context, w collect.Window, sink 
 func (c *Collector) markUserIPs(ctx context.Context, from, to time.Time, sink collect.RecordSink) error {
 	inactive, signup := c.activityKinds()
 	var kinds []record.Kind
-	if inactive || c.activityMulti() || c.activityTrap() || c.activityLogin() {
+	if inactive || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch() && c.watchIPsCovered() {
 		kinds = append(kinds, record.KindHTTPUserActivity)
 	}
 	if signup {
