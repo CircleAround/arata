@@ -150,3 +150,73 @@ func TestRunMultiSourceNLaterChange(t *testing.T) {
 		}
 	}
 }
+
+// 印が N だけの利用者の、次の日の変更 (ADR 0099 の追記 2026-12-23、重なりを見る範囲): 窓の始まりから 24 時間の中の変更なら、
+// 前の日の Key のまま critical に上がり、もう一度知らせる。次の日の Key は作らない。次の日に広い送り元の無い利用者 (1 つの IP から変更だけ) でも上がる。
+// 24 時間を過ぎた変更では上がらない。
+func TestRunMultiSourceNNextDayChange(t *testing.T) {
+	src := strings.Replace(activitySource, "      signup:\n", `      auth:
+        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?$'
+      signup:
+`, 1)
+	h := newHarnessWith(t, src, multiProfiles+`  user_inactive_access:
+    sources: [web]
+    states: [withdrawn]
+    after_reset:
+      email_change: [{ method: PATCH, path: /account/email }]
+`)
+	h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "1", "rl_user_lines", "1", "rl_kind_user", "1000")))
+	at := func(day, hh, mm int) time.Time { return time.Date(2026, 10, day, hh, mm, 0, 0, time.UTC) }
+	change := func(user string, t time.Time) map[string]string {
+		ms := fmt.Sprint(t.UnixMilli())
+		return cwlogstest.Rows("t", t.Truncate(time.Hour).Format("2006-01-02 15:04:05.000"), "a_t", ms, "a_t2", ms, "ip", "10.9.0.1", "a_n", "1", "a_n_pr", "1", "a_n_w", "1",
+			"a_n_email_change", "1", "user_kind", "user", "user_id", user)
+	}
+	var rows []map[string]string
+	for _, u := range []string{"90", "91"} {
+		rows = append(rows, multiHits(u, 23, "", "10.1.0.1", "10.2.0.1", "10.3.0.1", "10.4.0.1", "10.5.0.1")...)
+	}
+	rows = append(rows, change("90", at(22, 5, 0)), change("91", at(22, 23, 30))) // 90 は 24 時間の中、91 は外
+	h.logs.On("as a_n,", cwlogstest.Response{Rows: rows})
+	e := h.open(t)
+	// 20 日前に活動した利用者 (間が空いた。休眠 D ではない)
+	if _, _, err := e.st.TouchUsers(t.Context(), "web", "2026-10-01", []string{"user:90", "user:91"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	type got struct{ class, severity, cor string }
+	// 23 時の窓は次の日の run が読むので、最初は日次で知らせる。その後は hourly
+	for _, step := range []struct {
+		now     time.Time
+		profile string
+		want    map[string]got
+	}{
+		{at(22, 1, 0), "sdaily", map[string]got{"user:90": {"new", "high", "[]"}, "user:91": {"new", "high", "[]"}}},
+		{at(22, 2, 0), "hourly", map[string]got{}},
+		{at(22, 7, 0), "hourly", map[string]got{"user:90": {"changed", "critical", "[email_change]"}}},
+		{at(22, 8, 0), "hourly", map[string]got{}},
+		{at(23, 0, 0), "hourly", map[string]got{}},
+		{at(23, 1, 0), "sdaily", map[string]got{}},
+	} {
+		h.now = step.now
+		r, err := e.Run(context.Background(), step.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]got{}
+		for c, l := range map[string][]report.Finding{"new": r.Report.Findings.New, "changed": r.Report.Findings.Changed, "recurred": r.Report.Findings.Recurred} {
+			for _, f := range l {
+				if f.Check != "user_multi_source" {
+					continue
+				}
+				user, date, _ := strings.Cut(f.Key, "|")
+				if date != "2026-10-21" {
+					t.Fatalf("%s: 次の日の Key を作らない: %s", step.now, f.Key)
+				}
+				seen[user] = got{c, string(f.Severity), fmt.Sprint(f.Data["corroboration"])}
+			}
+		}
+		if fmt.Sprint(seen) != fmt.Sprint(step.want) {
+			t.Fatalf("%s: %v, want %v", step.now, seen, step.want)
+		}
+	}
+}
