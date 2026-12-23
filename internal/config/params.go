@@ -61,6 +61,8 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	"login_paths": true, "max_logins_per_day": true,
 	// endpoint_denied_spike の束もクエリ B の形と日の値・時の値の key を決める (ADR 0112 の 2 節。sources・statuses は上にある)
 	"groups": true,
+	// endpoint_error_spike の数える 5xx も同じクエリ B の形と日の値を決める (ADR 0145 の 2 節)
+	"error_statuses": true, "alb_own_errors": true,
 	// dest_fanout の数える入口も、クエリ D の行と日の値の形を決める (ADR 0117。sources は上にある)
 	"ops": true,
 	// waf_collateral のログイン中らしい要求の見方は、クエリ waf_blocks・waf_challenges の印の列と時の値の key を決める (ADR 0142 の 4 節。endpoints は上にある)

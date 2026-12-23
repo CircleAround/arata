@@ -253,6 +253,11 @@ var evidenceSpecs = map[string]evidenceSpec{
 		addSet(e, "hours", evStrings(d["hours"])...)
 		addSet(e, "reasons", evStrings(d["reasons"])...)
 	}},
+	// 入口の 5xx の急増も同じ (ADR 0145)。まとめ (<ソース>:*) は束ごとの窓の始まりの和集合
+	"endpoint_error_spike": {names: []string{"hours", "reasons"}, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "hours", evStrings(d["hours"])...)
+		addSet(e, "reasons", evStrings(d["reasons"])...)
+	}},
 	// 送り元ごとの宛先の数は理由と、窓の最大の段 (min_dests の何倍か。ADR 0117 の 6 節)。宛先の数そのものは data にだけ置く
 	"dest_fanout": {names: []string{"reasons", "dest_steps"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "reasons", evStrings(d["reasons"])...)

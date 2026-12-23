@@ -56,6 +56,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"waf_rule_shift":          "WAF の終了ルールごとの時の数が、同じ時の平常より増えた・減った (重大度は rules に書いた medium / high)。rules と、collect: hourly の wafv2 のソースが要る。クエリを足さない (ADR 0141)",
 	"waf_collateral":          "WAF が止めてはいけない入口・ラベル・ログイン中らしい要求 (セッションの Cookie で推定) を止めた・解けない CAPTCHA や Challenge を出した (重大度は書いた medium / high)。endpoints・labels・session と、collect: hourly の wafv2 のソースが要る。クエリを足さない (session は印の列を 1 つ足す。ADR 0142)",
 	"endpoint_denied_spike":   "入口の束 (ログイン・登録・再設定・API など) への拒否の 60 分の件数が、時間帯の平常帯を超えた (medium)。異なる送り元の数も超えれば high (IP を替える詰め込み・総当たり)。sources・statuses・groups が要る。signup_burst と同じクエリ B に行を足す (ADR 0112)",
+	"endpoint_error_spike":    "同じ入口の束の 5xx の 60 分の件数が、時間帯の平常帯を超えた・平常に無いステータスが出た (medium)。異なる送り元の数も超えれば high (多くの利用者に及ぶ失敗)。多くの束が同時なら 1 つにまとめる。error_statuses と、endpoint_denied_spike の sources・groups が要る。同じクエリ B に行を足す (ADR 0145)",
 	"dest_fanout":             "1 つの送り元 (IP・/24・/64) が 60 分に多くの別の宛先へ、再設定の申し込み・確認メールの再送・ログインを送った (列挙・乗っ取りの下調べ。medium、多ければ・Tor・怪しい IP の一覧なら high)。アプリの dest の行 (arata help ai dest) と sources・ops が要る。クエリ D が 1 本増える (ADR 0117)",
 	"signup_waf_risk":         "危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)",
 	"login_waf_risk":          "漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)",
@@ -128,7 +129,7 @@ const silencedComment = "報告に「黙らせているもの」(ack・snooze �
 // Profiles は雛形のプロファイル。決定: daily には hourly のチェックも入れる (hourly を回さず daily だけ運用しても拾えるように。
 // 両方回しても hourly で報告済みの事象は daily の already_reported に回り、二重には鳴らない)。
 var Profiles = []Profile{
-	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension・endpoint_denied_spike・dest_fanout は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
+	{Name: "hourly", Window: "1h", Comment: "発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension・endpoint_denied_spike・endpoint_error_spike・dest_fanout は時の単位で続きから読む)", Cadences: []checks.Cadence{checks.Hourly}, MinSeverity: "high"},
 	// 決定 (ADR 0101 の 3 節。15 分の取得の実装で時間を測って決めた): fast は hourly と同じチェック (アプリの 4 つに、CloudTrail の 4 つと trap_hit・account_suspension も)。
 	// 15 分の取得の一式は fast だけを判定する (hourly と 2 回の run にすると、1 回のジョブが 1 分を超えて課金が倍になる。設計書の決定)
 	{Name: "fast", Window: "1h", Comment: "15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する",

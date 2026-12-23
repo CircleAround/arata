@@ -36,6 +36,8 @@ type MergedQuery struct {
 	Count string
 	// SubHour は、時の単位で読むとき、時の中を分けて読む (行の多いクエリ。wafhours.go)。
 	SubHour bool
+	// Stamp は、時の部品に置くとき、部品ごとに 1 行だけ足す印 (行の無い部品にも残る。部品の始まりを t に入れる)。空なら足さない (errors.go)。
+	Stamp map[string]string
 }
 
 // http_access のまとめた集計の名前 (保存しない。クエリの列名)。

@@ -583,12 +583,17 @@ func (d *doctor) signupCost(src config.Source) {
 //
 // 決定: 行はクエリ B に足す。signup_burst の path_sources にもあるソースは B が既に流れているので、クエリも読む量も増えない
 // (行の上限 10,000 を登録の行と分け合う)。それ以外のソースは B を新しく 1 本読む (signup_cost と同じ形)
+// endpoint_error_spike の 5xx の行 (ADR 0145) も同じクエリに足すだけなので、費用の行は分けない
 func (d *doctor) deniedCost(src config.Source) {
+	name, rows := "endpoint_denied_spike", "束の拒否の行"
+	if d.cfg.Checks.CountsErrors(src.ID) {
+		name, rows = "endpoint_denied_spike・endpoint_error_spike", "束の拒否と 5xx の行"
+	}
 	if d.cfg.Checks.SignupBurst.CountsPaths(src.ID) {
-		d.add(src, "endpoint_denied_cost", DoctorOK, "", "endpoint_denied_spike: signup_burst と同じクエリ B (signup_paths) に束の拒否の行を足す。クエリの本数も読む量も増えない (行の上限 10,000 を登録の行と分け合う)")
+		d.add(src, "endpoint_denied_cost", DoctorOK, "", name+": signup_burst と同じクエリ B (signup_paths) に"+rows+"を足す。クエリの本数も読む量も増えない (行の上限 10,000 を登録の行と分け合う)")
 		return
 	}
-	d.partCost(src, "endpoint_denied_cost", "endpoint_denied_spike (クエリ B。signup_paths)", record.KindHTTPDenied)
+	d.partCost(src, "endpoint_denied_cost", name+" (クエリ B。signup_paths)", record.KindHTTPDenied)
 }
 
 // partCost は時の部品で続きから読むクエリ (B・A) の費用の行。kinds のどれかを要るプロファイルが読む。

@@ -196,7 +196,7 @@ type Retention struct {
 
 	RawJSONLRaw       string `yaml:"raw_jsonl" default:"365d" pattern:"@duration" desc:"取った記録の原本 (JSONL)"`
 	EventsRaw         string `yaml:"events" default:"90d" pattern:"@duration" desc:"CloudTrail の注目イベント"`
-	MetricsRaw        string `yaml:"metrics" default:"400d" pattern:"@duration" desc:"日ごと・時ごとの集計の値。endpoint_denied_spike を使うなら 2 × baseline_days + 2 日以上"`
+	MetricsRaw        string `yaml:"metrics" default:"400d" pattern:"@duration" desc:"日ごと・時ごとの集計の値。endpoint_denied_spike・endpoint_error_spike を使うなら 2 × baseline_days + 2 日以上"`
 	FindingsRaw       string `yaml:"findings" default:"180d" pattern:"@duration" desc:"解消した finding (resolved になってからの長さ)"`
 	RunsRaw           string `yaml:"runs" default:"400d" pattern:"@duration" desc:"run の記録"`
 	IPListRaw         string `yaml:"ip_list" default:"30d" pattern:"@duration" desc:"怪しい IP の一覧。これより前の日の行は書くときに消す。ip_list.active より短くできない"`
@@ -579,6 +579,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateDeniedSources(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
+	if err := c.validateErrorSources(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateEndpointSources(); err != nil {

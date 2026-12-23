@@ -174,6 +174,20 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return key, light[key], heavy[key]
 		},
 	},
+	// 件数だけの 5xx の増加 (medium) が、同じ日に送り元の数も増えれば同じ Key のまま high (ADR 0145 の 1 節)
+	"endpoint_error_spike": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			const key = "web:login|2026-10-21"
+			obs := func(sources float64) Observation {
+				m := errSeed{metricSeed{newStore(t), t}}
+				m.read(1, 21)
+				m.win("2026-10-21", "login", "02:00", 40, sources, 3)
+				got, _ := errObs(t, errorSpikeCheck(), m)
+				return got[key]
+			}
+			return key, obs(3), obs(25)
+		},
+	},
 	// 宛先の数が min_dests の IP (medium) は、同じ日に high_dests に届けば同じ Key のまま high (ADR 0117 の 6 節)
 	"dest_fanout": {
 		Medium: func(t *testing.T) (string, Observation, Observation) {

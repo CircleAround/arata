@@ -117,7 +117,7 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 	}
 	var annotate func(context.Context, time.Time, []map[string]string, bool) error
 	if c.deniedCovered() {
-		annotate = annotateDenied
+		annotate = c.annotateDenied
 	}
 	first, to, err := c.readPartHours(ctx, w, q, &c.signupTruncated, annotate)
 	if err != nil || first.IsZero() {
@@ -130,7 +130,12 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 		}
 	}
 	if c.deniedSelected() {
-		return c.emitDenied(ctx, from, to, sink)
+		if err := c.emitDenied(ctx, from, to, sink); err != nil {
+			return err
+		}
+		if c.checks.CountsErrors(c.src.ID) {
+			return c.emitErrors(ctx, from, to, sink)
+		}
 	}
 	return nil
 }
@@ -162,6 +167,13 @@ func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q Merge
 			if err := annotate(ctx, start, rows, partTruncated); err != nil {
 				return err
 			}
+		}
+		if len(q.Stamp) > 0 {
+			stamp := map[string]string{"t": start.Format(partTimeLayout)}
+			for k, v := range q.Stamp {
+				stamp[k] = v
+			}
+			rows = append(rows, stamp)
 		}
 		if err := c.Parts.PutPart(ctx, c.src.ID, q.Name, start, l, rows, c.partDays(from, start)); err != nil {
 			return err
@@ -202,6 +214,9 @@ func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q Merge
 	}
 	return first, to, nil
 }
+
+// partTimeLayout は部品に足す行の時刻の形 (Insights の結果の時刻と同じ)。
+const partTimeLayout = "2006-01-02 15:04:05.000"
 
 // partHour は q を部品 [start, start + length) に流し、その部品の中で始まった要求の行だけを返す。範囲がロググループの外なら行なし。
 func (c *Collector) partHour(ctx context.Context, q MergedQuery, start time.Time, length time.Duration, truncated *bool) ([]map[string]string, error) {

@@ -112,6 +112,17 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
+      "message": "endpoint_error_spike watches nothing (reports 0 findings without looking): checks.endpoint_error_spike.error_statuses is empty (nothing to count; see `arata help ai playbook endpoint_error_spike`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "endpoint_error_spike",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
       "message": "guardduty_findings watches nothing (reports 0 findings without looking): no guardduty source (profile weekly)",
       "code": "CHECK_IDLE",
       "check": "guardduty_findings",

@@ -68,6 +68,7 @@
 | [rate_limited_ip](#rate_limited_ip) | `checks.rate_limited_ip` | rate_limited_ip (429 の集まった IP) の条件と閾値 (ADR 0094) |
 | [signup_burst](#signup_burst) | `checks.signup_burst` | signup_burst (短い時間の登録の集中) の条件と閾値 (ADR 0098) |
 | [endpoint_denied_spike](#endpoint_denied_spike) | `checks.endpoint_denied_spike` | endpoint_denied_spike (入口の束ごとの拒否の急増) の条件と閾値 (ADR 0112) |
+| [endpoint_error_spike](#endpoint_error_spike) | `checks.endpoint_error_spike` | endpoint_error_spike (入口の束ごとの 5xx の急増) の条件と閾値 (ADR 0145) |
 | [user_inactive_access](#user_inactive_access) | `checks.user_inactive_access` | user_inactive_access (有効でない利用者の身元で来た要求) の条件 (ADR 0098) |
 | [user_multi_source](#user_multi_source) | `checks.user_multi_source` | user_multi_source (同じ利用者が 1 時間に多数の送り元から使われた) の条件と閾値 (ADR 0099) |
 | [trap_hit](#trap_hit) | `checks.trap_hit` | trap_hit (アプリの罠に当たった送り元) の条件 (ADR 0106) |
@@ -183,7 +184,7 @@
 |---|---|---|---|
 | `retention.raw_jsonl` | 期間 | 既定 `365d` | 取った記録の原本 (JSONL) |
 | `retention.events` | 期間 | 既定 `90d` | CloudTrail の注目イベント |
-| `retention.metrics` | 期間 | 既定 `400d` | 日ごと・時ごとの集計の値。endpoint_denied_spike を使うなら 2 × baseline_days + 2 日以上 |
+| `retention.metrics` | 期間 | 既定 `400d` | 日ごと・時ごとの集計の値。endpoint_denied_spike・endpoint_error_spike を使うなら 2 × baseline_days + 2 日以上 |
 | `retention.findings` | 期間 | 既定 `180d` | 解消した finding (resolved になってからの長さ) |
 | `retention.runs` | 期間 | 既定 `400d` | run の記録 |
 | `retention.ip_list` | 期間 | 既定 `30d` | 怪しい IP の一覧。これより前の日の行は書くときに消す。ip_list.active より短くできない |
@@ -576,6 +577,31 @@ endpoint_denied_spike (入口の束ごとの拒否の急増) の条件と閾値 
 | `sources_factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の送り元の数 (1 で下支え) に掛ける倍率 |
 | `min_day_count` | 数 (1 以上) | 既定 `100` | 日の件数の下限 (これ以上かつ平常の日の中央値の day_factor 倍を超えたら medium) |
 | `day_factor` | 数 (0 より大きい) | 既定 `2` | 平常の日の件数の中央値に掛ける倍率 |
+
+## endpoint_error_spike
+
+endpoint_error_spike (入口の束ごとの 5xx の急増) の条件と閾値 (ADR 0145)。
+
+`checks.endpoint_error_spike:` の下。判定のパラメータは `profiles.<名前>.overrides.endpoint_error_spike` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `error_statuses` | 整数 (500〜599) の並び | 読まない・判定しない | 数える失敗のステータス (500〜599。例 [500, 502, 503, 504])。ソースと束は endpoint_denied_spike の sources・groups を使う (無ければ誤り)。空なら読まない。集計条件 |
+| `alb_own_errors` | 真偽値 | 数えない | alb_access のソースで、ターゲットに届いていない 502・503・504 (ALB 自身の応答) も数えるか。ほかの形式では何も変わらない。集計条件 |
+| `baseline_days` | 整数 (1〜60) | 既定 `14` | 平常帯 (同じ UTC の時の最大) に使う過去の日数。超えた印を作り直すのに 2 倍の日を読む (retention.metrics は 2 × baseline_days + 2 日以上) |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 判定に要る、5xx を数えてクエリ B を読んだ過去の日数 (新しい種類の判定にも要る) |
+| `min_count` | 数 (1 以上) | 既定 `30` | 60 分の窓の件数の下限 (これと平常帯の band_factor 倍の両方以上で medium) |
+| `band_factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の件数 (1 で下支え) に掛ける倍率 |
+| `min_sources` | 数 (1 以上) | 既定 `20` | 窓の異なる送り元の数の下限 (medium に加え、これと平常帯の sources_factor 倍の両方以上で high。多くの利用者に及ぶ失敗) |
+| `sources_factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の送り元の数 (1 で下支え) に掛ける倍率 |
+| `min_day_count` | 数 (1 以上) | 既定 `100` | 日の件数の下限 (これ以上かつ平常の日の中央値の day_factor 倍を超えたら medium) |
+| `day_factor` | 数 (0 より大きい) | 既定 `2` | 平常の日の件数の中央値に掛ける倍率 |
+| `new_status_min_count` | 数 (1 以上) | 既定 `5` | 新しい種類 (平常帯の日に 1 度も出ていない 5xx のステータス) の、60 分の窓の件数の下限 (medium) |
+| `group_overrides` | 節の並び (8 個まで) | 上書きしない | 束ごとの上書き (例 [{ group: signup, min_count: 1, severity: high }])。group は endpoint_denied_spike.groups の名前。min_count と severity の少なくとも 1 つ。普段の件数を数えて決める |
+| `group_overrides[].group` | 文字列 (形 `^[a-z0-9_]{1,32}$`) | **必須** | 束の名前 (endpoint_denied_spike.groups の name) |
+| `group_overrides[].min_count` | 数 (1 以上) | 全体の min_count | この束の 60 分の窓の件数の下限。書いた束では平常帯の 1 の下支えを外す (平常帯が 0 なら、この件数だけで鳴る) |
+| `group_overrides[].severity` | `medium` / `high` | 件数だけなら medium、送り元の数も超えれば high | この束の窓の件数が条件を満たしたときの重大度 (medium・high)。送り元の数を問わない |
+| `merge_min_groups` | 整数 (2 以上) | 既定 `3` | 同じソースの同じ 60 分の窓で、これ以上の束が超えたら 1 つの finding にまとめる |
 
 ## user_inactive_access
 

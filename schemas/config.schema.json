@@ -526,6 +526,10 @@
           "description": "endpoint_denied_spike (入口の束ごとの拒否の急増) の条件と閾値 (ADR 0112)",
           "$ref": "#/$defs/EndpointDeniedSpike"
         },
+        "endpoint_error_spike": {
+          "description": "endpoint_error_spike (入口の束ごとの 5xx の急増) の条件と閾値 (ADR 0145)",
+          "$ref": "#/$defs/EndpointErrorSpike"
+        },
         "user_inactive_access": {
           "description": "user_inactive_access (有効でない利用者の身元で来た要求) の条件 (ADR 0098)",
           "$ref": "#/$defs/UserInactiveAccess"
@@ -1391,6 +1395,222 @@
           ]
         }
       },
+      "additionalProperties": false
+    },
+    "EndpointErrorSpike": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "error_statuses": {
+          "description": "数える失敗のステータス (500〜599。例 [500, 502, 503, 504])。ソースと束は endpoint_denied_spike の sources・groups を使う (無ければ誤り)。空なら読まない。集計条件",
+          "x-arata-unset": "読まない・判定しない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 500,
+            "maximum": 599
+          }
+        },
+        "alb_own_errors": {
+          "description": "alb_access のソースで、ターゲットに届いていない 502・503・504 (ALB 自身の応答) も数えるか。ほかの形式では何も変わらない。集計条件",
+          "x-arata-unset": "数えない",
+          "$ref": "#/$defs/flag"
+        },
+        "baseline_days": {
+          "description": "平常帯 (同じ UTC の時の最大) に使う過去の日数。超えた印を作り直すのに 2 倍の日を読む (retention.metrics は 2 × baseline_days + 2 日以上)",
+          "default": 14,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "min_baseline_days": {
+          "description": "判定に要る、5xx を数えてクエリ B を読んだ過去の日数 (新しい種類の判定にも要る)",
+          "default": 7,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "min_count": {
+          "description": "60 分の窓の件数の下限 (これと平常帯の band_factor 倍の両方以上で medium)",
+          "default": 30,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "band_factor": {
+          "description": "平常帯の件数 (1 で下支え) に掛ける倍率",
+          "default": 3,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "min_sources": {
+          "description": "窓の異なる送り元の数の下限 (medium に加え、これと平常帯の sources_factor 倍の両方以上で high。多くの利用者に及ぶ失敗)",
+          "default": 20,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "sources_factor": {
+          "description": "平常帯の送り元の数 (1 で下支え) に掛ける倍率",
+          "default": 3,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "min_day_count": {
+          "description": "日の件数の下限 (これ以上かつ平常の日の中央値の day_factor 倍を超えたら medium)",
+          "default": 100,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "day_factor": {
+          "description": "平常の日の件数の中央値に掛ける倍率",
+          "default": 2,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "new_status_min_count": {
+          "description": "新しい種類 (平常帯の日に 1 度も出ていない 5xx のステータス) の、60 分の窓の件数の下限 (medium)",
+          "default": 5,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "group_overrides": {
+          "description": "束ごとの上書き (例 [{ group: signup, min_count: 1, severity: high }])。group は endpoint_denied_spike.groups の名前。min_count と severity の少なくとも 1 つ。普段の件数を数えて決める",
+          "x-arata-unset": "上書きしない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ErrorGroupOverride"
+          },
+          "maxItems": 8
+        },
+        "merge_min_groups": {
+          "description": "同じソースの同じ 60 分の窓で、これ以上の束が超えたら 1 つの finding にまとめる",
+          "default": 3,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 2
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ErrorGroupOverride": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "group": {
+          "description": "束の名前 (endpoint_denied_spike.groups の name)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "pattern": "^[a-z0-9_]{1,32}$"
+        },
+        "min_count": {
+          "description": "この束の 60 分の窓の件数の下限。書いた束では平常帯の 1 の下支えを外す (平常帯が 0 なら、この件数だけで鳴る)",
+          "x-arata-unset": "全体の min_count",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "severity": {
+          "description": "この束の窓の件数が条件を満たしたときの重大度 (medium・high)。送り元の数を問わない",
+          "x-arata-unset": "件数だけなら medium、送り元の数も超えれば high",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "medium",
+                "high"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "group"
+      ],
       "additionalProperties": false
     },
     "ExpectedLogRetention": {
@@ -3262,7 +3482,7 @@
           ]
         },
         "metrics": {
-          "description": "日ごと・時ごとの集計の値。endpoint_denied_spike を使うなら 2 × baseline_days + 2 日以上",
+          "description": "日ごと・時ごとの集計の値。endpoint_denied_spike・endpoint_error_spike を使うなら 2 × baseline_days + 2 日以上",
           "default": "400d",
           "anyOf": [
             {

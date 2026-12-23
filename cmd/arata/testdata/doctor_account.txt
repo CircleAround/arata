@@ -25,6 +25,7 @@ posture               posture                    permission  ok      -          
 -                     -                          check       warn    CHECK_IDLE     dest_fanout は skip される: checks.dest_fanout.sources is empty (nothing to read; the app must emit dest lines, see `arata help ai dest`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     endpoint_abuse は skip される: checks.endpoint_abuse.endpoints is empty (nothing to watch; see `arata help ai playbook endpoint_abuse`) (profile daily)
 -                     -                          check       warn    CHECK_IDLE     endpoint_denied_spike は skip される: checks.endpoint_denied_spike.sources, statuses or groups is empty (nothing to count; see `arata help ai playbook endpoint_denied_spike`) (profile daily, fast, hourly)
+-                     -                          check       warn    CHECK_IDLE     endpoint_error_spike は skip される: checks.endpoint_error_spike.error_statuses is empty (nothing to count; see `arata help ai playbook endpoint_error_spike`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     log_hygiene は skip される: checks.log_hygiene.sources is empty (nothing to read; see `arata help ai playbook log_hygiene`) (profile weekly)
 -                     -                          check       warn    CHECK_IDLE     login_bruteforce は skip される: no http_access source (profile daily)
 -                     -                          check       warn    CHECK_IDLE     login_waf_risk は skip される: checks.login_waf_risk.login_paths, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`) (profile daily, fast, hourly)
@@ -48,4 +49,4 @@ posture               posture                    permission  ok      -          
 
 必要な IAM action: access-analyzer:ListAnalyzers, access-analyzer:ListFindings, account:ListRegions, cloudtrail:DescribeTrails, cloudtrail:GetTrailStatus, cloudtrail:LookupEvents, elasticloadbalancing:DescribeLoadBalancers, guardduty:GetDetector, guardduty:GetFindings, guardduty:ListDetectors, guardduty:ListFindings, iam:GenerateCredentialReport, iam:GetAccountPasswordPolicy, iam:GetAccountSummary, iam:GetCredentialReport, s3:GetAccountPublicAccessBlock, wafv2:GetWebACLForResource
   (iam:GenerateCredentialReport だけは書き込み系: 認証情報レポートの生成のみ。拒否されても 4 時間以内に生成済みのレポートがあれば使う)
-結果: ng 2 / warn 26
+結果: ng 2 / warn 27
