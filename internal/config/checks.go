@@ -41,6 +41,8 @@ type Checks struct {
 	SignupBurst SignupBurst `yaml:"signup_burst" desc:"signup_burst (短い時間の登録の集中) の条件と閾値 (ADR 0098)"`
 	// EndpointDeniedSpike は入口の束ごとの拒否の急増を見る (ADR 0112。denied.go)。集計の条件はクエリ B (signup_paths) の束の拒否の行を決める。
 	EndpointDeniedSpike EndpointDeniedSpike `yaml:"endpoint_denied_spike" desc:"endpoint_denied_spike (入口の束ごとの拒否の急増) の条件と閾値 (ADR 0112)"`
+	// EndpointErrorSpike は同じ束の 5xx の急増を見る (ADR 0145。errorspike.go)。ソースと束は EndpointDeniedSpike のもの。
+	EndpointErrorSpike EndpointErrorSpike `yaml:"endpoint_error_spike" desc:"endpoint_error_spike (入口の束ごとの 5xx の急増) の条件と閾値 (ADR 0145)"`
 	// UserInactiveAccess は有効でない利用者の身元で来た要求を見る hourly のチェック (ADR 0098 の 2 節。inactive.go)。
 	UserInactiveAccess UserInactiveAccess `yaml:"user_inactive_access" desc:"user_inactive_access (有効でない利用者の身元で来た要求) の条件 (ADR 0098)"`
 	// UserMultiSource は同じ利用者が 1 時間に多数の広い送り元から使われたことを見る hourly のチェック (ADR 0099。multisource.go)。
@@ -627,6 +629,7 @@ func (c *Checks) applyDefaults() {
 	c.RateLimitedIP.applyDefaults()
 	c.SignupBurst.applyDefaults()
 	c.EndpointDeniedSpike.applyDefaults()
+	c.EndpointErrorSpike.applyDefaults()
 	c.DestFanout.applyDefaults()
 	c.SignupWAFRisk.applyDefaults()
 	c.LoginWAFRisk.applyDefaults()
@@ -781,6 +784,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.EndpointDeniedSpike.validate(); err != nil {
 		return fmt.Errorf("endpoint_denied_spike: %w", err)
+	}
+	if err := c.EndpointErrorSpike.validate(c.EndpointDeniedSpike); err != nil {
+		return fmt.Errorf("endpoint_error_spike: %w", err)
 	}
 	if err := c.UserInactiveAccess.validate(); err != nil {
 		return fmt.Errorf("user_inactive_access: %w", err)

@@ -120,7 +120,14 @@ func BQuery(p Profile, srcID string, checks config.Checks) (MergedQuery, error) 
 		}
 		conds = append(conds, "("+and("("+strings.Join(paths, " or ")+")", inList("method", quoteAll(g.Methods)))+")")
 	}
-	cond := and(inList(statusField, intsToStrings(ed.Statuses)), "("+strings.Join(conds, " or ")+")")
+	es := checks.EndpointErrorSpike
+	countErrors := checks.CountsErrors(srcID)
+	own := countErrors && ownErrors(p, es)
+	statusCond := inList(statusField, intsToStrings(ed.Statuses))
+	if countErrors {
+		statusCond = errorStatusCond(p, ed, es)
+	}
+	cond := and(statusCond, "("+strings.Join(conds, " or ")+")")
 	var signupLine string
 	if signup {
 		paths := make([]string, len(sb.Paths))
@@ -138,6 +145,9 @@ func BQuery(p Profile, srcID string, checks config.Checks) (MergedQuery, error) 
 			nameGroups("s_m", "(?:"+strings.Join(alts, "|")+")") + "/"
 	}
 	group := []string{"ip", statusField}
+	if own {
+		group = append(group, "status")
+	}
 	if ed.UsesMethods() {
 		group = append(group, "method")
 	}
@@ -151,18 +161,32 @@ func BQuery(p Profile, srcID string, checks config.Checks) (MergedQuery, error) 
 	var b strings.Builder
 	b.WriteString(p.head("1m", "t", cond, marks, false, false, false, noPaths))
 	b.WriteString(signupLine)
+	if countErrors {
+		b.WriteString("\n| parse " + statusField + " /^(?<d_m>4)/")
+	}
 	aggs := p.count() + " as " + signupHits
 	if signup {
 		aggs += ", count(s_m) as " + signupMark
 	}
+	if countErrors {
+		aggs += ", count(d_m) as " + deniedRowMark
+	}
 	b.WriteString("\n| stats " + aggs + " by " + p.binBy("1m", "t") + ", " + strings.Join(group, ", "))
-	if signup {
+	switch {
+	case countErrors:
+		b.WriteString("\n| fields " + errorRank(signup) + " as " + signupRank + "\n| sort " + signupRank + " desc")
+	case signup:
 		b.WriteString("\n| fields coalesce(" + signupMark + ", 0) * 1000000000 + " + signupHits + " as " + signupRank + "\n| sort " + signupRank + " desc")
-	} else {
+	default:
 		b.WriteString("\n| sort " + signupHits + " desc")
 	}
 	b.WriteString("\n| limit " + strconv.Itoa(MaxRows))
-	return MergedQuery{Name: SignupPartsQuery, Query: b.String(), Metrics: []string{MetricSignupWindowMax, MetricDeniedDay}, Bin: p.binName("t")}, nil
+	q := MergedQuery{Name: SignupPartsQuery, Query: b.String(), Metrics: []string{MetricSignupWindowMax, MetricDeniedDay}, Bin: p.binName("t")}
+	if countErrors {
+		q.Metrics = append(q.Metrics, MetricErrorDay)
+		q.Stamp = map[string]string{errorReadMark: strings.Join(intsToStrings(countedErrors(p, es)), ",")}
+	}
+	return q, nil
 }
 
 // regexAlternation は文字どおりの値の選択 (a|b)。
@@ -185,9 +209,26 @@ func (c *Collector) deniedSelected() bool {
 }
 
 // annotateDenied は、行の上限に当たった部品の行に印を書き添える (部分の行に置く前)。
-func annotateDenied(_ context.Context, _ time.Time, rows []map[string]string, truncated bool) error {
-	if truncated {
+// 5xx の行は並びの最後 (errors.go) なので、5xx の行が 1 つでも残っていれば、落ちたのは 5xx の行だけ (拒否の印は付けない)。
+func (c *Collector) annotateDenied(_ context.Context, _ time.Time, rows []map[string]string, truncated bool) error {
+	if !truncated {
+		return nil
+	}
+	countErrors, onlyErrors := c.checks.CountsErrors(c.src.ID), false
+	if countErrors {
+		statusOf := errorStatusOf(c.prof, c.checks.EndpointErrorSpike)
 		for _, r := range rows {
+			if _, ok := statusOf(r); ok {
+				onlyErrors = true
+				break
+			}
+		}
+	}
+	for _, r := range rows {
+		if countErrors {
+			r[errorTrunc] = "1"
+		}
+		if !onlyErrors {
 			r[deniedTrunc] = "1"
 		}
 	}
@@ -197,6 +238,9 @@ func annotateDenied(_ context.Context, _ time.Time, rows []map[string]string, tr
 // isSignupRow は B の行が登録の成功の行か。s_mark が 1 以上なら登録。s_mark の無い行は、束の印も無ければ束を足す前の形の登録の行で、
 // 束の印があれば束の拒否の行 (印の無い組の count(s_m) は "0" でなく列なしで返る。2026-12-10 に確かめた)。
 func isSignupRow(r map[string]string) bool {
+	if _, ok := r[errorReadMark]; ok {
+		return false // 部品の印の行 (要求の行ではない)
+	}
 	if v, ok := r[signupMark]; ok {
 		return num(v) > 0
 	}
@@ -229,6 +273,14 @@ type deniedHit struct {
 // readDeniedRows は B の行から束の拒否の行を読む。Insights の結果は信用しない入力: 時刻・数・送り元の読めない行、数えるステータスでない行、
 // どの束にも入らない行、登録の成功の行は捨てる。sourceKey (nil なら IP そのもの) が ok = false を返す送り元は数えない。
 func readDeniedRows(rows []map[string]string, groups []deniedGroup, statusField string, statuses []int, sourceKey func(ip string, at time.Time) (string, bool)) []deniedHit {
+	return readGroupRows(rows, groups, func(r map[string]string) (int, bool) {
+		code, err := strconv.Atoi(strings.TrimSpace(r[statusField]))
+		return code, err == nil && containsInt(statuses, code)
+	}, sourceKey)
+}
+
+// readGroupRows は束の行 (拒否か 5xx) を読む。statusOf は数えるステータスを返す (数えない行は ok = false)。
+func readGroupRows(rows []map[string]string, groups []deniedGroup, statusOf func(map[string]string) (int, bool), sourceKey func(ip string, at time.Time) (string, bool)) []deniedHit {
 	var out []deniedHit
 	for _, r := range rows {
 		if v, ok := r[signupMark]; ok && num(v) > 0 {
@@ -242,9 +294,8 @@ func readDeniedRows(rows []map[string]string, groups []deniedGroup, statusField 
 		if !(n >= 1) {
 			continue
 		}
-		st := strings.TrimSpace(r[statusField])
-		code, err := strconv.Atoi(st)
-		if err != nil || !containsInt(statuses, code) {
+		code, ok := statusOf(r)
+		if !ok {
 			continue
 		}
 		ip, err := netip.ParseAddr(strings.TrimSpace(r["ip"]))
@@ -296,6 +347,7 @@ type deniedWin struct {
 	count     float64
 	sources   int
 	perSource float64
+	status    map[string]float64 // ステータスごとの件数
 }
 
 // deniedDayVal は束 1 つの、ある日の値。
@@ -325,8 +377,9 @@ func deniedDays(hits []deniedHit, grid time.Duration) map[string]map[string]*den
 		start time.Time
 	}
 	type winAcc struct {
-		count float64
-		bySrc map[string]float64
+		count    float64
+		bySrc    map[string]float64
+		byStatus map[string]float64
 	}
 	wins := map[winKey]*winAcc{}
 	for _, h := range hits {
@@ -338,11 +391,12 @@ func deniedDays(hits []deniedHit, grid time.Duration) map[string]map[string]*den
 			k := winKey{h.group, s}
 			w := wins[k]
 			if w == nil {
-				w = &winAcc{bySrc: map[string]float64{}}
+				w = &winAcc{bySrc: map[string]float64{}, byStatus: map[string]float64{}}
 				wins[k] = w
 			}
 			w.count = math.Min(w.count+h.n, maxRequestCount)
 			w.bySrc[h.source] = math.Min(w.bySrc[h.source]+h.n, maxRequestCount)
+			w.byStatus[h.status] = math.Min(w.byStatus[h.status]+h.n, maxRequestCount)
 		}
 	}
 	for k, w := range wins {
@@ -351,7 +405,7 @@ func deniedDays(hits []deniedHit, grid time.Duration) map[string]map[string]*den
 			per = math.Max(per, n)
 		}
 		v := get(k.start.Format(record.DateLayout), k.group)
-		v.windows[k.start.Format("15:04")] = deniedWin{count: w.count, sources: len(w.bySrc), perSource: per}
+		v.windows[k.start.Format("15:04")] = deniedWin{count: w.count, sources: len(w.bySrc), perSource: per, status: w.byStatus}
 	}
 	// 窓だけがある束 (前の日の終わりから始まる窓が、次の日の行だけを数えることは無いが、念のため件数 0 の束を残さない)
 	for day, m := range out {
@@ -367,18 +421,39 @@ func deniedDays(hits []deniedHit, grid time.Duration) map[string]map[string]*den
 	return out
 }
 
-// emitDenied は [from, to) の部分の行から、部分の行のある日の束の値を作る。
+// groupMetrics は束の値 1 そろい (拒否か 5xx) の日の値の名前。windowStatus は空なら出さない。
+type groupMetrics struct {
+	truncated, day, sourcesDay, status, window, windowSources, windowPerSource, windowStatus, windowMax, windowAt string
+}
+
+var deniedMetrics = groupMetrics{truncated: MetricDeniedTruncated, day: MetricDeniedDay, sourcesDay: MetricDeniedSourcesDay, status: MetricDeniedStatus,
+	window: MetricDeniedWindow, windowSources: MetricDeniedWindowSources, windowPerSource: MetricDeniedWindowPerSource, windowMax: MetricDeniedWindowMax, windowAt: MetricDeniedWindowAt}
+
+// emitDenied は [from, to) の部分の行から、部分の行のある日の束の拒否の値を作る。
 func (c *Collector) emitDenied(ctx context.Context, from, to time.Time, sink collect.RecordSink) error {
+	ed := c.checks.EndpointDeniedSpike
+	return c.emitGroups(ctx, from, to, deniedMetrics, deniedTrunc, func(rows []map[string]string) []deniedHit {
+		return readDeniedRows(rows, deniedGroupsOf(ed), deniedStatusField(c.prof), ed.Statuses, c.DeniedSource)
+	}, func(emit emitFunc, day string, _ []map[string]string, hours int) error {
+		return emit(day, MetricDeniedHours, "", float64(hours))
+	}, sink)
+}
+
+type emitFunc func(day, name, key string, v float64) error
+
+// emitGroups は [from, to) の部分の行から、部分の行のある日の束の値を作る。trunc は行の上限に当たった部品の印の列、
+// readHours はその日の読んだ時の数を出す (rows はその日の部分の行、hours は部品のある時の数)。
+func (c *Collector) emitGroups(ctx context.Context, from, to time.Time, names groupMetrics, trunc string, read func([]map[string]string) []deniedHit,
+	readHours func(emit emitFunc, day string, rows []map[string]string, hours int) error, sink collect.RecordSink) error {
 	rows, _, err := c.Parts.Parts(ctx, c.src.ID, SignupPartsQuery, from, to)
 	if err != nil {
 		return err
 	}
-	ed := c.checks.EndpointDeniedSpike
 	grid := c.src.PartLength()
-	days := deniedDays(readDeniedRows(rows, deniedGroupsOf(ed), deniedStatusField(c.prof), ed.Statuses, c.DeniedSource), grid)
+	days := deniedDays(read(rows), grid)
 	truncated := map[string]map[time.Time]bool{}
 	for _, r := range rows {
-		if r[deniedTrunc] == "" {
+		if r[trunc] == "" {
 			continue
 		}
 		if t, ok := parseTime(r["t"]); ok {
@@ -393,7 +468,7 @@ func (c *Collector) emitDenied(ctx context.Context, from, to time.Time, sink col
 		return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindHTTPDenied, Metric: name, Key: key, Value: v})
 	}
 	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
-		_, hours, err := c.Parts.Parts(ctx, c.src.ID, SignupPartsQuery, d, d.AddDate(0, 0, 1))
+		dayRows, hours, err := c.Parts.Parts(ctx, c.src.ID, SignupPartsQuery, d, d.AddDate(0, 0, 1))
 		if err != nil {
 			return err
 		}
@@ -401,27 +476,27 @@ func (c *Collector) emitDenied(ctx context.Context, from, to time.Time, sink col
 			continue // 読んでいない日は値を出さない (0 と取り違えない)
 		}
 		day := d.Format(record.DateLayout)
-		if err := emit(day, MetricDeniedHours, "", float64(hours)); err != nil {
+		if err := readHours(emit, day, dayRows, hours); err != nil {
 			return err
 		}
-		if err := emit(day, MetricDeniedTruncated, "", float64(len(truncated[day]))); err != nil {
+		if err := emit(day, names.truncated, "", float64(len(truncated[day]))); err != nil {
 			return err
 		}
-		for _, g := range ed.Groups {
+		for _, g := range c.checks.EndpointDeniedSpike.Groups {
 			v := days[day][g.Name]
 			if v == nil {
 				continue
 			}
 			if v.count > 0 {
-				if err := emit(day, MetricDeniedDay, g.Name, v.count); err != nil {
+				if err := emit(day, names.day, g.Name, v.count); err != nil {
 					return err
 				}
-				if err := emit(day, MetricDeniedSourcesDay, g.Name, float64(len(v.sources))); err != nil {
+				if err := emit(day, names.sourcesDay, g.Name, float64(len(v.sources))); err != nil {
 					return err
 				}
 			}
 			for _, st := range sortedKeys(v.status) {
-				if err := emit(day, MetricDeniedStatus, g.Name+"|"+st, v.status[st]); err != nil {
+				if err := emit(day, names.status, g.Name+"|"+st, v.status[st]); err != nil {
 					return err
 				}
 			}
@@ -437,9 +512,16 @@ func (c *Collector) emitDenied(ctx context.Context, from, to time.Time, sink col
 				for _, m := range []struct {
 					name string
 					v    float64
-				}{{MetricDeniedWindow, w.count}, {MetricDeniedWindowSources, float64(w.sources)}, {MetricDeniedWindowPerSource, w.perSource}} {
+				}{{names.window, w.count}, {names.windowSources, float64(w.sources)}, {names.windowPerSource, w.perSource}} {
 					if err := emit(day, m.name, g.Name+"|"+hm, m.v); err != nil {
 						return err
+					}
+				}
+				if names.windowStatus != "" {
+					for _, st := range sortedKeys(w.status) {
+						if err := emit(day, names.windowStatus, g.Name+"|"+hm+"|"+st, w.status[st]); err != nil {
+							return err
+						}
 					}
 				}
 				if w.count > maxN {
@@ -448,10 +530,10 @@ func (c *Collector) emitDenied(ctx context.Context, from, to time.Time, sink col
 			}
 			if maxN > 0 {
 				at, _ := time.Parse(record.DateLayout+" 15:04", day+" "+maxAt)
-				if err := emit(day, MetricDeniedWindowMax, g.Name, maxN); err != nil {
+				if err := emit(day, names.windowMax, g.Name, maxN); err != nil {
 					return err
 				}
-				if err := emit(day, MetricDeniedWindowAt, g.Name, float64(at.Unix())); err != nil {
+				if err := emit(day, names.windowAt, g.Name, float64(at.Unix())); err != nil {
 					return err
 				}
 			}

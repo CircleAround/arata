@@ -52,6 +52,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (証拠) | `FuzzEvidence` | finding の data・Fingerprint (ログ由来)、ストアの証拠の JSON | 切っていない証拠は自分を覆い、和は両方を覆う。重い重大度は軽い証拠に覆われない。JSON を往復しても変わらない。集合は 256 個・値は 200 バイト (正しい UTF-8) に収まり、切った証拠は何にも覆われない (ADR 0103) |
 | `internal/checks` (trap_hit) | `FuzzTrapHitJA4` | 罠の当たりと罠の入口の JA4 の日の値の key と値 (ログ由来) | JA4 は Key と重大度を変えない。ja4 は JA4 の形だけ。same_ja4_ips は自分を含まず、どれも報告した別の finding の送り元 |
 | `internal/checks` (endpoint_denied_spike) | `FuzzDeniedWindowKey` | 日の値の窓の key (`<束>\|<HH:MM>`。束の拒否の行から作る。ADR 0112 の追記 4 節) | 受けるのは設定にある束と 00:00〜23:59 の時刻だけ。窓の始まりは key の日の中で、key の時刻と一致する |
+| `internal/checks` (endpoint_error_spike) | `FuzzEndpointErrorSpike` | 日の値の窓と窓のステータスの key・値 (束の 5xx の行から作る。ADR 0145) | 設定に無い束・ステータス・時刻の key は観測を変えない。Key は設定の束か `*` と、評価する日かその前の日だけ。重大度は medium か high。窓のある観測には件数と送り元の数が必ず両方ある |
 | `internal/checks` (dest_fanout) | `FuzzValidDestIP` | 日の値の key を送り元の IP として読む (ログ由来。ADR 0117) | 受けるのは netip で読め、ゾーンが無く、正規の形 (IPv4 に写した IPv6 は IPv4) で、読み直して同じ文字列になる値だけ。区切り (`\|`・`=`・`/`) を含まない |
 | `internal/checks` (signup_waf_risk) | `FuzzSignupWAFRisk` | 危険な作成の POST・登録の成功・罠の当たりの日の値の key と値 (ログ由来) | Key は `<kind>:<id>\|<日>` で日は評価する日から follow_days − 1 日前まで。medium か high で、high なら later がある。ip は IP の正規の形、labels は設定したラベルだけ、ja4 は JA4 の形だけ。gap_seconds は join_window と 1 分の中 |
 | `internal/checks` (login_waf_risk) | `FuzzLoginWAFRisk` | 印の付いたログインの POST・ログインの成功・後の書き込みの日の値の key と値 (ログ由来。ADR 0140) | Key は `<kind>:<id>\|<日>` で日は評価する日かその前の日。印が無ければ low、項目の分からないアカウントの変更だけなら設定の重大度、ほかの印があれば必ず high。ips は IP の正規の形、labels は設定したラベルだけ |
@@ -91,6 +92,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzDeniedGroup` | 入口の束の名前とパス (`checks.endpoint_denied_spike.groups`。ADR 0112 の 7 節) | 通った名前は `[a-z0-9_]{1,32}` だけ (key と印の名前に入る)。通ったパスは `/` で始まり、クエリの `/…/` と `'…'` から抜け出せない |
 | | `FuzzDeniedMarks` | クエリ B の束の印と登録の印の正規表現 (ADR 0112 の 2 節) | 束の印は、束のパスの glob のどれかに `MatchGlob` で当たるときだけ `/` を捕獲する。登録の印は、メソッド・ステータス・パスが登録の条件に合うときだけ捕獲する |
 | | `FuzzDeniedRows` | クエリ B の束の拒否の行 (ADR 0112 の 5 節) | 束の値の key は設定した束の名前 (と数えるステータス・`HH:MM` の窓) だけで、IP や任意の文字列を含まない。値は有限で負でなく、送り元の数 ≤ 件数、窓の 1 つの送り元の最大 ≤ 窓の件数 |
+| | `FuzzErrorRows` | クエリ B の束の 5xx の行 (ADR 0145 の 2 節) | 数えるのは `error_statuses` と、`alb_own_errors` のときのターゲットに届いていない 502・503・504 だけ。同じ行を拒否と 5xx の両方に数えない。窓のステータスごとの和は窓の件数、送り元の数 ≤ 件数 |
 | | `FuzzDestRows` | クエリ D の行 (時刻・送り元・入口・宛先の値・行の数。ADR 0117) | 時刻は分の頭、数は 1 以上の有限の整数で上限で丸める。送り元は netip の正規の形 (ゾーンなし、IPv4 に写した IPv6 は IPv4)。数える行は `ops` の入口と 16 進の小文字 4 桁の値だけ、`ops` に無い入口は形に合うときだけ別に数え、形の合わない行と 2 行の要求には値を残さない。日の値の key は送り元・`/24`・`/64` の正規の形と `ops` の入口だけで、宛先の値を含まない |
 | | `FuzzSignupWAFDays` | signup_waf の行 (時刻・送り元・JA4・メソッド・印・数。ADR 0106 の 4 節) | JA4 の key は JA4 の形だけで、束ねる JA4 の送り元はどれも IP の形で 2 つ以上。窓の最大は 1 以上でその日の数以下、窓の始まりはその日。合計は JA4 ごとの数の和以上 |
 | | `FuzzSignupWAFRiskMinutes` | signup_waf の行の危険のラベルの列 (ADR 0106 の 3 節の 3 段目) | key の送り元は IP の正規の形、分は分の頭でその日の中。危険な数は 1 以上でその分の作成の POST の数以下。ラベルは設定した名前だけで、どれも危険な数以下。JA4 は JA4 の形だけ |

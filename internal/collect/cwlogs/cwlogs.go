@@ -239,8 +239,8 @@ func (c *Collector) Queries() map[string]string {
 	if c.prof.Yields == "" {
 		return out
 	}
-	if c.signupCovered() {
-		if q, err := SignupPathsQuery(c.prof, c.checks.SignupBurst); err == nil {
+	if c.signupCovered() || c.deniedCovered() { // 収集が流す文 (束の拒否・5xx の行と並べ替えの式を含む) をそのまま検査する
+		if q, err := BQuery(c.prof, c.src.ID, c.checks); err == nil {
 			out[q.Name] = q.Query
 		}
 	}

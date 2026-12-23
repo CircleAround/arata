@@ -48,6 +48,7 @@ const logsGuideChecks = `checks:
   signup_waf: { sources: [waf], creation_paths: [/users] }
   signup_waf_risk: { labels: [awswaf:managed:aws:acfp:risk_score:high] }
   endpoint_denied_spike: { sources: [nginx, alb], statuses: [401], groups: [{ name: login, paths: [/users/sign_in] }] }
+  endpoint_error_spike: { error_statuses: [500] }
   dest_fanout: { sources: [app_dest], ops: [reset_request] }
 `
 

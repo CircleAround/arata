@@ -72,6 +72,7 @@ checks:
   rate_limited_ip: { statuses: [429], paths: [/api], user_sources: [app], ip_users_store_min: 3, ip_users_store_top: 200, min_count: 20, shared_min_count: 200, suggest_min_users: 10 }
   signup_burst: { sources: [app], path_sources: [web], paths: [/users], methods: [POST], success_statuses: [302], window: 10m, min_count: 3, shared_min_count: 15, prefix_min_count: 6, via_baseline_days: 14, via_min_baseline_days: 7, via_factor: 3, via_min_count: 10, ja4_min_count: 5, ja4_min_ips: 3, ja4_common_share: 0.05, ja4_baseline_days: 14, ja4_min_baseline_days: 7 }
   endpoint_denied_spike: { sources: [app], statuses: [401, 403], groups: [{ name: login, paths: [/login], methods: [POST] }], baseline_days: 14, min_baseline_days: 7, min_count: 30, band_factor: 3, min_sources: 20, sources_factor: 3, min_day_count: 100, day_factor: 2 }
+  endpoint_error_spike: { error_statuses: [500, 503], alb_own_errors: true, baseline_days: 14, min_baseline_days: 7, min_count: 30, band_factor: 3, min_sources: 20, sources_factor: 3, min_day_count: 100, day_factor: 2, new_status_min_count: 5, group_overrides: [{ group: login, min_count: 1, severity: high }], merge_min_groups: 3 }
   user_inactive_access:
     sources: [app]
     states: [withdrawn, suspended, locked]

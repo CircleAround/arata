@@ -101,4 +101,10 @@ func TestDoctorEndpointDeniedCost(t *testing.T) {
 	if r.Status != DoctorOK || !strings.Contains(r.Detail, "signup_burst と同じクエリ") || !strings.Contains(r.Detail, "増えない") {
 		t.Fatalf("endpoint_denied_cost with signup_burst: %+v", r)
 	}
+
+	// endpoint_error_spike の 5xx の行も同じクエリ (ADR 0145)
+	rows = doctorRows(deniedProfiles + "  endpoint_error_spike: { error_statuses: [500] }\n")
+	if r = rows["web/endpoint_denied_cost"]; !strings.Contains(r.Detail, "endpoint_error_spike (クエリ B") {
+		t.Fatalf("endpoint_denied_cost with endpoint_error_spike: %+v", r)
+	}
 }

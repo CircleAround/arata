@@ -11,6 +11,7 @@ profile daily (window 24h, max_catchup 7d)
   ecs_exec                 hourly   event  explicit
   endpoint_abuse           daily    event  default-daily
   endpoint_denied_spike    hourly   event  explicit
+  endpoint_error_spike     hourly   event  explicit
   iam_changes              daily    event  default-daily
   login_bruteforce         daily    event  default-daily
   login_waf_risk           hourly   event  explicit
@@ -180,6 +181,19 @@ profile daily (window 24h, max_catchup 7d)
   endpoint_denied_spike.sources_factor         既定値     3
   endpoint_denied_spike.min_day_count          既定値     100
   endpoint_denied_spike.day_factor             既定値     2
+  endpoint_error_spike.error_statuses          既定値     []
+  endpoint_error_spike.alb_own_errors          既定値     false
+  endpoint_error_spike.baseline_days           既定値     14
+  endpoint_error_spike.min_baseline_days       既定値     7
+  endpoint_error_spike.min_count               既定値     30
+  endpoint_error_spike.band_factor             既定値     3
+  endpoint_error_spike.min_sources             既定値     20
+  endpoint_error_spike.sources_factor          既定値     3
+  endpoint_error_spike.min_day_count           既定値     100
+  endpoint_error_spike.day_factor              既定値     2
+  endpoint_error_spike.new_status_min_count    既定値     5
+  endpoint_error_spike.group_overrides         既定値     []
+  endpoint_error_spike.merge_min_groups        既定値     3
   user_inactive_access.sources                 既定値     []
   user_inactive_access.states                  既定値     []
   user_inactive_access.ignore_states           既定値     []

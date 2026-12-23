@@ -235,6 +235,11 @@
         "cause": "idle"
       },
       {
+        "check": "endpoint_error_spike",
+        "reason": "checks.endpoint_error_spike.error_statuses is empty (nothing to count; see `arata help ai playbook endpoint_error_spike`)",
+        "cause": "idle"
+      },
+      {
         "check": "login_bruteforce",
         "reason": "no http_access source",
         "cause": "idle"

@@ -74,7 +74,7 @@ var schemaValues = func() map[string]any {
 		"RecommendedWAFLabels": RecommendedWAFLabels, "VolumeFullBaselineDays": VolumeFullBaselineDays, "maxClientBaselineDays": maxClientBaselineDays, "maxCostLookbackDays": maxCostLookbackDays,
 		"maxDestThreshold": maxDestThreshold, "maxFlowUpdateAttempts": maxFlowUpdateAttempts, "maxPasswordLength": maxPasswordLength, "maxPort": maxPort,
 		"maxSignupFollowDays": maxSignupFollowDays, "maxVolumeBaselineDays": maxVolumeBaselineDays, "maxVolumeWeekdayWeeks": maxVolumeWeekdayWeeks, "maxVolumeRiseRatio": maxVolumeRiseRatio, "maxWide": maxWide,
-		"originMaxAgeDefault": originMaxAgeDefault, "MaxWAFRuleShiftRules": MaxWAFRuleShiftRules, "WAFRuleShiftDirections": WAFRuleShiftDirections, "WAFRuleShiftSeverities": WAFRuleShiftSeverities,
+		"originMaxAgeDefault": originMaxAgeDefault, "MaxWAFRuleShiftRules": MaxWAFRuleShiftRules, "WAFRuleShiftDirections": WAFRuleShiftDirections, "WAFRuleShiftSeverities": WAFRuleShiftSeverities, "ErrorSpikeSeverities": ErrorSpikeSeverities,
 		"MaxWAFCollateralEndpoints": MaxWAFCollateralEndpoints, "MaxWAFCollateralLines": MaxWAFCollateralLines, "MaxWAFCollateralRules": MaxWAFCollateralRules,
 		"MaxWAFCollateralCountries": MaxWAFCollateralCountries, "WAFCollateralSeverities": WAFCollateralSeverities, "WAFCollateralMatches": WAFCollateralMatches,
 		"MaxUserWatchUsers": MaxUserWatchUsers, "MaxUserWatchCountries": MaxUserWatchCountries, "UserWatchSeverities": UserWatchSeverities,

@@ -27,7 +27,7 @@ arata のチェックは、設定の `sources` に書いた記録からしか動
 | cloudwatch-logs (text) | log_hygiene | log_hygiene (weekly) |
 | cloudwatch-logs (request_lines) | http_user, http_dest, http_user_activity | user_denied (daily), user_id_enumeration (daily), user_path_breadth (daily), dest_fanout (hourly), user_inactive_access (hourly), user_multi_source (hourly), trap_hit (hourly), account_suspension (hourly), account_suspension_open (daily), user_watch (hourly) |
 | cloudwatch-logs (alb_access / nginx_access / request_lines) | http_signup | signup_burst (hourly) |
-| cloudwatch-logs (alb_access / nginx_access) | http_denied | endpoint_denied_spike (hourly) |
+| cloudwatch-logs (alb_access / nginx_access) | http_denied | endpoint_denied_spike (hourly), endpoint_error_spike (hourly) |
 | cloudwatch-logs (どの形式も。ほかのチェックが読んだソース) | (日の値 lines_total・lines_hours を読むだけ) | source_volume_drop (daily) |
 | cloudwatch-logs (wafv2) + cloudwatch-logs (alb_access / nginx_access / request_lines) | waf_signup, http_signup | signup_waf_risk (hourly) |
 | cloudwatch-logs (wafv2) + cloudwatch-logs (request_lines) | waf_signup, http_user_activity | login_waf_risk (hourly) |
