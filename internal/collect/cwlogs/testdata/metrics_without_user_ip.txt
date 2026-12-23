@@ -184,6 +184,8 @@ waf_listed_probe_share
 waf_position_limit
 waf_rule_action
 waf_rule_count_match
+waf_rule_hour
+waf_rule_hours_read
 waf_rule_count_match_listed
 waf_rule_count_match_suspect
 login_waf_posts

@@ -123,6 +123,9 @@ func goldenMetrics(t *testing.T, name string, skip ...string) map[string]float64
 	return out
 }
 
+// wafHourOnly は時の単位で読むソースだけが作る値 (日の頭から読む同値のゴールデンには無い。ADR 0141。wafrulehours_test.go が確かめる)。
+var wafHourOnly = []string{MetricWAFRuleHour, MetricWAFRuleHoursRead}
+
 func skipMetric(key string, skip []string) bool {
 	parts := strings.SplitN(key, "|", 3)
 	return len(parts) < 2 || strIn(parts[1], skip)
@@ -169,7 +172,7 @@ func TestWAFHourlyEquivalence(t *testing.T) {
 	got, _ := runHourly(t, c, now.Add(-24*time.Hour), []time.Time{now.Add(-19*time.Hour + 5*time.Minute), now.Add(-6*time.Hour + 5*time.Minute), now.Add(5 * time.Minute)})
 	rate := []string{MetricWAFIPRateP50, MetricWAFIPRateP99, MetricWAFIPRateMax}
 	for k := range got {
-		if skipMetric(k, rate) {
+		if skipMetric(k, rate) || skipMetric(k, wafHourOnly) {
 			delete(got, k)
 		}
 	}

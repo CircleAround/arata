@@ -90,6 +90,7 @@
 | waf_block_trend | 対応する公開の事例はまだ無い |
 | waf_label_spike | 対応する公開の事例はまだ無い |
 | waf_review | 対応する公開の事例はまだ無い |
+| waf_rule_shift | 対応する公開の事例はまだ無い |
 
 ## 保守の決まり
 

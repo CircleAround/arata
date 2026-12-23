@@ -41,6 +41,7 @@ func configuredRegistry(cfg *config.Config, profile string) *checks.Registry {
 	r.SetAuditLogGroups(cfg.AuditLogGroups())
 	r.SetUnusedRegionSources(cfg.UnusedRegionSources())
 	r.SetPathIDSources(cfg.PathIDSources())
+	r.SetHourlyWAFSources(cfg.HourlyWAFSources())
 	return r
 }
 

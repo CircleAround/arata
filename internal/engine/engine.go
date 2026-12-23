@@ -319,6 +319,7 @@ func (d *Deps) fill(cfg *config.Config) {
 		d.Registry.SetAuditLogGroups(cfg.AuditLogGroups())
 		d.Registry.SetUnusedRegionSources(cfg.UnusedRegionSources())
 		d.Registry.SetPathIDSources(cfg.PathIDSources())
+		d.Registry.SetHourlyWAFSources(cfg.HourlyWAFSources())
 	}
 	if d.Limiter == nil {
 		d.Limiter = cloudtrail.NewLimiter()
@@ -1252,6 +1253,7 @@ func (e *Engine) registry(profileName string) *checks.Registry {
 	r.SetAuditLogGroups(e.cfg.AuditLogGroups())
 	r.SetUnusedRegionSources(e.cfg.UnusedRegionSources())
 	r.SetPathIDSources(e.cfg.PathIDSources())
+	r.SetHourlyWAFSources(e.cfg.HourlyWAFSources())
 	r.SetCloudRanges(e.ranges)
 	r.SetIPList(e.cfg.IPList)
 	r.SetOrgs(e.loadOrgs(profileName))

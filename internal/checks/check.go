@@ -123,6 +123,7 @@ func NewRegistryFor(c config.Checks) *Registry {
 		UserInactiveAccess{Config: c.UserInactiveAccess, Signup: c.SignupBurst, Multi: c.UserMultiSource}, UserMultiSource{Config: c.UserMultiSource}, ClientMismatch{Config: c.ClientMismatch},
 		TrapHit{Config: c.TrapHit, WAF: c.SignupWAF}, AccountSuspension{Config: c.AccountSuspension}, AccountSuspensionOpen{Config: c.AccountSuspension}, SourceVolumeDrop{Config: c.SourceVolumeDrop},
 		WAFLabelSpike{Config: c.WAFLabelSpike, Managed: c.WAFManagedLabels, Signup: c.SignupBurst},
+		WAFRuleShift{Config: c.WAFRuleShift},
 		SignupWAFRisk{Config: c.SignupWAFRisk, WAF: c.SignupWAF, Signup: c.SignupBurst},
 		LoginWAFRisk{Config: c.LoginWAFRisk, WAF: c.SignupWAF, After: c.UserInactiveAccess.AfterReset, Activity: c.ActivitySource, Inactive: c.UserInactiveAccess.Covers}} {
 		r.Register(ch)
@@ -142,6 +143,14 @@ func (r *Registry) SetAuditLogGroups(groups []string) {
 // SetUnusedRegionSources は unused_region_activity に cloudtrail-unused-regions のソースの ID (config.Config.UnusedRegionSources) を渡す。
 func (r *Registry) SetUnusedRegionSources(ids []string) {
 	if c, ok := r.byName["unused_region_activity"].(UnusedRegionActivity); ok {
+		c.Sources = append([]string(nil), ids...)
+		r.byName[c.Name()] = c
+	}
+}
+
+// SetHourlyWAFSources は waf_rule_shift に、時の単位で読む wafv2 のソースの ID (config.Config.HourlyWAFSources) を渡す。
+func (r *Registry) SetHourlyWAFSources(ids []string) {
+	if c, ok := r.byName[wafRuleShiftName].(WAFRuleShift); ok {
 		c.Sources = append([]string(nil), ids...)
 		r.byName[c.Name()] = c
 	}
