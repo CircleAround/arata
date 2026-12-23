@@ -28,8 +28,10 @@ import (
 //   - 学習しない。その日の最も多い時の広い送り元の数が high_wide 以上で high、critical_wide 以上で id に印 (state・作ったばかり・0098 の R・N・D) があれば critical。
 //     作ったばかり (new_id) は signup の行の登録の時刻があるときだけ。signup の行を読まないソースでは使わず、coverage.notes に出す
 //     下限より下は報告しない (medium・low は持たない)
-//   - 乗っ取りの印が N だけ (R・D・state・new_id が無い) なら、重なり (出どころ・同じ日のアカウントの変更。overlaps) があるときだけ critical。
+//   - 乗っ取りの印が N だけ (R・D・state・new_id が無い) なら、重なり (出どころ・アカウントの変更。overlaps) があるときだけ critical。
 //     無ければ high に留める (組織と国の判定でも medium に下げない。ADR 0099 の追記 2026-12-23)
+//   - 変更の重なりは、critical_wide に届いた窓の始まりから 24 時間の中を見る (収集がその窓の日の値に足す)。窓の日の前の日も評価し、
+//     前の日の観測は変更の重なりで critical になったものだけを出す (前の日の Key のまま上げる。次の日の Key は作らない。ADR 0099 の追記 2026-12-23)
 //   - finding は (利用者, 日) ごとに 1 つ (key は `<kind>:<id>|<日>`)。同じ利用者が 2 つのソースに出たら、critical になる方、広い送り元の多い方の順に 1 つの値を使う
 //   - allowlist の source_ips の送り元は数えない。収集は IP を最大 20 まで残すので、IP の数がそれ以下 (全部残っている) のときだけ数え直す
 //   - クラウドの事業者の範囲 (ip_ranges) と怪しい IP の一覧 (ip_list) は送り元の data に添えるだけで、重大度を変えない (VPN の出口と重なる)
@@ -96,6 +98,10 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 	if len(dates) == 0 {
 		return nil, nil, nil
 	}
+	// 前の日も評価する (ADR 0099 の追記 2026-12-23、重なりを見る範囲): 収集は次の日の変更を前の日の値に書き足すので、
+	// 前の日の Key の finding を critical に上げる。前の日の観測は、変更の重なりで critical になったものだけを出す (escalatesByChange)
+	prev := addDays(dates[0], -1)
+	dates = append([]string{prev}, dates...)
 	per := map[string]map[string]map[string]*multiUser{} // 日 → 利用者 → ソース → 値
 	var notes []string
 	noSignup := map[string]bool{}
@@ -115,10 +121,16 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 				noSignup[m.Source] = true
 				continue
 			case cwlogs.MetricMultiDropped:
+				if m.Date == prev {
+					continue // 注記は窓の日だけ (前の日の注記は、前の日の run が出した)
+				}
 				notes = append(notes, fmt.Sprintf("user_multi_source: %s の %s は、広い送り元の多い利用者が %.0f 人多く、残していない", m.Source, m.Date, m.Value))
 				continue
 			case cwlogs.MetricActivityTruncated:
 				truncated[m.Source+"|"+m.Date] = truncated[m.Source+"|"+m.Date] || m.Value > 0
+				if m.Date == prev {
+					continue
+				}
 				notes = append(notes, fmt.Sprintf("user_multi_source: %s の %s は A が行の上限に当たった時が %.0f つあり、送り元を少なめに数えている", m.Source, m.Date, m.Value))
 				continue
 			}
@@ -203,7 +215,7 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 					best, bestN, bestRelay, bestMark = v, n, relays[src], mark
 				}
 			}
-			if best == nil {
+			if best == nil || date == prev && !bestMark.escalatesByChange() {
 				continue
 			}
 			if o, ok := c.observe(user, date, best, bestN, bestRelay, bestMark, al, suspect[date], origin); ok {
@@ -302,6 +314,12 @@ type multiMark struct {
 	floor    bool     // N だけで重なりが無い: high が下限
 }
 
+// escalatesByChange は、アカウントの変更の重なりで critical になった印 (N に変更が重なった)。前の日の観測はこれだけを出す
+// (次の日の変更で、前の日の Key を上げる。ADR 0099 の追記 2026-12-23)。
+func (m multiMark) escalatesByChange() bool {
+	return len(m.reasons) > 0 && slices.ContainsFunc(m.overlaps, func(k string) bool { return slices.Contains(config.AccountChangeKinds, k) })
+}
+
 // rank は 2 つのソースのどちらを先に採るか (critical、N だけの high、ほか)。
 func (m multiMark) rank() int {
 	switch {
@@ -313,7 +331,7 @@ func (m multiMark) rank() int {
 	return 0
 }
 
-// overlaps は印 N に重なった印の名前: ほかの印 (R・D・state・new_id)、出どころ (originVerdict.overlap)、同じ日のアカウントの変更。
+// overlaps は印 N に重なった印の名前: ほかの印 (R・D・state・new_id)、出どころ (originVerdict.overlap)、アカウントの変更 (その日と、窓の始まりから 24 時間)。
 // new_id は、当たる窓が critical_wide に届かなくても重なりに数える (今までどおり critical。見落とさない向き)。
 func overlaps(v *multiUser, origin *originVerdict, changes map[string]bool) []string {
 	out := []string{}

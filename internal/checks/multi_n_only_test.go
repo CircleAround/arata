@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -182,6 +183,80 @@ func TestMultiSourceNLaterChangeReported(t *testing.T) {
 		}
 		if r.Class != want || r.Finding.Severity != string(Critical) || r.Finding.Key != first.Finding.Key {
 			t.Errorf("%s: %s %+v", status, r.Class, r.Finding)
+		}
+	}
+}
+
+// 次の日の run (ADR 0099 の追記 2026-12-23、重なりを見る範囲): 収集が前の日の値に次の日の変更を書き足したら、前の日の Key
+// (`<kind>:<id>|<前の日>`) のまま high から critical に上がり、どの片付けの状態からでももう一度知らされる。次の日の Key は作らない。
+// 前の日の観測は、変更の重なりで critical になったものだけを出す (変わらない前の日の finding を次の日の run が数え直さない)。
+func TestMultiSourceNNextDayChange(t *testing.T) {
+	next := func(h int) time.Time { return originAt(24 + h) }
+	for _, status := range []string{store.FindingOpen, store.FindingSnoozed, store.FindingResolved} {
+		st := newStore(t)
+		m := metricSeed{st, t}
+		putOrigin(t, st, originDay, "app", "user:1", false, originWin{originAt(23), orgIPs(0, 1, 2, 3, 4)})
+		m.put(originDay, "app", cwlogs.MetricMultiMarks, "user:1|N", 1)
+		putOrigin(t, st, originDay, "app", "user:2", false, originWin{originAt(2), orgIPs(0, 1, 2, 3, 4)}) // N だけのまま
+		m.put(originDay, "app", cwlogs.MetricMultiMarks, "user:2|N", 1)
+		putOrigin(t, st, originDay, "app", "user:3", false, originWin{originAt(2), orgIPs(0, 1, 2, 3, 4)}) // 変更でない印で critical
+		m.put(originDay, "app", cwlogs.MetricMultiMarks, "user:3|R", 1)
+		ids := 0
+		run := func(at time.Time) []Result {
+			t.Helper()
+			w := collect.Window{From: at.Add(-time.Hour), To: at}
+			obs, err := originCheck(t).Evaluate(t.Context(), st, w, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := Diff(t.Context(), st, DiffParams{Check: userMultiSourceName, Mode: ModeEvent, Window: w, Now: at, NewID: func() string { ids++; return fmt.Sprint("f", ids) }}, obs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range res { // 知らせた (engine が付ける印)
+				if slices.Contains([]Class{ClassNew, ClassChanged, ClassRecurred}, r.Class) {
+					f := r.Finding
+					f.ReportedAt = at
+					if err := st.UpsertFinding(t.Context(), f); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			return res
+		}
+		first := run(originAt(23).Add(30 * time.Minute))
+		if len(first) != 3 {
+			t.Fatalf("%+v", first)
+		}
+		for _, r := range first {
+			f := r.Finding
+			f.ReportedAt, f.Status = originAt(23), status
+			switch status {
+			case store.FindingSnoozed:
+				f.SuppressedSeverity, f.SnoozeUntil = f.Severity, originAt(23).AddDate(0, 0, 7)
+			case store.FindingResolved:
+				f.SettledEvidence, f.SettledAt = f.Evidence, originAt(23)
+			}
+			if err := st.UpsertFinding(t.Context(), f); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if r := run(next(5)); len(r) != 0 {
+			t.Fatalf("%s: 上がらない前の日の観測は出さない: %+v", status, r)
+		}
+		m.put(originDay, "app", cwlogs.MetricMultiMarks, "user:1|email_change", 1) // 次の日の変更 (収集が前の日の値に足した)
+		m.put(originDay, "app", cwlogs.MetricMultiMarks, "user:3|email_change", 1)
+		r := run(next(6))
+		want := ClassChanged
+		if status == store.FindingResolved {
+			want = ClassNew
+		}
+		if len(r) != 1 || r[0].Class != want || r[0].Finding.Severity != string(Critical) || r[0].Finding.Key != "user:1|"+originDay ||
+			!strings.Contains(fmt.Sprint(r[0].Finding.Data["corroboration"]), "email_change") {
+			t.Fatalf("%s: %+v", status, r)
+		}
+		if r := run(next(7)); len(r) != 1 || slices.Contains([]Class{ClassNew, ClassChanged, ClassRecurred}, r[0].Class) {
+			t.Fatalf("%s: 二重に知らせない: %+v", status, r)
 		}
 	}
 }
