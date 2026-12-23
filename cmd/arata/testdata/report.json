@@ -318,6 +318,11 @@
         "check": "waf_label_spike",
         "reason": "checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`)",
         "cause": "idle"
+      },
+      {
+        "check": "waf_rule_shift",
+        "reason": "checks.waf_rule_shift.rules is empty (nothing to judge; see `arata help ai playbook waf_rule_shift`)",
+        "cause": "idle"
       }
     ],
     "formats": []

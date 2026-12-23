@@ -29,4 +29,5 @@ warn  <dir>/config.yaml: user_path_breadth watches nothing (reports 0 findings w
 warn  <dir>/config.yaml: waf_block_trend watches nothing (reports 0 findings without looking): no waf_action source (profile daily)
 warn  <dir>/config.yaml: waf_label_spike watches nothing (reports 0 findings without looking): checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`) (profile daily)
 warn  <dir>/config.yaml: waf_review watches nothing (reports 0 findings without looking): no waf_config source (profile weekly)
+warn  <dir>/config.yaml: waf_rule_shift watches nothing (reports 0 findings without looking): checks.waf_rule_shift.rules is empty (nothing to judge; see `arata help ai playbook waf_rule_shift`) (profile daily)
 ng    <dir>/allowlist.yaml:5: principals[1]: exactly one of arn, account, arn_pattern is required

@@ -558,6 +558,10 @@
           "description": "waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 0106)",
           "$ref": "#/$defs/WAFLabelSpike"
         },
+        "waf_rule_shift": {
+          "description": "waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の条件と閾値 (ADR 0141)",
+          "$ref": "#/$defs/WAFRuleShift"
+        },
         "signup_waf": {
           "description": "WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない",
           "$ref": "#/$defs/SignupWAF"
@@ -5634,6 +5638,152 @@
           ]
         }
       },
+      "additionalProperties": false
+    },
+    "WAFRuleShift": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "rules": {
+          "description": "見る終了ルール (例 [{ rule: block-example, direction: drop, severity: high }])。direction は rise (増え)・drop (減り)・both、severity は medium・high (必ず書く)、since は任意の日付 (わざと変えたルールの平常を、その日から数え直す)。同じルールを、向きを変えて複数の行に書ける。collect: hourly の wafv2 のソースが要る。空なら判定しない",
+          "x-arata-unset": "判定しない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WAFRuleShiftRule"
+          },
+          "maxItems": 100
+        },
+        "baseline_days": {
+          "description": "平常に使う過去の日数 (その時を読み終えた日だけを数える)",
+          "default": 14,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "factor": {
+          "description": "増え: 時の数が、平常の中央値のこの倍 (下限 min_count) を超えたら報告",
+          "default": 3,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "min_count": {
+          "description": "増えのしきい値の下限 (時の数がこれ以下なら鳴らさない)",
+          "default": 20,
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "min_baseline_days": {
+          "description": "判定に要る、平常に数える過去の日数",
+          "default": 7,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "drop_ratio": {
+          "description": "減り: 時の数が、平常の中央値のこの割合以下なら報告",
+          "default": 0.2,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "drop_min_median": {
+          "description": "減りを見る、平常の中央値の下限 (ふだんからこれより少ない時は、減りを判定しない)",
+          "default": 20,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "WAFRuleShiftRule": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "rule": {
+          "description": "終了ルールの名前 (terminatingRuleId)。ルールグループで止めるなら、WebACL に置いたグループの名前。既定の action は Default_Action",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "pattern": "^[0-9A-Za-z_-]{1,128}$"
+        },
+        "direction": {
+          "description": "見る向き。rise (増え)・drop (減り)・both (両方)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "severity": {
+          "description": "報告の重大度 (medium・high)。上げも下げもしない",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "since": {
+          "description": "平常を数え直す始まりの日 (UTC。YYYY-MM-DD)。この日より前の日は平常に数えない。わざと変えたルールに書く",
+          "x-arata-unset": "記録のある日をすべて数える",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rule",
+        "direction",
+        "severity"
+      ],
       "additionalProperties": false
     },
     "flag": {
