@@ -233,6 +233,10 @@ var evidenceSpecs = map[string]evidenceSpec{
 		addSet(e, "labels", evStrings(d["labels"])...)
 		addSet(e, "later", evStrings(d["later"])...)
 	}},
+	"login_waf_risk": {names: []string{"labels", "later"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "labels", evStrings(d["labels"])...)
+		addSet(e, "later", evStrings(d["later"])...)
+	}},
 	"waf_label_spike": {names: []string{"hours"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)
 	}},

@@ -11,6 +11,7 @@ warn  <dir>/config.yaml: endpoint_denied_spike watches nothing (reports 0 findin
 warn  <dir>/config.yaml: guardduty_findings watches nothing (reports 0 findings without looking): no guardduty source (profile weekly)
 warn  <dir>/config.yaml: log_hygiene watches nothing (reports 0 findings without looking): checks.log_hygiene.sources is empty (nothing to read; see `arata help ai playbook log_hygiene`) (profile weekly)
 warn  <dir>/config.yaml: login_bruteforce watches nothing (reports 0 findings without looking): no http_access source (profile daily)
+warn  <dir>/config.yaml: login_waf_risk watches nothing (reports 0 findings without looking): checks.login_waf_risk.login_paths, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`) (profile daily)
 warn  <dir>/config.yaml: posture watches nothing (reports 0 findings without looking): no posture_item source (profile weekly)
 warn  <dir>/config.yaml: probe_paths watches nothing (reports 0 findings without looking): no http_access source (profile daily)
 warn  <dir>/config.yaml: rate_limited_ip watches nothing (reports 0 findings without looking): no http_access source (profile daily)

@@ -28,6 +28,7 @@ var userIPReaders = map[string]func(Checks) bool{
 	"trap_hit":             func(c Checks) bool { return len(c.TrapHit.Sources) > 0 },
 	"client_mismatch":      func(c Checks) bool { return len(c.ClientMismatch.Sources) > 0 && len(c.UserMultiSource.Sources) > 0 },
 	"signup_waf_risk":      func(c Checks) bool { return c.SignupWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
+	"login_waf_risk":       func(c Checks) bool { return c.LoginWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
 }
 
 // lookbackDays は、窓が d の run の評価がさかのぼる日数 (d を日に切り上げたもの)。
@@ -35,7 +36,7 @@ func lookbackDays(d time.Duration) int { return int((d + 24*time.Hour - 1) / (24
 
 // UserIPNeed は、組を読むチェックの入ったプロファイルが要る日数の最大 (ADR 0131)。
 //
-// 日数は max(window, max_catchup) と、signup_waf_risk なら登録の後の動きを見る follow_days − 1 日の和。
+// 日数は max(window, max_catchup) と、signup_waf_risk なら登録の後の動きを見る follow_days − 1 日、login_waf_risk なら前の日のログインの 1 日の和。
 // default-<周期> の書き方は、組を読むチェックを含むものとして数える (短く見積もらない)。
 func (c *Config) UserIPNeed() UserIPNeed {
 	var out UserIPNeed
@@ -57,6 +58,10 @@ func (c *Config) UserIPNeed() UserIPNeed {
 			if follow := cs.SignupWAFRisk.FollowDays; k == "signup_waf_risk" && follow > 1 {
 				n.Days += follow - 1
 				n.Reason += fmt.Sprintf(" + signup_waf_risk.follow_days %d - 1", follow)
+			}
+			if k == "login_waf_risk" { // 窓が日をまたぐログインを見直すため、前の日から読む (ADR 0140)
+				n.Days++
+				n.Reason += " + login_waf_risk 1"
 			}
 			if n.Days > out.Days {
 				out = n

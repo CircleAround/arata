@@ -78,6 +78,7 @@
 | [waf_label_spike](#waf_label_spike) | `checks.waf_label_spike` | waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 0106) |
 | [signup_waf](#signup_waf) | `checks.signup_waf` | WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない |
 | [signup_waf_risk](#signup_waf_risk) | `checks.signup_waf_risk` | signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106) |
+| [login_waf_risk](#login_waf_risk) | `checks.login_waf_risk` | login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140) |
 | [credential_hygiene](#credential_hygiene) | `checks.credential_hygiene` | credential_hygiene (認証情報の衛生) の閾値 |
 | [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
 | [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
@@ -186,7 +187,7 @@
 | `retention.ip_list` | 期間 | 既定 `30d` | 怪しい IP の一覧。これより前の日の行は書くときに消す。ip_list.active より短くできない |
 | `retention.user_last_seen` | 期間 | 既定 `400d` | 利用者の最後の活動の日 (user_inactive_access の休眠の材料)。日の単位。dormant_days より短くできない |
 | `retention.ip_user_days` | 期間 | 既定 `15d` | IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠)。日の単位で 15d 以上 |
-| `retention.user_ip_days` | 期間 | 15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日を足す) のほうが長ければ、その日数 | 利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131) |
+| `retention.user_ip_days` | 期間 | 15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日、login_waf_risk は 1 日を足す) のほうが長ければ、その日数 | 利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131) |
 | `retention.suspension_open` | 期間 | 既定 `400d` | 解除されていない凍結の状態。日の単位。最後の動きがこれより古い行は消す |
 
 ## ip_list
@@ -601,19 +602,19 @@ user_inactive_access (有効でない利用者の身元で来た要求) の条�
 | `flow.sources` | 文字列の並び | flow のほかの項目を書いたら誤り (必須) | 段の数を数えるソースの id (ip・path・method・status を取り出すもの) |
 | `flow.request` | 節の並び (10 個まで) | flow のほかの項目を書いたら誤り (必須) | 再設定の申し込みの入口。画面と API の両方を書く。methods と any_extension は書けない |
 | `flow.request[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `flow.request[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `flow.request[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `flow.request[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `flow.request[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `flow.request[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `flow.link` | 節の並び (10 個まで) | flow のほかの項目を書いたら誤り (必須) | メールのリンクを開く入口。methods と any_extension は書けない |
 | `flow.link[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `flow.link[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `flow.link[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `flow.link[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `flow.link[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `flow.link[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `flow.update` | 節の並び (10 個まで) | flow のほかの項目を書いたら誤り (必須) | 新しいパスワードを送る入口 |
 | `flow.update[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `flow.update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `flow.update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `flow.update[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `flow.update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `flow.update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `flow.window` | 期間 | flow のほかの項目を書いたら誤り (必須) | 再設定の成功の前に update を数える窓 (分の単位で 1m〜1h。例 15m) |
 | `flow.link_window` | 期間 | window と同じ | 再設定の成功の前に request と link を遡って探す窓 (分の単位で window〜24h)。再設定トークンの有効時間に合わせる (ADR 0113) |
 | `flow.link_elsewhere_window` | 期間 | 見ない (no_link のまま) | 同じまとまりにリンクが無いとき、別のまとまりの申し込みとリンクの対を探す窓 (分の単位で 1m〜15m、link_window 以下)。見つかれば no_link の代わりに弱い link_elsewhere (ADR 0134) |
@@ -621,29 +622,29 @@ user_inactive_access (有効でない利用者の身元で来た要求) の条�
 | `after_reset` | 節 | 再設定の後の書き込みを数えない | 再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change・account_update ごとの [{ method, path }])。account_update は名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (アカウントの変更として扱う)。通った要求は印 sensitive_after (強い。本人の形の再設定なら弱い、ただし別のまとまりからのアカウントの変更は強いまま。ADR 0115)。件数と種類だけを data に出す。書いた種類だけ数える。PUT と PATCH の両方を受ける入口は methods: [PUT, PATCH]、/account.json も同じ処理に届くアプリ (Rails など) は any_extension: true を行に足す (例 { methods: [PUT, PATCH], path: /account, any_extension: true })。集計条件 (ADR 0107・0124) |
 | `after_reset.outbound` | 節の並び (8 個まで) | この種類を数えない | 他人に届く書き込み (メッセージの送信など) の入口 |
 | `after_reset.outbound[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.outbound[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.outbound[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `after_reset.outbound[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.outbound[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.outbound[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `after_reset.email_change` | 節の並び (8 個まで) | この種類を数えない | メールアドレスの変更の入口 |
 | `after_reset.email_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.email_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.email_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `after_reset.email_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.email_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.email_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `after_reset.password_change` | 節の並び (8 個まで) | この種類を数えない | パスワードの変更の入口 |
 | `after_reset.password_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.password_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.password_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `after_reset.password_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.password_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.password_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `after_reset.link_change` | 節の並び (8 個まで) | この種類を数えない | 外部の ID の連携の付け外しの入口 |
 | `after_reset.link_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.link_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.link_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `after_reset.link_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.link_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.link_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `after_reset.account_update` | 節の並び (8 個まで) | この種類を数えない | 名前・メール・パスワードなどを 1 つの入口で更新するアプリの、アカウントの更新の入口 (項目を問わない) |
 | `after_reset.account_update[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.account_update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.account_update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `after_reset.account_update[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.account_update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
+| `after_reset.account_update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
 | `relogin` | 節 | 入り直しの後も下げない (critical のまま) | 自動でロックされた本人が、ロック中に外部の ID の連携で入り直した後の通った要求を、critical から medium に下げる条件 (例 { states: [locked], via: [oauth], window: 1h })。同じ利用者・同じ IP の auth の成功の後 window の中だけ。via は oauth だけ。前の 24h に after_reset.link_change の要求があれば下げないので、link_change も書く。空なら下げない。集計条件 (ADR 0123) |
 | `relogin.states` | 文字列 (形 `^[a-z_]{1,32}$`) の並び | relogin のほかの項目を書いたら誤り (必須) | 下げてよい状態 (例 [locked])。user_inactive_access.states に書いたもの |
 | `relogin.via` | `oauth` の並び | relogin のほかの項目を書いたら誤り (必須) | 入り直しと認めるログインの手段。oauth だけ |
@@ -788,6 +789,49 @@ signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成
 | `labels` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) の並び (20 個まで) | 判定しない | 危険のラベルの完全な名前 (awswaf: から。signup_waf の列になる。例 ACFP の risk_score:high・signal:automated_browser) |
 | `join_window` | 期間 | 既定 `2m` | 危険な作成の要求と登録の成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m) |
 | `follow_days` | 整数 (1〜14) | 既定 `3` | 後の動き (trap_hit・user_multi_source・user_inactive_access) を見る、登録の日からの日数 (1〜14) |
+
+## login_waf_risk
+
+login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140)。
+
+`checks.login_waf_risk:` の下。判定のパラメータは `profiles.<名前>.overrides.login_waf_risk` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `login_paths` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) の並び (20 個まで) | 判定しない | ログインのパス (glob の全体一致・大小文字を問わない。例 [/login, /api/v1/sessions])。POST だけを数える |
+| `labels` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) の並び (20 個まで) | 判定しない | 漏れたパスワードなどの印のラベルの完全な名前 (awswaf: から。例 ATP の signal:credential_compromised)。signup_waf の列になる |
+| `join_window` | 期間 | 既定 `1m` | 印の付いたログインの要求とログインの成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m) |
+| `follow_window` | 期間 | 既定 `60m` | ログインの後の動き (アカウント・口座の変更、退会) を見る窓 (分の単位で 1m〜24h)。確かめのリンク (email_confirm) は、ログインの後 follow_window の中で、アカウントの変更より後のものを数える |
+| `outbound_window` | 期間 | 既定 `30m` | ログインの後の送信 (after_reset の outbound) を数える窓 (分の単位で 1m〜follow_window) |
+| `outbound_min` | 整数 (1 以上) | 既定 `5` | outbound_window の中の送信がこの数以上なら high |
+| `waf_paths` | 節 | 数えない | WAF のログで送り元ごとに数える入口 (種類ごとに [{ method か methods, path, any_extension, user_in_path }])。メソッドは WAF で見えるものを書く (画面のフォームを POST で送り \_method で読み替えるアプリの更新は、アプリの行では PATCH でも WAF では POST) |
+| `waf_paths.account_update` | 節の並び (10 個まで) | 数えない | メール・パスワード・名前などを同じ入口で変えるアカウントの更新の入口 |
+| `waf_paths.account_update[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `waf_paths.account_update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
+| `waf_paths.account_update[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `waf_paths.account_update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
+| `waf_paths.account_update[].user_in_path` | 真偽値 | 比べない | パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない) |
+| `waf_paths.account_change` | 節の並び (10 個まで) | 数えない | 振込の口座などの変更の入口 (high) |
+| `waf_paths.account_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `waf_paths.account_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
+| `waf_paths.account_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `waf_paths.account_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
+| `waf_paths.account_change[].user_in_path` | 真偽値 | 比べない | パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない) |
+| `waf_paths.withdraw` | 節の並び (10 個まで) | 数えない | 退会の入口 |
+| `waf_paths.withdraw[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `waf_paths.withdraw[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
+| `waf_paths.withdraw[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `waf_paths.withdraw[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
+| `waf_paths.withdraw[].user_in_path` | 真偽値 | 比べない | パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない) |
+| `waf_paths.email_confirm` | 節の並び (10 個まで) | 数えない | メールの確かめのリンクの入口。アカウントの変更の後に来たときだけ印にする |
+| `waf_paths.email_confirm[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `waf_paths.email_confirm[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
+| `waf_paths.email_confirm[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `waf_paths.email_confirm[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124) |
+| `waf_paths.email_confirm[].user_in_path` | 真偽値 | 比べない | パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない) |
+| `withdraw_min` | 整数 (1 以上) | 既定 `4` | 同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる) |
+| `account_update_severity` | `low` / `medium` / `high` | labels と login_paths を書いたら誤り (必須) | アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `medium` |
+| `max_logins_per_day` | 整数 (1〜100000) | 既定 `5000` | 1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す |
 
 ## credential_hygiene
 

@@ -121,7 +121,7 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 	if signupWAF && len(parts) > 0 {
 		gb := daily / 1e9
 		perDayUSD += gb * InsightsUSDPerGB
-		parts = append(parts, fmt.Sprintf("signup_waf (signup_burst の JA4・signup_waf_risk・trap_hit の入口): 1 日に 1 日分 (約 %.2f GB、約 %.2f USD/日。時の単位で続きから読む)", gb, gb*InsightsUSDPerGB))
+		parts = append(parts, fmt.Sprintf("signup_waf (signup_burst の JA4・signup_waf_risk・login_waf_risk・trap_hit の入口): 1 日に 1 日分 (約 %.2f GB、約 %.2f USD/日。時の単位で続きから読む)", gb, gb*InsightsUSDPerGB))
 	}
 	detail := fmt.Sprintf("1 日のログ 約 %.2f GB (%s)", daily/1e9, how)
 	if len(parts) == 0 {

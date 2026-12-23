@@ -62,6 +62,8 @@ type Checks struct {
 	SignupWAF SignupWAF `yaml:"signup_waf" desc:"WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない"`
 	// SignupWAFRisk は危険のラベルの付いた登録の要求と登録の成功を結ぶ (ADR 0106 の 3 節の 3 段目。signupwaf.go)。
 	SignupWAFRisk SignupWAFRisk `yaml:"signup_waf_risk" desc:"signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106)"`
+	// LoginWAFRisk は漏れたパスワードの印の付いたログインの成功と、その後の書き込みを結ぶ (ADR 0140。loginwaf.go)。
+	LoginWAFRisk LoginWAFRisk `yaml:"login_waf_risk" desc:"login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140)"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene" desc:"credential_hygiene (認証情報の衛生) の閾値"`
 	Posture           Posture           `yaml:"posture" desc:"posture (アカウントの設定の不備) の閾値"`
@@ -619,6 +621,7 @@ func (c *Checks) applyDefaults() {
 	c.EndpointDeniedSpike.applyDefaults()
 	c.DestFanout.applyDefaults()
 	c.SignupWAFRisk.applyDefaults()
+	c.LoginWAFRisk.applyDefaults()
 	ua := &c.UserInactiveAccess
 	setInt(&ua.DormantDays, 90)
 	if ua.ResetWindow == "" {

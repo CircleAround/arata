@@ -426,7 +426,7 @@ func (c *Collector) activityCovered() bool {
 
 func (c *Collector) activitySelected() bool {
 	inactive, signup := c.activityKinds()
-	return inactive || signup || c.activityMulti() || c.activityTrap()
+	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin()
 }
 
 // collectActivity は A の読んでいない時を 1 時間ずつ読んで部分の行に残し、読んだ日 (とその前の日) の日の値を作り直す。
@@ -455,7 +455,7 @@ func (c *Collector) collectActivity(ctx context.Context, w collect.Window, sink 
 func (c *Collector) markUserIPs(ctx context.Context, from, to time.Time, sink collect.RecordSink) error {
 	inactive, signup := c.activityKinds()
 	var kinds []record.Kind
-	if inactive || c.activityMulti() || c.activityTrap() {
+	if inactive || c.activityMulti() || c.activityTrap() || c.activityLogin() {
 		kinds = append(kinds, record.KindHTTPUserActivity)
 	}
 	if signup {
@@ -773,6 +773,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	act := map[string]*activityDay{}              // 日 → ふつうの活動
 	traps := map[string]map[string]*trapIP{}      // 日 → 送り元 → 罠の当たり
 	trap := c.activityTrap()
+	login, logins := c.activityLogin(), newLoginInput()
 	ms := newMultiInput()
 	if multi {
 		in.multi = ms
@@ -793,6 +794,9 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 			continue
 		}
 		in.add(r)
+		if login {
+			logins.add(r)
+		}
 		day := r.t.Format(record.DateLayout)
 		if trap && r.trap != nil {
 			addTrapIP(traps, day, r)
@@ -845,6 +849,11 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	}
 	if inactive {
 		if err := c.emitInactive(ctx, from, to, users, states, act, in, sink); err != nil {
+			return err
+		}
+	}
+	if login {
+		if err := c.emitLogins(ctx, from, to, logins, sink); err != nil {
 			return err
 		}
 	}

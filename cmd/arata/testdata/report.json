@@ -240,6 +240,11 @@
         "cause": "idle"
       },
       {
+        "check": "login_waf_risk",
+        "reason": "checks.login_waf_risk.login_paths, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`)",
+        "cause": "idle"
+      },
+      {
         "check": "probe_paths",
         "reason": "no http_access source",
         "cause": "idle"

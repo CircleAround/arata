@@ -10,6 +10,7 @@ var userIPMetrics = []string{
 	"inactive_first", "inactive_signal_ips", "inactive_signal_ip_wide", "inactive_signal_after_group",
 	"signup_window_ids", "signup_window_use", "signup_ids",
 	"trap_ip_ids",
+	"login_ids", "login_writes", "login_waf_path_users",
 }
 
 // MetricUserIPRecorded は、ある (日, ソース, From) の組を記録し終えた印 (key なし。値 1)。組と同じ表に置き、同じ期限で消える。

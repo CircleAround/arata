@@ -202,7 +202,7 @@ type Retention struct {
 	IPListRaw         string `yaml:"ip_list" default:"30d" pattern:"@duration" desc:"怪しい IP の一覧。これより前の日の行は書くときに消す。ip_list.active より短くできない"`
 	UserLastSeenRaw   string `yaml:"user_last_seen" default:"400d" pattern:"@duration" desc:"利用者の最後の活動の日 (user_inactive_access の休眠の材料)。日の単位。dormant_days より短くできない"`
 	IPUserDaysRaw     string `yaml:"ip_user_days" default:"15d" pattern:"@duration" desc:"IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠)。日の単位で 15d 以上"`
-	UserIPDaysRaw     string `yaml:"user_ip_days" unset:"15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日を足す) のほうが長ければ、その日数" pattern:"@duration" desc:"利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131)"`
+	UserIPDaysRaw     string `yaml:"user_ip_days" unset:"15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日、login_waf_risk は 1 日を足す) のほうが長ければ、その日数" pattern:"@duration" desc:"利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131)"`
 	SuspensionOpenRaw string `yaml:"suspension_open" default:"400d" pattern:"@duration" desc:"解除されていない凍結の状態。日の単位。最後の動きがこれより古い行は消す"`
 }
 
@@ -564,6 +564,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateSignupWAF(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
+	if err := c.validateLoginWAFRisk(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateSignupSources(); err != nil {

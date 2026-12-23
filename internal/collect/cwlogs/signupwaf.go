@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -78,10 +79,21 @@ func wafPathAlternation(paths []string) string {
 
 // SignupWAFQuery は signup_waf。作成のパスが無ければ誤り (流さない)。
 func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
-	paths := c.SignupWAF.CreationPaths
-	if len(paths) == 0 {
+	if len(c.SignupWAF.CreationPaths) == 0 {
 		return MergedQuery{}, errors.New("signup_waf: creation_paths is empty")
 	}
+	q := signupWAFQueryText(p, c)
+	if len(q) > ListedQueryLen {
+		return MergedQuery{}, fmt.Errorf("signup_waf: the query is %d characters (up to %d); write fewer or shorter paths and labels", len(q), ListedQueryLen)
+	}
+	return MergedQuery{Name: WAFSignupPartsQuery, Query: q, Metrics: []string{MetricWAFSignupPosts}}, nil
+}
+
+// signupWAFQueryText は signup_waf の文 (長さは確かめない)。login_waf_risk を書いたときは、その列も足す (ADR 0140。loginwaf.go)。
+func signupWAFQueryText(p Profile, c config.Checks) string {
+	paths := c.SignupWAF.CreationPaths
+	login := loginWAFQueryParts(c.LoginWAFRisk)
+	group := append([]string{"bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp"}, login.group...)
 	var b strings.Builder
 	b.WriteString(wafHead(p))
 	b.WriteString("\n| parse path /(?i)^(?<sw_create>" + wafPathAlternation(paths) + ")" + endpointSuffix + "/")
@@ -89,14 +101,29 @@ func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
 	flags := []string{"ispresent(sw_create) as cp"}
 	if trap {
 		b.WriteString("\n| parse path /(?i)^(?<sw_trap>" + wafPathAlternation(c.TrapHit.WAFPaths) + ")" + endpointSuffix + "/")
-		b.WriteString("\n| filter (method = \"POST\" and ispresent(sw_create)) or ispresent(sw_trap)")
+	}
+	for _, l := range login.parse {
+		b.WriteString("\n" + l)
+	}
+	conds := login.filter
+	if trap {
+		conds = append([]string{"ispresent(sw_trap)"}, conds...)
 		flags = append(flags, "ispresent(sw_trap) as tp")
 	} else {
-		b.WriteString("\n| filter method = \"POST\" and ispresent(sw_create)")
 		flags = append(flags, "0 as tp")
 	}
+	if len(conds) > 0 {
+		b.WriteString("\n| filter (method = \"POST\" and ispresent(sw_create)) or " + strings.Join(conds, " or "))
+	} else {
+		b.WriteString("\n| filter method = \"POST\" and ispresent(sw_create)")
+	}
+	flags = append(flags, login.fields...)
 	labels := append([]string(nil), c.SignupWAFRisk.Labels...)
-	sort.Strings(labels)
+	if c.LoginWAFRisk.Enabled() {
+		labels = append(labels, c.LoginWAFRisk.Labels...)
+	}
+	slices.Sort(labels)
+	labels = slices.Compact(labels) // 両方に書いたラベルは 1 つの列にする
 	sums := []string{"count(*) as n"}
 	for _, l := range labels {
 		col := signupWAFColumn(l)
@@ -104,13 +131,9 @@ func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
 		sums = append(sums, "sum("+signupWAFField(col)+") as "+col)
 	}
 	b.WriteString("\n| fields " + strings.Join(flags, ", "))
-	b.WriteString("\n| stats " + strings.Join(sums, ", ") + " by bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp")
+	b.WriteString("\n| stats " + strings.Join(sums, ", ") + " by " + strings.Join(group, ", "))
 	b.WriteString("\n| limit " + fmt.Sprint(MaxRows))
-	q := b.String()
-	if len(q) > ListedQueryLen {
-		return MergedQuery{}, fmt.Errorf("signup_waf: the query is %d characters (up to %d); write fewer or shorter paths and labels", len(q), ListedQueryLen)
-	}
-	return MergedQuery{Name: WAFSignupPartsQuery, Query: q, Metrics: []string{MetricWAFSignupPosts}}, nil
+	return b.String()
 }
 
 // signupWAFCovered はこのソースで signup_waf を流す設定か。
@@ -307,6 +330,11 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 	all := signupWAFDays(rows, window)
 	risk := signupWAFRiskMinutes(rows, riskLabelColumns(c.checks.SignupWAFRisk.Labels))
 	trap := signupWAFTrapJA4(rows)
+	var logins map[string]map[string]*riskMinute
+	var wafWrites, pathUsers map[string]map[string]float64
+	if l := c.checks.LoginWAFRisk; l.Enabled() {
+		logins, wafWrites, pathUsers = loginWAFDays(rows, riskLabelColumns(l.Labels))
+	}
 	emit := func(day, name, key string, v float64) error {
 		return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindWAFSignup, Metric: name, Key: key, Value: v})
 	}
@@ -342,6 +370,9 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 			}
 		}
 		if err := c.emitSignupWAFRisk(ctx, day, risk[day], sink); err != nil {
+			return err
+		}
+		if err := c.emitLoginWAF(day, logins[day], wafWrites[day], pathUsers[day], emit); err != nil {
 			return err
 		}
 		if err := c.emitSignupWAFTrap(ctx, day, trap[day], sink); err != nil {

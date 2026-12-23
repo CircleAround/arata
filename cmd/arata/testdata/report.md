@@ -67,6 +67,7 @@
   - endpoint_abuse: checks.endpoint_abuse.endpoints is empty (nothing to watch; see `arata help ai playbook endpoint_abuse`)
   - endpoint_denied_spike: checks.endpoint_denied_spike.sources, statuses or groups is empty (nothing to count; see `arata help ai playbook endpoint_denied_spike`)
   - login_bruteforce: no http_access source
+  - login_waf_risk: checks.login_waf_risk.login_paths, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`)
   - probe_paths: no http_access source
   - rate_limited_ip: no http_access source
   - signin_session: checks.signin_session.session_lookback is not set (no default; set it to the longest sign-in session duration, e.g. 3d. See `arata help ai playbook signin_session`)

@@ -1008,6 +1008,12 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
 - 日の値 (登録の成功のすべて。From は `http_signup`): `signup_ids` (key = `<kind>:<id>|<送り元>`。値は最初の登録の時刻)・`signup_ids_dropped`。`signup_waf_risk.labels` を書いたときだけ、
   signup の行で数えるソースが出す。1 日 5000 件まで (早い順)。利用者の ID と送り元を持つので、`user_ip_metrics` に置き、`retention.user_ip_days` で消える (5-2・5-3。ADR 0131)
 - 日の値 (罠の入口の要求の JA4。From は `waf_signup`。trap_hit の related の材料): `signup_waf_trap_ja4` (key = `<送り元>|<分の頭の UNIX 秒>|<JA4>`。メソッドを問わない)・`signup_waf_trap_dropped`。
+- 決定 (ログイン。ADR 0140): `login_waf_risk` を書いたソースでは、同じ `signup_waf` のクエリに、印のラベルの付いたログインの POST と `waf_paths` の入口の行と列を足す (クエリの本数と読む範囲は増えない。書かなければ文は変わらない)。
+  入口ごとにメソッドが違うので「<メソッド> <パス>」の 1 つの文字列に当てる。ラベルの無いログインの行は残さない (行の上限で作成の行を押し出さない)。文の上限 (9000 字) は config check・doctor も確かめる
+- 日の値 (From は `waf_signup`。login_waf_risk の材料): `login_waf_posts` (key = `<送り元>|<分の頭の UNIX 秒>`)・`login_waf_labels` (key = `<…>|<ラベル>`)・`login_waf_posts_dropped` (1 日 5000 組を超えた数)・
+  `login_waf_writes` (key = `<送り元>|<分>|<waf_paths の種類>|<action>`)・`login_waf_path_users` (key = `<送り元>|<分>|<種類>|<パスの利用者の ID>`。通った要求だけ。組なので `user_ip_metrics` に置く)
+- 日の値 (From は `http_user_activity`。クエリ A の部品の行から作り、A の文は変えない): `login_ids` (key = `<kind>:<id>|<送り元>|<最初の分>`、値 = 最後の分。再設定の auth の行は数えない)・`login_ids_dropped`・
+  `login_writes` (key = `<kind>:<id>|<送り元か "-">|<after_reset の種類>|<最初の分>|<最後の分>`、値 = 数)・`login_hours` (読んだ時の数)。`login_ids` と `login_writes` は組なので `user_ip_metrics` に置く (ADR 0131)
   1 日 500 組まで (数の多い順)。trap_hit は、アプリの当たりの最初と最後の時刻の前後 1 分で送り元に引き当て、同じ日に同じ JA4 の別の送り元の finding を related で指す (`same_ja4_ips`。重大度は変えない)
 - 決定 (突き合わせはチェックの側): WAF と登録は別のソースで、続きから読む位置が別々に進む。収集の時にソースをまたいで結ぶと、片方だけ読み進んだ日を作り直せないので、両方を日の値にしてチェックで結ぶ
 
@@ -1495,7 +1501,7 @@ retention:
 
 **まだ消えないもの**: `raw_jsonl`・`events`・`metrics`・`findings`・`runs`。これらを期限で消す `prune` は**まだ無い** (設定の値は読むだけで、何も消さない。`docs/roadmap.md`)。
 
-決定 (ADR 0131): `user_ip_days` は、組を読むチェックのあるプロファイルの max(`window`, `max_catchup`) (`signup_waf_risk` は `follow_days` − 1 日を足す) より短くできない (設定の誤り)。
+決定 (ADR 0131): `user_ip_days` は、組を読むチェックのあるプロファイルの max(`window`, `max_catchup`) (`signup_waf_risk` は `follow_days` − 1 日、`login_waf_risk` は 1 日を足す) より短くできない (設定の誤り)。
 書かなければ 15d で、要る日数がそれより長ければ、その日数まで延ばす (延ばしたときは `config check` と doctor が、実際の日数と、決めたプロファイルと値を warn で出す)。残すのは「今日 − N 日」の日から。
 消した行の中身がファイルの空いた所に残らないように、SQLite は `secure_delete` で開く。クエリ A の時の部品 (`user_activity`。生の行に組が入る) は、設定から外したソースの分も同じ期限で消す
 (どれかのプロファイルの追いつきが読む日と、その前の 3 日は残す)。
@@ -1927,6 +1933,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | account_suspension | hourly | http_user (`sources` の request_lines のソースで、`request.suspension` を書いたもの) | 凍結の急増 (by の種類ごとの時の数が、同じ時の平常帯 (凍結の行を読んだ日の中央値 × `factor`、下限 `min_count`) を超えた) は medium。API の鍵の凍結 (鍵ごとの日・時の平常帯を超えた、平常の無い鍵は `api_key_min_count` 以上) は high。hourly と daily の両方に入る。決定: ADR 0106 の 2 節・追記 | high |
 | account_suspension_open | daily | http_user (表 `suspension_open`) | `open_days` を過ぎて解除されていない凍結が、種類ごとの `max_open` を超えた (state 型)。low、`system` は medium。設定は `checks.account_suspension` を読む。決定: ADR 0106 の 2 節・追記 | medium |
 | signup_waf_risk | hourly | waf_signup (`signup_waf.sources` の wafv2 のソース) と http_signup (signup の行で数えるソースの `signup_ids`) | 危険のラベル (`labels`) の付いた作成の POST の (送り元, 分) と、同じ送り元で前後 `join_window` の中の登録の成功を結んだ。登録の日から `follow_days` の間に、その利用者に trap_hit の当たり・user_multi_source か user_inactive_access の finding があれば high (related)。決定: ADR 0106 の 3 節の 3 段目と追記 | medium / high |
+| login_waf_risk | hourly | waf_signup (`signup_waf.sources` の wafv2 のソース) と http_user_activity (`login_ids`・`login_writes`) | 漏れたパスワードの印 (`labels`) の付いたログインの POST と、同じ送り元で前後 `join_window` の中のログインの成功を結んだ (low)。同じ回の評価で、ログインの後 `follow_window` の中の動きを重ねる: メール・連携の変更、別の送り元からの変更、アカウントの変更の後の確かめのリンク、`outbound_min` 件以上の送信、口座の変更、多い退会は high。項目の分からないアカウントの変更だけなら `account_update_severity`。決定: ADR 0140 | low / medium / high |
 | waf_label_spike | hourly | waf_action (`waf_managed_labels.sources` の `collect: hourly` の wafv2 のソース。日の値 `waf_label_hour`) | `labels` のラベルの時の数 (WebACL をまたいで足す) が、同じ時の平常帯 (収集した日のうち、ラベルの名前空間が初めて付いた日以後の中央値 × `factor`、下限 `min_count`) を超えた。`min_baseline_days` に満たない間は判定しない。同じ日の signup_burst を related。決定: ADR 0106 の 3 節 | medium |
 | client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B) で、前の `baseline_days` 日に無かった束 (新顔) は medium、あった束 (常連) と前の日の記録が `min_baseline_days` に満たない間は low。A・B とも (系統, a 部と b 部) で束ね、束の 1 時間の件数が `min_count` (仮 20) 未満なら判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
@@ -1984,6 +1991,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | account_suspension | event | `spike\|<種類>\|<日>`、`api_key\|<鍵の ID>\|<日>` | 重大度だけ (数は入れない) | 材料は 2-16 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める)。証拠は時 (`hours`) と、API の鍵の日の数の段 (`count`) |
 | account_suspension_open | state | `open\|<種類>` | 重大度だけ (数・ID の出入りで changed にしない) | 材料は表 `suspension_open` (5-2)。複数のソースは足す。数が `max_open` 以下に戻れば resolved |
 | signup_waf_risk | event | `<kind>:<id>\|<登録の日>` | 重大度・付いていたラベル (`labels`)・後の動きの印 (`later`) | 推定の結びつき (`estimated`)。同じ分に同じ送り元の作成の POST か結んだ登録が複数なら `ambiguous`。後の動きは前の run までに記録した finding を見る |
+| login_waf_risk | event | `<kind>:<id>\|<ログインの日>` | 重大度・付いていたラベル (`labels`)・後の動きの印 (`later`) | 推定の結びつき (`estimated`)。評価する日の前の日のログインから見直し、同じ日のログインはまとめて重い方を取る。分からないことは `later_unknown` に出し、重大度は下げない |
 | waf_label_spike | event | `<ラベル>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_label_hour`。証拠は超えた時 (`hours`)。ACFP のラベルで同じ日に signup_burst があれば `with_signup_burst` |
 | client_mismatch | event | `<系統>\|<JA4 の a 部と b 部>\|<日>` | 重大度 + A の理由 (B は ALPN) | 材料は 2-13 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める) |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
