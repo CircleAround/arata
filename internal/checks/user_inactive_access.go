@@ -83,7 +83,8 @@ func (c UserInactiveAccess) Evaluate(ctx context.Context, q store.Query, w colle
 // 決定 (ADR 0098 の 2 節・4 節): D (休眠) だけの利用者は報告せず、数を注記に出す (組み合わせを実データで見直す材料)。
 // D の分からない間 (user_last_seen の始まりの日から dormant_days が過ぎるまで) は、その日と残りの日数を、行の上限に当たった日はそのことを出す。
 func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
+	// hourly はいつも前の日も評価する (ADR 0147)。注記は窓の日だけ (own)
+	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 {
 		return nil, nil, nil
 	}
@@ -91,14 +92,14 @@ func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query
 	if err != nil {
 		return nil, nil, err
 	}
-	obs, combos, err := c.addSignals(ctx, q, w, al, dates, obs)
+	obs, combos, err := c.addSignals(ctx, q, w, al, dates, own, obs)
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := c.addSuspendedBy(ctx, q, obs); err != nil {
 		return nil, nil, err
 	}
-	notes, err := c.notes(ctx, q, dates)
+	notes, err := c.notes(ctx, q, sortedMapKeys(own))
 	for _, src := range sortedMapKeys(combos) {
 		var parts, marks, flows []string
 		for _, k := range sortedMapKeys(combos[src]) {

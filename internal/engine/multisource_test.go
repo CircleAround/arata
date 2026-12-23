@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -218,5 +219,82 @@ func TestRunMultiSourceNNextDayChange(t *testing.T) {
 		if fmt.Sprint(seen) != fmt.Sprint(step.want) {
 			t.Fatalf("%s: %v, want %v", step.now, seen, step.want)
 		}
+	}
+}
+
+// hourly はいつも前の日も評価する (ADR 0147)。前の日の 23 時台の窓は次の日の run が収集するが、
+// どの順で run が来ても前の日の指摘は 1 回だけ知らせ、後の run (hourly・日次) では still_open になる。
+func TestRunMultiSourcePrevDayLastHour(t *testing.T) {
+	at := func(day, hh, mm int) time.Time { return time.Date(2026, 10, day, hh, mm, 0, 0, time.UTC) }
+	type step struct {
+		now     time.Time
+		profile string
+		fail    bool   // A を読むクエリが失敗する (ソースだけ失敗)
+		want    string // 前の日の指摘の分類 (new・still_open。空は出ない)
+	}
+	const key = "user:90|2026-10-21"
+	for _, c := range []struct {
+		name  string
+		steps []step
+	}{
+		{"0 時台の run が無く、次が 02 時台", []step{
+			{at(21, 23, 0), "hourly", false, ""},
+			{at(22, 2, 0), "hourly", false, "new"},
+			{at(22, 3, 0), "hourly", false, "still_open"},
+			{at(22, 4, 0), "sdaily", false, "still_open"},
+		}},
+		{"ソースだけ失敗した後の run", []step{
+			{at(21, 23, 0), "hourly", false, ""},
+			{at(22, 0, 0), "hourly", false, ""},
+			{at(22, 1, 0), "hourly", true, ""},
+			{at(22, 2, 0), "hourly", false, "new"}, // 窓 [01:00, 02:00) で 23 時台を読む
+			{at(22, 3, 0), "hourly", false, "still_open"},
+			{at(22, 4, 0), "sdaily", false, "still_open"},
+		}},
+		{"日次が先に 23 時台を読んだ後の hourly", []step{
+			{at(21, 23, 0), "hourly", false, ""},
+			{at(22, 0, 0), "hourly", false, ""},
+			{at(22, 1, 0), "hourly", true, ""},
+			{at(22, 1, 30), "sdaily", false, "new"},
+			{at(22, 2, 0), "hourly", false, "still_open"},
+			{at(22, 3, 0), "hourly", false, "still_open"},
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarnessWith(t, activitySource, multiProfiles+`  user_inactive_access:
+    sources: [web]
+    states: [withdrawn]
+`)
+			h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "1", "rl_user_lines", "1", "rl_kind_user", "1000")))
+			h.logs.On("as a_n,", cwlogstest.Response{Rows: multiHits("90", 23, "", "10.1.0.1", "10.2.0.1", "10.3.0.1", "10.4.0.1", "10.5.0.1")})
+			e := h.open(t)
+			if _, _, err := e.st.TouchUsers(t.Context(), "web", "2026-10-01", []string{"user:90"}, ""); err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range c.steps {
+				h.now = s.now
+				h.logs.StartErr = nil
+				if s.fail {
+					h.logs.StartErr = errors.New("simulated failure")
+				}
+				r, err := e.Run(context.Background(), s.profile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := ""
+				// 開いたままの指摘は still_open (窓の前に知らせたもの) か already_reported (同じ窓の中で先に知らせたもの) に入る。どちらも知らせない
+				for class, l := range map[string][]report.Finding{"new": r.Report.Findings.New, "changed": r.Report.Findings.Changed, "recurred": r.Report.Findings.Recurred,
+					"still_open": append(r.Report.Findings.StillOpen, r.Report.AlreadyReported...)} {
+					for _, f := range l {
+						if f.Key == key {
+							got = class
+						}
+					}
+				}
+				if got != s.want {
+					t.Fatalf("%s %s: %q, want %q", s.now.Format("15:04"), s.profile, got, s.want)
+				}
+			}
+		})
 	}
 }

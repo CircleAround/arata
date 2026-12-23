@@ -73,7 +73,7 @@ type signupSeenID struct {
 }
 
 func (c SignupWAFRisk) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
-	dates := windowDates(w)
+	dates := hourlyDates(w) // hourly はいつも前の日も評価する (ADR 0147)
 	if len(dates) == 0 || c.Disabled() != "" {
 		return nil, nil
 	}

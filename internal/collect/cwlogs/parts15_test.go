@@ -231,3 +231,30 @@ func TestCollectClientMixQuarterPartsSameDayValues(t *testing.T) {
 		t.Errorf("日の値の数: 15 分 %d、1 時間 %d", len(quarter), len(hour))
 	}
 }
+
+// 前の日に部品が 1 つでもあれば、その日の欠けた時も埋める (ADR 0147。ソースだけ失敗した後の run は窓が次の日から始まる)。
+// 部品の無い前の日 (読み始める前の日) は読まない。
+func TestCollectPartsFillPrevDay(t *testing.T) {
+	sim := &cwlogstest.Sim{Events: signupEvents()}
+	parts := &memParts{}
+	at := time.Date(2026, 10, 21, 22, 3, 0, 0, time.UTC)
+	col, _ := signupCollector(t, sim, parts, at)
+	if err := col.Collect(t.Context(), collect.Window{From: at.Add(-time.Hour), To: at}, &sinkRecorder{}); err != nil {
+		t.Fatal(err)
+	}
+	at = time.Date(2026, 10, 22, 2, 3, 0, 0, time.UTC)
+	col, f := signupCollector(t, sim, parts, at) // 窓は次の日の 01:03 から
+	if err := col.Collect(t.Context(), collect.Window{From: at.Add(-time.Hour), To: at}, &sinkRecorder{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := partStarts(f, "as "+signupHits); strings.Join(got, ",") != "21:00,22:00,23:00,00:00" {
+		t.Fatalf("前の日の欠けた時: %v", got)
+	}
+	col, f = signupCollector(t, sim, &memParts{}, at) // 部品の無い前の日
+	if err := col.Collect(t.Context(), collect.Window{From: at.Add(-time.Hour), To: at}, &sinkRecorder{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := partStarts(f, "as "+signupHits); strings.Join(got, ",") != "00:00" {
+		t.Fatalf("部品の無い前の日は読まない: %v", got)
+	}
+}

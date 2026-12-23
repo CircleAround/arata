@@ -176,7 +176,8 @@ func (c UserWatch) foreign(h *watchHour) []string {
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (弱い所、切れた時、国を引けない送り元の数、国の表の有無と古さ) を添えて返す (Noter)。
 func (c UserWatch) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
+	// hourly はいつも前の日も評価する (ADR 0147)。注記は窓の日だけ (own)
+	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || !c.Config.Enabled() {
 		return nil, nil, nil
 	}
@@ -217,8 +218,8 @@ func (c UserWatch) EvaluateWithNotes(ctx context.Context, q store.Query, w colle
 			}
 		}
 	}
-	actions, actionNotes := c.evaluateActions(d, wd, dates)
-	return append(obs, actions...), append(c.notes(d, dates, w), actionNotes...), nil
+	actions, actionNotes := c.evaluateActions(d, wd, dates, own)
+	return append(obs, actions...), append(c.notes(d, own, w), actionNotes...), nil
 }
 
 func (c UserWatch) observe(u config.UserWatchUser, date, kind string, over map[string]watchHour) Observation {
@@ -268,7 +269,8 @@ func (c UserWatch) observe(u config.UserWatchUser, date, kind string, over map[s
 }
 
 // notes は coverage.notes の注記 (ADR 0144 の 4 節)。
-func (c UserWatch) notes(d *watchData, dates []string, w collect.Window) []string {
+// 注記は own の日だけ (hourly が足した前の日の注記は、その日の run が出した。ADR 0147)。
+func (c UserWatch) notes(d *watchData, own map[string]bool, w collect.Window) []string {
 	var out []string
 	note := func(format string, a ...any) { out = append(out, userWatchName+": "+fmt.Sprintf(format, a...)) }
 	if c.Config.CountsWAF() {
@@ -287,14 +289,17 @@ func (c UserWatch) notes(d *watchData, dates []string, w collect.Window) []strin
 		}
 	}
 	var sources, unknown float64
-	for _, h := range d.hours {
+	for k, h := range d.hours {
+		if !own[k.date] {
+			continue
+		}
 		sources += h.Sources
 		unknown += h.UnknownSources
 	}
 	if sources > 0 {
 		note("国を引けない送り元 %.0f / 送り元の全体 %.0f (時ごとの延べ。国を引けない送り元は国外にしていない。割合が多いと国外を見落とす)", unknown, sources)
 	}
-	for _, date := range dates {
+	for _, date := range sortedMapKeys(own) {
 		var cut []string
 		for _, h := range hoursOfDay {
 			if d.read[date][h] {

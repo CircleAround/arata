@@ -223,8 +223,8 @@ type xSource struct {
 }
 
 // addSignals は R・N・D の候補に X を足し、報告する組の観測を obs に足す (同じ利用者・同じ日の S にはまとめる)。
-// 返す combos はソース → X を足した組 → 窓の中の日の和 (coverage.notes)。
-func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List, dates []string, obs []Observation) ([]Observation, map[string]map[string]float64, error) {
+// 返す combos はソース → X を足した組 → 窓の中の日の和 (coverage.notes)。数えるのは own の日だけ (hourly が足した前の日は数えない。ADR 0147)。
+func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List, dates []string, own map[string]bool, obs []Observation) ([]Observation, map[string]map[string]float64, error) {
 	cands, resetMany, err := c.candidates(ctx, q, dates)
 	if err != nil {
 		return nil, nil, err
@@ -342,10 +342,16 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 			}
 			flags["X"] = len(x) > 0
 			combo := strings.Join(orderedSignals(flags), "+")
-			if combos[v.source] == nil {
-				combos[v.source] = map[string]float64{}
+			count := func(k string) {
+				if !own[date] {
+					return
+				}
+				if combos[v.source] == nil {
+					combos[v.source] = map[string]float64{}
+				}
+				combos[v.source][k]++
 			}
-			combos[v.source][combo]++
+			count(combo)
 			// 印と重さ (ADR 0107)
 			marks := map[string]string{}
 			switch {
@@ -430,10 +436,7 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 						rMarks[markSensitiveAfter] = strengthWeak
 					}
 				}
-				if combos[v.source] == nil {
-					combos[v.source] = map[string]float64{}
-				}
-				combos[v.source][flowNotePrefix+owner]++
+				count(flowNotePrefix + owner)
 			}
 			var rSev, sev Severity
 			if flags["R"] {
@@ -452,15 +455,17 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 			if sev == "" {
 				continue
 			}
-			if marked[v.source] == nil {
-				marked[v.source] = map[string]float64{}
-			}
 			shown := marks
 			if flags["R"] && rSev != "" {
 				shown = rMarks // R の組を報告するときは、本人の形で下げた後の印を見せる
 			}
-			for name, st := range shown {
-				marked[v.source][name+"="+st]++
+			if own[date] {
+				if marked[v.source] == nil {
+					marked[v.source] = map[string]float64{}
+				}
+				for name, st := range shown {
+					marked[v.source][name+"="+st]++
+				}
 			}
 			o := c.observeSignals(user, date, flags, v, x, sev, shown)
 			if rSev != "" {

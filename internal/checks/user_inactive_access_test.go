@@ -31,7 +31,7 @@ func TestUserInactiveAccess(t *testing.T) {
 	putInactive(m, "2026-10-20", "app", "user:51", "locked", "198.51.100.9", 1, 0, at(20, 3))      // 別の日は別の finding
 	putInactive(m, "2026-10-21", "app", "user:52", "withdrawn", "", 1, 1, at(21, 4))               // 送り元の読めない要求
 	putInactive(m, "2026-10-21", "other", "user:60", "withdrawn", "198.51.100.1", 9, 9, at(21, 4)) // sources に無いソース
-	putInactive(m, "2026-10-19", "app", "user:61", "withdrawn", "198.51.100.1", 9, 9, at(19, 4))   // 窓の外
+	putInactive(m, "2026-10-18", "app", "user:61", "withdrawn", "198.51.100.1", 9, 9, at(18, 4))   // 窓の外 (hourly は窓の前の日 10-19 まで見る。ADR 0147)
 	// 同じ利用者に 2 つのソース・2 つの state: 1 つの finding にまとめる
 	putInactive(m, "2026-10-21", "app2", "user:50", "locked", "198.51.100.6", 1, 0, at(21, 1))
 	// state ごとの数: states にも ignore_states にも無い値は、値ごと・日ごとに medium
