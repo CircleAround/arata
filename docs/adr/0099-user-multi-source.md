@@ -268,3 +268,13 @@ retention:
 - 2026-12-17 (ADR 0129): `high_countries` と `high_orgs` を書いた設定だけ、3 節の「国は使わない」、4 節の「medium・low は持たない」、6 節の「クラウドは重大度を変えない」を置き換える
   (high を送り元の会社・国・クラウド・Tor で絞り、どれにも当たらなければ medium)。書かなければ、この ADR のまま。7 節の「利用者と IP の組を持たない」は、判定の材料として 3 日だけ別の表に持つ形に広げた
 - 2026-12-17 (ADR 0131): `multi_source_ips`・`multi_source_ip_requests`・`multi_source_ip_passed` は、`metrics` と raw でなく期限のある表 `user_ip_metrics` に置く。判定は変えない
+- 2026-12-23 (印が N だけの critical。確かめる担当の確認で開発リードの判断): 4 節の critical の印 (d) 乗っ取りの印 (R・N・D) のうち、**N だけ** (R・D・state・作ったばかりが無い) のときは、
+  それだけでは critical の理由にしない。正規の利用者がブラウザーの自動操作で家庭用の回線を数分ごとに替える形で、N だけの critical が実際に出たため。ただし N は Cookie の盗用でも同じ形になるので、**鳴らなくはしない**
+  - N だけのときの重大度は high。組織と国 (ADR 0129) の判定でも medium に下げない (high が下限)
+  - N だけでも、次の**重なり**があれば今までどおり critical: (1) 組織と国の判定で high に当たった送り元 (`high_countries` の外の国・`high_orgs`・クラウド・Tor・ホスティング。設定に無いものは見ない)。
+    (2) 同じ日のその利用者の、口座・メール・パスワード・リンク・アカウントの変更 (`after_reset` の `email_change`・`password_change`・`link_change`・`account_update`。材料は A の部品の行)。
+    `account_update` は名前などの変更も含む入口なので、知らせには「名前などの変更も含む」と出し、読む人が名前だけの変更かを次に確かめられるようにする
+  - 重なりは、広い送り元の数が届いた時だけでなく、**同じ日のその後の時**も見る。後から変更が起きたら、同じ Key のまま high から critical に上げ、もう一度知らせる (重大度が上がった finding の再報告。乗っ取りでは入ってからしばらくして変更することが多い)
+  - data に `corroboration` (重なった印の名前の一覧。無ければ空) を出す。summary に重なった印を書く
+  - テストで、組み合わせごとに「印が重なれば今までどおり critical」(N+R・N+D・N+state・N+作ったばかり・N+国外・N+ホスティング・N+各変更) と、N だけで high より下がらないこと、後の時の変更で critical に上がることを固定する
+  - 決定の形 (critical は critical_wide と印の組) は変わらないので、新しい ADR は作らない
