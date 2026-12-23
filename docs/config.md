@@ -34,7 +34,7 @@
 | `retention` | 節 | 中の項目による | ストアの保持の期間 |
 | `ip_list` | 節 | 怪しい IP の一覧を作らない | 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ。報告と通知には IP を出さない |
 | `ip_ranges` | 文字列 | 引かない (data に cloud を添えず、クラウド・中継・Tor の出口を見分けない) | クラウドの事業者などの IP の範囲のファイル (arata ipranges build の出力。ADR 0095)。相対パスはこの設定ファイルから |
-| `ip_orgs` | 文字列 | 引かない (user_multi_source は high を絞らない) | IP の組織 (会社名) と国の表 (arata iporgs build の出力。ADR 0129)。相対パスはこの設定ファイルから |
+| `ip_orgs` | 文字列 | 引かない (user_multi_source は high を絞らない。user_watch は国外を判定できない) | IP の組織 (会社名) と国の表 (arata iporgs build の出力。ADR 0129)。相対パスはこの設定ファイルから |
 | `checks` | 節 (チェックごと) | 中の項目による | チェックの条件と閾値。すべてのプロファイルに効く。ここに書いてもチェックは実行されない (実行するものは profiles に書く) |
 
 ## 節の一覧
@@ -81,6 +81,7 @@
 | [signup_waf](#signup_waf) | `checks.signup_waf` | WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない |
 | [signup_waf_risk](#signup_waf_risk) | `checks.signup_waf_risk` | signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106) |
 | [login_waf_risk](#login_waf_risk) | `checks.login_waf_risk` | login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140) |
+| [user_watch](#user_watch) | `checks.user_watch` | user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144) |
 | [credential_hygiene](#credential_hygiene) | `checks.credential_hygiene` | credential_hygiene (認証情報の衛生) の閾値 |
 | [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
 | [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
@@ -883,6 +884,22 @@ login_waf_risk (漏れたパスワードの印の付いたログインの成功�
 | `withdraw_min` | 整数 (1 以上) | 既定 `4` | 同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる) |
 | `account_update_severity` | `low` / `medium` / `high` | labels と login_paths を書いたら誤り (必須) | アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `medium` |
 | `max_logins_per_day` | 整数 (1〜100000) | 既定 `5000` | 1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す |
+
+## user_watch
+
+user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144)。
+
+`checks.user_watch:` の下。判定のパラメータは `profiles.<名前>.overrides.user_watch` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `users` | 節の並び (20 個まで) | 判定しない | 見張る利用者 (例 [{ user: 'admin:1001', max_requests: 2000 }])。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) が要る。空なら判定しない。集計条件 |
+| `users[].user` | 文字列 (形 `^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$`) | **必須** | 利用者 (&lt;種類&gt;:&lt;ID&gt;。例 admin:1001)。アプリの actor の行の kind と id |
+| `users[].max_requests` | 整数 (1 以上) | **必須** | 1 時間の要求の数がこれを超えたら知らせる。普段の量を数えて、利用者ごとに書く |
+| `users[].max_writes` | 整数 (0 以上) | 数えるだけで知らせない | 1 時間の通った書き込み (POST・PUT・PATCH・DELETE の 2xx・3xx) の数がこれを超えたら知らせる (0 なら 1 件でも)。user_inactive_access.after_reset を書いたソースが要る |
+| `severity` | `medium` / `high` | users を書いたら誤り (必須) | max_requests・max_writes を超えたときの重大度 (medium・high)。上げも下げもしない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `high` |
+| `countries` | 文字列 (形 `^[A-Z]{2}$`) の並び (50 個まで) | users を書いたら誤り (必須) | ふだんの国 (2 文字の大文字。例 [JP])。送り元の国がこれ以外なら国外として、1 件から知らせる。国を引けない送り元は国外にせず、分からない数として出す。国は ip_orgs の表で引く |
+| `foreign_severity` | `medium` / `high` | users を書いたら誤り (必須) | 国外の送り元からの要求の重大度 (medium・high)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `high` |
 
 ## credential_hygiene
 
