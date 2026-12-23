@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -14,12 +13,6 @@ import (
 
 	"github.com/CircleAround/arata/internal/collect"
 )
-
-// hourlyDatesPending は、まだ hourlyDates に移していない hourly のチェックの型 (ADR 0147。移したら消す。移していないのに消すと落ちる)。
-var hourlyDatesPending = []string{
-	"AccountSuspension", "ClientMismatch", "DestFanout", "EndpointDeniedSpike", "EndpointErrorSpike", "OIDCAssumeRole",
-	"TrapHit", "WAFCollateral", "WAFLabelSpike", "WAFRuleShift",
-}
 
 // windowDatesAllowed は、hourly のチェックから windowDates に届いてよい関数 (注記だけに使う日・helper そのもの)。ここで辿るのをやめる。
 var windowDatesAllowed = map[string]bool{
@@ -118,23 +111,15 @@ func TestHourlyChecksUseHourlyDates(t *testing.T) {
 		}
 		return false
 	}
-	var bad, done []string
+	var bad []string
 	for typ := range hourly {
-		pending := slices.Contains(hourlyDatesPending, typ)
-		switch r := reaches(typ); {
-		case r && !pending:
+		if reaches(typ) {
 			bad = append(bad, typ)
-		case !r && pending:
-			done = append(done, typ)
 		}
 	}
 	sort.Strings(bad)
-	sort.Strings(done)
 	if len(bad) > 0 {
 		t.Errorf("hourly のチェックが windowDates で日を決めている (hourlyDates を使う。ADR 0147): %v", bad)
-	}
-	if len(done) > 0 {
-		t.Errorf("hourlyDates に移したチェックを hourlyDatesPending から消す: %v", done)
 	}
 }
 

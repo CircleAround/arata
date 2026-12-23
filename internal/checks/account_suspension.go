@@ -79,7 +79,8 @@ type suspensionInput struct {
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (急増の平常帯の蓄積待ち) を添えて返す (Noter)。
 func (c AccountSuspension) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
+	// hourly はいつも前の日も評価する (ADR 0147)。注記は窓の日だけ (own)
+	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || len(c.Config.Sources) == 0 {
 		return nil, nil, nil
 	}
@@ -99,7 +100,7 @@ func (c AccountSuspension) EvaluateWithNotes(ctx context.Context, q store.Query,
 			}
 		}
 		if withData < b.MinBaselineDays {
-			if hasLock(in.hours[d]) {
+			if hasLock(in.hours[d]) && own[d] {
 				notes = append(notes, fmt.Sprintf("%s: %s の凍結の急増は平常帯の蓄積待ち (凍結の行を読んだ日 %d / %d。あと %d 日)", accountSuspensionName, d, withData, b.MinBaselineDays, b.MinBaselineDays-withData))
 			}
 		} else {

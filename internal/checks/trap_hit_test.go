@@ -38,7 +38,7 @@ func TestTrapHit(t *testing.T) {
 	putTrap(m, "2026-10-21", "web", "192.0.2.50", map[string]float64{"other|hidden_field|form": 1}, nil, trapAt(21, 4, 0), trapAt(21, 4, 0))
 	putTrap(m, "2026-10-20", "web", "198.51.100.7", map[string]float64{"record|hidden_field|form": 1}, nil, trapAt(20, 5, 0), trapAt(20, 5, 0)) // 別の日は別の finding
 	putTrap(m, "2026-10-21", "web", "203.0.113.5", map[string]float64{"lock|fake_admin|path": 9}, nil, trapAt(21, 4, 0), trapAt(21, 4, 0))      // source_ips は数えない
-	putTrap(m, "2026-10-19", "web", "198.51.100.9", map[string]float64{"lock|fake_admin|path": 1}, nil, trapAt(19, 4, 0), trapAt(19, 4, 0))     // 窓の外
+	putTrap(m, "2026-10-18", "web", "198.51.100.9", map[string]float64{"lock|fake_admin|path": 1}, nil, trapAt(18, 4, 0), trapAt(18, 4, 0))     // 窓の外 (hourly は窓の前の日 10-19 まで見る。ADR 0147)
 	putTrap(m, "2026-10-21", "other", "198.51.100.10", map[string]float64{"lock|fake_admin|path": 1}, nil, trapAt(21, 4, 0), trapAt(21, 4, 0))  // sources に無いソース
 
 	obs := evaluate(t, TrapHit{Config: config.TrapHit{Sources: []string{"web"}}}, st, appAllowlist(t))

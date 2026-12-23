@@ -73,12 +73,13 @@ func (c EndpointDeniedSpike) params() spikeParams {
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (平常帯の蓄積待ち) を添えて返す (Noter)。
 func (c EndpointDeniedSpike) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
+	// hourly はいつも前の日も評価する (ADR 0147)。注記は窓の日だけ (r.own)
+	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || c.Disabled() != "" {
 		return nil, nil, nil
 	}
 	p := c.params()
-	r := newSpikeRange(dates, p.baselineDays)
+	r := newSpikeRange(dates, own, p.baselineDays)
 	in, err := c.spec().load(ctx, q, addDays(r.rebuild, -p.baselineDays), r.last())
 	if err != nil {
 		return nil, nil, err
@@ -98,7 +99,7 @@ func (c EndpointDeniedSpike) EvaluateWithNotes(ctx context.Context, q store.Quer
 				return spikeHit{}, false
 			}
 			if b.days < p.minBaselineDays {
-				if note := spikeWaiting(endpointDeniedSpikeName, day, src, group, b.days, p.minBaselineDays); r.eval[day] && !slices.Contains(notes, note) {
+				if note := spikeWaiting(endpointDeniedSpikeName, day, src, group, b.days, p.minBaselineDays); r.own[day] && !slices.Contains(notes, note) {
 					notes = append(notes, note)
 				}
 				return spikeHit{}, false

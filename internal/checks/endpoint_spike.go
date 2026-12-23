@@ -332,11 +332,12 @@ type spikeDayTotal struct{ n, median, sources float64 }
 type spikeRange struct {
 	dates          []string
 	eval           map[string]bool
+	own            map[string]bool // 注記を出す日 (窓の日。hourly が足した前の日は出さない。ADR 0147)
 	first, rebuild string
 }
 
-func newSpikeRange(dates []string, baselineDays int) spikeRange {
-	r := spikeRange{dates: dates, eval: map[string]bool{}, first: addDays(dates[0], -1)}
+func newSpikeRange(dates []string, own map[string]bool, baselineDays int) spikeRange {
+	r := spikeRange{dates: dates, eval: map[string]bool{}, own: own, first: addDays(dates[0], -1)}
 	r.rebuild = addDays(r.first, -2*baselineDays)
 	for _, d := range dates {
 		r.eval[d] = true

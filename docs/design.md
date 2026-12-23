@@ -1316,7 +1316,7 @@ From = min(now - window, 前回の window_to) として、cron の遅延・欠�
 - 決定 (ADR 0147): 日の値を読む hourly のチェックは、評価する日を `hourlyDates` で決め、いつも前の日も評価する (前の日の終わりの時は次の日の run が収集するため。
   ソースだけの失敗・run の抜けや遅れ・別のプロファイルが先に読んだ場合も、次の hourly の run が評価する)。時の部品の読みは、前の日に部品が 1 つでもあれば、その日の欠けた時も埋める。
   二重に知らせないのは差分判定 (開いている finding は still_open、resolve 済みで証拠が覆われれば settled)。resolve 済みの前の日の finding は、毎回 `summary.settled_seen` に数えられる。
-  前の日の注記 (coverage.notes) は出さない。24 時間を超えて遅れた前の日の時は日次が知らせる。`windowDates` で日を決める hourly のチェックはテストが落とす
+  前の日の注記 (coverage.notes) は出さない。24 時間を超えて遅れた前の日の時は日次が知らせる。`windowDates` で日を決める hourly のチェックはテストが落とす (今は全部の hourly のチェックが `hourlyDates` を使う)
 - `init` のチャンクは取り込み済みの過去の日を続けて引くので再走査しない。窓の終わり (init の実行時刻) 側の遅れたイベントは、次の run の再走査が拾う
   (ベースラインではなく unknown として入るので、init 直前の主体が new_principal になることがある)。`collect` も再走査しない。
 - 代替案の「To を now - ingest_delay にずらす」は採らない (hourly の検知が常に遅延分遅れる。ADR 0013)。

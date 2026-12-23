@@ -7,9 +7,11 @@ import (
 
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/store"
 )
 
+// 材料を置きやすいチェック (乗っ取りの印・ログイン・登録・見張り・罠・宛先) で確かめる。ほかは TestHourlyChecksUseHourlyDates が日の決め方を止める。
 // hourly のチェックは、次の日の run (窓が次の日の中) でも前の日の値を評価する (ADR 0147)。値はすべて架空。
 // 0 時台の run (再走査が前の日の 23 時から) と、02 時台の run (窓も再走査も次の日の中) の両方で、前の日 (10-21) の観測を返す。
 func TestHourlyChecksEvaluatePrevDay(t *testing.T) {
@@ -68,6 +70,20 @@ func TestHourlyChecksEvaluatePrevDay(t *testing.T) {
 			m.watch("web", watchAdmin+"|23|requests", 1)
 			m.watch("web", watchAdmin+"|23|US", 1)
 			obs, _, err := watchCheck().EvaluateWithNotes(context.Background(), m.st, w, appAllowlist(t))
+			must(t, err)
+			return obs
+		}},
+		{"trap_hit", "ip|198.51.100.7|2026-10-21", func(t *testing.T, w collect.Window) []Observation {
+			st := newStore(t)
+			putTrap(metricSeed{st, t}, "2026-10-21", "web", "198.51.100.7", map[string]float64{"lock|fake_admin|path": 1}, nil, at(21, 23), at(21, 23))
+			obs, err := TrapHit{Config: config.TrapHit{Sources: []string{"web"}}}.Evaluate(t.Context(), st, w, appAllowlist(t))
+			must(t, err)
+			return obs
+		}},
+		{"dest_fanout", "192.0.2.201|2026-10-21", func(t *testing.T, w collect.Window) []Observation {
+			st := newStore(t)
+			putDest(metricSeed{st, t}, "2026-10-21", "app", "192.0.2.201", 7, at(21, 23), 9, nil)
+			obs, _, err := DestFanout{Config: destConfig("app")}.EvaluateWithNotes(t.Context(), st, w, strengthAllowlist(t))
 			must(t, err)
 			return obs
 		}},

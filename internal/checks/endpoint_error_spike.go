@@ -96,11 +96,12 @@ type errorSeries struct {
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (平常帯の蓄積待ち、行の上限) を添えて返す (Noter)。
 func (c EndpointErrorSpike) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
+	// hourly はいつも前の日も評価する (ADR 0147)。注記は窓の日だけ (r.own)
+	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || c.Disabled() != "" {
 		return nil, nil, nil
 	}
-	r := newSpikeRange(dates, c.Config.BaselineDays)
+	r := newSpikeRange(dates, own, c.Config.BaselineDays)
 	in, err := c.spec().load(ctx, q, addDays(r.rebuild, -c.Config.BaselineDays), r.last())
 	if err != nil {
 		return nil, nil, err
@@ -116,7 +117,7 @@ func (c EndpointErrorSpike) EvaluateWithNotes(ctx context.Context, q store.Query
 	sort.Strings(sources)
 	for _, src := range sources {
 		for _, d := range dates {
-			if in.truncated[src][d] {
+			if in.truncated[src][d] && own[d] {
 				note(fmt.Sprintf("%s: %s の %s は行の上限に当たった部品がある (5xx の件数と送り元の数は下限)", endpointErrorSpikeName, d, src))
 			}
 		}
@@ -139,7 +140,7 @@ func (c EndpointErrorSpike) judge(src, group string, r spikeRange, in *spikeInpu
 	hits := j.windowHits(r, func(day string, start time.Time, v spikeWin, b spikeBand) (spikeHit, bool) {
 		h := spikeHit{group: group, start: start, v: v, band: b, sev: Medium}
 		waiting := func(what string, have int) {
-			if r.eval[day] {
+			if r.own[day] {
 				note(spikeWaiting(endpointErrorSpikeName, day, src, what, have, p.minBaselineDays))
 			}
 		}
