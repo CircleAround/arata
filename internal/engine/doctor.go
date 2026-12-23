@@ -546,6 +546,7 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 		d.wafResources(ctx, src)
 		d.wafLabels(ctx, src)
 		d.wafCookies(src)
+		d.wafExcludeRules(ctx, src)
 		if c.ClientCovered() {
 			d.clientShare(ctx, src, c)
 		}

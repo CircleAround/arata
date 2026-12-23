@@ -11,14 +11,16 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
   - `session`: ログイン中らしい要求 (`session.lines` の名前)。止めた・出した要求そのものが、セッションの Cookie を持っていたかで推定する (`estimated: true`)
 - 時の数: `BLOCK` は止めた要求の数。CAPTCHA・Challenge は、`endpoint` と `session` では**出した送り元のうち、同じ日・同じ WebACL・同じメソッドとパス・同じ種類のトークンが、次の時の終わりまでに受理されなかった送り元の数**
   (解いて通った人は巻き添えと言えない)。`label` では**出した数** (送り元の軸が無く、解いたかを結べない。確かめ済みのクローラーは CAPTCHA を解かない)。`COUNT` と `ALLOW` は数えない
+- `label` の行に `exclude_rules` (終了ルールの名前の完全一致。最大 10) を書けば、そのルールで止めた・出した要求はそのラベルの数に入れない (ADR 0142 の追記)。
+  わざと制限をかけている確かめ済みのクローラーなどを巻き添えに数えないため。名前は WebACL をまたいで当てる。除いた数は `excluded` に出し、見えなくはしない
 - 鳴らす線: `endpoint` と `label` は時の数が `min_count` (既定 1) 以上。`session` の行は `min_count` (要求の数) か `min_ips` (止めた送り元と解けなかった送り元を合わせた異なりの数) のどちらかを超えたら
 - CAPTCHA・Challenge は、解くのを待つため**次の時を読み終えてから**数える (知らせは `BLOCK` より 1 時間遅い)。待つ間は `BLOCK` だけで判定し、`by_hour` に `challenge_pending: true` が付く。
   その後に解いた送り元は取り消さず、`solved_later_ips` に出す。23 時はその日のうちに次の時が無いので待たない (日をまたいだ受理は結ばない)
 - 材料は、時の単位で読む (`collect: hourly`) wafv2 のソースの日の値 `waf_collateral_endpoint*`・`waf_collateral_session*` (key は `<名前>|<action>|<終了ルール>|<時>`)、
-  `waf_collateral_session_hour_ips`・`_block_ips` (key は `<行>|<時>`)、`waf_label_action_hour` (key は `<WebACL>|<ラベル>|<action>|<時>`)、読み終えた時の印 `waf_collateral_hours_read`。
+  `waf_collateral_session_hour_ips`・`_block_ips` (key は `<行>|<時>`)、`waf_label_action_hour` (key は `<WebACL>|<ラベル>|<action>|<時>`)、`exclude_rules` の除く分の `waf_label_rule_hour` (key は `<WebACL>|<ラベル>|<action>|<終了ルール>|<時>`。この値の無い日は除かずに数える)、読み終えた時の印 `waf_collateral_hours_read`。
   Logs Insights の本数と範囲は変わらない (`session` を書くと、`waf_blocks`・`waf_challenges` に印の列が 1 つ増える)
-- data: `kind`・`name`・`date`・`hours` (鳴らした時)・`by_hour` (時ごとの `count` (判定に使った数)・`blocked`・`blocked_ips`・`issued`・`issued_ips`・`solved_ips`・`unsolved_ips`・`solved_later_ips`・`ips` (session)・`actions`・`rules` (終了ルール)・`challenge_pending`・`lower_bound` (行数の上限で切れた時。数は下限))。
-  `endpoint` は `methods`・`path`、`label` は `counted: issued`、`session` は `estimated: true`・`match`・`countries`・`rules`・`min_count`・`min_ips`。送り元の値は出さない (件数だけ)
+- data: `kind`・`name`・`date`・`hours` (鳴らした時)・`by_hour` (時ごとの `count` (判定に使った数)・`blocked`・`blocked_ips`・`issued`・`issued_ips`・`solved_ips`・`unsolved_ips`・`solved_later_ips`・`ips` (session)・`actions`・`rules` (終了ルール)・`challenge_pending`・`lower_bound` (行数の上限で切れた時。数は下限)・`excluded` (label。`exclude_rules` で除いた数。`count` には入っていない))。
+  `endpoint` は `methods`・`path`、`label` は `counted: issued` と、`exclude_rules` を書いたときは `exclude_rules`・`excluded` (鳴らした時に除いた数の和)、`session` は `estimated: true`・`match`・`countries`・`rules`・`min_count`・`min_ips`。送り元の値は出さない (件数だけ)
 - `session` の見方 (`match`):
   - `cookie_name`: 要求の Cookie のヘッダーに `<cookie>=` があるか。ログイン中らしい要求の推定
   - `cookie_header`: Cookie のヘッダーがあるかだけ。WAF のログの設定で Cookie の値を伏せているログ用 (値を伏せても項目は残る)。「前に来たことのあるブラウザーらしい」という**弱い推定**で、ログイン中とは言えない
@@ -34,7 +36,8 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
    例 `fields @timestamp, terminatingRuleId, action, httpRequest.httpMethod, httpRequest.uri, httpRequest.country | filter action != "ALLOW" and httpRequest.uri like /^\/webhooks\/payment/ | limit 50`
    (例のパスは架空。設定の `path` に読み替える)。ヘッダーの値やクエリ文字列を報告や外部に写さない
 4. `endpoint` なら、相手の側 (外部のサービスの管理画面の送信の記録、アプリのログ) で、同じ時間に失敗・再送が起きていないかを見る。止めた要求が正規の送り元 (相手が公開している範囲) から来ているかを確かめる
-5. `label` なら、ラベルの付いた要求に、ほかのルールが当たっていないかを見る (確かめ済みのラベルを付けたうえで、後ろのルールが止めている)
+5. `label` なら、ラベルの付いた要求に、ほかのルールが当たっていないかを見る (確かめ済みのラベルを付けたうえで、後ろのルールが止めている)。
+   `exclude_rules` を書いているなら、`excluded` と coverage の注記を見る。「除かなければ鳴っていた」の注記が続くなら、除いたルールが、わざと制限をかけた相手のほかにも当たっていないかを確かめる
 6. `session` なら、`ips` と `count` を見る。少数の送り元が多く開いて量のルールに当たったのか、多くの送り元が少しずつ当たったのかで、意味が違う。
    アプリのログで、同じ時間にその画面のエラーや問い合わせが増えていないかを見る。`cookie_header` の指摘は、ログイン中の人とは限らない
 
@@ -57,7 +60,11 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
 4. **片付け**: 下の「片付け」の節
 5. **設定の修正**: 入口のメソッドやパスが広すぎる (探りまで数える) なら狭める。`session` の量のルールの行は `min_ips` を使い、`rules` を巻き添えが起きやすいルールに絞る。
    `countries` で国を絞る。Cookie の値を伏せているログでは `cookie_name` が当たらない (doctor が warn を出す) ので `cookie_header` にする。
-   パスの glob の `:id` と `*` は、正規化で `:id` にした区間 (数字・UUID) にも当たる。数字の区間を `1*` のような glob で書くと当たらない
+   パスの glob の `:id` と `*` は、正規化で `:id` にした区間 (数字・UUID) にも当たる。数字の区間を `1*` のような glob で書くと当たらない。
+   `label` で、わざと制限をかけている相手 (確かめ済みのクローラーに量のルールをかけているなど) を数えたくないなら、そのルールの名前を `exclude_rules` に書く
+   (例 `labels: [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium, exclude_rules: [crawler-limit-example] }]`。名前は架空)。
+   名前は WebACL に置いたルールの名前 (ルールグループなら WebACL に置いたグループの名前) を書く。`arata doctor` が WebACL の設定と突き合わせ (無ければ warn `waf_collateral_rules`)、
+   `run` は評価した範囲のログに 1 度も出ていない名前を coverage の注記に出す (めったに当たらないルールなら正しいこともある)
 
 ## 片付け
 
@@ -73,7 +80,7 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
 
 ## やってはいけないこと
 
-- 鳴るのを止めるために、確かめずに入口・ラベル・行を設定から外さない (巻き添えを見なくなる)
+- 鳴るのを止めるために、確かめずに入口・ラベル・行を設定から外さない (巻き添えを見なくなる)。`exclude_rules` に、巻き添えを起こしているルールそのものを書かない (直すべき巻き添えを数えなくなる)
 - `session` の指摘を「ログイン中の利用者が止まった」と言い切らない (推定。Cookie は攻撃の側も付けられる。`cookie_header` はさらに弱い)
 - Cookie の値・ヘッダーの値・送り元の IP を報告や外部の検索・評判のサービスに写さない
 - WAF のルールの変更を LLM が実行しない

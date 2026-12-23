@@ -209,6 +209,7 @@ waf_collateral_session_hour_ips
 waf_collateral_session_block_ips
 waf_collateral_hours_read
 waf_label_action_hour
+waf_label_rule_hour
 waf_rule_count_match_listed
 waf_rule_count_match_suspect
 login_waf_posts

@@ -31,6 +31,16 @@ import (
 //   - 重大度は設定に書いた値のまま。endpoints と labels は min_count、session の行は min_count (要求の数) か min_ips (送り元の数) のどちらかを超えたら
 //   - 送り元の値そのものは data に出さない (件数だけ)。ログ由来の終了ルールの名前は形を確かめて写す (合わなければ OTHER)
 //
+// 決定 (ADR 0142 の追記。labels[].exclude_rules):
+//   - そのルールが終了ルールの行は、そのラベルの数に入れない。材料は waf_label_rule_hour (終了ルールを軸に持つ時の値)。クエリの文は変えない。
+//     waf_label_action_hour の数から、終了ルールの値の除く分を action ごとに引く (ラベルの数を超えては引かない。ログ由来の値を信用しない)。
+//     終了ルールの値の無い日 (この版より前に読んだ日) は、除かずに数える
+//   - ルール名は完全一致で、WebACL をまたいで名前だけで当てる。書かなければ今までどおり
+//   - 除いた数は by_hour の excluded と、data の excluded (鳴らした時の和) に出す。除かなければ鳴っていた時 (除いた後の数で判定が変わった時) は
+//     coverage の注記に出す (除きすぎに気づけるように)
+//   - 評価する範囲の waf_lines (waf_rule_hour) に 1 度も出ていない名前は coverage の注記に出す。重大度は付けない (めったに当たらないルールもある)。
+//     その範囲の waf_lines を 1 時も読み終えていなければ (waf_rule_hours_read が無い) 言わない
+//
 // 決定 (実装): wafv2 のソースが 2 つ以上あるときは、ソースごとに次の時を読み終えたかを見て、数を足す (送り元の数も足す。異なりの数ではない)。
 type WAFCollateral struct {
 	Config config.WAFCollateral
@@ -64,6 +74,7 @@ type collHour struct {
 	SolvedIPs      float64            `json:"solved_ips,omitempty"`  // 出した送り元のうち、次の時の終わりまでに解いた数
 	UnsolvedIPs    float64            `json:"unsolved_ips,omitempty"`
 	SolvedLaterIPs float64            `json:"solved_later_ips,omitempty"`  // 解けなかったに数えた送り元のうち、その日の後で解いた数 (取り消さない)
+	Excluded       float64            `json:"excluded,omitempty"`          // label: exclude_rules の終了ルールで除いた数 (Count には入っていない)
 	IPs            float64            `json:"ips,omitempty"`               // session: 止めた送り元と解けなかった送り元の異なりの数 (min_ips に比べる)
 	Actions        map[string]float64 `json:"actions,omitempty"`           // action ごとの要求の数
 	Rules          []string           `json:"rules,omitempty"`             // 終了ルール
@@ -166,6 +177,26 @@ func (c WAFCollateral) load(ctx context.Context, q store.Query, from, to string)
 	for _, l := range c.Config.Labels {
 		labels[l.Label] = true
 	}
+	excludes := map[string]config.WAFCollateralLabel{}
+	for _, l := range c.Config.Labels {
+		if len(l.ExcludeRules) > 0 {
+			excludes[l.Label] = l
+		}
+	}
+	if len(excludes) > 0 {
+		if err := get(cwlogs.MetricWAFLabelRuleHour, func(m record.Metric) {
+			// <WebACL>|<ラベル>|<action>|<終了ルール>|<時>
+			p := strings.Split(m.Key, "|")
+			if len(p) != 5 || !slices.Contains(collActions, p[2]) || !validHour(p[4]) {
+				return
+			}
+			if l, ok := excludes[p[1]]; ok && l.Excludes(p[3]) {
+				in.add(labelExcluded+p[1], collSlot{m.Source, m.Date, p[4]}, p[2], p[3], func(x *collPart) { x.n += m.Value })
+			}
+		}); err != nil {
+			return nil, err
+		}
+	}
 	if err := get(cwlogs.MetricWAFLabelActionHour, func(m record.Metric) {
 		// <WebACL>|<ラベル>|<action>|<時>。ラベルの名前に | は無い (設定の形)
 		p := strings.Split(m.Key, "|")
@@ -196,6 +227,9 @@ func (c WAFCollateral) load(ctx context.Context, q store.Query, from, to string)
 	}
 	return in, nil
 }
+
+// labelExcluded は、ラベルの数から除く分 (exclude_rules の終了ルールの行) を置く対象の頭。
+const labelExcluded = "label-excluded|"
 
 func (in *collInput) add(target string, at collSlot, action, rule string, fn func(*collPart)) {
 	if in.parts[target] == nil {
@@ -240,11 +274,30 @@ func (c WAFCollateral) hour(in *collInput, target, d, h string) (out collHour, f
 			out.LowerBound = true
 		}
 		ready := in.ready(src, d, h)
+		// 除く分 (label の exclude_rules。action ごと)
+		var excl map[string]float64
+		if label {
+			for _, p := range in.parts[labelExcluded+strings.TrimPrefix(target, "label|")][at] {
+				if excl == nil {
+					excl = map[string]float64{}
+				}
+				excl[p.action] += p.n
+			}
+		}
 		for _, p := range in.parts[target][at] {
 			if p.n == 0 && p.ips == 0 {
 				continue
 			}
+			if e := min(excl[p.action], p.n); e > 0 {
+				// ラベルの部品は action ごとに 1 つ (終了ルールを持たない)。ラベルの数を超えては引かない
+				p.n -= e
+				excl[p.action] -= e
+				out.Excluded += e
+			}
 			found = true
+			if label && p.n == 0 {
+				continue // 全部を除いた
+			}
 			if out.Actions == nil {
 				out.Actions = map[string]float64{}
 			}
@@ -289,14 +342,25 @@ func (c WAFCollateral) hour(in *collInput, target, d, h string) (out collHour, f
 	return out, found
 }
 
-func (c WAFCollateral) Evaluate(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, error) {
+func (c WAFCollateral) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
+	obs, _, err := c.EvaluateWithNotes(ctx, q, w, al)
+	return obs, err
+}
+
+// EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (labels の exclude_rules で除かなければ鳴っていた時と、
+// 評価する範囲の waf_lines に 1 度も出ていない exclude_rules の名前。ADR 0142 の追記) を添えて返す (Noter)。
+func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
 	dates := windowDates(w)
 	if len(dates) == 0 || !c.Config.Enabled() || len(c.Sources) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	in, err := c.load(ctx, q, dates[0], dates[len(dates)-1])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	notes, err := c.unseenExcludeRules(ctx, q, dates[0], dates[len(dates)-1])
+	if err != nil {
+		return nil, nil, err
 	}
 	type target struct {
 		kind, name, sev string
@@ -310,9 +374,12 @@ func (c WAFCollateral) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 			map[string]any{"methods": e.Endpoint().MethodList(), "path": e.Path, "min_count": c.Config.MinCount}})
 	}
 	for _, l := range c.Config.Labels {
-		targets = append(targets, target{"label", l.Label, l.Severity, minCount,
-			// 出した数で数える (解いたかを結べない。確かめ済みのクローラーは CAPTCHA を解かない)
-			map[string]any{"label": l.Label, "counted": "issued", "min_count": c.Config.MinCount}})
+		// 出した数で数える (解いたかを結べない。確かめ済みのクローラーは CAPTCHA を解かない)
+		data := map[string]any{"label": l.Label, "counted": "issued", "min_count": c.Config.MinCount}
+		if len(l.ExcludeRules) > 0 {
+			data["exclude_rules"] = l.ExcludeRules
+		}
+		targets = append(targets, target{"label", l.Label, l.Severity, minCount, data})
 	}
 	s := c.Config.Session
 	for _, l := range s.Lines {
@@ -338,18 +405,91 @@ func (c WAFCollateral) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 	for _, t := range targets {
 		for _, d := range dates {
 			over := map[string]collHour{}
+			var masked []string // 除かなければ鳴っていた時
+			var maskedN float64
 			for _, h := range hoursOfDay {
 				b, ok := c.hour(in, t.kind+"|"+t.name, d, h)
-				if ok && t.hit(b) {
+				if !ok {
+					continue
+				}
+				if t.hit(b) {
 					over[h] = b
+					continue
+				}
+				if before := b; b.Excluded > 0 {
+					before.Count += b.Excluded
+					if t.hit(before) {
+						masked = append(masked, h)
+						maskedN += b.Excluded
+					}
 				}
 			}
 			if len(over) > 0 {
 				obs = append(obs, c.observe(t.kind, t.name, t.sev, d, over, t.data))
 			}
+			if len(masked) > 0 {
+				notes = append(notes, fmt.Sprintf("%s: ラベル %s の %s の時 %s は、exclude_rules で除いた数 (計 %.0f) を除かなければ鳴っていた (除きすぎていないかを確かめる)",
+					wafCollateralName, t.name, d, strings.Join(masked, "・"), maskedN))
+			}
 		}
 	}
-	return obs, nil
+	return obs, notes, nil
+}
+
+// unseenExcludeRules は、labels の exclude_rules の名前のうち、評価する範囲 [from, to] の waf_lines の終了ルール (waf_rule_hour) に
+// 1 度も出ていないものの注記。その範囲の waf_lines を 1 時も読み終えていなければ言わない (出ていないと言えない)。
+func (c WAFCollateral) unseenExcludeRules(ctx context.Context, q store.Query, from, to string) ([]string, error) {
+	var names []string
+	for _, l := range c.Config.Labels {
+		for _, r := range l.ExcludeRules {
+			if !slices.Contains(names, r) {
+				names = append(names, r)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	read := func(metric string) ([]record.Metric, error) {
+		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: metric, From: from, To: to, Sources: c.Sources})
+		if err != nil {
+			return nil, err
+		}
+		var out []record.Metric
+		for _, m := range ms {
+			if slices.Contains(c.Sources, m.Source) && m.Date >= from && m.Date <= to {
+				out = append(out, m)
+			}
+		}
+		return out, nil
+	}
+	hours, err := read(cwlogs.MetricWAFRuleHoursRead)
+	if err != nil || len(hours) == 0 {
+		return nil, err
+	}
+	rules, err := read(cwlogs.MetricWAFRuleHour)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, m := range rules {
+		// <WebACL>|<終了ルール>|<action>|<時>
+		if p := strings.Split(m.Key, "|"); len(p) == 4 && m.Value > 0 {
+			seen[p[1]] = true
+		}
+	}
+	var unseen []string
+	for _, n := range names {
+		if !seen[n] {
+			unseen = append(unseen, n)
+		}
+	}
+	if len(unseen) == 0 {
+		return nil, nil
+	}
+	sort.Strings(unseen)
+	return []string{fmt.Sprintf("%s: labels の exclude_rules の %s は、評価した範囲 (%s〜%s) の WAF のログの終了ルールに 1 度も出ていない (名前の誤りか、めったに当たらないルール。名前は arata doctor で WebACL の設定と突き合わせられる)",
+		wafCollateralName, strings.Join(unseen, ", "), from, to)}, nil
 }
 
 // collKinds は種類の言い方 (報告の文)。
@@ -364,6 +504,13 @@ func (c WAFCollateral) observe(kind, name, sev, date string, over map[string]col
 	}
 	sort.Strings(hours)
 	data := map[string]any{"kind": kind, "name": name, "date": date, "hours": hours, "by_hour": over}
+	var excluded float64
+	for _, b := range over {
+		excluded += b.Excluded
+	}
+	if excluded > 0 {
+		data["excluded"] = excluded // 鳴らした時に除いた数の和 (時ごとは by_hour の excluded)
+	}
 	for k, v := range extra {
 		data[k] = v
 	}

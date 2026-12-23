@@ -5762,6 +5762,23 @@
             "boolean"
           ],
           "minLength": 1
+        },
+        "exclude_rules": {
+          "description": "このラベルの数に入れない終了ルール (terminatingRuleId の完全一致。ルールグループなら WebACL に置いたグループの名前。例 [crawler-limit-example])。わざと制限をかけている確かめ済みのクローラーなどを巻き添えに数えない。WebACL をまたいで名前だけで当てる。除いた数は data の excluded に出し、除かなければ鳴っていた時と、評価した範囲のログに 1 度も出ていない名前は coverage の注記に出す",
+          "x-arata-unset": "どの終了ルールの行も数える",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "pattern": "^[0-9A-Za-z_-]{1,128}$"
+          },
+          "maxItems": 10
         }
       },
       "required": [

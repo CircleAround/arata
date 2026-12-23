@@ -36,7 +36,12 @@ type WAFCollateralEndpoint struct {
 type WAFCollateralLabel struct {
 	Label    string `yaml:"label" jsonschema:"required" pattern:"@wafManagedLabelPattern" desc:"ラベルの完全な名前 (awswaf: から)。waf_managed_labels.labels にあるもの"`
 	Severity string `yaml:"severity" jsonschema:"required" enum:"@WAFCollateralSeverities" desc:"報告の重大度 (medium・high)。上げも下げもしない"`
+	// ExcludeRules は、このラベルの数に入れない終了ルール (ADR 0142 の追記)。判定だけ (時の値 waf_label_rule_hour は終了ルールを軸に持つ)。
+	ExcludeRules []string `yaml:"exclude_rules,omitempty" pattern:"@wafRuleShiftName" maxItems:"@MaxWAFCollateralExcludeRules" unset:"どの終了ルールの行も数える" desc:"このラベルの数に入れない終了ルール (terminatingRuleId の完全一致。ルールグループなら WebACL に置いたグループの名前。例 [crawler-limit-example])。わざと制限をかけている確かめ済みのクローラーなどを巻き添えに数えない。WebACL をまたいで名前だけで当てる。除いた数は data の excluded に出し、除かなければ鳴っていた時と、評価した範囲のログに 1 度も出ていない名前は coverage の注記に出す"`
 }
+
+// Excludes は、終了ルール rule の行をこのラベルの数に入れないか (exclude_rules の完全一致。グループの中のルールの形 "<グループ>/<中>" は当てない)。
+func (l WAFCollateralLabel) Excludes(rule string) bool { return slices.Contains(l.ExcludeRules, rule) }
 
 // WAFCollateralSession は session (ADR 0142 の 4 節)。
 type WAFCollateralSession struct {
@@ -72,6 +77,8 @@ const (
 	MaxWAFCollateralLines     = 20
 	MaxWAFCollateralRules     = 20
 	MaxWAFCollateralCountries = 30
+	// MaxWAFCollateralExcludeRules は labels の 1 行の exclude_rules の上限 (ADR 0142 の追記)。
+	MaxWAFCollateralExcludeRules = 10
 )
 
 var (
@@ -168,6 +175,17 @@ func (w WAFCollateral) validate(managed []string) error {
 		}
 		if !slices.Contains(WAFCollateralSeverities, l.Severity) {
 			return fmt.Errorf("labels[%d]: severity %q must be medium or high (required; there is no default)", i, l.Severity)
+		}
+		if len(l.ExcludeRules) > MaxWAFCollateralExcludeRules {
+			return fmt.Errorf("labels[%d]: exclude_rules: up to %d (got %d)", i, MaxWAFCollateralExcludeRules, len(l.ExcludeRules))
+		}
+		for j, r := range l.ExcludeRules {
+			if !wafRuleShiftName.MatchString(r) {
+				return fmt.Errorf("labels[%d]: exclude_rules[%d] %q must be a terminating rule name as written in the WebACL (1-128 letters, digits, _ and -)", i, j, r)
+			}
+			if slices.Contains(l.ExcludeRules[:j], r) {
+				return fmt.Errorf("labels[%d]: exclude_rules: %q is listed twice", i, r)
+			}
 		}
 	}
 	if err := w.Session.validate(); err != nil {
