@@ -199,6 +199,15 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return "user:1|2026-10-21", wafRiskObs(t, false), wafRiskObs(t, true)
 		},
 	},
+	"login_waf_risk": {
+		Low: func(t *testing.T) (string, Observation, Observation) {
+			return loginKey, loginOne(t, loginCheck()), loginOne(t, loginCheck(), write(loginIP, "email_change", 10, 10, 1))
+		},
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			u := write(loginIP, "account_update", 10, 10, 1)
+			return loginKey, loginOne(t, loginCheck(), u), loginOne(t, loginCheck(), u, wafReq(loginIP, "email_confirm", 12, 1))
+		},
+	},
 }
 
 func TestTriageEscalation(t *testing.T) {

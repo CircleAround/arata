@@ -566,6 +566,10 @@
           "description": "signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106)",
           "$ref": "#/$defs/SignupWAFRisk"
         },
+        "login_waf_risk": {
+          "description": "login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140)",
+          "$ref": "#/$defs/LoginWAFRisk"
+        },
         "credential_hygiene": {
           "description": "credential_hygiene (認証情報の衛生) の閾値",
           "$ref": "#/$defs/CredentialHygiene"
@@ -1077,7 +1081,7 @@
           ]
         },
         "methods": {
-          "description": "複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124)",
+          "description": "複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124)",
           "x-arata-unset": "method に書く (どちらかが必須)",
           "type": [
             "array",
@@ -1098,7 +1102,7 @@
           "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
         },
         "any_extension": {
-          "description": "最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124)",
+          "description": "最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124)",
           "x-arata-unset": "書いたパスだけに当てる",
           "$ref": "#/$defs/flag"
         }
@@ -1928,6 +1932,259 @@
             "null"
           ],
           "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "LoginWAFEntry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "method": {
+          "description": "HTTP メソッド 1 つ (大文字。例 POST)",
+          "x-arata-unset": "methods に書く (どちらかが必須)",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "boolean"
+              ],
+              "pattern": "^[A-Z]{1,16}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "methods": {
+          "description": "複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124)",
+          "x-arata-unset": "method に書く (どちらかが必須)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "pattern": "^[A-Z]{1,16}$"
+          },
+          "maxItems": 5
+        },
+        "path": {
+          "description": "入口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない",
+          "type": "string",
+          "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
+        },
+        "any_extension": {
+          "description": "最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths だけ (ADR 0124)",
+          "x-arata-unset": "書いたパスだけに当てる",
+          "$ref": "#/$defs/flag"
+        },
+        "user_in_path": {
+          "description": "パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない)",
+          "x-arata-unset": "比べない",
+          "$ref": "#/$defs/flag"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "LoginWAFPaths": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "account_update": {
+          "description": "メール・パスワード・名前などを同じ入口で変えるアカウントの更新の入口",
+          "x-arata-unset": "数えない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LoginWAFEntry"
+          },
+          "maxItems": 10
+        },
+        "account_change": {
+          "description": "振込の口座などの変更の入口 (high)",
+          "x-arata-unset": "数えない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LoginWAFEntry"
+          },
+          "maxItems": 10
+        },
+        "withdraw": {
+          "description": "退会の入口",
+          "x-arata-unset": "数えない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LoginWAFEntry"
+          },
+          "maxItems": 10
+        },
+        "email_confirm": {
+          "description": "メールの確かめのリンクの入口。アカウントの変更の後に来たときだけ印にする",
+          "x-arata-unset": "数えない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LoginWAFEntry"
+          },
+          "maxItems": 10
+        }
+      },
+      "additionalProperties": false
+    },
+    "LoginWAFRisk": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "login_paths": {
+          "description": "ログインのパス (glob の全体一致・大小文字を問わない。例 [/login, /api/v1/sessions])。POST だけを数える",
+          "x-arata-unset": "判定しない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9/_.~%:@*-]{0,200}$"
+          },
+          "maxItems": 20
+        },
+        "labels": {
+          "description": "漏れたパスワードなどの印のラベルの完全な名前 (awswaf: から。例 ATP の signal:credential_compromised)。signup_waf の列になる",
+          "x-arata-unset": "判定しない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^awswaf:[A-Za-z0-9_:-]{1,200}$"
+          },
+          "maxItems": 20
+        },
+        "join_window": {
+          "description": "印の付いたログインの要求とログインの成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m)",
+          "default": "1m",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "follow_window": {
+          "description": "ログインの後の動き (アカウント・口座の変更、退会) を見る窓 (分の単位で 1m〜24h)。確かめのリンク (email_confirm) は、ログインの後 follow_window の中で、アカウントの変更より後のものを数える",
+          "default": "60m",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "outbound_window": {
+          "description": "ログインの後の送信 (after_reset の outbound) を数える窓 (分の単位で 1m〜follow_window)",
+          "default": "30m",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "outbound_min": {
+          "description": "outbound_window の中の送信がこの数以上なら high",
+          "default": 5,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "waf_paths": {
+          "description": "WAF のログで送り元ごとに数える入口 (種類ごとに [{ method か methods, path, any_extension, user_in_path }])。メソッドは WAF で見えるものを書く (画面のフォームを POST で送り _method で読み替えるアプリの更新は、アプリの行では PATCH でも WAF では POST)",
+          "x-arata-unset": "数えない",
+          "$ref": "#/$defs/LoginWAFPaths"
+        },
+        "withdraw_min": {
+          "description": "同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる)",
+          "default": 4,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "account_update_severity": {
+          "description": "アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)",
+          "x-arata-unset": "labels と login_paths を書いたら誤り (必須)",
+          "x-arata-template": "medium",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "max_logins_per_day": {
+          "description": "1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す",
+          "default": 5000,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -3076,7 +3333,7 @@
         },
         "user_ip_days": {
           "description": "利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131)",
-          "x-arata-unset": "15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日を足す) のほうが長ければ、その日数",
+          "x-arata-unset": "15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日、login_waf_risk は 1 日を足す) のほうが長ければ、その日数",
           "anyOf": [
             {
               "type": "string",

@@ -57,6 +57,8 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	"labels": true,
 	// signup_waf の作成のパスと罠の入口のパスも、クエリ signup_waf の形を決める (ADR 0106 の 3 節。sources・labels は上にある)
 	"creation_paths": true, "waf_paths": true,
+	// login_waf_risk のログインのパスも signup_waf の形を、1 日の上限も日の値 (login_ids) の形を決める (ADR 0140。labels・waf_paths は上にある)
+	"login_paths": true, "max_logins_per_day": true,
 	// endpoint_denied_spike の束もクエリ B の形と日の値・時の値の key を決める (ADR 0112 の 2 節。sources・statuses は上にある)
 	"groups": true,
 	// dest_fanout の数える入口も、クエリ D の行と日の値の形を決める (ADR 0117。sources は上にある)

@@ -1,0 +1,15 @@
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| parse path /(?i)^(?<sw_create>(?:\/users\/?|\/api\/signup\/?))([?#].*)?$/
+| parse path /(?i)^(?<sw_trap>(?:\/fake-admin\/?))([?#].*)?$/
+| fields concat(method, " ", path) as sw_mp
+| parse sw_mp /(?i)^(?<sw_login>POST (?:\/login\/?|\/api\/[^\/?#]+\/sessions\/?))(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?:PATCH|POST) \/users\/(?<sw_u0><:id>)(?:\.[^\/.?#]+)?\/?(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_account_update>(?:PATCH|POST) \/users\/<:id>(?:\.[^\/.?#]+)?\/?)(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_account_change>POST \/settings\/bank_account\/?)(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_withdraw>POST \/account\/close\/?|POST \/account\/close\/confirm\/?)(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_email_confirm>GET \/users\/confirmation\/?)(?:[?#].*)?$/
+| filter (method = "POST" and ispresent(sw_create)) or ispresent(sw_trap) or (ispresent(sw_login) and @message like /"name":"(?:awswaf:managed:aws:atp:signal:credential_compromised)"/) or ispresent(sw_account_update) or ispresent(sw_account_change) or ispresent(sw_withdraw) or ispresent(sw_email_confirm)
+| fields ispresent(sw_create) as cp, ispresent(sw_trap) as tp, ispresent(sw_login) as lp, ispresent(sw_account_update) as wu, ispresent(sw_account_change) as wc, ispresent(sw_withdraw) as wd, ispresent(sw_email_confirm) as we, sw_u0 as wi, strcontains(@message, '"name":"awswaf:managed:aws:acfp:risk_score:high"') as rf_1806d6d5c7c4, strcontains(@message, '"name":"awswaf:managed:aws:atp:signal:credential_compromised"') as rf_ac3b06c0309f
+| stats count(*) as n, sum(rf_1806d6d5c7c4) as rl_1806d6d5c7c4, sum(rf_ac3b06c0309f) as rl_ac3b06c0309f by bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp, lp, wu, wc, wd, we, wi
+| limit 10000

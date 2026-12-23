@@ -85,7 +85,7 @@ func TestDoctorSignupWAF(t *testing.T) {
 	}
 	for item, wants := range map[string][]string{
 		"waf/signup_waf_cost": {"signup_waf", "hourly", "sdaily", "1 時間ずつ"},
-		"waf/cost":            {"signup_waf (signup_burst の JA4・signup_waf_risk・trap_hit の入口): 1 日に 1 日分"},
+		"waf/cost":            {"signup_waf (signup_burst の JA4・signup_waf_risk・login_waf_risk・trap_hit の入口): 1 日に 1 日分"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(rows[item].Detail, want) {

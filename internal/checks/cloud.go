@@ -26,7 +26,7 @@ func addCloud(t *ipranges.Table, data map[string]any, ip, summary string) string
 	return summary + " (クラウド: " + label + ")"
 }
 
-// SetCloudRanges は rate_limited_ip・login_bruteforce・signup_burst・user_inactive_access (印 X)・user_multi_source・trap_hit (添えるだけ)・dest_fanout (Tor で上げ、ほかは添える) にクラウドの事業者の範囲 (config.Config.IPRanges を読んだもの) を渡す。nil なら引かない。
+// SetCloudRanges は rate_limited_ip・login_bruteforce・signup_burst・user_inactive_access (印 X)・user_multi_source・trap_hit (添えるだけ)・dest_fanout (Tor で上げ、ほかは添える)・login_waf_risk (中継の出口で WAF の印を外す) にクラウドの事業者の範囲 (config.Config.IPRanges を読んだもの) を渡す。nil なら引かない。
 func (r *Registry) SetCloudRanges(t *ipranges.Table) {
 	if c, ok := r.byName[rateLimitedIPName].(RateLimitedIP); ok {
 		c.Ranges = t
@@ -49,6 +49,10 @@ func (r *Registry) SetCloudRanges(t *ipranges.Table) {
 		r.byName[c.Name()] = c
 	}
 	if c, ok := r.byName[trapHitName].(TrapHit); ok {
+		c.Ranges = t
+		r.byName[c.Name()] = c
+	}
+	if c, ok := r.byName[loginWAFRiskName].(LoginWAFRisk); ok {
 		c.Ranges = t
 		r.byName[c.Name()] = c
 	}

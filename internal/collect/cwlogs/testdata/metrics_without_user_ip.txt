@@ -186,3 +186,9 @@ waf_rule_action
 waf_rule_count_match
 waf_rule_count_match_listed
 waf_rule_count_match_suspect
+login_waf_posts
+login_waf_labels
+login_waf_posts_dropped
+login_waf_writes
+login_ids_dropped
+login_hours

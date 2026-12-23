@@ -560,7 +560,7 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	}
 	// signup_waf (ADR 0106 の 3 節): wafv2 のソースに足す 1 本。時の単位で続きから読む (1 日に 1 日分)
 	if prof.Yields == record.KindWAFAction && d.cfg.Checks.SignupWAF.Enabled(src.ID) {
-		d.partCost(src, "signup_waf_cost", "signup_waf (signup_burst の JA4・signup_waf_risk・trap_hit の入口)", record.KindWAFSignup)
+		d.partCost(src, "signup_waf_cost", "signup_waf (signup_burst の JA4・signup_waf_risk・login_waf_risk・trap_hit の入口)", record.KindWAFSignup)
 	}
 	// D (dest_rows。ADR 0117 の 10 節): dest_fanout のソースに足す 1 本。時の単位で続きから読む (1 日に 1 日分)
 	if d.cfg.Checks.DestFanout.Covers(src.ID) {
