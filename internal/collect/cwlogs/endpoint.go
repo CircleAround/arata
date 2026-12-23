@@ -44,7 +44,12 @@ const endpointTruncatedPrefix = "endpoint_abuse:"
 // minSplit は上限に当たったときに分ける範囲の下限。
 const minSplit = time.Hour
 
-const idSegment = `([0-9]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`
+// idSegment は glob の :id の区間 (数字か UUID)。
+//
+// 決定 (2026-12-23): UUID を [0-9a-fA-F-]{36} と短く書く (区切りの位置を見ない)。:id は 1 つのクエリに何度も出て (after_reset・passed_exempt の入口ごと)、
+// 正確な形 (8-4-4-4-12) は 1 回 75 字、短い形は 26 字。クエリ A の文の長さの上限 (UserQueryLen) に入口を 1 つ多く収めるため。
+// 区切りの位置の違う 36 字の 16 進と - の並びも :id に数えるが、パスの区間にそれが来るのはほぼ UUID だけで、数え漏れの向きにはならない
+const idSegment = `([0-9]+|[0-9a-fA-F-]{36})`
 
 // EndpointPathRegex は glob を、Insights の /.../ にそのまま入れられ Go の regexp でも同じ意味になる正規表現にする。
 // prefix (strip_path_prefix) はパターンの前に必須で付く。
@@ -139,7 +144,7 @@ func matchGlobStep(g []string, r string, rec func(g []string, r string) bool) bo
 			return false
 		}
 	case s == ":id" || numRe.MatchString(s) || uuidRe.MatchString(s):
-		if !numRe.MatchString(seg) && !uuidRe.MatchString(seg) {
+		if !numRe.MatchString(seg) && !idLooseRe.MatchString(seg) {
 			return false
 		}
 	default:

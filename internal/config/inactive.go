@@ -61,7 +61,9 @@ const MaxResetEndpoints = 10
 
 // MaxAfterResetEndpoints は after_reset の入口の数の上限 (種類をまたいだ合計。クエリ A は passed_exempt の印も持ち、長さの上限に近いため)。
 // 決定 (ADR 0124): 行で数える。パスの印の列と concat の引数は行で決まり、メソッドを足しても数文字しか伸びない。
-const MaxAfterResetEndpoints = 8
+// 決定 (ADR 0124 の追記、2026-12-23): 8 から 10 に上げた。:id の正規表現を短くして (cwlogs の idSegment)、同じ長さに入口が多く収まるようになったため。
+// 全体の長さは今までどおり LongQueries (config check・doctor) が止める。種類ごとの concat の引数 (Insights の上限 10) も 10 で収まる
+const MaxAfterResetEndpoints = 10
 
 // ResetFlow は再設定の流れの入口 (ADR 0107 の 7 節)。
 //

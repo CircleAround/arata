@@ -309,6 +309,9 @@ func trustedFilter(cidrs []string) string {
 var (
 	uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	numRe  = regexp.MustCompile(`^[0-9]+$`)
+	// idLooseRe は endpoint.go の idSegment の UUID の側と同じ意味の Go の照合 (matchGlobSegs。MatchGlob と EndpointPathRegex を同じ意味に保つ)。
+	// パスを :id に置き換える NormalizePath は、正確な形 (uuidRe) のまま。
+	idLooseRe = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
 )
 
 // NormalizePath はパスからクエリとフラグメントを落とし、数字だけ・UUID の区間を `:id` にし、メールアドレスらしき文字列を伏せる。

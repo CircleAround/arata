@@ -387,7 +387,7 @@
           "items": {
             "$ref": "#/$defs/Endpoint"
           },
-          "maxItems": 8
+          "maxItems": 10
         },
         "email_change": {
           "description": "メールアドレスの変更の入口",
@@ -399,7 +399,7 @@
           "items": {
             "$ref": "#/$defs/Endpoint"
           },
-          "maxItems": 8
+          "maxItems": 10
         },
         "password_change": {
           "description": "パスワードの変更の入口",
@@ -411,7 +411,7 @@
           "items": {
             "$ref": "#/$defs/Endpoint"
           },
-          "maxItems": 8
+          "maxItems": 10
         },
         "link_change": {
           "description": "外部の ID の連携の付け外しの入口",
@@ -423,7 +423,7 @@
           "items": {
             "$ref": "#/$defs/Endpoint"
           },
-          "maxItems": 8
+          "maxItems": 10
         },
         "account_update": {
           "description": "名前・メール・パスワードなどを 1 つの入口で更新するアプリの、アカウントの更新の入口 (項目を問わない)",
@@ -435,7 +435,7 @@
           "items": {
             "$ref": "#/$defs/Endpoint"
           },
-          "maxItems": 8
+          "maxItems": 10
         }
       },
       "additionalProperties": false

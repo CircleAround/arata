@@ -416,16 +416,16 @@ func TestUserInactiveAccessAfterResetAccountUpdate(t *testing.T) {
 		{"同じ入口を email_change と account_update に", "    after_reset:\n      email_change: [{ method: PUT, path: /account }]\n      account_update: [{ method: PUT, path: /account }]\n", "both email_change and account_update"},
 		{"account_update の method", "    after_reset:\n      account_update: [{ method: put, path: /account }]\n", `after_reset: account_update[0]: method "put"`},
 		{"account_update も合計の上限に数える", "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }, { method: POST, path: /e }]\n" +
-			"      account_update: [{ method: PUT, path: /a }, { method: PUT, path: /b }, { method: PUT, path: /c }, { method: PUT, path: /d }]\n", "in all"},
+			"      account_update: [{ method: PUT, path: /a }, { method: PUT, path: /b }, { method: PUT, path: /c }, { method: PUT, path: /d }, { method: PUT, path: /e }, { method: PUT, path: /f }]\n", "in all"},
 	} {
 		_, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+c.checks))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}
 	}
-	ok := "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }]\n" +
-		"      account_update: [{ method: PUT, path: /a }, { method: PUT, path: /b }, { method: PUT, path: /c }, { method: PUT, path: /d }]\n"
+	ok := "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }, { method: POST, path: /e }]\n" +
+		"      account_update: [{ method: PUT, path: /a }, { method: PUT, path: /b }, { method: PUT, path: /c }, { method: PUT, path: /d }, { method: PUT, path: /e }]\n"
 	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+ok)); err != nil {
-		t.Errorf("合計 8 は通る: %v", err)
+		t.Errorf("合計 10 は通る: %v", err)
 	}
 }
