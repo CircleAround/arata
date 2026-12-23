@@ -139,10 +139,23 @@ func multiFuzzInput(b []byte, pool []string) map[string][]multiWin {
 	return out
 }
 
+// multiMarkMetrics は app の user:1 の印 N とアカウントの変更。
+func multiMarkMetrics(n, change bool) []record.Metric {
+	var out []record.Metric
+	for k, on := range map[string]bool{"N": n, "email_change": change} {
+		if on {
+			out = append(out, record.Metric{Date: multiDay, Source: "app", Metric: cwlogs.MetricMultiMarks, Key: "user:1|" + k, Value: 1})
+		}
+	}
+	return out
+}
+
 // 性質: 1 日のどれか 1 つの窓だけを渡したときの重大度より、全部の窓を渡したときの重大度は軽くならない。
 func FuzzMultiSourceAnyWindow(f *testing.F) {
 	f.Add([]byte{0, 1, 2, 3, 32, 33, 34, 35, 36}, byte(1), byte(0))
 	f.Add([]byte{0, 1, 2, 3, 4, 96, 97, 98, 99}, byte(2), byte(30))
+	f.Add([]byte{0, 1, 2, 3, 32, 33, 34, 35, 36}, byte(32), byte(0))     // N だけ
+	f.Add([]byte{0, 1, 2, 3, 96, 97, 98, 99, 100}, byte(32+64), byte(0)) // N とアカウントの変更
 	f.Add([]byte{22, 23, 24, 25, 0, 33, 34, 35, 36}, byte(7), byte(3))
 	ranges, err := ipranges.Parse(strings.NewReader(ipranges.Header + "\n#source\ticloud_relay\tfetched=2026-10-01\t2026-10-01\tegress-ip-ranges.csv\t" + strings.Repeat("a", 64) +
 		"\nicloud_relay\tUS\t172.16.0.0/12\n"))
@@ -176,7 +189,12 @@ func FuzzMultiSourceAnyWindow(f *testing.F) {
 		run := func(in map[string][]multiWin) Severity {
 			var q memQuery
 			for _, src := range []string{"app", "app2"} {
-				q.metrics = append(q.metrics, multiMetrics(u, list, src, in[src], state, created)...)
+				ms := multiMetrics(u, list, src, in[src], state, created)
+				// 印 N とアカウントの変更はその日の印 (窓に依らない。app だけに付ける)
+				if len(ms) > 0 && src == "app" {
+					ms = append(ms, multiMarkMetrics(flags&32 != 0, flags&64 != 0)...)
+				}
+				q.metrics = append(q.metrics, ms...)
 			}
 			obs, err := u.Evaluate(t.Context(), q, appWindow, list)
 			if err != nil || len(obs) > 1 {

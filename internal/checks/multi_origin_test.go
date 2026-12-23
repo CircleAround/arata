@@ -387,6 +387,7 @@ func TestOriginKeepsCriticalAndDefault(t *testing.T) {
 
 // 判定 (ADR 0041)。1 バイトを IP 1 つ (下の 5 ビット) と窓 (上の 3 ビットのうち 2 つ) に割り当てる。守る規則:
 //   - 今までの判定が critical なら critical のまま。high なら high か medium で、medium は材料が全部そろったときだけ
+//     印 N があれば、critical は出どころの重なりでも増え、high より下がらない (ADR 0099 の追記)
 //   - 材料を 1 つ欠くと、軽くならない (広い送り元が high_wide 以上なら high)
 //   - IP を 1 つ足しても、軽くならない
 //   - high_hosting を足しても軽くならず、その一覧を欠けば medium にしない (ADR 0130)
@@ -395,6 +396,10 @@ func FuzzOriginVerdict(f *testing.F) {
 	f.Add([]byte{0, 1, 2, 3, 4, 5, 6, 64, 65, 76, 77, 78}, byte(3), byte(12), true, byte(30))
 	f.Add([]byte{0, 1, 2, 3, 5}, byte(0x40), byte(6), false, byte(0)) // ホスティングを含む
 	f.Add([]byte{0, 1, 2, 5, 6}, byte(0x40+1), byte(3), false, byte(0))
+	// signup の上の 2 ビットは印 N (0x80) とアカウントの変更 (0x40)
+	f.Add([]byte{0, 1, 2, 3, 4}, byte(0), byte(12), false, byte(0x80))
+	f.Add([]byte{0, 1, 12, 13}, byte(1), byte(5), false, byte(0x80))
+	f.Add([]byte{0, 1, 2, 3}, byte(2), byte(5), false, byte(0xc0))
 	list := hostingList(f)
 	rank := map[Severity]int{"": 0, Medium: 1, High: 2, Critical: 3}
 	base := originCheck(f)
@@ -404,6 +409,8 @@ func FuzzOriginVerdict(f *testing.F) {
 		if len(b) == 0 || len(b) > 24 {
 			return
 		}
+		markN, change := signup&0x80 != 0, signup&0x40 != 0
+		signup &= 0x3f
 		var created time.Time // 登録の時刻 (ゼロなら登録の行が無い)
 		if signup != 0 {
 			created = originAt(0).Add(-24*time.Hour + time.Duration(signup%36)*time.Hour)
@@ -421,7 +428,11 @@ func FuzzOriginVerdict(f *testing.F) {
 				}
 			}
 			wins = slices.DeleteFunc(wins, func(w originWin) bool { return len(w.ips) == 0 })
-			obs, err := u.Evaluate(t.Context(), originMemory(u, wins, cut, state, created), appWindow, nil)
+			q := originMemory(u, wins, cut, state, created)
+			if len(q.metrics) > 0 {
+				q.metrics = append(q.metrics, multiMarkMetrics(markN, change)...)
+			}
+			obs, err := u.Evaluate(t.Context(), q, appWindow, nil)
 			if err != nil || len(obs) > 1 {
 				t.Fatalf("%+v (%v)", obs, err)
 			}
@@ -437,7 +448,7 @@ func FuzzOriginVerdict(f *testing.F) {
 		off := base
 		off.Config.HighCountries, off.Config.HighOrgs, off.Config.HighHosting = 0, 0, false
 		old, got := run(off, b, false), run(base, b, false)
-		if old == Critical && got != Critical || old == High && rank[got] < rank[Medium] || got == Critical && old != Critical {
+		if old == Critical && got != Critical || old == High && rank[got] < rank[Medium] || got == Critical && old != Critical && !markN || markN && old != "" && rank[got] < rank[High] {
 			t.Fatalf("今までの判定 %q が %q になった", old, got)
 		}
 		less, cut := base, false

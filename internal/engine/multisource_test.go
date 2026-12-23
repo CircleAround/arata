@@ -103,3 +103,50 @@ func TestRunMultiSourceNewIDInAnyWindow(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 印が N だけの利用者 (ADR 0099 の追記 2026-12-23): 届いた時は high。同じ日の後の run でメールの変更が見えたら、
+// 同じ Key のまま critical に上がり、変化 (changed) としてもう一度知らせる。3 回目の run では知らせない。
+func TestRunMultiSourceNLaterChange(t *testing.T) {
+	src := strings.Replace(activitySource, "      signup:\n", `      auth:
+        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?$'
+      signup:
+`, 1)
+	h := newHarnessWith(t, src, multiProfiles+`  user_inactive_access:
+    sources: [web]
+    states: [withdrawn]
+    after_reset:
+      email_change: [{ method: PATCH, path: /account/email }]
+`)
+	h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "1", "rl_user_lines", "1", "rl_kind_user", "1000")))
+	rows := multiHits("90", 2, "", "10.1.0.1", "10.2.0.1", "10.3.0.1", "10.4.0.1", "10.5.0.1")
+	rows = append(rows, cwlogstest.Rows("t", "2026-10-21 06:00:00.000", "a_t", ms(6, 10), "a_t2", ms(6, 10), "ip", "10.5.0.1", "a_n", "1", "a_n_pr", "1", "a_n_w", "1", "a_n_email_change", "1",
+		"user_kind", "user", "user_id", "90"))
+	h.logs.On("as a_n,", cwlogstest.Response{Rows: rows})
+	e := h.open(t)
+	// 20 日前に活動した利用者 (間が空いた。休眠 D ではない)
+	if _, _, err := e.st.TouchUsers(t.Context(), "web", "2026-10-01", []string{"user:90"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:90|2026-10-21"
+	for _, step := range []struct {
+		hour                 int
+		class, severity, cor string
+	}{{4, "new", "high", "[]"}, {8, "changed", "critical", "[email_change]"}, {9, "", "", ""}} {
+		h.now = time.Date(2026, 10, 21, step.hour, 0, 0, 0, time.UTC)
+		r, err := e.Run(context.Background(), "hourly")
+		if err != nil {
+			t.Fatal(err)
+		}
+		class, f := "", report.Finding{}
+		for c, l := range map[string][]report.Finding{"new": r.Report.Findings.New, "changed": r.Report.Findings.Changed, "recurred": r.Report.Findings.Recurred} {
+			for _, x := range l {
+				if x.Key == key {
+					class, f = c, x
+				}
+			}
+		}
+		if class != step.class || string(f.Severity) != step.severity || step.class != "" && fmt.Sprint(f.Data["corroboration"]) != step.cor {
+			t.Fatalf("%d 時: %q %+v, want %+v", step.hour, class, f, step)
+		}
+	}
+}

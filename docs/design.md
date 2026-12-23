@@ -837,7 +837,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `by` の付いた要求は A が外している。state の付いた要求・拒まれた要求も数える。利用者・時ごとに IP は 256 まで (それより多い IP は数えない)
 - 決定 (日の値。From は `http_user_activity`): `multi_source_wide` (key = `<kind>:<id>`。その日の最も多い時の広い送り元の数)、`multi_source_detail` (key = `…|hour`・`…|ips`・`…|narrow`・`…|wide_2h`。
   `wide_2h` は前後の時と合わせた 2 時間の多い方。`new_id` の印があれば `…|new_id_wide`・`…|new_id_hour`)、`multi_source_ips`・`multi_source_ip_requests`・`multi_source_ip_passed` (key = `…|<ip>`。その時の IP を最初の時刻の順に 20 まで)、
-  `multi_source_marks` (key = `…|state`・`…|new_id`・`…|R`・`…|N`・`…|D`)、`multi_source_states`、`multi_source_dropped`、`multi_source_no_signup`。
+  `multi_source_marks` (key = `…|state`・`…|new_id`・`…|R`・`…|N`・`…|D` と、アカウントの変更 `…|email_change`・`…|password_change`・`…|link_change`・`…|account_update`)、`multi_source_states`、`multi_source_dropped`、`multi_source_no_signup`。
   広い送り元が 3 以上の利用者だけを、日ごとに多い順に 500 まで残す
 - 決定 (窓。ADR 0101 の 2 節・5 節): 15 分の部品の時は、始点が UTC の 0・15・30・45 分の 60 分の窓 (続く 4 つの 15 分の箱の和。1 時間の部品の時の箱は入れない) で数える。
   1 時間の部品の時は今までどおり正時の 1 時間の箱 (1 時間の部品からは 15 分の格子を作れない)。どちらかは部品の長さ (`PartSpans`) で決める。
@@ -852,6 +852,10 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   signup の行を読まないソースでは `new_id` を使わず、読んだ日ごとに `multi_source_no_signup` を出す (チェックが coverage.notes に出す)。
   `user_last_seen` の記録が無いだけの id は `new_id` にしない (導入から `dormant_days` の間は、久しぶりに戻った正規の利用者も記録が無い。#210 のレビュー、開発リードの判断)
 - 決定 (0098 の印): R・N・D は user_inactive_access と同じ組み立て (`userSignals`) で決める。user_inactive_access がそのソースを読まないときは付けない
+- 決定 (N だけ。ADR 0099 の追記 2026-12-23): 乗っ取りの印が N だけ (R・D・state・new_id が無い) なら、重なりがあるときだけ critical。無ければ high (組織と国の判定でも medium に下げない)。重なりは
+  (1) 出どころ: 組織と国の判定の条件 (cloud・tor・hosting・countries・orgs) に、広い送り元が `critical_wide` 以上のどれかの窓が当たる (材料の欠け fallback は数えない)、
+  (2) アカウントの変更: `multi_source_marks` の変更の数。A の `after_reset` の列 (`a_n_<種類>`) から作り、クエリは増えない。その日の全部 (後の時・別の送り元も) と、その日に入れる窓の中 (日をまたいだ後も) を数える。`outbound` は数えない。
+  data の `corroboration` に重なった印の名前。2 つのソースでは、critical、N だけの high、ほかの順に採り、重なりはどのソースの物でも数える
 - 決定 (チェック): その日の最も多い時の広い送り元が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・new_id・R・N・D) があれば critical。
   2 つのソースは足さずに、critical になる方、多い方の順に 1 つ。allowlist の `source_ips` の送り元は、残した IP が全部のときだけ数え直して除く。クラウドの範囲と怪しい IP の一覧は `sources[]` に添えるだけ。
   `high_wide`・`critical_wide` は判定だけのパラメータ (overrides で変えられる)、`sources`・`new_within` は集計条件
@@ -1965,7 +1969,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | endpoint_error_spike | hourly | http_denied (`endpoint_denied_spike` の `sources`・`groups` に、`error_statuses` を書いたとき。日の値 `endpoint_error_window` など) | 窓・平常帯・日の判定は endpoint_denied_spike と同じで、5xx を別の系列で数える。件数で medium、送り元の数も超えれば high。`group_overrides` の束は `min_count` (平常帯の 1 の下支えを外す) と `severity` を変えられる。平常帯の日に 1 度も出ていないステータスが窓に `new_status_min_count` 以上で medium (日が足りない間は鳴らさない)。同じ窓で `merge_min_groups` 以上の束が超えたら 1 つにまとめる。件数と送り元の数を必ず両方出す。hourly と daily の両方に入る。決定: ADR 0145 | high |
 | dest_fanout | hourly | http_dest (`sources` の request_lines のソースで、`request.dest` を書いたとき。日の値 `dest_window_max` など) | 1 つの IP の 60 分の窓の宛先の数 (アプリの dest の行の 16 ビットの値の異なり) が `min_dests` (案 3) 以上で medium、`high_dests` (案 6) 以上か、匿名のネットワークの出口 (`anonymous`)・怪しい IP の一覧の強い理由 (`strong_ip_reasons`) に当たれば high。`shared_sources` は `shared_min_dests` (案 15) で medium (上げない)。/24・/64 のまとまり (IP が 2 つ以上、中継の出口・shared_sources を除く) は `group_min_dests` (案 8) で medium (まとまりの IP が IP の finding なら出さない)。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0117 | high |
 | user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口と、入り直しの後 (`relogin`) だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105・0123 | critical |
-| user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。`high_countries`・`high_orgs` を書けば、クラウド・Tor・国・会社のどれにも当たらない high を medium にする (ADR 0129)。`high_hosting` も書けば、ホスティングの事業者の IP を含むものは high に残す (ADR 0130)。hourly と daily の両方に入る。決定: ADR 0099 | critical |
+| user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。N だけなら、重なり (国外・クラウドなどの出どころか、同じ日のアカウントの変更) があるときだけ critical で、無ければ high (ADR 0099 の追記)。`high_countries`・`high_orgs` を書けば、クラウド・Tor・国・会社のどれにも当たらない high を medium にする (ADR 0129)。`high_hosting` も書けば、ホスティングの事業者の IP を含むものは high に残す (ADR 0130)。hourly と daily の両方に入る。決定: ADR 0099 | critical |
 | trap_hit | hourly | http_user_activity (`sources` のソース) | アプリの罠に当たった送り元。`lock` があれば high、`record` か知らない結果があれば medium。`skip` は報告しない。`names` で数える罠を絞れる。hourly と daily の両方に入る。決定: ADR 0106 の 1 節 | high |
 | account_suspension | hourly | http_user (`sources` の request_lines のソースで、`request.suspension` を書いたもの) | 凍結の急増 (by の種類ごとの時の数が、同じ時の平常帯 (凍結の行を読んだ日の中央値 × `factor`、下限 `min_count`) を超えた) は medium。API の鍵の凍結 (鍵ごとの日・時の平常帯を超えた、平常の無い鍵は `api_key_min_count` 以上) は high。hourly と daily の両方に入る。決定: ADR 0106 の 2 節・追記 | high |
 | account_suspension_open | daily | http_user (表 `suspension_open`) | `open_days` を過ぎて解除されていない凍結が、種類ごとの `max_open` を超えた (state 型)。low、`system` は medium。設定は `checks.account_suspension` を読む。決定: ADR 0106 の 2 節・追記 | medium |
@@ -2027,7 +2031,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | endpoint_error_spike | event | `<ソース>:<束>\|<日>`、まとめは `<ソース>:*\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | endpoint_denied_spike と同じ部品 (`internal/checks/endpoint_spike.go`)。まとめた窓に入った束の、その窓に続く (始まりの差が 60 分以内の) 窓と、同じ日の日の判定も、まとめに入れる |
 | dest_fanout | event | `<ip>\|<日>`、`group=<まとまり>\|<日>` | 重大度 + 理由 (`reasons`。数は入れない) | 材料は 2-19 の日の値。複数のソースは足さずに大きい方。`source_ips` は対象外。決定: まとまりの Key は `via=`・`ja4=` と同じ `<種類>=` の形にする (片付けの表の Key の接頭辞に `\|` を書けないため)。同じ日の同じ送り元の signup_burst と `related` で指し合う。IP の medium は同じ日に `high_dests` に届けば同じ Key のまま high に上がる |
 | user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
-| user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば同じ Key のまま critical に上がる。会社と国で絞った medium も、同じ日に重い窓が加われば同じ Key のまま high に上がる (ADR 0129) |
+| user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば (N だけの high に、同じ日の後の変更が重なったときも) 同じ Key のまま critical に上がる。会社と国で絞った medium も、同じ日に重い窓が加われば同じ Key のまま high に上がる (ADR 0129) |
 | trap_hit | event | `ip\|<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-14 の日の値。複数のソースは足す。`source_ips` は対象外、`shared_sources` は数えて印を付ける。同じ /24・/48 の別の送り元の当たりを `related`・`same_prefix_ips` で指す。record の後に lock が来れば同じ Key のまま high に上がる。証拠の集合 (`names`・`kinds`・`results`・`ids`) を data に置く (ADR 0106 の 6 節) |
 | account_suspension | event | `spike\|<種類>\|<日>`、`api_key\|<鍵の ID>\|<日>` | 重大度だけ (数は入れない) | 材料は 2-16 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める)。証拠は時 (`hours`) と、API の鍵の日の数の段 (`count`) |
 | account_suspension_open | state | `open\|<種類>` | 重大度だけ (数・ID の出入りで changed にしない) | 材料は表 `suspension_open` (5-2)。複数のソースは足す。数が `max_open` 以下に戻れば resolved |

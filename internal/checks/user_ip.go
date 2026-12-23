@@ -102,7 +102,7 @@ func (c UserInactiveAccess) UserIPNeeds(w collect.Window) []UserIPNeed {
 // UserIPNeeds は読む組 (窓の送り元)。
 func (c UserMultiSource) UserIPNeeds(w collect.Window) []UserIPNeed {
 	return windowNeed(w, record.KindHTTPUserActivity, cwlogs.MetricMultiWide, c.Config.Covers,
-		"送り元の一覧 (sources) と止める案が空になる (広い送り元の数は残るので、重大度は軽くならない)")
+		"送り元の一覧 (sources) と止める案が空になる (広い送り元の数は残るので、high は軽くならない。印が N だけの利用者は、国外・クラウドなどの重なりが分からず high に留まることがある)")
 }
 
 // UserIPNeeds は読む組 (止める案の related)。

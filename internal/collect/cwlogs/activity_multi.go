@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -23,7 +24,8 @@ import (
 //   - 隣の時と合わせた 2 時間の数 (wide_2h) も残す (正時をまたぐ割れを見る。判定には使わない。2 節)
 //   - 印 (critical の材料。4 節): state (その日に state の付いた要求)、new_id (時の終わりから new_within の中の登録。読んだ行の中の signup の行だけ。印のうちこれだけが時に依るので、残す時でなく、
 //     その日の当たる時のうち広い送り元の最も多い時の数と始まりを new_id_wide・new_id_hour に添える)、
-//     R・N・D (user_inactive_access も同じソースを読むときだけ)
+//     R・N・D (user_inactive_access も同じソースを読むときだけ)、アカウントの変更 (after_reset に書いた email_change・password_change・link_change・account_update の通った要求の数。
+//     N だけの critical を絞る材料。ADR 0099 の追記。その日の全部と、その日に入れる窓の中 (日をまたいだ後も)。広い送り元の届いた時の外・別の送り元でもよい)
 //   - 決定 (new_id は signup の行だけ。#210 のレビュー、開発リードの判断): user_last_seen の記録が無いだけの id は new_id にしない。
 //     記録は導入の日から始まるので、導入から dormant_days の間は久しぶりに戻った正規の利用者も記録が無い (0098 の D の「分からない」と同じ考え)。
 //     signup の行を読まないソースでは new_id を使わず、読んだ日ごとに multi_source_no_signup を出す (チェックが coverage.notes に出す)
@@ -34,7 +36,7 @@ const (
 	MetricMultiIPs        = "multi_source_ips"         // key = <kind>:<id>|<IP>。その時の送り元ごとの最初の要求の時刻 (UNIX 秒。最初の時刻の順に multiIPsTop まで)
 	MetricMultiIPRequests = "multi_source_ip_requests" // 同じ key の要求の数
 	MetricMultiIPPassed   = "multi_source_ip_passed"   // #nosec G101 -- 日の値の名前で、秘密の値ではない。同じ key の通った要求の数
-	MetricMultiMarks      = "multi_source_marks"       // key = <kind>:<id>|<印>。state (要求の数)・new_id (登録の時刻)・R・N・D (1)
+	MetricMultiMarks      = "multi_source_marks"       // key = <kind>:<id>|<印>。state (要求の数)・new_id (登録の時刻)・R・N・D (1)・アカウントの変更の種類 (通った要求の数)
 	MetricMultiStates     = "multi_source_states"      // key = <kind>:<id>|<state>。その日の state ごとの要求の数
 	MetricMultiDist       = "multi_source_dist"        // key = <単位>|<統計>。単位は ip・p24・wide4・wide6・wide、統計は p50・p99・p999・max・ge3〜ge8
 	MetricMultiDropped    = "multi_source_dropped"     // key なし。multiStoreTop を超えて残さなかった利用者の数
@@ -91,14 +93,59 @@ type multiInput struct {
 	states map[string]map[string]map[string]float64 // 日 → 利用者 → state → 要求の数
 	// ipUsers は日 → IP → 通った要求をした利用者 (state・by の付いた要求と、登録・auth だけの行は数えない)。ip_user_days の材料 (ADR 0099 の 7 節)
 	ipUsers map[string]map[netip.Addr]map[string]bool
+	// changes は利用者 → 15 分の箱 → アカウントの変更の種類 → 通った要求の数 (ADR 0099 の追記)。利用者ごとの箱の数は読む日の長さで決まる
+	changes map[string]map[time.Time]map[string]float64
 }
 
 func newMultiInput() *multiInput {
 	return &multiInput{slots: map[time.Time]map[string]map[netip.Addr]*multiIP{}, states: map[string]map[string]map[string]float64{},
-		ipUsers: map[string]map[netip.Addr]map[string]bool{}}
+		ipUsers: map[string]map[netip.Addr]map[string]bool{}, changes: map[string]map[time.Time]map[string]float64{}}
+}
+
+// addChanges はアカウントの変更を数える。送り元の読めない行も数える (見落とさない向き)。
+func (m *multiInput) addChanges(r activityRow) {
+	if r.user == "" {
+		return
+	}
+	for _, k := range config.AccountChangeKinds {
+		v := r.after[k]
+		if v <= 0 {
+			continue
+		}
+		if m.changes[r.user] == nil {
+			if len(m.changes) >= maxActivityUsers {
+				return
+			}
+			m.changes[r.user] = map[time.Time]map[string]float64{}
+		}
+		h := r.t.Truncate(store.PartQuarter)
+		if m.changes[r.user][h] == nil {
+			m.changes[r.user][h] = map[string]float64{}
+		}
+		m.changes[r.user][h][k] = math.Min(m.changes[r.user][h][k]+v, maxRequestCount)
+	}
+}
+
+// changesOn は利用者 user の、日 d とその日に入れる窓 wins の中のアカウントの変更の数 (種類 → 数)。
+func (m *multiInput) changesOn(user string, d time.Time, wins []*multiWindow) map[string]float64 {
+	out := map[string]float64{}
+	for h, kinds := range m.changes[user] {
+		in := DayStart(h).Equal(d)
+		for _, w := range wins {
+			in = in || slices.ContainsFunc(w.slots, h.Equal)
+		}
+		if !in {
+			continue
+		}
+		for k, v := range kinds {
+			out[k] = math.Min(out[k]+v, maxRequestCount)
+		}
+	}
+	return out
 }
 
 func (m *multiInput) add(r activityRow) {
+	m.addChanges(r)
 	if r.user == "" || !r.ip.IsValid() {
 		return
 	}
@@ -481,7 +528,7 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 			return err
 		}
 		for _, user := range users {
-			if err := c.emitMultiUser(day, d, user, bd[user], g, ms, act[day], in, inactive, emit); err != nil {
+			if err := c.emitMultiUser(day, d, user, bd[user], wins[d][user], g, ms, act[day], in, inactive, emit); err != nil {
 				return err
 			}
 		}
@@ -489,7 +536,7 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 	return nil
 }
 
-func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b MultiDay, g *multiGrid, ms *multiInput, a *activityDay, in *signalInput, inactive bool,
+func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b MultiDay, wins []*multiWindow, g *multiGrid, ms *multiInput, a *activityDay, in *signalInput, inactive bool,
 	emit func(day, name, key string, v float64) error) error {
 	ips := g.ips(g.windows[b.Best.Start], user)
 	cnt := countMulti(ips)
@@ -551,6 +598,12 @@ func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b Multi
 			return err
 		}
 		if err := emit(day, MetricMultiDetail, user+"|new_id_hour", float64(b.NewID.Start.Unix())); err != nil {
+			return err
+		}
+	}
+	changes := ms.changesOn(user, d0, wins)
+	for _, k := range sortedKeys(changes) {
+		if err := emit(day, MetricMultiMarks, user+"|"+k, changes[k]); err != nil {
 			return err
 		}
 	}
