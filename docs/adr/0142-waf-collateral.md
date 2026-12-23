@@ -1,7 +1,7 @@
 # 0142. WAF の巻き添えを数える (`waf_collateral`)
 
 - 日付: 2026-12-23
-- 状態: 提案
+- 状態: 採用 (2026-12-23、オーナーの OK のもと、確かめる担当の確認で開発リードの判断)
 
 ## 背景
 
@@ -38,18 +38,28 @@ checks:
     labels:                     # 止めてはいけない要求に付くラベル (waf_managed_labels.labels にあるもの)
       - label: awswaf:managed:aws:bot-control:bot:verified
         severity: medium
+    min_count: 1                # endpoints と labels の、時の数 (下の 2 節の数え方) がこれ以上で鳴らす
     session:                    # ログイン中らしい要求 (下の 4 節)
-      cookie: _example_session  # セッションの Cookie の名前
-      rules: [block-example]    # この終了ルールで止まったときだけ。空ならどのルールでも
-      severity: medium
-    min_count: 1                # 時の数 (下の 2 節の数え方) がこれ以上で鳴らす
+      match: cookie_name        # cookie_name (Cookie の名前で見る) か cookie_header (Cookie のヘッダーがあるかだけ)
+      cookie: _example_session  # match: cookie_name のときの Cookie の名前
+      countries: [JP]           # 任意。WAF のログの国 (httpRequest.country) がこのどれかの要求だけ
+      lines:
+        - name: rate            # 名前 (Key と報告に出る)
+          rules: [rate-example] # この終了ルールで止まった・出されたときだけ。空ならどのルールでも
+          min_ips: 3            # 送り元の数がこれ以上で鳴らす (1 人が短い時間に多く開くと正しく止まるルール用)
+          severity: medium
+        - name: other
+          rules: [block-example]
+          min_count: 1          # 要求の数 (CAPTCHA・Challenge は解けなかった送り元の数) がこれ以上で鳴らす
+          severity: high
 ```
 
 - 止めた (BLOCK) と、出した (CAPTCHA・Challenge) を数える。COUNT と ALLOW は数えない
-- Key は `<種類>|<名前>|<日>` (種類は endpoint・label・session。label の名前はラベル、session は `session`)。同じ日の時は 1 つにまとめ、data の `by_hour` に
+- Key は `<種類>|<名前>|<日>` (種類は endpoint・label・session。label の名前はラベル、session は `lines` の名前)。同じ日の時は 1 つにまとめ、data の `by_hour` に
   時ごとの数・action ごとの数・終了ルール・送り元の数を残す。送り元の値そのものは data に出さない (件数だけ)
 - 重大度は設定に書いた値のまま。毎時を high だけ知らせる設定 (`min_severity: high`) では、至急のものは high に書く
 - いずれも空なら判定しない (既定は空。ADR 0014)
+- session の行は、`min_count` (要求の数) と `min_ips` (送り元の数) の少なくとも 1 つを書く。両方を書けば、どちらかを超えたら鳴らす
 
 ### 2. CAPTCHA・Challenge は「解けなかった送り元」で数える
 
@@ -77,15 +87,22 @@ checks:
 
 WAF のログに利用者は無い。アプリのログと送り元・時刻で結ぶ案は、同じ回線 (家族・会社・携帯の共有の出口) の別の人を取り違えるうえ、
 利用者 × 送り元 × 時の組を新しく貯める必要がある (下の検討した選択肢)。そこで、**止めた要求そのものが、セッションの Cookie を持っていたか**で推定する。
+見方は 2 つから選ぶ (`match`)。
 
-- クエリで、要求の Cookie のヘッダーに `<cookie の名前>=` があるかを `parse @message` の正規表現で印にし、印の有無を stats の軸に入れる。
-  **Cookie の値も、ほかの Cookie も結果に出さない** (当たったかだけ。client_mix の UA と同じ扱いで、設計書 2 章の「Cookie を引かない」の例外として書き足す)
-- 名前は形を限る (`[A-Za-z0-9_.-]{1,64}`)。クエリの正規表現から抜け出せない (ファズで固定する)
-- 推定であることを data (`estimated: true`) と文書に書く。Cookie は、期限の切れたセッションでも、攻撃側が付け足しても、送られてくる。
-  「ログイン中の利用者らしい要求が止まった」であって、利用者を特定しない (利用者の ID は結ばない)
+- `cookie_name`: 要求の Cookie のヘッダーに `<cookie の名前>=` があるかを、`parse @message` の正規表現で印にする。ログイン中らしい要求の推定
+- `cookie_header`: Cookie のヘッダーがあるかだけを印にする。WAF のログの設定で Cookie のヘッダーの値を伏せている (redacted fields) ログ用。
+  **値を伏せているログでも、ヘッダーの有無は分かる** (項目は残り、値だけが伏せられる)。「前に来たことのあるブラウザーらしい」という弱い推定で、
+  ログイン中とは言えない。data と文書にそう書く
+- どちらも、**Cookie の値も、ほかの Cookie も結果に出さない** (当たったかだけ。client_mix の UA と同じ扱いで、設計書 2 章の「Cookie を引かない」の例外として書き足す)
+- `countries` を書けば、WAF のログの国 (`httpRequest.country`) がそのどれかの要求だけを数える。国は軸に入れず、Cookie の印と国の当たりを 1 つの印にまとめる
+  (行の増えを抑える。印は「Cookie があり、国が当たる」の 1 つ)。国で絞らないと、海外からの収集の要求が混ざる
+- Cookie の名前は形を限る (`[A-Za-z0-9_.-]{1,64}`)、国は 2 文字の大文字。クエリの正規表現から抜け出せない (ファズで固定する)
+- 推定であることを data (`estimated: true`、`match`) と文書に書く。Cookie は、期限の切れたセッションでも、攻撃側が付け足しても、送られてくる。
+  利用者を特定しない (利用者の ID は結ばない)
 - 同じ回線の別の人を取り違えることはない (送り元でなく、その要求の Cookie で見る)。ただし、Cookie を付けた攻撃の要求は数えてしまう。
-  `rules` を書けば、巻き添えが起きやすいルールに絞れる
-- WAF のログの設定で Cookie のヘッダーを伏せている (redacted fields) と、印はいつも無い。doctor が、直近の行に Cookie のヘッダーが 1 つも無ければ warn にする
+  行ごとに `rules` で巻き添えが起きやすいルールに絞り、量のルール (1 人が短い時間に多く開くと正しく止まる) は `min_ips` で送り元の数に線を引く
+- doctor は、直近の行で 2 つを分けて warn にする: Cookie のヘッダーが 1 つも無い (どちらの見方も使えない)。
+  ヘッダーはあるが `cookie_name` の名前で 1 度も当たらない (値を伏せている見込み。`cookie_header` にする)
 
 ### 5. 知らせるまでの遅れ
 
@@ -103,5 +120,13 @@ WAF のログに利用者は無い。アプリのログと送り元・時刻で�
 ## 結果
 
 - 良い点: 止めてはいけない入口・クローラー・ログイン中らしい要求の巻き添えを、毎時に知らせられる。Logs Insights の読みは増えない
-- 引き受けるコスト: CAPTCHA・Challenge の判定は 1 時間遅い。session は推定で、Cookie を付けた攻撃も数える。
+- 引き受けるコスト: CAPTCHA・Challenge の判定は 1 時間遅い。session は推定で、Cookie を付けた攻撃も数える (`cookie_header` はさらに弱い推定)。
   クエリ 2' と 3' に Cookie の印の軸が増え、行数の上限に近いソースでは切れやすくなる
+
+## 確かめたこと (採用の前)
+
+確かめる担当が、実際の WAF のログの設定とログを読み取りだけで見た。
+
+- Cookie のヘッダーの値を伏せているログがあった。伏せる設定は守りなので外さない。そのため `cookie_header` の見方を足した
+- 止めた・出した要求のうち Cookie のヘッダーのある物を数えると、国で絞らなければ海外からの収集の要求が多く混ざり、国で絞ると当たるルールは少数だった。
+  その中に、量のルールで止まった、ログイン中の本物の利用者がいた。この印で本物の巻き添えを拾えることと、量のルールには送り元の数の線が要ることが分かったので、`countries` と行ごとの `min_ips` を足した
