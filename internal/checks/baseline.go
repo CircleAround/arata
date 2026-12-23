@@ -50,6 +50,34 @@ func windowDates(w collect.Window) []string {
 	return out
 }
 
+// hourlyDates は、日の値を読む hourly のチェックが評価する日 (ADR 0147): 再走査の始まり (w.Start()) の日から窓の終わりの日までに、
+// その前の日を足す。
+//
+// 決定 (ADR 0147): hourly はいつも前の日も評価する。時の単位で読む部品は、前の日の終わりの時を次の日の run が書く
+// (読める時は「今 − ingest_delay」の前まで)。窓 (w.From) の日だけを見ると、その時の値は次の日次まで評価されない。
+// 前の日のどの時が、どの run (このプロファイルの次の run・ソースだけ失敗した後の run・日次や collect だけの run) で届いても、
+// このプロファイルの次の run が評価する。二重に知らせないのは Diff (開いている finding は still_open、resolve 済みで証拠が覆われれば settled)。
+// 前の日の注記 (coverage.notes) は出さない (ownDates)。次の日が終わった後に届いた前の日の時 (24 時間を超える遅れ) は日次が知らせる。
+func hourlyDates(w collect.Window) []string {
+	if !w.To.After(w.From) {
+		return nil
+	}
+	start := w.Start()
+	if start.After(w.From) {
+		start = w.From
+	}
+	return windowDates(collect.Window{From: dayOf(start).AddDate(0, 0, -1), To: w.To})
+}
+
+// ownDates は、hourlyDates のうち注記を出す日 (窓の日。前の日として足した日の注記は、その日の run が出した)。
+func ownDates(w collect.Window) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range windowDates(w) {
+		out[d] = true
+	}
+	return out
+}
+
 func dayOf(t time.Time) time.Time {
 	t = t.UTC()
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)

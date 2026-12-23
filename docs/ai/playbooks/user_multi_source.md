@@ -12,7 +12,7 @@
   - `new_id`: 広い送り元が `critical_wide` 以上の窓のどれかで、窓の終わりから `new_within` (既定 24h) の中に登録 (signup の行) がある。signup の行を読まないソースでは使わない
     (coverage.notes に出る。最後の活動の記録が無いだけの id は、久しぶりに戻った正規の利用者と区別できないので使わない)
   - `takeover_mark`: その日に user_inactive_access の印 R (再設定の後の利用)・N (認証の行なしの復帰)・D (休眠) のどれかがある (`signals`)。同じソースを user_inactive_access も読むときだけ。**N だけ** (R・D・`state`・`new_id` が無い) のときは、次の重なり (`corroboration`) があるときだけ critical。無ければ high (会社と国で絞る設定でも medium に下げない)。出どころ: 下の「会社と国で絞る」の条件 (`cloud`・`tor`・`hosting`・`countries`・`orgs`) に、広い送り元が `critical_wide` 以上の窓が当たる。書いた設定だけを見る。材料の欠け (`fallback`) は数えない。
-    アカウントの変更: `email_change`・`password_change`・`link_change`・`account_update` の通った要求 (`checks.user_inactive_access.after_reset` に書いた入口だけ。書いていなければ分からない)。同じ日 (UTC) と、`critical_wide` に届いた窓の始まりから 24 時間の中 (次の日も) を見る。後の時・別の送り元でも数え、後から見えたら同じ Key のまま critical に上がり、もう一度知らせる。次の日の変更で上がるのも前の日の Key (`<kind>:<id>|<前の日>`) で、次の日の Key は作らない。次の日の run は前の日の finding のうち、変更の重なりで critical に上がったものだけを出す (変わらない前の日の finding は数え直さない)
+    アカウントの変更: `email_change`・`password_change`・`link_change`・`account_update` の通った要求 (`checks.user_inactive_access.after_reset` に書いた入口だけ。書いていなければ分からない)。同じ日 (UTC) と、`critical_wide` に届いた窓の始まりから 24 時間の中 (次の日も) を見る。後の時・別の送り元でも数え、後から見えたら同じ Key のまま critical に上がり、もう一度知らせる。次の日の変更で上がるのも前の日の Key (`<kind>:<id>|<前の日>`) で、次の日の Key は作らない。hourly はいつも前の日も評価する (変わらない前の日の finding は知らせない。resolve 済みは `summary.settled_seen` に数えられる。ADR 0147)
 - 会社と国で絞る (ADR 0129。`high_countries`・`high_orgs` を両方書いたときだけ。雛形は 3 と 8): その日の 60 分の窓を 1 つずつ見て、最も重い結果を採る
   - 会社が `high_orgs` 以上なら high (広い送り元が `high_wide` 未満でも)
   - 広い送り元が `high_wide` 以上で、クラウドの 4 社か Tor の出口が 1 つでもある、または国が `high_countries` 以上なら high。どれでもなければ medium

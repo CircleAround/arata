@@ -189,7 +189,7 @@ func TestMultiSourceNLaterChangeReported(t *testing.T) {
 
 // 次の日の run (ADR 0099 の追記 2026-12-23、重なりを見る範囲): 収集が前の日の値に次の日の変更を書き足したら、前の日の Key
 // (`<kind>:<id>|<前の日>`) のまま high から critical に上がり、どの片付けの状態からでももう一度知らされる。次の日の Key は作らない。
-// 前の日の観測は、変更の重なりで critical になったものだけを出す (変わらない前の日の finding を次の日の run が数え直さない)。
+// hourly はいつも前の日も評価する (ADR 0147)。変わらない前の日の finding は知らせない (still_open・suppressed・settled)。
 func TestMultiSourceNNextDayChange(t *testing.T) {
 	next := func(h int) time.Time { return originAt(24 + h) }
 	for _, status := range []string{store.FindingOpen, store.FindingSnoozed, store.FindingResolved} {
@@ -224,6 +224,15 @@ func TestMultiSourceNNextDayChange(t *testing.T) {
 			}
 			return res
 		}
+		notified := func(res []Result) []Result {
+			var out []Result
+			for _, r := range res {
+				if slices.Contains([]Class{ClassNew, ClassChanged, ClassRecurred}, r.Class) {
+					out = append(out, r)
+				}
+			}
+			return out
+		}
 		first := run(originAt(23).Add(30 * time.Minute))
 		if len(first) != 3 {
 			t.Fatalf("%+v", first)
@@ -241,12 +250,12 @@ func TestMultiSourceNNextDayChange(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if r := run(next(5)); len(r) != 0 {
-			t.Fatalf("%s: 上がらない前の日の観測は出さない: %+v", status, r)
+		if r := notified(run(next(5))); len(r) != 0 {
+			t.Fatalf("%s: 変わらない前の日の finding は知らせない: %+v", status, r)
 		}
 		m.put(originDay, "app", cwlogs.MetricMultiMarks, "user:1|email_change", 1) // 次の日の変更 (収集が前の日の値に足した)
 		m.put(originDay, "app", cwlogs.MetricMultiMarks, "user:3|email_change", 1)
-		r := run(next(6))
+		r := notified(run(next(6)))
 		want := ClassChanged
 		if status == store.FindingResolved {
 			want = ClassNew
@@ -255,7 +264,7 @@ func TestMultiSourceNNextDayChange(t *testing.T) {
 			!strings.Contains(fmt.Sprint(r[0].Finding.Data["corroboration"]), "email_change") {
 			t.Fatalf("%s: %+v", status, r)
 		}
-		if r := run(next(7)); len(r) != 1 || slices.Contains([]Class{ClassNew, ClassChanged, ClassRecurred}, r[0].Class) {
+		if r := notified(run(next(7))); len(r) != 0 {
 			t.Fatalf("%s: 二重に知らせない: %+v", status, r)
 		}
 	}

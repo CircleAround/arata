@@ -150,12 +150,13 @@ type loginResult struct {
 
 // EvaluateWithNotes は判定と、上限に当たった日の注記。
 func (c LoginWAFRisk) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
+	// hourly はいつも前の日も評価する (ADR 0147)。前の日のログインは今までも結んでいた (日をまたぐ結び)。注記は窓の日だけ (own)
+	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || c.Disabled() != "" {
 		return nil, nil, nil
 	}
-	first, last := addDays(dates[0], -1), dates[len(dates)-1]
-	d, notes, err := c.load(ctx, q, first, last)
+	first, last := dates[0], dates[len(dates)-1]
+	d, notes, err := c.load(ctx, q, first, last, own)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -424,8 +425,8 @@ func keyMinute(s, date string) (time.Time, bool) {
 
 func countOK(v float64) bool { return v >= 1 && !math.IsInf(v, 1) }
 
-// load は [first, last] のログインと、その前後の材料を読む。key と値はログ由来なので、形を確かめ直す (ADR 0041)。
-func (c LoginWAFRisk) load(ctx context.Context, q store.Query, first, last string) (*loginData, []string, error) {
+// load は [first, last] のログインと、その前後の材料を読む。key と値はログ由来なので、形を確かめ直す (ADR 0041)。注記は own の日だけ。
+func (c LoginWAFRisk) load(ctx context.Context, q store.Query, first, last string, own map[string]bool) (*loginData, []string, error) {
 	next := addDays(last, 1)
 	d := &loginData{byIP: map[string][]loginOK{}, writes: map[string][]loginWrite{}, posts: map[string][]*loginPost{}, requests: map[string][]*wafRequest{},
 		missing: map[string]bool{}, dropped: map[string]bool{}}
@@ -435,6 +436,9 @@ func (c LoginWAFRisk) load(ctx context.Context, q store.Query, first, last strin
 	// 上限で切れた日は、指摘が欠けうるので注記に出す
 	note := func(text string) func(record.Metric) {
 		return func(m record.Metric) {
+			if !own[m.Date] {
+				return
+			}
 			notes = append(notes, fmt.Sprintf("%s: %s の %s は、%s (%g)", loginWAFRiskName, m.Source, m.Date, text, m.Value))
 		}
 	}

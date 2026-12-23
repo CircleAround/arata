@@ -35,7 +35,7 @@ func TestSignupBurst(t *testing.T) {
 	putSignup(m, "2026-10-20", "nginx", "198.51.100.7", 3, 3, at(20, 5, 0))  // 別の日の集中は別の finding
 	putSignup(m, "2026-10-21", "nginx", "198.51.100.8", 2, 9, at(21, 3, 0))  // 下限 (3) 未満
 	putSignup(m, "2026-10-21", "nginx", "203.0.113.5", 50, 50, at(21, 4, 0)) // source_ips は対象外
-	putSignup(m, "2026-10-19", "nginx", "198.51.100.9", 9, 9, at(19, 4, 0))  // 窓の外
+	putSignup(m, "2026-10-18", "nginx", "198.51.100.9", 9, 9, at(18, 4, 0))  // 窓の外 (hourly は窓の前の日 10-19 まで見る。ADR 0147)
 	putSignup(m, "2026-10-21", "other", "198.51.100.10", 9, 9, at(21, 4, 0)) // path_sources に無いソース
 
 	obs := evaluate(t, SignupBurst{Config: signupConfig("nginx", "alb")}, st, appAllowlist(t))

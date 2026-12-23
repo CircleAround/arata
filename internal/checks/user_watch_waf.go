@@ -170,7 +170,7 @@ func watchSourceIP(s string) (string, bool) {
 }
 
 // evaluateActions は waf_actions の観測と注記。
-func (c UserWatch) evaluateActions(d *watchData, w *watchWAFData, dates []string) ([]Observation, []string) {
+func (c UserWatch) evaluateActions(d *watchData, w *watchWAFData, dates []string, own map[string]bool) ([]Observation, []string) {
 	if !c.Config.CountsWAF() {
 		return nil, nil
 	}
@@ -256,7 +256,7 @@ func (c UserWatch) evaluateActions(d *watchData, w *watchWAFData, dates []string
 		}
 	}
 	for _, date := range dates {
-		if hs := waiting[date]; len(hs) > 0 {
+		if hs := waiting[date]; len(hs) > 0 && own[date] {
 			sort.Strings(hs)
 			note("%s の %s 時は signup_waf をまだ読んでいないので、見張る利用者の操作 (waf_actions) を数えていない (読んだ後の評価で判定する)", date, strings.Join(hs, "・"))
 		}

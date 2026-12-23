@@ -151,6 +151,18 @@ func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q Merge
 	annotate func(ctx context.Context, h time.Time, rows []map[string]string, truncated bool) error) (first, to time.Time, err error) {
 	length := c.src.PartLength()
 	from := DayStart(w.Start())
+	// 決定 (ADR 0147): 前の日に部品が 1 つでもあれば、その日の欠けた時も埋める。ソースだけ失敗した後の run は窓が次の日から始まり、
+	// 前の日の終わりの時を読まないまま残すため (hourly は前の日も評価する)。部品の無い日 (読み始める前の日) は読まない
+	{
+		prev := from.AddDate(0, 0, -1)
+		spans, err := c.Parts.PartSpans(ctx, c.src.ID, q.Name, prev, from)
+		if err != nil {
+			return time.Time{}, time.Time{}, err
+		}
+		if len(spans) > 0 {
+			from = prev
+		}
+	}
 	to = w.To.UTC()
 	if lim := c.Now().UTC().Add(-c.src.IngestDelay - c.signupMargin()); to.After(lim) {
 		to = lim
