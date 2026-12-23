@@ -471,6 +471,12 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	for n, q := range c.Queries() {
 		queries[n] = q
 	}
+	// 一覧の問い合わせ (count_suspect。ADR 0069 の 4 節) は結果の値 (一覧の IP) から文を作る。文書用の IP で同じ形の文を作って検査する
+	if l := d.cfg.IPList; l != nil && l.CountSuspect != nil && src.Format == config.FormatWAFv2 {
+		if q := c.DoctorListedQuery(); q != "" {
+			queries["waf_listed"] = q
+		}
+	}
 	if hygiene {
 		if _, _, err := cwlogs.HygieneQuery(src, d.cfg.Checks.LogHygiene); err != nil {
 			d.add(src, "queries", DoctorNG, collect.CodeQueryInvalid, err.Error())

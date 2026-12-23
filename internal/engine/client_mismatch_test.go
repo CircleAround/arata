@@ -108,7 +108,8 @@ func TestDoctorClientMismatch(t *testing.T) {
 	for _, r := range res.Rows {
 		rows[r.Source+"/"+r.Item] = r
 	}
-	if r := rows["waf/queries"]; !strings.Contains(r.Detail, "client_mix") {
+	// 止める案の IP を知るクエリ (結果の値から作る文) も、文書用の JA4 で作った文を系統ごとに検査する
+	if r := rows["waf/queries"]; r.Status != DoctorOK || !strings.Contains(r.Detail, "client_mix") || !strings.Contains(r.Detail, "client_ip/app_ios") || !strings.Contains(r.Detail, "client_ip/browser") {
 		t.Fatalf("waf queries: %+v", r)
 	}
 	for item, wants := range map[string][]string{

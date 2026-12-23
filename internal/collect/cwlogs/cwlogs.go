@@ -228,7 +228,15 @@ func (c *Collector) hygieneSelected() bool {
 	return c.selected[record.KindLogHygiene] && c.hygieneCovered()
 }
 
+// DoctorJA4・DoctorIPs は、結果の値から文を作るクエリ (client_ip・waf_listed) を doctor が検査するときに入れる架空の値 (文書用)。
+// 文の形 (head・tail・区切り) は収集と同じ関数で作る。
+const DoctorJA4 = "t13d0000h2_000000000000_000000000000"
+
+var DoctorIPs = []string{"192.0.2.1", "2001:db8::1"}
+
 // Queries は Collect が流すクエリ (名前 → クエリ。doctor の構文検査用)。サンプルは含まない。
+// client_ip (止める案の IP) は、系統ごとに DoctorJA4 で作った文を client_ip/<系統> の名前で入れる。
+// waf_listed は ip_list の設定で流すので含まない (DoctorListedQuery)。
 func (c *Collector) Queries() map[string]string {
 	out := map[string]string{}
 	if c.hygieneCovered() {
@@ -257,6 +265,11 @@ func (c *Collector) Queries() map[string]string {
 	if c.clientCovered() {
 		if q, err := ClientMixQuery(c.prof, c.checks); err == nil {
 			out[q.Name] = q.Query
+		}
+		for _, f := range c.checks.ClientMismatch.Families {
+			if q, err := ClientIPQuery(c.prof, c.checks, f, []string{DoctorJA4}); err == nil {
+				out[ClientIPPartsQuery+"/"+f.Name] = q
+			}
 		}
 	}
 	if c.signupWAFCovered() {

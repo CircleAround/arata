@@ -394,6 +394,7 @@ aratam の `slack_error`。スキーマは `arata schema log` (`schemas/log.sche
 - Insights の方言の注意 (本番の doctor で確認): 前処理 (`parse` / `fields ... as`) で定義したフィールドを後段の `fields` で列挙し直すと
   `Ephemeral field is already defined` で拒否される。doctor のサンプルは判定フィールドを列挙せず `ispresent(<判定フィールド>) as arata_matched` で返し、
   `json` の対応表で元と正規化名が同じ (`path: path`) ときは別名を付けない。doctor の `queries` 検査は集計クエリに加えてサンプル用と doctor 自身のクエリも対象にする。
+  決定: 結果の値から文を作るクエリ (`client_mismatch` の止める案の IP を知る `client_ip/<系統>`、`ip_list.count_suspect` の `waf_listed`) も、流れる設定のときは、文書用の架空の値 (JA4 は `t13d0000h2_000000000000_000000000000`、IP は `192.0.2.1`・`2001:db8::1`) を収集と同じ関数に通した文を検査する (値の並びを除いて収集が流す文と同じ形であることをテストで固定)。
 - report.json の `coverage.formats` に各 cloudwatch-logs ソースの `total` / `matched` / `match_rate` / `expected` / `recent_average` / `bytes_scanned` / `code` を必ず出す。
 - `request_lines` のソースは解釈率を 2 つ測り、`coverage.formats[].requests` と run の stats の `request_stats` にも出す (2-4)。
 

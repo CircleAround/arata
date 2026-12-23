@@ -3,6 +3,7 @@ package cwlogs
 import (
 	"context"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -43,7 +44,8 @@ func doctorWAFChecks() config.Checks {
 
 // doctor が構文の検査に投げる文 (Queries) の集合は、収集が実際に StartQuery に渡す文の集合と同じ。
 // 違うと、足した行や式を Insights が断っても doctor は ok になり、収集だけが失敗する。
-// 偽の Insights は解釈率のほかに 0 行を返すので、結果の値から文を作るクエリ (client_ip・waf_listed) と、FORMAT_MISMATCH のときのサンプルは流れない。それらは対象の外。
+// 偽の Insights は解釈率のほかに 0 行を返すので、結果の値から文を作るクエリ (client_ip・waf_listed) と、FORMAT_MISMATCH のときのサンプルは流れない。
+// client_ip・waf_listed は TestDoctorValueQueriesHaveTheCollectedShape が確かめる (ここでは doctor の側から外す)。
 func TestDoctorQueriesAreTheCollectedOnes(t *testing.T) {
 	type kase struct {
 		name   string
@@ -116,6 +118,9 @@ func TestDoctorQueriesAreTheCollectedOnes(t *testing.T) {
 			}
 			doctor := map[string]string{} // 文 → 名前
 			for n, q := range col.Queries() {
+				if strings.HasPrefix(n, ClientIPPartsQuery+"/") {
+					continue
+				}
 				doctor[q], seen[n] = n, true
 			}
 			sent := map[string]bool{}
@@ -137,6 +142,85 @@ func TestDoctorQueriesAreTheCollectedOnes(t *testing.T) {
 		userSummaryQuery, userIDsQuery, UserProbeIPUsers, "waf_ip_rate", "log_hygiene"} {
 		if !seen[n] {
 			t.Errorf("表に無いクエリ: %s (通ったもの: %s)", n, strings.Join(slices.Sorted(maps.Keys(seen)), ", "))
+		}
+	}
+}
+
+// 値を除いた形: 結果の値から作る並び (JA4・IP) を ? に置き換える。
+var (
+	ja4ValueList = regexp.MustCompile(`ja4Fingerprint in \[[^\]]*\]`)
+	ipValueList  = regexp.MustCompile(`filter ip in \[[^\]]*\]`)
+)
+
+func valueShape(q string) string {
+	return ipValueList.ReplaceAllString(ja4ValueList.ReplaceAllString(q, "ja4Fingerprint in [?]"), "filter ip in [?]")
+}
+
+// 結果の値から文を作るクエリ (client_ip・waf_listed) は、doctor が架空の値 (文書用の JA4・IP) で同じ関数から作った文を検査する。
+// 値の並びを除くと、収集が実際に流す文と同じ形。違うと、値の外 (head・tail・区切り) を Insights が断っても doctor は ok になる。
+func TestDoctorValueQueriesHaveTheCollectedShape(t *testing.T) {
+	t.Run("client_ip", func(t *testing.T) {
+		_, f := clientIPCollector(t, &memParts{}, clientIPSetup{max: 6}) // app_ios (app) と browser (exclude あり) の組を引く
+		sent := map[string]bool{}
+		for _, in := range ipQueries(f) {
+			sent[valueShape(*in.QueryString)] = true
+		}
+		col, err := New(wafSource(), clientChecks(), &cwlogstest.Fake{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doctor := map[string]bool{}
+		for n, q := range col.Queries() {
+			if !strings.HasPrefix(n, ClientIPPartsQuery+"/") {
+				continue
+			}
+			if !strings.Contains(q, `ja4Fingerprint in ["`+DoctorJA4+`"]`) {
+				t.Errorf("%s: 文書用の JA4 で作っていない:\n%s", n, q)
+			}
+			doctor[valueShape(q)] = true
+		}
+		if len(sent) != 2 || !maps.Equal(sent, doctor) {
+			t.Fatalf("doctor の文と収集の文の形が違う:\ndoctor: %v\nsent: %v", slices.Sorted(maps.Keys(doctor)), slices.Sorted(maps.Keys(sent)))
+		}
+	})
+	t.Run("client_ip/対象外", func(t *testing.T) {
+		col, err := New(wafSource(), wafChecks(), &cwlogstest.Fake{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n := range col.Queries() {
+			if strings.HasPrefix(n, ClientIPPartsQuery) {
+				t.Fatalf("client_mismatch を書かないのに %s がある", n)
+			}
+		}
+	})
+	for _, src := range []config.Source{wafSource(), streamPrefixed(wafSource())} {
+		checks := wafChecks()
+		checks.ProbePaths.ExcludePaths = []string{"/.env.example"}
+		for _, cks := range []config.Checks{wafChecks(), checks} {
+			t.Run("waf_listed/"+src.StreamPrefix+strings.Join(cks.ProbePaths.ExcludePaths, ","), func(t *testing.T) {
+				f := &cwlogstest.Fake{}
+				col, err := New(src, cks, f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				col.Sleep = func(context.Context, time.Duration) error { return nil }
+				if _, _, err := col.CollectListed(t.Context(), time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC), []string{"198.51.100.8", "2001:db8::9"}, 2); err != nil {
+					t.Fatal(err)
+				}
+				if len(f.Started) != 1 {
+					t.Fatalf("%d queries", len(f.Started))
+				}
+				q := col.DoctorListedQuery()
+				for _, ip := range DoctorIPs {
+					if !strings.Contains(q, `"`+ip+`"`) {
+						t.Errorf("文書用の IP %s で作っていない:\n%s", ip, q)
+					}
+				}
+				if got, want := valueShape(q), valueShape(*f.Started[0].QueryString); got != want {
+					t.Fatalf("doctor の文と収集の文の形が違う:\ndoctor: %s\nsent: %s", got, want)
+				}
+			})
 		}
 	}
 }
