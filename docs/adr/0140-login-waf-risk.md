@@ -40,7 +40,8 @@ Count で入れても止めずにラベルだけが付き、ログの `labels` �
 | パスワードの変更に、下の high の行のどれかが重なる | **high** |
 | パスワードの変更 (かアカウントの変更) が、ログインと **別の送り元** から来た | **high** |
 | 同じ利用者の **メールの変更**・**外部の連携の変更** (`email_change`・`link_change`) | **high** |
-| 同じ利用者の **アカウントの変更** (`account_update`。メールとパスワードなどを同じ入口で変えるアプリ用) だけ | 設定 `account_update_severity` で選ぶ (`low` か `high`。暗黙の既定を持たず、雛形は `high`)。ログだけでメールとパスワードを分けられない入口なので、その事実を data の `account_update_ambiguous` に出す |
+| **アカウントの変更** だけ。同じ利用者 (アプリの行の `account_update`) か、同じ送り元 (WAF の `waf_paths.account_update`) の書き込み。メールとパスワードと名前などを同じ入口で変えるアプリ用 | 設定 `account_update_severity` で選ぶ (`low`・`medium`・`high`。暗黙の既定を持たず、雛形は `medium`)。ログだけでどの項目を変えたか分けられない入口なので、その事実を data の `account_update_ambiguous` に出す |
+| アカウントの変更の後、`follow_window` の中に、同じ送り元から **確かめのリンク** (`waf_paths.email_confirm` の要求) が来た | **high** (メールの変更の強めの印。1.1 節) |
 | 同じ利用者の **送信** (`outbound`) が `outbound_window` (案 30m) の中に `outbound_min` (案 5) 件以上 | **high** |
 | 同じ送り元から WAF で通った **口座の変更** (`waf_paths.account_change` の書き込み) | **high** |
 | 同じ送り元から WAF で通った **退会** (`waf_paths.withdraw` の書き込み) | 件数を data に出すだけ (low のまま)。**同じ送り元の退会の要求が `withdraw_min` (案 4) 件以上** (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうるので、4 は 2 人分にあたる)、または **同じ送り元で、`follow_window` の中にほかの利用者のログインの成功がある**ときだけ **high** |
@@ -50,22 +51,31 @@ Count で入れても止めずにラベルだけが付き、ログの `labels` �
 - 送信の数は、部品の行の最初と最後の分が窓に重なれば、その行の数を全部足す (`after_reset` と同じ。見落とさない向きの概数)
 - WAF で数える書き込み (口座・退会) は送り元で結ぶ。利用者は分からない (WAF のログに利用者は無い)。WAF で通っても、アプリが断ったかは分からないので、data の `estimated` に残す
 - 中継の出口 (0104。`ip_ranges` の `icloud_relay`) の送り元は、WAF で数える書き込みと「ほかの利用者のログイン」を印にしない (多数の利用者が共有する)。外した理由は data に残す
+- WAF で数える入口のパスに利用者の ID が入るとき (`user_in_path: true`。例 `/users/:id`)、その ID がログインした利用者と同じかを data の `path_user_match` に出す。
+  食い違っても重大度は下げない (送り元の結びは推定のまま。他人の ID への書き込みは、それ自体が調べる値打ちのある事実)
 
 ### 1.1 メールとパスワードを同じ入口で変えるアプリ
 
 Rails の Devise の形のように、1 つの更新の入口 (例 `PATCH /users/:id`) が、名前・メール・パスワードのどれでも受けるアプリがある。
 要求の行 (メソッド・パス・ステータス・転送先) は、どの項目を変えても同じなので、**arata の読む行だけでは分けられない**。分ける手がかりになりうる物と、使わない理由:
 
-- メールの変更の後の確かめのリンク (`GET` の確かめの入口): 新しいアドレスの持ち主が開くので、乗っ取った者の送り元から来るとは限らず、時刻もずれる。結びが推定になる
+- メールの変更の後の確かめのリンク (`GET` の確かめの入口): 新しいアドレスの持ち主が開く。乗っ取った者は自分のアドレスに変えるので、変更の少し後に同じ送り元から来ることが多い。
+  ただし新規登録の確かめでも同じ入口が来るので、**単独では印にしない**。「アカウントの変更の後、窓の中に同じ送り元から来た」ときだけ、メールの変更の強めの印にする (1 節の表)
 - パスワードの変更の後にアプリが送る知らせ・切るセッション: ログの要求の行には出ない
 - 要求の本文 (`Parameters` の行): 利用者の入力を含む行から値を取り出す設定は書けない (0051。守りを規則に置くため)
 
-そのため、この入口は `account_update` に書き、重大度を `account_update_severity` で選ぶ。分けたいアプリは、アプリが変えた項目を監査の行 (actor・auth と同じ request_id のタグ付きの行) に出せば、
+そのため、この入口は `account_update` に書き、単独の重大度を `account_update_severity` で選び、確かめのリンクが続けば high にする。分けたいアプリは、アプリが変えた項目を監査の行 (actor・auth と同じ request_id のタグ付きの行) に出せば、
 後の段で `email_change`・`password_change` に分けて読める。その行の読み方は、必要になったときに別の ADR で決める。
+
+### 1.2 WAF で数える入口と、メソッドの違い
+
+アプリの行で数えられない入口 (クエリ A の文に余白が無い、`after_reset` の数の上限を超える) は、WAF のログで送り元ごとに数える (`waf_paths`)。
+WAF は、ブラウザーが送ったとおりのメソッドを記録する。Rails などは画面のフォームを `POST` で送り、`_method` の値で `PATCH`・`PUT`・`DELETE` に読み替えるので、
+**同じ要求が、WAF では `POST`、アプリの行では `PATCH` に見える**。`waf_paths` には WAF で見えるメソッドを書く (両方を書いてもよい)。
 
 ### 2. 材料 (Logs Insights の読みを増やさない)
 
-- **WAF**: `signup_waf` のクエリに、`login_waf_risk.login_paths` (POST)・`waf_paths` の 2 種類を足す。ログインの行は、`labels` のどれかが付いた行だけを残す
+- **WAF**: `signup_waf` のクエリに、`login_waf_risk.login_paths` (POST) と `waf_paths` を足す。ログインの行は、`labels` のどれかが付いた行だけを残す
   (ログインの POST は登録よりずっと多く、10000 行の上限で作成の行を押し出さないため)。`login_waf_risk` を有効にするには、その WAF のソースが `signup_waf.sources` にあることを要る
   (無いと、クエリが 1 本増える。そのときは config check が誤りにする)
 - **アプリ**: クエリ A の部品の行から、Go で日の値を 2 つ作る。クエリの文は変えない
@@ -86,11 +96,13 @@ checks:
     follow_window: 60m
     outbound_window: 30m
     outbound_min: 5
-    waf_paths:                                                    # A に入らない書き込み (WAF のログで送り元ごとに数える)
-      account_change: [/settings/bank_account, /settings/bank_account/:id]
-      withdraw: [/account/close, /account/close/confirm]
+    waf_paths:                       # A に入らない入口 (WAF のログで送り元ごとに数える。メソッドは WAF で見えるもの。1.2 節)
+      account_update: [{methods: [POST, PATCH], path: '/users/:id', user_in_path: true}]
+      account_change: [{methods: [POST, PATCH], path: /settings/bank_account}]
+      withdraw: [{method: POST, path: /account/close}, {method: POST, path: /account/close/confirm}]
+      email_confirm: [{method: GET, path: /users/confirmation}]
     withdraw_min: 4                  # 退会の要求の数 (人の数ではない)
-    account_update_severity: high
+    account_update_severity: medium
     max_logins_per_day: 5000
 ```
 
@@ -102,7 +114,9 @@ checks:
 
 - 結べただけ → low。同じ利用者のメール・連携の変更、送信 `outbound_min` 件、同じ送り元の口座の変更が 1 つでも重なれば high (それぞれ)
 - パスワードの変更だけ → low。ほかの変更か送信が重なれば high。変更がログインと別の送り元から来れば high
-- `account_update_severity: low` のアカウントの変更だけ → low。ほかの変更・送信・別の送り元が重なれば high
+- `account_update_severity` が low・medium のアカウントの変更だけ (アプリの行でも WAF でも) → その重大度。ほかの変更・送信・別の送り元、または窓の中の同じ送り元の確かめのリンクが重なれば high
+- 確かめのリンクだけ (前にアカウントの変更が無い) → 印にしない。変更の後に来れば high
+- `path_user_match` が食い違う → 重大度は下げない
 - 退会だけ → low。`withdraw_min` 件の要求、または `follow_window` の中に同じ送り元のほかの利用者のログインがあれば high。窓の外のほかの利用者は数えない
 - 中継の出口で WAF の印を外す → 同じ利用者のアカウントの変更 (アプリの印) は、中継の出口でも high のまま
 - ambiguous (同じ分に複数のログイン) → 重大度は下げない (data に残すだけ)
