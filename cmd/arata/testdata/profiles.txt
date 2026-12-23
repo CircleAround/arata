@@ -35,6 +35,7 @@ profile daily (window 24h, max_catchup 7d)
   user_multi_source        hourly   event  explicit
   user_path_breadth        daily    event  default-daily
   waf_block_trend          daily    event  default-daily
+  waf_collateral           hourly   event  explicit
   waf_label_spike          hourly   event  explicit
   waf_rule_shift           hourly   event  explicit
   PARAM                                        ORIGIN     VALUE
@@ -241,6 +242,10 @@ profile daily (window 24h, max_catchup 7d)
   waf_rule_shift.min_baseline_days             既定値     7
   waf_rule_shift.drop_ratio                    既定値     0.2
   waf_rule_shift.drop_min_median               既定値     20
+  waf_collateral.endpoints                     既定値     []
+  waf_collateral.labels                        既定値     []
+  waf_collateral.min_count                     既定値     1
+  waf_collateral.session                       既定値     {}
   signup_waf_risk.labels                       既定値     []
   signup_waf_risk.join_window                  既定値     2m
   signup_waf_risk.follow_days                  既定値     3

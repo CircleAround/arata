@@ -129,7 +129,7 @@ func TestWAFLabelsCollect(t *testing.T) {
 	}
 	// 日の頭から読むソースは時の値を作らない
 	for k := range m {
-		if strings.Contains(k, "|waf_label_hour|") {
+		if strings.Contains(k, "|waf_label_hour|") || strings.Contains(k, "|waf_label_action_hour|") {
 			t.Fatalf("daily source made %s", k)
 		}
 	}
@@ -165,6 +165,10 @@ func TestWAFLabelsHourly(t *testing.T) {
 		d + "waf_label_hour|prod-waf|" + lblACFPMissing + "|05": 3,
 		d + "waf_label_hour|prod-waf|" + lblACFPMissing + "|06": 1,
 		d + "waf_label_hour|stg-waf|" + lblATPMissing + "|07":   2,
+		// action ごとの時の値 (waf_collateral の材料。ADR 0142 の 3 節)
+		d + "waf_label_action_hour|prod-waf|" + lblACFPMissing + "|ALLOW|05": 3,
+		d + "waf_label_action_hour|prod-waf|" + lblACFPMissing + "|BLOCK|06": 1,
+		d + "waf_label_action_hour|prod-waf|" + lblACFPRisk + "|BLOCK|06":    1,
 	} {
 		if hm[k] != want {
 			t.Errorf("%s = %v, want %v", k, hm[k], want)

@@ -145,3 +145,35 @@ func (d *doctor) labelNames(src config.Source, r wafConfigRead, w config.WAFMana
 	}
 	return out
 }
+
+// wafCookies は waf_collateral.session の見方が、このソースのログで使えるかを、直近 24h の行で確かめる (ADR 0142 の 4 節)。
+//
+// 決定:
+//   - 費用の実測と同じ 1 本 (直近 24h) に足した列で数える (読みを増やさない)。--no-measure-scan は数えない
+//   - Cookie のヘッダーが 1 つも無ければ warn (どちらの見方も使えない。WAF のログの設定でヘッダーを落としているか、要求に Cookie が無い)
+//   - ヘッダーはあるが match: cookie_name の名前で 1 度も当たらなければ warn (値を伏せている見込み。cookie_header にする)
+//   - 数だけを出し、Cookie の値も名前の一覧も出さない
+func (d *doctor) wafCookies(src config.Source) {
+	s := d.cfg.Checks.WAFCollateral.Session
+	if !s.Enabled() || !src.CollectHourly() {
+		return
+	}
+	rows, measured := d.cookieRows[src.ID]
+	if !measured {
+		d.add(src, "waf_collateral", DoctorOK, "", "session ("+s.Match+") の見方は確かめていない (--no-measure-scan。追加の読み取りをしない)")
+		return
+	}
+	headers, names := cwlogs.CookieTotals(rows)
+	detail := fmt.Sprintf("直近 24h に Cookie のヘッダーのある行 %.0f", headers)
+	if s.Match == config.WAFCollateralCookieName {
+		detail += fmt.Sprintf("、そのうち cookie の名前に当たった行 %.0f", names)
+	}
+	switch {
+	case headers == 0:
+		d.add(src, "waf_collateral", DoctorWarn, "", "直近 24h に Cookie のヘッダーが 1 つも無い (session のどちらの見方も使えない。WAF のログの設定でヘッダーを落としていないか、要求に Cookie が無いかを確かめる)。"+detail)
+	case s.Match == config.WAFCollateralCookieName && names == 0:
+		d.add(src, "waf_collateral", DoctorWarn, "", "Cookie のヘッダーはあるが、session.cookie の名前に 1 度も当たらない (WAF のログの設定で Cookie の値を伏せている見込み。その場合は match: cookie_header にする。名前の書き誤りも確かめる)。"+detail)
+	default:
+		d.add(src, "waf_collateral", DoctorOK, "", detail)
+	}
+}

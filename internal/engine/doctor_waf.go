@@ -50,6 +50,12 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 		if w.Enabled(src.ID) {
 			q = cwlogs.WAFLabelsQuery(c.Profile(), w)
 		}
+		// 決定 (ADR 0142 の 4 節): waf_collateral.session を書いた時の単位で読むソースは、同じ 1 本に Cookie のヘッダーの数の列を足す (読む量は同じ)
+		sess := d.cfg.Checks.WAFCollateral.Session
+		cookies := sess.Enabled() && src.CollectHourly()
+		if cookies {
+			q = cwlogs.WithCookieColumns(q, sess)
+		}
 		rows, err := c.Query(ctx, q, d.now.Add(-24*time.Hour), d.now)
 		if err != nil {
 			d.addErr(src, "cost", err)
@@ -60,6 +66,12 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 				d.labelRows = map[string][]map[string]string{}
 			}
 			d.labelRows[src.ID] = rows
+		}
+		if cookies {
+			if d.cookieRows == nil {
+				d.cookieRows = map[string][]map[string]string{}
+			}
+			d.cookieRows[src.ID] = rows
 		}
 		daily = c.Scanned() - before
 		how = fmt.Sprintf("実測: 直近 24h (%s〜%s UTC) に解釈率の集計を流し、読み取り %.2f GB、その費用 約 %.2f USD", d.now.Add(-24*time.Hour).UTC().Format("01-02 15:04"),

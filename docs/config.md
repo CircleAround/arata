@@ -77,6 +77,7 @@
 | [waf_managed_labels](#waf_managed_labels) | `checks.waf_managed_labels` | WAF のマネージドのルールグループのラベルの件数を記録する条件 (ADR 0106)。チェックではない |
 | [waf_label_spike](#waf_label_spike) | `checks.waf_label_spike` | waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 0106) |
 | [waf_rule_shift](#waf_rule_shift) | `checks.waf_rule_shift` | waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の条件と閾値 (ADR 0141) |
+| [waf_collateral](#waf_collateral) | `checks.waf_collateral` | waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や Challenge を出して解けなかった) の条件 (ADR 0142) |
 | [signup_waf](#signup_waf) | `checks.signup_waf` | WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない |
 | [signup_waf_risk](#signup_waf_risk) | `checks.signup_waf_risk` | signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106) |
 | [login_waf_risk](#login_waf_risk) | `checks.login_waf_risk` | login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140) |
@@ -787,6 +788,35 @@ waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の�
 | `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 判定に要る、平常に数える過去の日数 |
 | `drop_ratio` | 数 (0 より大きく、1 より小さい) | 既定 `0.2` | 減り: 時の数が、平常の中央値のこの割合以下なら報告 |
 | `drop_min_median` | 数 (1 以上) | 既定 `20` | 減りを見る、平常の中央値の下限 (ふだんからこれより少ない時は、減りを判定しない) |
+
+## waf_collateral
+
+waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や Challenge を出して解けなかった) の条件 (ADR 0142)。
+
+`checks.waf_collateral:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_collateral` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `endpoints` | 節の並び (30 個まで) | 入口を見ない | 止めてはいけない入口 (例 [{ name: payment-notify, method: POST, path: /webhooks/payment, severity: high }])。method か methods (同じパスへの別のメソッドは数えない)、path は glob の全体一致 (\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)、severity は medium・high (必ず書く)。集計条件 |
+| `endpoints[].name` | 文字列 (形 `^[0-9A-Za-z_-]{1,64}$`) | **必須** | 入口の名前 (報告の Key と時の値の key に出る。1〜64 文字の英数字・\_・-) |
+| `endpoints[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `endpoints[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [GET, HEAD])。method と一緒には書けない |
+| `endpoints[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。問い合わせ (? から後ろ) は見ない |
+| `endpoints[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
+| `labels` | 節の並び (60 個まで) | ラベルを見ない | 止めてはいけない要求に付くラベル (例 [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium }])。waf_managed_labels.labels にあるものだけ。CAPTCHA・Challenge は出した数で数える (解いたかを結べない) |
+| `labels[].label` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) | **必須** | ラベルの完全な名前 (awswaf: から)。waf_managed_labels.labels にあるもの |
+| `labels[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
+| `min_count` | 整数 (1 以上) | 既定 `1` | endpoints と labels の時の数 (BLOCK は止めた要求の数、CAPTCHA・Challenge は入口では解けなかった送り元の数、ラベルでは出した数) がこれ以上で報告 |
+| `session` | 節 | ログイン中らしい要求を見ない | ログイン中らしい要求 (セッションの Cookie を持つ要求) が止まった・解けなかったのを数える (推定。例 { match: cookie_name, cookie: \_example_session, countries: [JP], lines: [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }] })。match と lines を書く。クエリ waf_blocks・waf_challenges に印の列を 1 つ足す (Cookie の値は結果に出さない)。集計条件 |
+| `session.match` | 文字列 | 見ない (session のほかの項目を書いたら誤り) | 見方。cookie_name (Cookie のヘッダーに cookie の名前があるか。ログイン中らしい要求の推定) か cookie_header (Cookie のヘッダーがあるかだけ。WAF のログで Cookie の値を伏せているとき。前に来たことのあるブラウザーらしいという弱い推定) |
+| `session.cookie` | 文字列 (形 `^[A-Za-z0-9_.-]{1,64}$`) | match: cookie_name なら誤り (必須) | セッションの Cookie の名前 (match: cookie_name のとき。英数字・\_・.・- の 1〜64 文字)。値は結果に出さない |
+| `session.countries` | 文字列 (形 `^[A-Z]{2}$`) の並び (30 個まで) | 国で絞らない | WAF のログの国 (httpRequest.country。2 文字の大文字。例 [JP]) がこのどれかの要求だけを数える。海外からの収集の要求を混ぜない |
+| `session.lines` | 節の並び (20 個まで) | match を書いたら誤り (必須) | 数える行 (例 [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }])。rules (終了ルール。空ならどのルールでも)、min_count (要求の数。CAPTCHA・Challenge は解けなかった送り元の数) か min_ips (送り元の数) の少なくとも 1 つ、severity (medium・high) を書く |
+| `session.lines[].name` | 文字列 (形 `^[0-9A-Za-z_-]{1,64}$`) | **必須** | 行の名前 (報告の Key と時の値の key に出る。1〜64 文字の英数字・\_・-) |
+| `session.lines[].rules` | 文字列 (形 `^[0-9A-Za-z_-]{1,128}$`) の並び (20 個まで) | どの終了ルールでも数える | この終了ルール (terminatingRuleId。ルールグループなら WebACL に置いたグループの名前) で止まった・出されたときだけ数える |
+| `session.lines[].min_count` | 整数 (1 以上) | 要求の数では鳴らさない (min_ips を書く) | 時の要求の数 (CAPTCHA・Challenge は解けなかった送り元の数) がこれ以上で報告 |
+| `session.lines[].min_ips` | 整数 (1 以上) | 送り元の数では鳴らさない (min_count を書く) | 時の送り元の数 (止めた送り元と、解けなかった送り元を合わせた異なりの数) がこれ以上で報告。1 人が短い時間に多く開くと正しく止まる量のルール用 |
+| `session.lines[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
 
 ## signup_waf
 

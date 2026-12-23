@@ -1,0 +1,374 @@
+package checks
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/CircleAround/arata/internal/allowlist"
+	"github.com/CircleAround/arata/internal/collect"
+	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
+)
+
+// WAFCollateral は、WAF が止めてはいけない要求を止めた・CAPTCHA や Challenge を出して解けなかったのを、時ごとに数えて報告する (ADR 0142)。
+// 材料は cwlogs の waf_collateral_* と waf_label_action_hour (collect: hourly の wafv2 のソースだけ)。Insights は流さない。
+//
+// 決定 (ADR 0142 の 1・2・4 節):
+//   - 種類は endpoint (止めてはいけない入口)・label (止めてはいけない要求に付くラベル)・session (ログイン中らしい要求。推定)。
+//     Key は `<種類>|<名前>|<日>` (label の名前はラベル、session は lines の名前)。同じ日の時は 1 つにまとめ、data の by_hour に時ごとの数を残す
+//   - 時の数: BLOCK は止めた要求の数。CAPTCHA・Challenge は、入口と session では次の時の終わりまでに解けなかった送り元の数、label では出した数
+//     (クエリ 1' に送り元の軸が無く、解いたかを結べない)。COUNT と ALLOW は数えない
+//   - CAPTCHA・Challenge は、次の時を読み終えてから数える (waf_collateral_hours_read。23 時は同じ日の次の時が無いので待たない)。
+//     待つ間は BLOCK だけで判定し、by_hour に challenge_pending を出す。後で解いた送り元は取り消さず、solved_later_ips に出す
+//   - 重大度は設定に書いた値のまま。endpoints と labels は min_count、session の行は min_count (要求の数) か min_ips (送り元の数) のどちらかを超えたら
+//   - 送り元の値そのものは data に出さない (件数だけ)。ログ由来の終了ルールの名前は形を確かめて写す (合わなければ OTHER)
+//
+// 決定 (実装): wafv2 のソースが 2 つ以上あるときは、ソースごとに次の時を読み終えたかを見て、数を足す (送り元の数も足す。異なりの数ではない)。
+type WAFCollateral struct {
+	Config config.WAFCollateral
+	// Sources は時の単位で読む wafv2 のソースの ID (config.Config.HourlyWAFSources。Registry.SetHourlyWAFSources)。
+	Sources []string
+}
+
+const wafCollateralName = "waf_collateral"
+
+func (WAFCollateral) Name() string         { return wafCollateralName }
+func (WAFCollateral) Cadence() Cadence     { return Hourly }
+func (WAFCollateral) Mode() Mode           { return ModeEvent }
+func (WAFCollateral) Needs() []record.Kind { return []record.Kind{record.KindWAFAction} }
+
+// Disabled は、判定する物が無いとき (既定) に理由を返す (ADR 0014)。
+func (c WAFCollateral) Disabled() string {
+	if !c.Config.Enabled() {
+		return "checks." + wafCollateralName + ".endpoints, labels and session are empty (nothing to judge; see `arata help ai playbook " + wafCollateralName + "`)"
+	}
+	return ""
+}
+
+// collHour は鳴らした時 1 つの数 (送り元の値は持たない)。
+type collHour struct {
+	// Count は判定に使った数 (BLOCK の要求の数 + 解けなかった送り元の数。label では出した数)。
+	Count          float64            `json:"count"`
+	Blocked        float64            `json:"blocked,omitempty"`     // BLOCK の要求の数
+	BlockedIPs     float64            `json:"blocked_ips,omitempty"` // BLOCK の送り元の数
+	Issued         float64            `json:"issued,omitempty"`      // CAPTCHA・Challenge を出した要求の数
+	IssuedIPs      float64            `json:"issued_ips,omitempty"`  // 出した送り元の数
+	SolvedIPs      float64            `json:"solved_ips,omitempty"`  // 出した送り元のうち、次の時の終わりまでに解いた数
+	UnsolvedIPs    float64            `json:"unsolved_ips,omitempty"`
+	SolvedLaterIPs float64            `json:"solved_later_ips,omitempty"`  // 解けなかったに数えた送り元のうち、その日の後で解いた数 (取り消さない)
+	IPs            float64            `json:"ips,omitempty"`               // session: 止めた送り元と解けなかった送り元の異なりの数 (min_ips に比べる)
+	Actions        map[string]float64 `json:"actions,omitempty"`           // action ごとの要求の数
+	Rules          []string           `json:"rules,omitempty"`             // 終了ルール
+	Pending        bool               `json:"challenge_pending,omitempty"` // 次の時を読み終えていないので、CAPTCHA・Challenge を数えていない
+	LowerBound     bool               `json:"lower_bound,omitempty"`       // 行数の上限で切れた時 (数は下限)
+}
+
+// maxCollCount はストアの値の上限 (信用しない。足しても JSON に書ける範囲に収める)。
+const maxCollCount = 1e15
+
+// collateralRuleShape は data に写す終了ルールの形 (cwlogs の key の形と同じ)。
+var collateralRuleShape = regexp.MustCompile(`^[0-9A-Za-z_-]{1,128}(?:/[0-9A-Za-z_-]{1,128})?$`)
+
+// collActions は数える action (ログの action は大文字)。
+var collActions = []string{"BLOCK", "CAPTCHA", "CHALLENGE"}
+
+// collSlot は (ソース, 日, 時)。
+type collSlot struct{ src, date, hour string }
+
+// collPart は時の値 1 つ (action, 終了ルールごと)。
+type collPart struct {
+	action, rule                      string
+	n, ips, unsolved, later, hasUnsol float64
+}
+
+// collInput は判定の材料。
+type collInput struct {
+	read  map[collSlot]float64               // 読み終えた時 → 切れた分
+	parts map[string]map[collSlot][]collPart // <種類>|<名前> → (ソース, 日, 時) → 値
+	hips  map[string]map[collSlot][2]float64 // session の行 → (ソース, 日, 時) → [止めた送り元, 合わせた送り元]
+}
+
+func collValue(v float64) (float64, bool) {
+	if math.IsNaN(v) || v < 0 || math.IsInf(v, 1) {
+		return 0, false
+	}
+	return min(v, maxCollCount), true
+}
+
+func (c WAFCollateral) load(ctx context.Context, q store.Query, from, to string) (*collInput, error) {
+	in := &collInput{read: map[collSlot]float64{}, parts: map[string]map[collSlot][]collPart{}, hips: map[string]map[collSlot][2]float64{}}
+	get := func(metric string, fn func(m record.Metric)) error {
+		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: metric, From: from, To: to, Sources: c.Sources})
+		if err != nil {
+			return err
+		}
+		for _, m := range ms {
+			if v, ok := collValue(m.Value); ok && slices.Contains(c.Sources, m.Source) && m.Date >= from && m.Date <= to {
+				m.Value = v
+				fn(m)
+			}
+		}
+		return nil
+	}
+	if err := get(cwlogs.MetricWAFCollateralHoursRead, func(m record.Metric) {
+		if validHour(m.Key) {
+			in.read[collSlot{m.Source, m.Date, m.Key}] = m.Value
+		}
+	}); err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for _, e := range c.Config.Endpoints {
+		names["endpoint|"+e.Name] = true
+	}
+	for _, l := range c.Config.Session.Lines {
+		names["session|"+l.Name] = true
+	}
+	// <名前>|<action>|<ルール>|<時> の値
+	type field struct {
+		metric string
+		set    func(p *collPart, v float64)
+	}
+	for _, kind := range []struct {
+		kind   string
+		fields []field
+	}{
+		{"endpoint", []field{{cwlogs.MetricWAFCollateralEndpoint, func(p *collPart, v float64) { p.n += v }},
+			{cwlogs.MetricWAFCollateralEndpointIPs, func(p *collPart, v float64) { p.ips += v }},
+			{cwlogs.MetricWAFCollateralEndpointUnsolved, func(p *collPart, v float64) { p.unsolved += v; p.hasUnsol = 1 }},
+			{cwlogs.MetricWAFCollateralEndpointSolvedLater, func(p *collPart, v float64) { p.later += v }}}},
+		{"session", []field{{cwlogs.MetricWAFCollateralSession, func(p *collPart, v float64) { p.n += v }},
+			{cwlogs.MetricWAFCollateralSessionIPs, func(p *collPart, v float64) { p.ips += v }},
+			{cwlogs.MetricWAFCollateralSessionUnsolved, func(p *collPart, v float64) { p.unsolved += v; p.hasUnsol = 1 }},
+			{cwlogs.MetricWAFCollateralSessionSolvedLater, func(p *collPart, v float64) { p.later += v }}}},
+	} {
+		for _, f := range kind.fields {
+			if err := get(f.metric, func(m record.Metric) {
+				p := strings.Split(m.Key, "|")
+				if len(p) != 4 || !names[kind.kind+"|"+p[0]] || !slices.Contains(collActions, p[1]) || !validHour(p[3]) {
+					return
+				}
+				in.add(kind.kind+"|"+p[0], collSlot{m.Source, m.Date, p[3]}, p[1], p[2], func(x *collPart) { f.set(x, m.Value) })
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	labels := map[string]bool{}
+	for _, l := range c.Config.Labels {
+		labels[l.Label] = true
+	}
+	if err := get(cwlogs.MetricWAFLabelActionHour, func(m record.Metric) {
+		// <WebACL>|<ラベル>|<action>|<時>。ラベルの名前に | は無い (設定の形)
+		p := strings.Split(m.Key, "|")
+		if len(p) != 4 || !labels[p[1]] || !slices.Contains(collActions, p[2]) || !validHour(p[3]) {
+			return
+		}
+		in.add("label|"+p[1], collSlot{m.Source, m.Date, p[3]}, p[2], "", func(x *collPart) { x.n += m.Value })
+	}); err != nil {
+		return nil, err
+	}
+	for i, metric := range []string{cwlogs.MetricWAFCollateralSessionBlockIPs, cwlogs.MetricWAFCollateralSessionHourIPs} {
+		if err := get(metric, func(m record.Metric) {
+			p := strings.Split(m.Key, "|")
+			if len(p) != 2 || !names["session|"+p[0]] || !validHour(p[1]) {
+				return
+			}
+			k := "session|" + p[0]
+			if in.hips[k] == nil {
+				in.hips[k] = map[collSlot][2]float64{}
+			}
+			at := collSlot{m.Source, m.Date, p[1]}
+			v := in.hips[k][at]
+			v[i] += m.Value
+			in.hips[k][at] = v
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return in, nil
+}
+
+func (in *collInput) add(target string, at collSlot, action, rule string, fn func(*collPart)) {
+	if in.parts[target] == nil {
+		in.parts[target] = map[collSlot][]collPart{}
+	}
+	if rule != "" && !collateralRuleShape.MatchString(rule) {
+		rule = "OTHER"
+	}
+	l := in.parts[target][at]
+	for i := range l {
+		if l[i].action == action && l[i].rule == rule {
+			fn(&l[i])
+			return
+		}
+	}
+	p := collPart{action: action, rule: rule}
+	fn(&p)
+	in.parts[target][at] = append(l, p)
+}
+
+// ready は、ソース src の日 d の時 h の CAPTCHA・Challenge を数えてよいか (次の時を読み終えた。23 時は、その時を読み終えた)。
+func (in *collInput) ready(src, d, h string) bool {
+	n, err := strconv.Atoi(h)
+	if err != nil {
+		return false
+	}
+	if n == 23 {
+		_, ok := in.read[collSlot{src, d, h}]
+		return ok
+	}
+	_, ok := in.read[collSlot{src, d, fmt.Sprintf("%02d", n+1)}]
+	return ok
+}
+
+// hour は対象 target の日 d の時 h の数 (ソースを足す)。label は出した数で数える。
+func (c WAFCollateral) hour(in *collInput, target, d, h string) (out collHour, found bool) {
+	label := strings.HasPrefix(target, "label|")
+	rules := map[string]bool{}
+	for _, src := range c.Sources {
+		at := collSlot{src, d, h}
+		if cut, ok := in.read[at]; ok && cut > 0 {
+			out.LowerBound = true
+		}
+		ready := in.ready(src, d, h)
+		for _, p := range in.parts[target][at] {
+			if p.n == 0 && p.ips == 0 {
+				continue
+			}
+			found = true
+			if out.Actions == nil {
+				out.Actions = map[string]float64{}
+			}
+			out.Actions[p.action] += p.n
+			if p.rule != "" {
+				rules[p.rule] = true
+			}
+			if p.action == "BLOCK" {
+				out.Blocked += p.n
+				out.BlockedIPs += p.ips
+				out.Count += p.n
+				continue
+			}
+			out.Issued += p.n
+			out.IssuedIPs += p.ips
+			if label {
+				out.Count += p.n
+				continue
+			}
+			if !ready {
+				out.Pending = true
+				continue
+			}
+			unsol := min(p.unsolved, p.ips)
+			out.UnsolvedIPs += unsol
+			out.SolvedIPs += p.ips - unsol
+			out.SolvedLaterIPs += min(p.later, unsol)
+			out.Count += unsol
+		}
+		if v, ok := in.hips[target][at]; ok {
+			if ready {
+				out.IPs += v[1]
+			} else {
+				out.IPs += v[0]
+			}
+		}
+	}
+	for r := range rules {
+		out.Rules = append(out.Rules, r)
+	}
+	sort.Strings(out.Rules)
+	return out, found
+}
+
+func (c WAFCollateral) Evaluate(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, error) {
+	dates := windowDates(w)
+	if len(dates) == 0 || !c.Config.Enabled() || len(c.Sources) == 0 {
+		return nil, nil
+	}
+	in, err := c.load(ctx, q, dates[0], dates[len(dates)-1])
+	if err != nil {
+		return nil, err
+	}
+	type target struct {
+		kind, name, sev string
+		hit             func(collHour) bool
+		data            map[string]any
+	}
+	minCount := func(b collHour) bool { return b.Count >= float64(c.Config.MinCount) && b.Count > 0 }
+	var targets []target
+	for _, e := range c.Config.Endpoints {
+		targets = append(targets, target{"endpoint", e.Name, e.Severity, minCount,
+			map[string]any{"methods": e.Endpoint().MethodList(), "path": e.Path, "min_count": c.Config.MinCount}})
+	}
+	for _, l := range c.Config.Labels {
+		targets = append(targets, target{"label", l.Label, l.Severity, minCount,
+			// 出した数で数える (解いたかを結べない。確かめ済みのクローラーは CAPTCHA を解かない)
+			map[string]any{"label": l.Label, "counted": "issued", "min_count": c.Config.MinCount}})
+	}
+	s := c.Config.Session
+	for _, l := range s.Lines {
+		l := l
+		data := map[string]any{"estimated": true, "match": s.Match}
+		if len(s.Countries) > 0 {
+			data["countries"] = s.Countries
+		}
+		if len(l.Rules) > 0 {
+			data["rules"] = l.Rules
+		}
+		if l.MinCount > 0 {
+			data["min_count"] = l.MinCount
+		}
+		if l.MinIPs > 0 {
+			data["min_ips"] = l.MinIPs
+		}
+		targets = append(targets, target{"session", l.Name, l.Severity, func(b collHour) bool {
+			return l.MinCount > 0 && b.Count >= float64(l.MinCount) && b.Count > 0 || l.MinIPs > 0 && b.IPs >= float64(l.MinIPs) && b.IPs > 0
+		}, data})
+	}
+	var obs []Observation
+	for _, t := range targets {
+		for _, d := range dates {
+			over := map[string]collHour{}
+			for _, h := range hoursOfDay {
+				b, ok := c.hour(in, t.kind+"|"+t.name, d, h)
+				if ok && t.hit(b) {
+					over[h] = b
+				}
+			}
+			if len(over) > 0 {
+				obs = append(obs, c.observe(t.kind, t.name, t.sev, d, over, t.data))
+			}
+		}
+	}
+	return obs, nil
+}
+
+// collKinds は種類の言い方 (報告の文)。
+var collKinds = map[string]string{"endpoint": "止めてはいけない入口", "label": "止めてはいけない要求のラベル", "session": "ログイン中らしい要求 (推定)"}
+
+func (c WAFCollateral) observe(kind, name, sev, date string, over map[string]collHour, extra map[string]any) Observation {
+	hours := make([]string, 0, len(over))
+	var total float64
+	for h, b := range over {
+		hours = append(hours, h)
+		total += b.Count
+	}
+	sort.Strings(hours)
+	data := map[string]any{"kind": kind, "name": name, "date": date, "hours": hours, "by_hour": over}
+	for k, v := range extra {
+		data[k] = v
+	}
+	s := Severity(sev)
+	return Observation{Check: wafCollateralName, Key: kind + "|" + name + "|" + date, Severity: s,
+		Summary:     fmt.Sprintf("WAF が%sを止めた・解けない CAPTCHA や Challenge を出した: %s の %s (時 %s、計 %.0f)", collKinds[kind], date, name, strings.Join(hours, "・"), total),
+		Fingerprint: fingerprint(s, nil), Data: data}
+}

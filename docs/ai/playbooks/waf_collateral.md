@@ -1,0 +1,83 @@
+# waf_collateral: WAF の巻き添え (止めてはいけない要求を止めた)
+
+## この指摘の意味
+
+WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOCK`)、または CAPTCHA・Challenge を出して解けなかった (hourly と daily。重大度は設定に書いた medium か high。ADR 0142)。
+攻撃ではなく、**守りの側が正規の利用者や相手を止めている**疑いの指摘。止めた側のログは「止めた」としか言わないので、止めてはいけない物と突き合わせて初めて分かる。
+
+- 種類は 3 つ。Key は `<種類>|<名前>|<日>` で、同じ日の時は 1 つにまとめる
+  - `endpoint`: 止めてはいけない入口 (`endpoints` に書いた名前。例 外部のサービスからの支払いの通知、QR の画面)。メソッドとパスの両方が当たった要求だけ (同じパスへの別のメソッドは探りのことがあるので数えない)
+  - `label`: 止めてはいけない要求に付くラベル (`labels` に書いたラベル。例 確かめ済みのクローラーのラベル)
+  - `session`: ログイン中らしい要求 (`session.lines` の名前)。止めた・出した要求そのものが、セッションの Cookie を持っていたかで推定する (`estimated: true`)
+- 時の数: `BLOCK` は止めた要求の数。CAPTCHA・Challenge は、`endpoint` と `session` では**出した送り元のうち、同じ日・同じ WebACL・同じメソッドとパス・同じ種類のトークンが、次の時の終わりまでに受理されなかった送り元の数**
+  (解いて通った人は巻き添えと言えない)。`label` では**出した数** (送り元の軸が無く、解いたかを結べない。確かめ済みのクローラーは CAPTCHA を解かない)。`COUNT` と `ALLOW` は数えない
+- 鳴らす線: `endpoint` と `label` は時の数が `min_count` (既定 1) 以上。`session` の行は `min_count` (要求の数) か `min_ips` (止めた送り元と解けなかった送り元を合わせた異なりの数) のどちらかを超えたら
+- CAPTCHA・Challenge は、解くのを待つため**次の時を読み終えてから**数える (知らせは `BLOCK` より 1 時間遅い)。待つ間は `BLOCK` だけで判定し、`by_hour` に `challenge_pending: true` が付く。
+  その後に解いた送り元は取り消さず、`solved_later_ips` に出す。23 時はその日のうちに次の時が無いので待たない (日をまたいだ受理は結ばない)
+- 材料は、時の単位で読む (`collect: hourly`) wafv2 のソースの日の値 `waf_collateral_endpoint*`・`waf_collateral_session*` (key は `<名前>|<action>|<終了ルール>|<時>`)、
+  `waf_collateral_session_hour_ips`・`_block_ips` (key は `<行>|<時>`)、`waf_label_action_hour` (key は `<WebACL>|<ラベル>|<action>|<時>`)、読み終えた時の印 `waf_collateral_hours_read`。
+  Logs Insights の本数と範囲は変わらない (`session` を書くと、`waf_blocks`・`waf_challenges` に印の列が 1 つ増える)
+- data: `kind`・`name`・`date`・`hours` (鳴らした時)・`by_hour` (時ごとの `count` (判定に使った数)・`blocked`・`blocked_ips`・`issued`・`issued_ips`・`solved_ips`・`unsolved_ips`・`solved_later_ips`・`ips` (session)・`actions`・`rules` (終了ルール)・`challenge_pending`・`lower_bound` (行数の上限で切れた時。数は下限))。
+  `endpoint` は `methods`・`path`、`label` は `counted: issued`、`session` は `estimated: true`・`match`・`countries`・`rules`・`min_count`・`min_ips`。送り元の値は出さない (件数だけ)
+- `session` の見方 (`match`):
+  - `cookie_name`: 要求の Cookie のヘッダーに `<cookie>=` があるか。ログイン中らしい要求の推定
+  - `cookie_header`: Cookie のヘッダーがあるかだけ。WAF のログの設定で Cookie の値を伏せているログ用 (値を伏せても項目は残る)。「前に来たことのあるブラウザーらしい」という**弱い推定**で、ログイン中とは言えない
+  - どちらも Cookie の値もほかの Cookie も結果に出さない (当たったかの印だけ)。`countries` を書けば、WAF のログの国がそのどれかの要求だけを数える (海外からの収集の要求を混ぜない)
+  - Cookie は、期限の切れたセッションでも、攻撃の側が付け足しても送られてくる。利用者は特定しない (利用者の ID は結ばない)
+
+## まず確かめること
+
+1. `by_hour` の `rules` と `actions` を見て、どのルールが止めたかを確かめる。ルールグループで止めたときは `<グループ>/<中のルール>` の形
+2. その時の前後に WAF の設定が変わっていないかを見る。CloudTrail のイベント履歴の `wafv2.amazonaws.com` の `UpdateWebACL`・`UpdateRuleGroup`・`UpdateIPSet`
+   (CloudFront の WebACL の変更は us-east-1 に残る) と、設定をコードで管理しているなら、そのマージの記録。同じルールの増え (`waf_rule_shift`) や、同じ日のほかの指摘が出ていないかを `arata review --format json` で見る
+3. CloudWatch Logs Insights で、その時間と入口に絞って、止めた要求の形を見る (Insights はスキャン量で課金されるので期間を絞る)。
+   例 `fields @timestamp, terminatingRuleId, action, httpRequest.httpMethod, httpRequest.uri, httpRequest.country | filter action != "ALLOW" and httpRequest.uri like /^\/webhooks\/payment/ | limit 50`
+   (例のパスは架空。設定の `path` に読み替える)。ヘッダーの値やクエリ文字列を報告や外部に写さない
+4. `endpoint` なら、相手の側 (外部のサービスの管理画面の送信の記録、アプリのログ) で、同じ時間に失敗・再送が起きていないかを見る。止めた要求が正規の送り元 (相手が公開している範囲) から来ているかを確かめる
+5. `label` なら、ラベルの付いた要求に、ほかのルールが当たっていないかを見る (確かめ済みのラベルを付けたうえで、後ろのルールが止めている)
+6. `session` なら、`ips` と `count` を見る。少数の送り元が多く開いて量のルールに当たったのか、多くの送り元が少しずつ当たったのかで、意味が違う。
+   アプリのログで、同じ時間にその画面のエラーや問い合わせが増えていないかを見る。`cookie_header` の指摘は、ログイン中の人とは限らない
+
+## 判断の分かれ目
+
+- **正規の可能性が高い (止めたのが正しい)**: 止めた要求の形が攻撃 (探りのパス、偽の通知、Cookie を付けた自動化の要求) で、送り元が正規の相手の範囲に無い。
+  `session` で、1 つの送り元が短い時間に多く開いて量のルールに当たった (`min_ips` を超えないはず。`min_count` の行なら線を見直す)
+- **要対応 (巻き添え)**: 止めた要求の送り元が正規の相手の範囲にある、相手の側で失敗・再送が起きている。確かめ済みのクローラーが止まっている。
+  `session` で、国が当たり、多くの送り元が少しずつ止まっている (利用者が画面を開けていない)
+- 設定の変更の直後に始まったなら、変更が原因の見込みが高い
+
+## 対処の選択肢
+
+緊急度の順。WAF の設定の変更は**人が判断して実行する**。LLM は提案まで。
+
+1. **封じ込め**: 巻き添えなら、止めたルールの範囲を狭める (止めてはいけない入口を scope-down の文で外す、正規の相手の送り元の範囲や検証済みのラベルを先に許す、量のルールの上限を上げる・集計の鍵を変える) ことを人に提案する。
+   変更の直後なら、前の版のルールに戻すことを提案する
+2. **承認**: 止めたのが正しかったなら resolve する。同じ形が続くなら、その入口や行を設定から外すのではなく、ルールの側で止める形を確かめる
+3. **expected_denied**: 対象外
+4. **片付け**: 下の「片付け」の節
+5. **設定の修正**: 入口のメソッドやパスが広すぎる (探りまで数える) なら狭める。`session` の量のルールの行は `min_ips` を使い、`rules` を巻き添えが起きやすいルールに絞る。
+   `countries` で国を絞る。Cookie の値を伏せているログでは `cookie_name` が当たらない (doctor が warn を出す) ので `cookie_header` にする。
+   パスの glob の `:id` と `*` は、正規化で `:id` にした区間 (数字・UUID) にも当たる。数字の区間を `1*` のような glob で書くと当たらない
+
+## 片付け
+
+| 重大度 | 上がる余地 | 許す操作 |
+|---|---|---|
+| high・medium | なし | snooze・resolve |
+
+上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・鳴らした時 (`hours`)。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
+
+- resolve: 確かめて片付いた (ルールを直した、止めたのが正しかった)。Key に日が入るので、次の日も続けば新規として報告される。同じ日に別の時が鳴れば出直す
+- snooze: ルールの直しを入れるまで
+- 表で許さない ack は arata が止める (`ACK_REFUSED`)。終わった出来事だと確かめたうえでどうしても ack するなら、人が `--force --reason "<理由>"` を付ける (記録に force が残り、週次の報告に出る)。LLM は `--force` を提案しない
+
+## やってはいけないこと
+
+- 鳴るのを止めるために、確かめずに入口・ラベル・行を設定から外さない (巻き添えを見なくなる)
+- `session` の指摘を「ログイン中の利用者が止まった」と言い切らない (推定。Cookie は攻撃の側も付けられる。`cookie_header` はさらに弱い)
+- Cookie の値・ヘッダーの値・送り元の IP を報告や外部の検索・評判のサービスに写さない
+- WAF のルールの変更を LLM が実行しない
+
+## 関連する事例
+
+対応する公開の事例はまだ無い (`arata help ai threats`)。

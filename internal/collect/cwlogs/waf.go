@@ -169,9 +169,11 @@ func WAFQueries(p Profile, c config.Checks) []MergedQuery {
 	if trusted != "" {
 		blockCond = `action = "BLOCK" or (action = "ALLOW" and ` + and(probe, trusted) + ")"
 	}
-	blocks := head + "\n| filter " + blockCond +
+	// 決定 (ADR 0142 の 4 節): waf_collateral.session を書いたときだけ、2' と 3' にログイン中らしい要求の印の列を 1 つ足す (書かなければ文は 1 バイトも変えない)
+	mark, markAxis := sessionMark(c.WAFCollateral.Session)
+	blocks := head + "\n| filter " + blockCond + mark +
 		"\n| stats count(*) as " + wafActions + " by bin(1d) as day, acl, rule, action, terminatingRuleType, " + strings.Join(terms, ", ") + ", " + groupSentinel +
-		", method, path, ip, " + strings.Join(fields, ", ") + ", " + topSentinel + tail(wafActions)
+		", method, path, ip" + markAxis + ", " + strings.Join(fields, ", ") + ", " + topSentinel + tail(wafActions)
 	qs = append(qs, MergedQuery{Name: wafBlocks, Query: blocks, Metrics: []string{MetricWAFBlockIP, MetricWAFBlockPath, MetricWAFAllowProbe, suspectBlockIP, MetricWAFCountMatchSuspect}, Count: wafActions, SubHour: true})
 
 	// 3': Challenge / CAPTCHA (出した・受理)。ADR 0028。
@@ -190,8 +192,8 @@ func WAFQueries(p Profile, c config.Checks) []MergedQuery {
 		chCond = "(" + chCond + ") and " + trusted
 	}
 	challenges := head + "\n| filter " + chCond +
-		"\n| parse action /^(?<" + chSolvedRow + ">ALLOW|BLOCK)$/\n| stats count(*) as " + wafActions + ", count(" + chSolvedRow + ") as " + chSolvedMark + " by bin(1d) as day, acl, rule, action, terminatingRuleType, " + strings.Join(terms, ", ") + ", " + groupSentinel +
-		", method, path, ip, challengeResponse.solveTimestamp, challengeResponse.failureReason, captchaResponse.solveTimestamp, captchaResponse.failureReason, " +
+		"\n| parse action /^(?<" + chSolvedRow + ">ALLOW|BLOCK)$/" + mark + "\n| stats count(*) as " + wafActions + ", count(" + chSolvedRow + ") as " + chSolvedMark + " by bin(1d) as day, acl, rule, action, terminatingRuleType, " + strings.Join(terms, ", ") + ", " + groupSentinel +
+		", method, path, ip" + markAxis + ", challengeResponse.solveTimestamp, challengeResponse.failureReason, captchaResponse.solveTimestamp, captchaResponse.failureReason, " +
 		strings.Join(accepted, ", ") + "\n| fields coalesce(" + chSolvedMark + ", 0) * 1000000000 + " + wafActions + " as " + chRank + tail(chRank)
 	qs = append(qs, MergedQuery{Name: wafChallenges, Query: challenges, Metrics: []string{MetricWAFChallengeIssued, challengeSolved}, Count: wafActions, SubHour: true})
 
@@ -417,6 +419,9 @@ func (c *Collector) collectWAF(ctx context.Context, qs []MergedQuery, lines []ma
 		return err
 	}
 	if err := c.emitActions(ctx, blockRows, chRows, limits, sink); err != nil {
+		return err
+	}
+	if err := c.emitWAFCollateral(ctx, qs, blockRows, chRows, from, to, sink); err != nil {
 		return err
 	}
 	if err := c.emitWAFTruncated(ctx, from, to, sink); err != nil {

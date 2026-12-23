@@ -60,6 +60,8 @@ type Checks struct {
 	WAFLabelSpike WAFLabelSpike `yaml:"waf_label_spike" desc:"waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 0106)"`
 	// WAFRuleShift は WAF の終了ルールごとの時の数の増え・減りを見る hourly のチェック (ADR 0141。wafruleshift.go)。
 	WAFRuleShift WAFRuleShift `yaml:"waf_rule_shift" desc:"waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の条件と閾値 (ADR 0141)"`
+	// WAFCollateral は WAF の巻き添え (止めてはいけない入口・ラベル・ログイン中らしい要求が止まった) を数える hourly のチェック (ADR 0142。wafcollateral.go)。
+	WAFCollateral WAFCollateral `yaml:"waf_collateral" desc:"waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や Challenge を出して解けなかった) の条件 (ADR 0142)"`
 	// SignupWAF は WAF のログとの突き合わせのクエリ signup_waf を流す条件 (ADR 0106 の 3 節の 3 段目。signupwaf.go)。チェックではない。
 	SignupWAF SignupWAF `yaml:"signup_waf" desc:"WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない"`
 	// SignupWAFRisk は危険のラベルの付いた登録の要求と登録の成功を結ぶ (ADR 0106 の 3 節の 3 段目。signupwaf.go)。
@@ -564,6 +566,7 @@ func (c *Checks) applyDefaults() {
 	c.WAFManagedLabels.applyDefaults()
 	c.WAFLabelSpike.Baseline.applyDefaults(20)
 	c.WAFRuleShift.applyDefaults()
+	c.WAFCollateral.applyDefaults()
 	c.AccountSuspension.applyDefaults()
 	lb := &c.LoginBruteforce
 	if len(lb.Paths) == 0 {
