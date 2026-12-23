@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 
@@ -80,6 +81,8 @@ type watchInput struct {
 	users   map[string]bool
 	country func(netip.Addr) string
 	slots   map[watchSlot]*watchCount
+	// shared は (時, 送り元) → A の行の利用者 (waf_actions を数えるときだけ。ADR 0146 の 3 節)。
+	shared map[watchIPSlot]map[string]bool
 }
 
 func (c *Collector) newWatchInput() *watchInput {
@@ -87,10 +90,14 @@ func (c *Collector) newWatchInput() *watchInput {
 	for _, u := range c.checks.UserWatch.Users {
 		in.users[u.User] = true
 	}
+	if c.watchIPsCovered() {
+		in.shared = map[watchIPSlot]map[string]bool{}
+	}
 	return in
 }
 
 func (in *watchInput) add(r activityRow) {
+	in.addShared(r)
 	if r.user == "" || !in.users[r.user] {
 		return
 	}
@@ -169,6 +176,21 @@ func (c *Collector) emitWatch(ctx context.Context, from, to time.Time, spans []s
 			}
 			for _, cc := range sortedFloatKeys(countries) {
 				if err := emit(MetricUserWatchCountry, key+cc, countries[cc]); err != nil {
+					return err
+				}
+			}
+			if in.shared == nil {
+				continue
+			}
+			ips := make([]string, 0, len(v.ips))
+			byString := map[string]netip.Addr{}
+			for ip := range v.ips {
+				ips = append(ips, ip.String())
+				byString[ip.String()] = ip
+			}
+			sort.Strings(ips)
+			for _, ip := range ips {
+				if err := emit(MetricUserWatchIPs, key+ip, float64(in.othersAt(h, byString[ip], u.User))); err != nil {
 					return err
 				}
 			}

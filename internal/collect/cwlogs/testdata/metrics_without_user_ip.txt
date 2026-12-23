@@ -220,3 +220,5 @@ login_hours
 user_watch_hour
 user_watch_country
 user_watch_hours_read
+user_watch_waf
+user_watch_waf_hours_read

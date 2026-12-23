@@ -571,9 +571,10 @@ checks:
     max_logins_per_day: 5000                     # 1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す
   user_watch:
     users: []                                    # 見張る利用者 (例 [{ user: 'admin:1001', max_requests: 2000 }])。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) が要る。空なら判定しない。集計条件
-    severity: high                               # max_requests・max_writes を超えたときの重大度 (medium・high)。上げも下げもしない
+    severity: high                               # max_requests・max_writes・max_actions・waf_actions の max_total を超えたときの重大度 (medium・high)。上げも下げもしない (同じ送り元にほかの利用者がいても下げない)
     countries: []                                # ふだんの国 (2 文字の大文字。例 [JP])。送り元の国がこれ以外なら国外として、1 件から知らせる。国を引けない送り元は国外にせず、分からない数として出す。国は ip_orgs の表で引く
     foreign_severity: high                       # 国外の送り元からの要求の重大度 (medium・high)
+    waf_actions: []                              # WAF のログの入口の数で数える操作の種類 (例 [{ name: deletes, entries: [{ methods: [POST], path: '/admin/members/:id/close' }] }])。同じ時・同じ送り元の見張る利用者の数として数える。signup_waf.sources が要る。集計条件
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:

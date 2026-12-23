@@ -385,7 +385,12 @@ func (g *generator) yamlType(t reflect.Type, l limits) (*schema, error) {
 	case reflect.Slice, reflect.Map:
 		inner := l
 		inner.in, inner.nonempty, inner.explicitZero = true, false, false
-		e, err := g.yamlType(t.Elem(), inner)
+		elem := t.Elem()
+		if elem.Kind() == reflect.Pointer {
+			// 要素のポインタ (map[string]*int) は、空 (null) を読み込みの検査で誤りにする前提で、中身の型で書く
+			elem = elem.Elem()
+		}
+		e, err := g.yamlType(elem, inner)
 		if err != nil {
 			return nil, err
 		}

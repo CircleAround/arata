@@ -26,7 +26,7 @@
   [missing_param] checks.dest_fanout.strong_ip_reasons (雛形では [waf_block, probe]) — 既定が無いので、書くまで使わない (チェックは動く)。min_dests 以上の IP を high に上げる、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない
   [missing_param] checks.dest_fanout.anonymous (雛形では true) — 既定が無いので、書くまで使わない (チェックは動く)。匿名のネットワークの出口 (ip_ranges の tor_exit) の min_dests 以上の IP を high に上げる。中継の出口は上げない。一覧が無ければ使わない (coverage に出す)
   [missing_param] checks.login_waf_risk.account_update_severity (雛形では medium) — 既定が無いので、書くまでこのチェックは skip される (run の coverage に理由が出る)。アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)
-  [missing_param] checks.user_watch.severity (雛形では high) — 既定が無いので、書くまでこのチェックは skip される (run の coverage に理由が出る)。max_requests・max_writes を超えたときの重大度 (medium・high)。上げも下げもしない
+  [missing_param] checks.user_watch.severity (雛形では high) — 既定が無いので、書くまでこのチェックは skip される (run の coverage に理由が出る)。max_requests・max_writes・max_actions・waf_actions の max_total を超えたときの重大度 (medium・high)。上げも下げもしない (同じ送り元にほかの利用者がいても下げない)
   [missing_param] checks.user_watch.foreign_severity (雛形では high) — 既定が無いので、書くまでこのチェックは skip される (run の coverage に理由が出る)。国外の送り元からの要求の重大度 (medium・high)
   [missing_param] checks.source_volume_drop.sources (雛形では all) — 既定が無いので、書くまでこのチェックは skip される (run の coverage に理由が出る)。量を見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。all なら設定の cloudwatch-logs のソースを全部見る。空なら何も見ない。24h 以下の窓のプロファイルが形式を読むソースだけが判定できる (読まないソースは config check と run が warn。ADR 0135)。集計条件
   [missing_param] checks.source_volume_drop.rise_ratio (雛形では 5) — 既定が無いので、書くまで使わない (チェックは動く)。行の数が平常帯 (直近と同じ曜日の中央値の大きいほう) のこの倍率以上で medium (急増。攻撃・ボット・消し忘れたデバッグのログ)。2〜1000。high にはしない。平常帯が 7 日に満たない間と min_lines 未満のソースは見ない

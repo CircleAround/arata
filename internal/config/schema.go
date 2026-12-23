@@ -77,7 +77,7 @@ var schemaValues = func() map[string]any {
 		"originMaxAgeDefault": originMaxAgeDefault, "MaxWAFRuleShiftRules": MaxWAFRuleShiftRules, "WAFRuleShiftDirections": WAFRuleShiftDirections, "WAFRuleShiftSeverities": WAFRuleShiftSeverities, "ErrorSpikeSeverities": ErrorSpikeSeverities,
 		"MaxWAFCollateralEndpoints": MaxWAFCollateralEndpoints, "MaxWAFCollateralLines": MaxWAFCollateralLines, "MaxWAFCollateralRules": MaxWAFCollateralRules,
 		"MaxWAFCollateralCountries": MaxWAFCollateralCountries, "WAFCollateralSeverities": WAFCollateralSeverities, "WAFCollateralMatches": WAFCollateralMatches,
-		"MaxUserWatchUsers": MaxUserWatchUsers, "MaxUserWatchCountries": MaxUserWatchCountries, "UserWatchSeverities": UserWatchSeverities,
+		"MaxUserWatchUsers": MaxUserWatchUsers, "MaxUserWatchCountries": MaxUserWatchCountries, "MaxUserWatchWAFActions": MaxUserWatchWAFActions, "UserWatchSeverities": UserWatchSeverities,
 	}
 	for name, re := range map[string]*regexp.Regexp{
 		"accountID": accountID, "bucketName": bucketName, "computeAPI": computeAPI, "deniedGroupName": deniedGroupName,
@@ -88,7 +88,7 @@ var schemaValues = func() map[string]any {
 		"wafLabelName": wafLabelName, "wafManagedLabelPattern": wafManagedLabelPattern, "wafPathPattern": wafPathPattern, "wafRuleName": wafRuleName,
 		"wafRuleRef": wafRuleRef, "wafRuleShiftName": wafRuleShiftName, "wafRuleShiftDate": wafRuleShiftDate,
 		"wafCollateralName": wafCollateralName, "wafCollateralCookie": wafCollateralCookie, "wafCollateralCountry": wafCollateralCountry,
-		"userWatchUser": userWatchUser, "userWatchCountry": userWatchCountry,
+		"userWatchUser": userWatchUser, "userWatchCountry": userWatchCountry, "userWatchActionName": userWatchActionName,
 	} {
 		m[name] = re.String()
 	}

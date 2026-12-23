@@ -14,6 +14,15 @@
 - data: `user`・`date`・`kind`・`hours` (知らせた時)・`by_hour` (時ごとの `requests`・`writes`・`sources` (異なる送り元の数)・`unknown_sources` (そのうち国を引けない数)・`countries` (国ごとの送り元の数)・
   `lower_bound` (クエリが行の上限で切れ、数が下限))・`foreign_countries`・`attribution` (国の表の出典)・`max_requests`・`max_writes`。**送り元の IP は残さない** (国に変えてから捨てる)
 - 代わりの操作 (アプリの行に `by=` の付いた要求) は、その利用者の要求に数えない
+- **操作 (`action:<種類>`)**: `waf_actions` (任意) に書いた入口 (退会・削除・書き出しなど) の、WAF が通した要求の数を、同じ時・同じ送り元で見張る利用者と結んで数え、
+  その利用者の `max_actions` の種類の閾値を超えた (0 なら 1 件から。書かない種類は数えるだけ)。重大度は `severity`。ADR 0146
+- **操作の全体 (`total:<種類>`)**: 見張る利用者と結ばずに、1 時間のその種類の全体の数が `max_total` を超えた。見張る人以外の運営のアカウントの乗っ取りも拾うため。Key は `*|<日>|total:<種類>`
+- 操作の材料は、クエリ `signup_waf` に足す列から作る日の値 `user_watch_waf` (key は `<送り元>|<分>|<種類>`)・`user_watch_waf_hours_read` と、A から作る `user_watch_ips`
+  (key は `<利用者>|<時>|<送り元>`、値は同じ時・同じ送り元のほかの利用者の数。期限のある `user_ip_metrics` に置く)。Logs Insights の読みも権限も増えない
+- 操作の data: `action`・`by_hour` (時ごとの `count`・`shared_source` (yes・no・unknown)・`other_users`・`lower_bound`)・`shared_source`・`other_users`・`max_actions` (全体なら `max_total`)。
+  **送り元の値は finding にも通知にも出さない** (数と共有の印だけ)
+- **共有の送り元** (`shared_source: yes`): 同じ時に同じ送り元を、見張る利用者のほかにも使った利用者がいた (事務所の共有の回線など)。WAF の数は誰の要求か分けられない。
+  **重大度は下げない** (共有の回線から乗っ取られた場合を見落とさないため)。A が行の上限で切れた時は、ほかの利用者を見落としうるので `unknown`
 
 ### 見えないもの (coverage.notes に出る)
 
@@ -21,13 +30,23 @@
 - 単位は 1 時間で、時を読み終えてから判定する。短い時間の集中は薄まり、知らせは遅れる
 - 国を引けない送り元は国外にしない。「国を引けない送り元 N / 送り元の全体 M」の割合が多いと、国外を見落とす。表 (`ip_orgs`) が無い・読めないと、どれも引けない
 - 行の上限で切れた時は、数が下限になる。知らせていない利用者は「分からない」で、「無かった」ではない
+- `waf_actions` を書かなければ、退会・削除を、ほかの書き込みと分けられない (書き込みの数で見る)。書き出し (CSV など) を、一覧の取得と分けられない (要求の数で見る)
+
+`waf_actions` の弱い所 (ADR 0146 の 4 節):
+
+- WAF は要求を見るだけで、アプリが成功したかは分からない (WAF が通した数で数える)
+- 同じパスの POST で更新と削除をするアプリでは、WAF で見分けられない (例: 投稿のレビューの削除と更新が同じパス)。そうした入口は書けない
+- まとめて処理する入口は、1 件の要求で多くの利用者に及ぶ。件数では量が分からないので、別の種類にして閾値を 0 にし、1 件から知らせる
+- 共有の送り元では、ほかの利用者の要求も数えうる (`shared_source`)
+- 単位は 1 時間 (A が時の単位のため)。`signup_waf` が行の上限に当たった時の数は下限。A と signup_waf の両方の時を読み終えるまで判定しない
 
 ## まず確かめること
 
 1. 本人に、その時間に作業をしていたかを、アプリの外の経路 (電話や対面、社内のチャット) で聞く。国外なら、出張・旅行・VPN の利用も聞く
 2. `by_hour` の `sources` と `countries` を見る。ふだんの国と国外が同じ時に混ざっていれば、本人と別の人が同時に使っている疑いが強い
 3. その時間のアプリのログを、その利用者の ID で絞って見る (期間を絞る。Insights はスキャン量で課金される)。送り元の IP、触ったパス、通った書き込みの内容を確かめる。IP は finding に無いので、ここで初めて分かる
-4. 退会・削除・権限の変更・書き出しの操作が無かったかを、アプリの操作の記録でも確かめる
+4. 退会・削除・権限の変更・書き出しの操作が無かったかを、アプリの操作の記録でも確かめる。操作 (`action:`) の指摘は WAF が通した要求の数なので、アプリが本当に退会・削除・書き出しをしたかは、ここで確かめる。
+   `shared_source: yes` なら、同じ送り元のほかの利用者の要求かもしれない (誰の要求かは、アプリのログを利用者の ID で絞って分ける)
 5. 同じ利用者の `user_multi_source`・`user_inactive_access`・`login_waf_risk` の finding を見る (`arata report --from <日付> --to <日付>`)
 
 ## 判断の分かれ目
@@ -45,7 +64,7 @@
 3. **承認**: 正規だった場合。このチェックに既知リストの項目は無い。続けて国外から使うなら `countries` に国を足す (見張る利用者の全員に効く)
 4. **expected_denied**: 対象外
 5. **片付け**: 下の「片付け」の節
-6. **設定の修正**: ふだんの量に合わないなら `max_requests`・`max_writes` を直す (日の値 `user_watch_hour` で、その利用者のふだんの時の数を見て決める)。人が替わったら `users` を直す
+6. **設定の修正**: ふだんの量に合わないなら `max_requests`・`max_writes`・`max_actions`・`max_total` を直す (日の値 `user_watch_hour`・`user_watch_waf` で、ふだんの時の数を見て決める)。人が替わったら `users` を直す
 
 ### 設定の書き方
 
@@ -56,14 +75,24 @@ checks:
     users:
       - { user: "admin:1001", max_requests: 2000 }                  # <種類>:<ID>。アプリの actor の行の kind と id (例は架空)
       - { user: "admin:1002", max_requests: 500, max_writes: 100 }  # max_writes は after_reset を書いたソースが要る
+      - { user: "admin:1003", max_requests: 500, max_actions: { deletes: 3, exports: 0 } }  # waf_actions の種類ごとの閾値 (任意)
     severity: high
     countries: [JP]
     foreign_severity: high
+    waf_actions:                     # 任意。signup_waf.sources が要る。例のパスは架空
+      - name: deletes
+        entries: [{ methods: [POST, DELETE], path: "/admin/members/:id/close", any_extension: true }]  # メソッドは WAF で見えるもの
+      - name: bulk_deletes           # まとめて処理する入口は別の種類にして 1 件から
+        entries: [{ method: POST, path: /admin/members/bulk_close }]
+        max_total: 0                 # 見張る利用者と結ばずに、全体で 1 件から
+      - name: exports
+        entries: [{ method: GET, path: /admin/members/export }]
 ```
 
 - 利用者の ID は、監査を回すリポジトリの設定にだけ書く
 - `users` の書き間違い (種類や ID の違い) は検査で分からない。書いた次の日に、日の値 `user_watch_hour` にその利用者の行があるかを確かめる
 - 見張る利用者の ID はクエリ A の文に入る (行の上限で落ちにくくする印)。文の長さが上限を超えれば `arata config check` が止める
+- `waf_actions` の入口はクエリ `signup_waf` の文に入る。文の長さが上限を超えれば `arata config check` と doctor が止める。入口は監査を回すリポジトリの設定にだけ書く
 
 ## 片付け
 

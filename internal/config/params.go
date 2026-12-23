@@ -68,7 +68,9 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	// waf_collateral のログイン中らしい要求の見方は、クエリ waf_blocks・waf_challenges の印の列と時の値の key を決める (ADR 0142 の 4 節。endpoints は上にある)
 	"session": true,
 	// user_watch の利用者は、クエリ A の印と、日の値 (user_watch_hour・user_watch_country) の key を決める (ADR 0144 の 2 節。閾値も同じ行に書く)
-	"users": true}
+	"users": true,
+	// user_watch の操作の種類は、クエリ signup_waf の列と日の値 (user_watch_waf) の key を決める (ADR 0146 の 2 節。種類ごとの全体の閾値も同じ行に書く)
+	"waf_actions": true}
 
 // JudgmentParams は、CollectionParams と同じ名前でも判定にだけ使うパラメータ (<チェック>.<キー>)。overrides で変えられる。
 // 利用者ごとのチェックの window は日の値を足し上げる日数で、日の値の形を変えない (endpoint_abuse の window は集計の時間幅)。

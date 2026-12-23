@@ -130,7 +130,7 @@ func (c *Collector) signupWAFLong() string {
 		return ""
 	}
 	if n := len(signupWAFQueryText(c.prof, c.checks)); n > ListedQueryLen {
-		return fmt.Sprintf("source %s: the Logs Insights query %s is %d characters (at most %d): write fewer or shorter paths and labels in signup_waf, signup_waf_risk, trap_hit.waf_paths or login_waf_risk",
+		return fmt.Sprintf("source %s: the Logs Insights query %s is %d characters (at most %d): write fewer or shorter paths and labels in signup_waf, signup_waf_risk, trap_hit.waf_paths, login_waf_risk or user_watch.waf_actions",
 			c.src.ID, WAFSignupPartsQuery, n, ListedQueryLen)
 	}
 	return ""
