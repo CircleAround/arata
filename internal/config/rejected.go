@@ -12,6 +12,9 @@ const MaxRejectedPaths = 5
 // idSegment は glob で ID の区間と読む書き方 (:id・数字だけ・UUID。cwlogs の globParts と同じ)。
 var idSegment = regexp.MustCompile(`^(:id|[0-9]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
 
+// idValue は、ID の区間 (idSegment) が当たる値 (cwlogs の idSegment の正規表現と同じ意味。UUID は区切りの位置を見ない形)。
+var idValue = regexp.MustCompile(`^([0-9]+|[0-9a-fA-F-]{36})$`)
+
 // ValidateRejectedPaths は request.rejected_paths (アプリが弾いた要求のパス。ADR 0122) の形を確かめる。
 //
 // 決定 (ADR 0122): 照合は passed_exempt と同じ glob だが、最後の区間は決まった文字 (`*`・`:id`・数字・UUID でない) に限る。
@@ -111,8 +114,10 @@ func segmentsOverlap(a, b string) bool {
 	switch {
 	case wildA && (wildB || idB), wildB && idA, idA && idB:
 		return true
-	case idA || idB:
-		return false
+	case idA:
+		return idValue.MatchString(b) // ID の区間は、ID の形の文字どおりの区間に当たる (36 字の 16 進と - の並びなど)
+	case idB:
+		return idValue.MatchString(a)
 	case wildA:
 		return matchStars(a, b)
 	case wildB:

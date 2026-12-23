@@ -144,7 +144,7 @@ func matchGlobStep(g []string, r string, rec func(g []string, r string) bool) bo
 			return false
 		}
 	case s == ":id" || numRe.MatchString(s) || uuidRe.MatchString(s):
-		if !numRe.MatchString(seg) && !uuidRe.MatchString(seg) {
+		if !numRe.MatchString(seg) && !idLooseRe.MatchString(seg) {
 			return false
 		}
 	default:

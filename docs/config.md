@@ -619,27 +619,27 @@ user_inactive_access (有効でない利用者の身元で来た要求) の条�
 | `flow.link_elsewhere_window` | 期間 | 見ない (no_link のまま) | 同じまとまりにリンクが無いとき、別のまとまりの申し込みとリンクの対を探す窓 (分の単位で 1m〜15m、link_window 以下)。見つかれば no_link の代わりに弱い link_elsewhere (ADR 0134) |
 | `flow.max_update_attempts` | 整数 (1〜100) | flow のほかの項目を書いたら誤り (必須) | 窓の中の update がこの数以上なら update_repeat (強い印) |
 | `after_reset` | 節 | 再設定の後の書き込みを数えない | 再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change・account_update ごとの [{ method, path }])。account_update は名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (アカウントの変更として扱う)。通った要求は印 sensitive_after (強い。本人の形の再設定なら弱い、ただし別のまとまりからのアカウントの変更は強いまま。ADR 0115)。件数と種類だけを data に出す。書いた種類だけ数える。PUT と PATCH の両方を受ける入口は methods: [PUT, PATCH]、/account.json も同じ処理に届くアプリ (Rails など) は any_extension: true を行に足す (例 { methods: [PUT, PATCH], path: /account, any_extension: true })。集計条件 (ADR 0107・0124) |
-| `after_reset.outbound` | 節の並び (8 個まで) | この種類を数えない | 他人に届く書き込み (メッセージの送信など) の入口 |
+| `after_reset.outbound` | 節の並び (10 個まで) | この種類を数えない | 他人に届く書き込み (メッセージの送信など) の入口 |
 | `after_reset.outbound[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
 | `after_reset.outbound[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
 | `after_reset.outbound[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
 | `after_reset.outbound[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
-| `after_reset.email_change` | 節の並び (8 個まで) | この種類を数えない | メールアドレスの変更の入口 |
+| `after_reset.email_change` | 節の並び (10 個まで) | この種類を数えない | メールアドレスの変更の入口 |
 | `after_reset.email_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
 | `after_reset.email_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
 | `after_reset.email_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
 | `after_reset.email_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
-| `after_reset.password_change` | 節の並び (8 個まで) | この種類を数えない | パスワードの変更の入口 |
+| `after_reset.password_change` | 節の並び (10 個まで) | この種類を数えない | パスワードの変更の入口 |
 | `after_reset.password_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
 | `after_reset.password_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
 | `after_reset.password_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
 | `after_reset.password_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
-| `after_reset.link_change` | 節の並び (8 個まで) | この種類を数えない | 外部の ID の連携の付け外しの入口 |
+| `after_reset.link_change` | 節の並び (10 個まで) | この種類を数えない | 外部の ID の連携の付け外しの入口 |
 | `after_reset.link_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
 | `after_reset.link_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
 | `after_reset.link_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
 | `after_reset.link_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset と flow.update だけ (ADR 0124) |
-| `after_reset.account_update` | 節の並び (8 個まで) | この種類を数えない | 名前・メール・パスワードなどを 1 つの入口で更新するアプリの、アカウントの更新の入口 (項目を問わない) |
+| `after_reset.account_update` | 節の並び (10 個まで) | この種類を数えない | 名前・メール・パスワードなどを 1 つの入口で更新するアプリの、アカウントの更新の入口 (項目を問わない) |
 | `after_reset.account_update[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
 | `after_reset.account_update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset と flow.update だけ (ADR 0124) |
 | `after_reset.account_update[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |

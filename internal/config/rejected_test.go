@@ -81,6 +81,8 @@ func TestGlobsOverlap(t *testing.T) {
 		{"/a", "/a", true}, {"/a", "/a/", true}, {"/a", "/b", false}, {"/a", "/a/b", false},
 		{"/**/b", "/b", true}, {"/**/b", "/x/y/b", true}, {"/**/b", "/b/c", false},
 		{"/*/b", "/x/b", true}, {"/*/b", "/b", false}, {"/:id/b", "/42/b", true}, {"/:id/b", "/x/b", false},
+		// :id は、区切りの位置を見ない 36 字の 16 進と - の並びにも当たる (cwlogs の idSegment と同じ意味)
+		{"/:id/b", "/0f8fad5bd9cb469fa16570867728950e0000/b", true}, {"/:id/b", "/0f8fad5bd9cb469fa16570867728950e000/b", false},
 		{"/m*s", "/messages", true}, {"/m*s", "/items", false}, {"/**", "/a/b", true},
 	} {
 		if GlobsOverlap(c.a, c.b) != c.want || GlobsOverlap(c.b, c.a) != c.want {
