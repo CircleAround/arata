@@ -210,8 +210,8 @@ func TestWAFRuleShiftSince(t *testing.T) {
 	m.rule("waf", 6, 13, "acl-a|"+shiftAllow+"|ALLOW|01", 1000)
 	m.rule("waf", 14, 21, "acl-a|"+shiftAllow+"|ALLOW|01", 50) // 10-14 にわざと変えた
 	c := shiftCheck(shiftRule(shiftAllow, "drop", "high"))
-	if got, _ := runShift(t, m, c); len(got) != 2 {
-		t.Fatalf("since が無ければ両日とも減り: %v", keysOf(got))
+	if got, _ := runShift(t, m, c); len(got) != 3 {
+		t.Fatalf("since が無ければ評価する 3 日 (窓の 2 日と前の日。ADR 0147) とも減り: %v", keysOf(got))
 	}
 	c.Config.Rules[0].Since = octDay(14)
 	if got, notes := runShift(t, m, c); len(got) != 0 || len(notes) != 0 {

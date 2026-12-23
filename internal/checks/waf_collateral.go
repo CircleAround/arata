@@ -350,15 +350,17 @@ func (c WAFCollateral) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (labels の exclude_rules で除かなければ鳴っていた時と、
 // 評価する範囲の waf_lines に 1 度も出ていない exclude_rules の名前。ADR 0142 の追記) を添えて返す (Noter)。
 func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
-	if len(dates) == 0 || !c.Config.Enabled() || len(c.Sources) == 0 {
+	// hourly はいつも前の日も評価する (ADR 0147)。注記は窓の日だけ (own)
+	dates, own := hourlyDates(w), ownDates(w)
+	if len(own) == 0 || !c.Config.Enabled() || len(c.Sources) == 0 {
 		return nil, nil, nil
 	}
 	in, err := c.load(ctx, q, dates[0], dates[len(dates)-1])
 	if err != nil {
 		return nil, nil, err
 	}
-	notes, err := c.unseenExcludeRules(ctx, q, dates[0], dates[len(dates)-1])
+	ownDays := sortedMapKeys(own)
+	notes, err := c.unseenExcludeRules(ctx, q, ownDays[0], ownDays[len(ownDays)-1])
 	if err != nil {
 		return nil, nil, err
 	}
@@ -427,7 +429,7 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 			if len(over) > 0 {
 				obs = append(obs, c.observe(t.kind, t.name, t.sev, d, over, t.data))
 			}
-			if len(masked) > 0 {
+			if len(masked) > 0 && own[d] {
 				notes = append(notes, fmt.Sprintf("%s: ラベル %s の %s の時 %s は、exclude_rules で除いた数 (計 %.0f) を除かなければ鳴っていた (除きすぎていないかを確かめる)",
 					wafCollateralName, t.name, d, strings.Join(masked, "・"), maskedN))
 			}

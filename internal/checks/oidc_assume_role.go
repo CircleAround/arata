@@ -414,19 +414,28 @@ func oidcUnknownSummary(t oidcTuple, roleKnown, entranceKnown, denied, expired b
 // volume は、窓に引き受けのあった既知の組について、窓に重なる UTC の日の回数 (成功した引き受け) を平常帯と比べる。
 // 組ごとに、いちばん超えた日を 1 件返す。
 func (c OIDCAssumeRole) volume(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List, f store.EventFilter, known map[string]*oidcAgg) ([]Observation, error) {
-	dates := windowDates(w)
+	dates := hourlyDates(w) // hourly はいつも前の日も評価する (ADR 0147)
 	if len(known) == 0 || len(dates) == 0 {
 		return nil, nil
 	}
 	b := c.Config.Baseline
-	bds0 := baseDates(dates[0], b.BaselineDays)
-	withData, err := collectedDays(ctx, q, bds0)
-	if err != nil {
-		return nil, err
+	// 平常帯の日数は日ごとに数える (前の日を足しても、窓の日の判定を厳しくしない。ADR 0147)
+	withData := map[string]int{}
+	var ready []string
+	for _, d := range dates {
+		n, err := collectedDays(ctx, q, baseDates(d, b.BaselineDays))
+		if err != nil {
+			return nil, err
+		}
+		if n >= b.MinBaselineDays {
+			withData[d] = n
+			ready = append(ready, d)
+		}
 	}
-	if withData < b.MinBaselineDays {
+	if len(ready) == 0 {
 		return nil, nil
 	}
+	dates = ready
 	from, _ := time.Parse(record.DateLayout, addDays(dates[0], -b.BaselineDays))
 	past, err := q.Events(ctx, from, w.To, f)
 	if err != nil {
@@ -464,7 +473,7 @@ func (c OIDCAssumeRole) volume(ctx context.Context, q store.Query, w collect.Win
 			med := median(vals)
 			th := max(b.MinCount, med*b.Factor)
 			if n > th && (best == nil || n/th > best.Count/best.Threshold) {
-				best = &spike{Key: k, Date: d, Count: n, Median: med, Threshold: th, Reason: reasonAboveBaseline, BaselineDays: withData}
+				best = &spike{Key: k, Date: d, Count: n, Median: med, Threshold: th, Reason: reasonAboveBaseline, BaselineDays: withData[d]}
 			}
 		}
 		if best == nil {
@@ -475,7 +484,7 @@ func (c OIDCAssumeRole) volume(ctx context.Context, q store.Query, w collect.Win
 			sev = Medium
 		}
 		data := map[string]any{"date": best.Date, "count": best.Count, "baseline_median": best.Median, "threshold": best.Threshold,
-			"reasons": []string{reasonAboveBaseline}, "baseline_days_with_data": withData, "allowlist_status": string(allowlist.StatusApproved), "role_known": true}
+			"reasons": []string{reasonAboveBaseline}, "baseline_days_with_data": best.BaselineDays, "allowlist_status": string(allowlist.StatusApproved), "role_known": true}
 		a.t.data(data)
 		out = append(out, Observation{Check: c.Name(), Key: OIDCVolumeKeyPrefix + k, Severity: sev, Data: data,
 			Summary: fmt.Sprintf("既知の入り口 (%s) からのロール %s の OIDC の引き受けが、%s に %.0f 回 (ふだんは 1 日 %.0f 回、しきい値 %.0f)",

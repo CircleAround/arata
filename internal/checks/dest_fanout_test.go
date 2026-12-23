@@ -69,7 +69,7 @@ func TestDestFanout(t *testing.T) {
 	putDest(m, d, "app", "192.0.2.160", 9, destAt(21, 7, 0), 9, nil)                                                                      // shared_sources: 下限 15 未満
 	putDest(m, d, "other", "192.0.2.210", 9, destAt(21, 7, 0), 9, nil)                                                                    // sources に無いソース
 	putDest(m, "2026-10-20", "app", "192.0.2.200", 4, destAt(20, 9, 0), 4, nil)                                                           // 別の日は別の finding
-	putDest(m, "2026-10-19", "app", "192.0.2.220", 9, destAt(19, 9, 0), 9, nil)                                                           // 窓の外
+	putDest(m, "2026-10-18", "app", "192.0.2.220", 9, destAt(18, 9, 0), 9, nil)                                                           // 窓の外 (hourly は窓の前の日 10-19 まで見る。ADR 0147)
 	// ip_list の強い理由 (probe) の送り元は 1 段上げる
 	putDest(m, d, "app", "192.0.2.150", 3, destAt(21, 8, 0), 3, nil)
 	if err := st.ReplaceIPListDay(t.Context(), "app", d, []store.IPListRow{{Date: d, Source: "app", Reason: "probe", IP: "192.0.2.150", Count: 30}}, ""); err != nil {

@@ -76,7 +76,8 @@ type clientGroup struct {
 }
 
 func (c ClientMismatch) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
+	// hourly はいつも前の日も評価する (ADR 0147)。注記は窓の日だけ (own)
+	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 {
 		return nil, nil, nil
 	}
@@ -89,11 +90,11 @@ func (c ClientMismatch) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 		return nil, nil, err
 	}
 	for _, m := range trunc {
-		if c.Config.Covers(m.Source) {
+		if c.Config.Covers(m.Source) && own[m.Date] {
 			notes = append(notes, fmt.Sprintf("client_mismatch: %s の %s は client_mix が行の上限に当たった時が %.0f つあり、少なめに数えている", m.Source, m.Date, m.Value))
 		}
 	}
-	excluded, exNotes, err := c.readExcluded(ctx, q, dates)
+	excluded, exNotes, err := c.readExcluded(ctx, q, dates, own)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -203,7 +204,7 @@ func (c ClientMismatch) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 			c.addBlockHint(o, g, basis, looked[date][k], al)
 			obs = append(obs, o)
 		}
-		if short {
+		if short && own[date] {
 			days := base.days(date)
 			notes = append(notes, fmt.Sprintf("client_mismatch: %s の B は、前の %d 日のうち記録のある日が %d 日で、常連か新顔かを決められないので low にしている (min_baseline_days %d。あと %d 日)",
 				date, c.Config.BaselineDays, days, c.Config.MinBaselineDays, c.Config.MinBaselineDays-days))
@@ -215,7 +216,7 @@ func (c ClientMismatch) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 
 // readExcluded は client_mix_excluded (B から外した要求) を、日 → 束 (<系統>|<a 部と b 部>) → 件数にし、ソース・日ごとの coverage.notes を作る。
 // 系統が設定のブラウザの系統で、JA4 の形の key だけを読む。
-func (c ClientMismatch) readExcluded(ctx context.Context, q store.Query, dates []string) (map[string]map[string]float64, []string, error) {
+func (c ClientMismatch) readExcluded(ctx context.Context, q store.Query, dates []string, own map[string]bool) (map[string]map[string]float64, []string, error) {
 	ms, err := q.Metrics(ctx, store.MetricFilter{Metric: cwlogs.MetricClientMixExcluded, From: dates[0], To: dates[len(dates)-1]})
 	if err != nil {
 		return nil, nil, err
@@ -244,6 +245,9 @@ func (c ClientMismatch) readExcluded(ctx context.Context, q store.Query, dates [
 	}
 	var notes []string
 	for a, n := range total {
+		if !own[a.date] {
+			continue // 注記は窓の日だけ (ADR 0147)
+		}
 		notes = append(notes, fmt.Sprintf("client_mismatch: %s の %s は、exclude_waf_labels・exclude_waf_rules に当たる要求 %.0f 件 (束 %d) を B から外している (WAF が検証済みのボットなどとして通した要求)",
 			a.source, a.date, n, len(bundles[a])))
 	}

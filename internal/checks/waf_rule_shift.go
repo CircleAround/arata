@@ -191,7 +191,8 @@ var hoursOfDay = func() []string {
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (平常の蓄積待ち、ルールの名前がログに無い) を添えて返す (Noter)。
 func (c WAFRuleShift) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
+	// hourly はいつも前の日も評価する (ADR 0147)。日ごとの注記は窓の日だけ (own)
+	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || len(c.Config.Rules) == 0 || len(c.Sources) == 0 {
 		return nil, nil, nil
 	}
@@ -227,7 +228,7 @@ func (c WAFRuleShift) EvaluateWithNotes(ctx context.Context, q store.Query, w co
 			}
 			for _, dir := range r.Directions() {
 				over, waiting := c.judge(in, r, srcs, dir, d)
-				if waiting >= 0 {
+				if waiting >= 0 && own[d] {
 					need, reset := c.Config.Baseline.MinBaselineDays, ""
 					if r.Since != "" {
 						reset = "。since " + r.Since + " から数えている"

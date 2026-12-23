@@ -142,7 +142,8 @@ func (in *labelSpikeInput) collectedFor(ns string) (map[string]bool, string) {
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (平常帯の蓄積待ち) を添えて返す (Noter)。
 func (c WAFLabelSpike) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
+	// hourly はいつも前の日も評価する (ADR 0147)。注記は窓の日だけ (own)
+	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || len(c.Config.Labels) == 0 {
 		return nil, nil, nil
 	}
@@ -189,7 +190,7 @@ func (c WAFLabelSpike) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 					over[hour] = hourBand{Count: v, Median: med, Threshold: thr}
 				}
 			}
-			if withData < b.MinBaselineDays && waiting[ns] {
+			if withData < b.MinBaselineDays && waiting[ns] && own[d] {
 				name := ns
 				if name == "" {
 					name = "名前空間の無いラベル"

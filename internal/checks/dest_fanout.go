@@ -134,7 +134,7 @@ func validDestIP(s string) bool {
 }
 
 func (c DestFanout) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
-	dates := windowDates(w)
+	dates := hourlyDates(w) // hourly はいつも前の日も評価する (ADR 0147)
 	if len(dates) == 0 {
 		return nil, nil, nil
 	}
@@ -204,7 +204,7 @@ func (c DestFanout) EvaluateWithNotes(ctx context.Context, q store.Query, w coll
 			obs = append(obs, c.observeGroup(g, date, *v))
 		}
 	}
-	notes, err := c.notes(ctx, q, dates)
+	notes, err := c.notes(ctx, q, sortedMapKeys(ownDates(w))) // 注記は窓の日だけ (ADR 0147)
 	return obs, notes, err
 }
 

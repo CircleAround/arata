@@ -46,3 +46,12 @@
   - hourly の run は毎回、前の日の日の値を読み直す (SQLite の読みだけ。AWS への問い合わせは、前の日の欠けた部品の分だけ)
   - resolve 済みの前の日の finding は、毎回 `summary.settled_seen` に数えられる (知らせはしない)。数が前の日の分だけ増える
   - 移す前と比べ、日の境目をまたぐ指摘が hourly で先に出る (日次で初めて出ていたもの)
+
+## 追記
+
+- 2026-12-23 (残りの 10 を移した。開発リードの判断): 決定の 7 の残り (account_suspension・client_mismatch・dest_fanout・endpoint_denied_spike・endpoint_error_spike・
+  oidc_assume_role・trap_hit・waf_collateral・waf_label_spike・waf_rule_shift) も `hourlyDates` に移し、テストの一覧 (`hourlyDatesPending`) を仕組みごと消した。
+  日の値を読む hourly のチェックは、例外なく `hourlyDates` を使う
+  - 日ごとの注記 (蓄積待ち・行の上限・除いた数) は窓の日だけ。窓の全体を言う注記 (設定の名前がログに無いなど) は今までどおり
+  - oidc_assume_role の量 (volume) は、平常帯のそろった日数を評価する最初の日だけで数え、足りなければ全部の日を判定しなかった。前の日を足すとその日で数えることになり、
+    収集を始めて間もない環境では、窓の日の判定まで止まる。平常帯の日数を日ごとに数え、そろった日だけを判定する形にした (`baseline_days_with_data` は鳴った日の数)
