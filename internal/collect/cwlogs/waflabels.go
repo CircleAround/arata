@@ -30,7 +30,8 @@ import (
 //   - 名前空間 (ATP・ACFP) の分母: 設定にその名前空間のラベルがあれば、その名前空間のどれかのラベルが付いた要求を数える列を足す。
 //     ACFP は作成のパスの印 (signal:creation_page) を書いていれば、その列を分母にする (登録のページの GET を混ぜない。列を足さない)
 //   - 日の値: waf_label (key = <WebACL>|<ラベル>|<action>)、waf_label_ns (key = <WebACL>|<名前空間>。分母)。0 は書かない。
-//     waf_label_hour (key = <WebACL>|<ラベル>|<時 00〜23>) は時の単位で読むソース (collect: hourly) だけ (日の頭から読むソースは時の軸が無い)
+//     waf_label_hour (key = <WebACL>|<ラベル>|<時 00〜23>) と waf_label_action_hour (key = <WebACL>|<ラベル>|<action>|<時>。waf_collateral の材料。ADR 0142 の 3 節) は
+//     時の単位で読むソース (collect: hourly) だけ (日の頭から読むソースは時の軸が無い)
 //   - coverage (FormatStats.WAFLabels): 読んだ日の数・どれかのラベルが付いた日の数・WebACL と名前空間ごとの missing_credential の数と分母
 //   - クエリの長さが上限 (ListedQueryLen) を超えれば、LongQueries が知らせ (config check・doctor が ng)、run はそのソースを誤りにする (断られるクエリを送らない)
 const (
@@ -108,7 +109,7 @@ func (c *Collector) emitWAFLabels(ctx context.Context, rows []map[string]string,
 	if !ok {
 		return nil
 	}
-	day, hour, ns := dayCounts{}, dayCounts{}, dayCounts{}
+	day, hour, hourAction, ns := dayCounts{}, dayCounts{}, dayCounts{}, dayCounts{}
 	days, withAny := map[string]bool{}, map[string]bool{}
 	hourly := c.hourly()
 	var read []map[string]string
@@ -133,6 +134,7 @@ func (c *Collector) emitWAFLabels(ctx context.Context, rows []map[string]string,
 			day.add(d, acl+"|"+l+"|"+r["action"], n)
 			if hasHour {
 				hour.add(d, acl+"|"+l+"|"+h, n)
+				hourAction.add(d, acl+"|"+l+"|"+r["action"]+"|"+h, n)
 			}
 		}
 		for _, x := range w.Namespaces() {
@@ -151,7 +153,7 @@ func (c *Collector) emitWAFLabels(ctx context.Context, rows []map[string]string,
 	for _, out := range []struct {
 		name string
 		m    dayCounts
-	}{{MetricWAFLabel, day}, {MetricWAFLabelHour, hour}, {MetricWAFLabelNS, ns}} {
+	}{{MetricWAFLabel, day}, {MetricWAFLabelHour, hour}, {MetricWAFLabelActionHour, hourAction}, {MetricWAFLabelNS, ns}} {
 		for _, d := range sortedDays(out.m) {
 			for _, k := range sortedNames(out.m[d]) {
 				if err := sink.Emit(ctx, c.metric(d, out.name, k, out.m[d][k])); err != nil {

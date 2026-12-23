@@ -196,6 +196,10 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `waf_rule_action` | `<WebACL>\|<終了ルール>\|<action>` | 件数。既存の `waf_block` (ルール別) はここから作る。解釈率のクエリと 1 本 (ADR 0031) |
 | `waf_rule_hour` | `<WebACL>\|<終了ルール>\|<action>\|<時 00〜23>` | 同じ件数の時ごとの内訳 (`waf_rule_shift` の材料。ADR 0141)。すべての終了ルール。`collect: hourly` のソースだけ (`waf_lines` の部品の行から作り、クエリは変えない) |
 | `waf_rule_hours_read` | `<時 00〜23>` | その時を読み終えた印。値はその時のログの行の数 (行が無ければ 0)。行数の上限で切れた時は書かない (ADR 0141)。`collect: hourly` のソースだけ |
+| `waf_collateral_endpoint` / `_ips` / `_unsolved_ips` / `_solved_later_ips` | `<入口の名前>\|<action>\|<終了ルール>[/<グループの中のルール>]\|<時 00〜23>` | `waf_collateral.endpoints` の入口に当たった (メソッドとパス) BLOCK・CAPTCHA・CHALLENGE の要求の数 / 送り元の数 / (CAPTCHA・CHALLENGE だけ) 次の時の終わりまでに解けなかった送り元の数 / そのうちその日の後で解いた数 (ADR 0142 の 2・3 節)。`waf_blocks`・`waf_challenges` の部品の行から作る。`collect: hourly` のソースだけ |
+| `waf_collateral_session` / `_ips` / `_unsolved_ips` / `_solved_later_ips` | `<行の名前>\|<action>\|<終了ルール>\|<時>` | 同じ数の、セッションの印のある要求で、行の `rules` に当たったもの (ADR 0142 の 4 節。`session` を書いたときだけ) |
+| `waf_collateral_session_hour_ips` / `_block_ips` | `<行の名前>\|<時>` | 止めた送り元と解けなかった送り元を合わせた異なりの数 / 止めた送り元の異なりの数 (`min_ips` の材料) |
+| `waf_collateral_hours_read` | `<時>` | `waf_blocks`・`waf_challenges` の両方を読み終えた時の印。値は行数の上限で切れた分 (0 なら切れていない)。CAPTCHA・Challenge の判定は次の時のこの印を待つ |
 | `waf_block_path` / `_ips` | `<WebACL>\|<ルール>[/<グループの中のルール>]\|<method>\|<正規化パス>` | BLOCK の件数 / 異なり IP 数。探索パスは除く。日ごとに上位 `top_paths` (既定 50) |
 | `waf_allow_probe` / `_ips` | `<WebACL>\|<正規化パス>` | 探索パス (probe_paths) への ALLOW の件数 / 異なり IP 数。上位 `top_paths` |
 | `waf_rule_count_match` / `_suspect` | `<WebACL>\|<ルール>` (グループの中は `<ruleGroupId>/<ルール>`) | カウントモードの一致の件数 / そのうち探索パスへの一致と、BLOCK されたリクエストでもカウントのルールが一致した件数 (下の決定。ADR 0067) |
@@ -206,7 +210,12 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `waf_listed_ips_total` / `_queried` / `waf_listed_block_share` / `_probe_share` / `waf_listed_coverage_low` | (空) | 同じ日の、アクティブな一覧の IP の数 (流した日の印) / 渡した IP の数 / 渡した IP が占める直近 N 日の waf_block・probe の件数の割合 (分母が 0 なら出さない) / 割合が `min_block_share` より低い日に 1 |
 | `waf_challenge_issued` / `_issued_ips` / `_solved_ips` | `<WebACL>\|<challenge\|captcha>\|<ルール>[/<グループの中のルール>]\|<method>\|<正規化パス>` | Challenge / CAPTCHA を出した件数 / 出した異なり IP / そのうち解いた異なり IP (ADR 0028)。日ごとに上位 `top_paths` |
 
-- 決定: ヘッダー・クエリ文字列・Cookie・User-Agent・本文は引かない。WebACL 名は `webaclId` の ARN から `parse` で取る
+- 決定: ヘッダー・クエリ文字列・Cookie・User-Agent・本文は引かない。WebACL 名は `webaclId` の ARN から `parse` で取る。
+  例外は 2 つで、どちらも原文を結果に出さず、Insights の中で当てて当たったかの印だけを数える: client_mix の User-Agent (ADR 0100) と、
+  waf_collateral の `session` を書いたときのセッションの Cookie (ADR 0142 の 4 節。Cookie のヘッダーに設定の名前があるか、Cookie のヘッダーがあるかの印 `wc_sess` だけを
+  `waf_blocks`・`waf_challenges` の軸に足す。Cookie の値もほかの Cookie も、部品の行にも結果にも残さない)。
+  doctor の `waf_collateral` は、費用の実測の 1 本 (直近 24h。読みは増えない) に、Cookie のヘッダーのある行と名前の当たった行の数の列だけを足し、
+  ヘッダーが 1 つも無い・ヘッダーはあるが `cookie_name` の名前に 1 度も当たらない (値を伏せたログ) を warn にする。`--no-measure-scan` は数えない
 - 決定: パスはクエリと `#` 以降を落とし、数字だけ・UUID の区間を `:id` にし、メールアドレスらしき文字列を伏せる。Insights に正規表現の置換が無いので Go 側で行う。
   そのため Insights では (パス, IP) で集計し、Go で正規化してから異なり IP を数える (生パスごとの異なり IP を足すと、1 IP が /items/1..500 を列挙したときに 500 IP と数え、攻撃を誤検知と取り違える)
 - 決定: 1 回の結果は 10000 行まで。超えたら件数の多い組だけが残る (少なめに数え、候補は出にくい側に倒れる)。WARN を出し、`coverage.formats[].truncated` と run の stats の `truncated_aggregates` (ソース → 集計の名前) に残す
@@ -931,6 +940,7 @@ ATP・ACFP などのマネージドのルールグループが付けたラベル
 |---|---|---|
 | `waf_label` | `<WebACL>\|<ラベル>\|<action>` | 設定のラベルの付いた要求の数 (action は終わりの action。Count のラベルは多くが `ALLOW`)。0 は書かない |
 | `waf_label_hour` | `<WebACL>\|<ラベル>\|<時 00〜23>` | 同じ数の時ごとの内訳 (急増の時間帯ごとの平常帯の材料)。`collect: hourly` のソースだけ |
+| `waf_label_action_hour` | `<WebACL>\|<ラベル>\|<action>\|<時 00〜23>` | 同じ数の action ごと・時ごとの内訳 (`waf_collateral` の `labels` の材料。ADR 0142 の 3 節)。`collect: hourly` のソースだけ |
 | `waf_label_ns` | `<WebACL>\|<名前空間 atp・acfp>` | missing_credential の割合の分母。ATP はどれかの ATP のラベルが付いた要求、ACFP は `signal:creation_page` を書いていればその要求 |
 
 - 決定 (クエリ): wafv2 の 1 本目のクエリ (`waf_lines`) に列を足す。`fields strcontains(@message, '"name":"<ラベル>"') as lf_<h>` と `sum(lf_<h>) as wl_<h>`。
@@ -1938,6 +1948,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | login_waf_risk | hourly | waf_signup (`signup_waf.sources` の wafv2 のソース) と http_user_activity (`login_ids`・`login_writes`) | 漏れたパスワードの印 (`labels`) の付いたログインの POST と、同じ送り元で前後 `join_window` の中のログインの成功を結んだ (low)。同じ回の評価で、ログインの後 `follow_window` の中の動きを重ねる: メール・連携の変更、別の送り元からの変更、アカウントの変更の後の確かめのリンク、`outbound_min` 件以上の送信、口座の変更、多い退会は high。項目の分からないアカウントの変更だけなら `account_update_severity`。決定: ADR 0140 | low / medium / high |
 | waf_label_spike | hourly | waf_action (`waf_managed_labels.sources` の `collect: hourly` の wafv2 のソース。日の値 `waf_label_hour`) | `labels` のラベルの時の数 (WebACL をまたいで足す) が、同じ時の平常帯 (収集した日のうち、ラベルの名前空間が初めて付いた日以後の中央値 × `factor`、下限 `min_count`) を超えた。`min_baseline_days` に満たない間は判定しない。同じ日の signup_burst を related。決定: ADR 0106 の 3 節 | medium |
 | waf_rule_shift | hourly | waf_action (`collect: hourly` の wafv2 のソース。日の値 `waf_rule_hour`・`waf_rule_hours_read`) | `rules` に書いた終了ルールの時の数 (WebACL と action をまたいで足す) が、同じ時の平常 (その時を読み終えた日の中央値。`since` より前は数えない) より増えた (> 中央値 × `factor`、下限 `min_count`) か、減った (中央値 ≥ `drop_min_median` で ≤ 中央値 × `drop_ratio`)。向きは `rise`・`drop`・`both`。読み終えていない時・行数の上限で切れた時は減りを判定しない。ソースが 2 つ以上なら、そのルールの行が出るソースの全部が読み終えた時だけを読み終えたとする (片方の読み遅れを 0 と数えない)。`min_baseline_days` に満たない間は判定しない。決定: ADR 0141 | rules に書いた値 (medium / high) |
+| waf_collateral | hourly | waf_action (`collect: hourly` の wafv2 のソース。日の値 `waf_collateral_*`・`waf_label_action_hour`) | 止めてはいけない入口 (`endpoints`。メソッドとパス)・ラベル (`labels`)・ログイン中らしい要求 (`session`。セッションの Cookie の印で推定、`countries` で国を絞る) が、BLOCK された・CAPTCHA や Challenge を出された。時の数は BLOCK の要求の数と、入口と session では次の時の終わりまでに解けなかった送り元の数 (ラベルは出した数)。CAPTCHA・Challenge は次の時を読み終えてから数える (23 時は待たない)。`endpoints`・`labels` は `min_count`、session の行は `min_count` か `min_ips`。決定: ADR 0142 | 設定に書いた値 (medium / high) |
 | client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B) で、前の `baseline_days` 日に無かった束 (新顔) は medium、あった束 (常連) と前の日の記録が `min_baseline_days` に満たない間は low。A・B とも (系統, a 部と b 部) で束ね、束の 1 時間の件数が `min_count` (仮 20) 未満なら判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
@@ -1997,6 +2008,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | login_waf_risk | event | `<kind>:<id>\|<ログインの日>` | 重大度・付いていたラベル (`labels`)・後の動きの印 (`later`) | 推定の結びつき (`estimated`)。評価する日の前の日のログインから見直し、同じ日のログインはまとめて重い方を取る。分からないことは `later_unknown` に出し、重大度は下げない |
 | waf_label_spike | event | `<ラベル>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_label_hour`。証拠は超えた時 (`hours`)。ACFP のラベルで同じ日に signup_burst があれば `with_signup_burst` |
 | waf_rule_shift | event | `<ルール>\|<日>\|<rise か drop>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_rule_hour` と `waf_rule_hours_read`。証拠は超えた時 (`hours`)。`by_hour` に数・中央値・しきい値・action ごとの数・その時の行の数 |
+| waf_collateral | event | `<endpoint・label・session>\|<名前>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_collateral_*` と `waf_label_action_hour`。証拠は鳴らした時 (`hours`)。`by_hour` に止めた・出した・解いた・解けなかった数と終了ルール。送り元の値は出さない。session は `estimated: true` |
 | client_mismatch | event | `<系統>\|<JA4 の a 部と b 部>\|<日>` | 重大度 + A の理由 (B は ALPN) | 材料は 2-13 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める) |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 

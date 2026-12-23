@@ -211,7 +211,7 @@ const (
 	chKey  = "_key" // 日の値の集計の key (challengeAgg)
 	chIPs  = "_ips" // IP の集合 (JSON の配列)
 
-	chIssued = "issued" // 出した (waf_actions が件数)
+	chIssued = "issued" // 出した (waf_actions が件数)。印のある組は chSessIssued にも書く (wafcollateral.go)
 	chSolved = "solved" // トークンが受理された
 	chLimit  = "limit"  // 配列の位置の上限を超えた (waf_actions が件数)
 )
@@ -239,19 +239,27 @@ func (a *challengeAgg) addSolved(day, key string, ips ...string) {
 	}
 }
 
+// issuedKey は、CAPTCHA・Challenge を出した行の組 (<WebACL>|<種類>|<ルール>[/<グループの中のルール>]|<method>|<正規化パス>)。出した行でなければ ok = false。
+func (c *Collector) issuedKey(r map[string]string) (string, bool) {
+	action := r["action"]
+	if action != "CHALLENGE" && action != "CAPTCHA" {
+		return "", false
+	}
+	rule := r["rule"]
+	if inner, _ := blockInner(r); inner != "" {
+		rule += "/" + inner
+	}
+	return r["acl"] + "|" + strings.ToLower(action) + "|" + rule + "|" + r["method"] + "|" + c.normalize(r["path"]), true
+}
+
 // addQueried はクエリの行を 1 つ足す (正規の送信元は呼ぶ側で除く)。
 func (a *challengeAgg) addQueried(c *Collector, day string, r map[string]string, n float64) {
-	action, ip, path := r["action"], r["ip"], c.normalize(r["path"])
-	if action == "CHALLENGE" || action == "CAPTCHA" {
-		rule := r["rule"]
-		inner, limited := blockInner(r)
-		if inner != "" {
-			rule += "/" + inner
-		}
-		if limited {
+	ip, path := r["ip"], c.normalize(r["path"])
+	if k, ok := c.issuedKey(r); ok {
+		if _, limited := blockInner(r); limited {
 			a.limits.add(day, r["acl"]+"|ruleGroupList", n)
 		}
-		a.issued.add(day, r["acl"]+"|"+strings.ToLower(action)+"|"+rule+"|"+r["method"]+"|"+path, ip, n)
+		a.issued.add(day, k, ip, n)
 	}
 	if tokenRow(r) {
 		for k := range solvedKinds(r) {
@@ -284,10 +292,15 @@ func (a *challengeAgg) addCompact(day string, r map[string]string) {
 // 決定: 上位だけに切り詰めない (時ごとの上位と日の上位は違う)。正規の送信元の除外とパスの正規化は、読んだ時の設定で決まる。
 func (c *Collector) compactChallenges(rows []map[string]string) []map[string]string {
 	a := newChallengeAgg(dayCounts{})
+	sess := pathAgg{} // 印のある要求に出した組 (waf_collateral.session。ADR 0142 の 4 節。日の値には使わない)
 	trusted := parseCIDRs(c.checks.WAFReview.TrustedCIDRs)
 	for _, r := range rows {
 		if _, ok := rowTime(r); ok && !inCIDRs(r["ip"], trusted) {
-			a.addQueried(c, r["day"], r, math.Min(num(r[wafActions]), maxRequestCount))
+			n := math.Min(num(r[wafActions]), maxRequestCount)
+			a.addQueried(c, r["day"], r, n)
+			if k, ok := c.issuedKey(r); ok && flagOn(r[wcMark]) {
+				sess.add(r["day"], k, r["ip"], n)
+			}
 		}
 	}
 	var out []map[string]string
@@ -300,6 +313,12 @@ func (c *Collector) compactChallenges(rows []map[string]string) []map[string]str
 	for _, at := range sortedDays(a.solved) {
 		for _, k := range sortedDays(a.solved[at]) {
 			out = append(out, map[string]string{"day": at, chForm: chSolved, chKey: k, chIPs: ipList(a.solved[at][k])})
+		}
+	}
+	for _, at := range sortedDays(sess) {
+		for _, k := range sortedDays(sess[at]) {
+			v := sess[at][k]
+			out = append(out, map[string]string{"day": at, chForm: chSessIssued, chKey: k, wafActions: countText(v.n), chIPs: ipList(v.ips)})
 		}
 	}
 	for _, at := range sortedDays(a.limits) {

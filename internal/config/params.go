@@ -62,11 +62,14 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	// endpoint_denied_spike の束もクエリ B の形と日の値・時の値の key を決める (ADR 0112 の 2 節。sources・statuses は上にある)
 	"groups": true,
 	// dest_fanout の数える入口も、クエリ D の行と日の値の形を決める (ADR 0117。sources は上にある)
-	"ops": true}
+	"ops": true,
+	// waf_collateral のログイン中らしい要求の見方は、クエリ waf_blocks・waf_challenges の印の列と時の値の key を決める (ADR 0142 の 4 節。endpoints は上にある)
+	"session": true}
 
 // JudgmentParams は、CollectionParams と同じ名前でも判定にだけ使うパラメータ (<チェック>.<キー>)。overrides で変えられる。
 // 利用者ごとのチェックの window は日の値を足し上げる日数で、日の値の形を変えない (endpoint_abuse の window は集計の時間幅)。
-var JudgmentParams = map[string]bool{"user_denied.window": true, "user_id_enumeration.window": true}
+// waf_collateral の labels は判定だけ (時の値 waf_label_action_hour は waf_managed_labels.labels の全部を残す。ADR 0142 の 3 節)。
+var JudgmentParams = map[string]bool{"user_denied.window": true, "user_id_enumeration.window": true, "waf_collateral.labels": true}
 
 // Param はチェックのパラメータ 1 つ (checks.<Check>.<Key>)。
 type Param struct {

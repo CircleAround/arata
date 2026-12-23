@@ -245,6 +245,8 @@ type doctor struct {
 	waf map[string]wafConfigRead
 	// labelRows はソースごとの直近 24h のラベルの数の行 (費用の実測の 1 本。--no-measure-scan なら無い)。
 	labelRows map[string][]map[string]string
+	// cookieRows はソースごとの直近 24h の Cookie のヘッダーの数の行 (同じ 1 本。waf_collateral.session を書いたときだけ。ADR 0142 の 4 節)。
+	cookieRows map[string][]map[string]string
 }
 
 func (d *doctor) add(src config.Source, item, status, code, detail string) {
@@ -537,6 +539,7 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 		daily = d.wafCost(ctx, src, c)
 		d.wafResources(ctx, src)
 		d.wafLabels(ctx, src)
+		d.wafCookies(src)
 		if c.ClientCovered() {
 			d.clientShare(ctx, src, c)
 		}
