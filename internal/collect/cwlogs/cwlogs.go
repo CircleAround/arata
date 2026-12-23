@@ -100,6 +100,8 @@ type Collector struct {
 	MultiCount MultiCounter
 	// MultiWindows は利用者ごとの 60 分の窓と IP の置き場所 (ADR 0129 の 3 節)。engine は組織と国の判定を使う設定のときだけ渡す。nil なら残さない。
 	MultiWindows MultiWindowStore
+	// Country は送り元の国 (2 文字の英大文字。引けなければ空) を引く (user_watch。ADR 0144)。engine は ip_orgs の表から渡す。nil ならどれも「分からない」。
+	Country func(netip.Addr) string
 	// readFrom は時の単位で読む収集の、読んでいる範囲の始まりの日 (部分の行をその日より前だけ消す)。
 	readFrom time.Time
 	// coveredTo は時の単位で読んだ終わり (CoveredTo)。limited は max_collect で止めたか (Limited)。

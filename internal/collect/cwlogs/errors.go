@@ -77,6 +77,8 @@ func errorStatusCond(p Profile, ed config.EndpointDeniedSpike, es config.Endpoin
 }
 
 // errorRank は並べ替えのキー。登録 1 件 (10^12) > 拒否 1 件 (10^6) > 5xx の件数。1 分に 1 つの送り元から 100 万件を超えない限り、段は入れ替わらない。
+// 数の大きさは、登録 1 件 = 10^12 なので、1 行 (1 分・1 つの送り元) の登録の成功 s_mark が 9,000 件までなら 2^53 (約 9.007 × 10^15) に収まり、倍精度でも 1 件まで正確。
+// s_mark は多くて数十の想定。仮に超えても、丸められるのは下の桁 (5xx の件数) だけで、登録 > 拒否 > 5xx の順は変わらない。
 // 10^12 を 1 つの数で書かないのは、大きな整数の扱いを確かめていないため。
 func errorRank(signup bool) string {
 	rank := "coalesce(" + deniedRowMark + ", 0) * 1000000 + " + signupHits

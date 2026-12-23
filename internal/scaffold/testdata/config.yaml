@@ -166,6 +166,7 @@ sources:
 #   waf_collateral           hourly  event  waf_action      WAF が止めてはいけない入口・ラベル・ログイン中らしい要求 (セッションの Cookie で推定) を止めた・解けない CAPTCHA や Challenge を出した (重大度は書いた medium / high)。endpoints・labels・session と、collect: hourly の wafv2 のソースが要る。クエリを足さない (session は印の列を 1 つ足す。ADR 0142)
 #   signup_waf_risk          hourly  event  waf_signup,http_signup  危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)
 #   login_waf_risk           hourly  event  waf_signup,http_user_activity  漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
+#   user_watch               hourly  event  http_user_activity  決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
 profiles:
   hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension・endpoint_denied_spike・endpoint_error_spike・dest_fanout は時の単位で続きから読む)
@@ -191,6 +192,7 @@ profiles:
       - waf_collateral           # WAF が止めてはいけない入口・ラベル・ログイン中らしい要求 (セッションの Cookie で推定) を止めた・解けない CAPTCHA や Challenge を出した (重大度は書いた medium / high)。endpoints・labels・session と、collect: hourly の wafv2 のソースが要る。クエリを足さない (session は印の列を 1 つ足す。ADR 0142)
       - signup_waf_risk          # 危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)
       - login_waf_risk           # 漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
+      - user_watch               # 決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
   fast:                                          # 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
     window: 1h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
@@ -214,6 +216,7 @@ profiles:
       - waf_collateral           # WAF が止めてはいけない入口・ラベル・ログイン中らしい要求 (セッションの Cookie で推定) を止めた・解けない CAPTCHA や Challenge を出した (重大度は書いた medium / high)。endpoints・labels・session と、collect: hourly の wafv2 のソースが要る。クエリを足さない (session は印の列を 1 つ足す。ADR 0142)
       - signup_waf_risk          # 危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)
       - login_waf_risk           # 漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
+      - user_watch               # 決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
   daily:                                         # 前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる
     window: 24h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
@@ -236,6 +239,7 @@ profiles:
       - waf_collateral           # WAF が止めてはいけない入口・ラベル・ログイン中らしい要求 (セッションの Cookie で推定) を止めた・解けない CAPTCHA や Challenge を出した (重大度は書いた medium / high)。endpoints・labels・session と、collect: hourly の wafv2 のソースが要る。クエリを足さない (session は印の列を 1 つ足す。ADR 0142)
       - signup_waf_risk          # 危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)
       - login_waf_risk           # 漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
+      - user_watch               # 決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
       - new_principal            # allowlist にもベースラインにも無い主体 (medium)
       - iam_changes              # IAM の変更。deploy タグの主体なら info。アクセスキーの作成と、外の主体を信頼する信頼ポリシーは deploy タグでも下げない。誰でも (*) を信頼する形は high (medium / high)
       - access_denied            # 拒否された API 呼び出しの急増。種類が多ければ権限の列挙の兆候 (medium / high)
@@ -566,6 +570,11 @@ checks:
     withdraw_min: 4                              # 同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる)
     account_update_severity: medium              # アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)
     max_logins_per_day: 5000                     # 1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す
+  user_watch:
+    users: []                                    # 見張る利用者 (例 [{ user: 'admin:1001', max_requests: 2000 }])。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) が要る。空なら判定しない。集計条件
+    severity: high                               # max_requests・max_writes を超えたときの重大度 (medium・high)。上げも下げもしない
+    countries: []                                # ふだんの国 (2 文字の大文字。例 [JP])。送り元の国がこれ以外なら国外として、1 件から知らせる。国を引けない送り元は国外にせず、分からない数として出す。国は ip_orgs の表で引く
+    foreign_severity: high                       # 国外の送り元からの要求の重大度 (medium・high)
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:

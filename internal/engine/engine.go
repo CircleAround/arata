@@ -961,6 +961,10 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 				c.MultiWindows = e.st
 			}
 		}
+		if e.cfg.Checks.UserWatch.Enabled() && contains(e.cfg.UserWatchSources(), src.ID) {
+			// 見張る利用者の送り元の国 (ADR 0144 の 2 節)。送り元はその場で国に変え、残さない
+			c.Country = e.watchCountry()
+		}
 		if src.Request != nil && src.Request.Suspension != nil {
 			// 凍結の状態 (ADR 0106 の 2 節)。解釈率のクエリの日ごとの結果から当てる
 			c.Suspensions = e.st

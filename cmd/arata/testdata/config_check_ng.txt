@@ -27,6 +27,7 @@ warn  <dir>/config.yaml: user_id_enumeration watches nothing (reports 0 findings
 warn  <dir>/config.yaml: user_inactive_access watches nothing (reports 0 findings without looking): checks.user_inactive_access.sources is empty (nothing to read; see `arata help ai playbook user_inactive_access`) (profile daily)
 warn  <dir>/config.yaml: user_multi_source watches nothing (reports 0 findings without looking): checks.user_multi_source.sources is empty (nothing to read; see `arata help ai playbook user_multi_source`) (profile daily)
 warn  <dir>/config.yaml: user_path_breadth watches nothing (reports 0 findings without looking): checks.user_path_breadth.sources is empty (nothing to read; see `arata help ai playbook user_path_breadth`) (profile daily)
+warn  <dir>/config.yaml: user_watch watches nothing (reports 0 findings without looking): checks.user_watch.users is empty (nothing to judge; see `arata help ai playbook user_watch`) (profile daily)
 warn  <dir>/config.yaml: waf_block_trend watches nothing (reports 0 findings without looking): no waf_action source (profile daily)
 warn  <dir>/config.yaml: waf_collateral watches nothing (reports 0 findings without looking): checks.waf_collateral.endpoints, labels and session are empty (nothing to judge; see `arata help ai playbook waf_collateral`) (profile daily)
 warn  <dir>/config.yaml: waf_label_spike watches nothing (reports 0 findings without looking): checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`) (profile daily)

@@ -355,7 +355,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `REPO_FORKING_ALLOWED` | 決定 (ADR 0111): `repo check --github`。リポジトリの `allow_forking` が false でない (true なら ng、読めなければ警告)。Terraform の宣言は送らないので、ここが確かめる側 |
 | `GITHUB_API_FAILED` | 決定 (ADR 0060): `repo check --github` が GitHub の API を読めなかった (応答の本文は出さない) |
 | `LISTED_QUERY_FAILED` | 決定 (ADR 0069): 一覧の IP に絞った問い合わせ (count_rule_status の listed) が失敗した (警告)。ソースの失敗にはしない (失敗したソースは全部を引き直すので)。その日の印 (`waf_listed_ips_total`) を残さず、次の run で流し直す |
-| `IP_ORGS_UNREADABLE` | 決定 (ADR 0129 の 2 節): 設定の `ip_orgs` (組織と国の表) を読めず、`user_multi_source` の high を絞っていない (警告。run は止めず、今までの判定に倒す。`config check`・doctor は ng) |
+| `IP_ORGS_UNREADABLE` | 決定 (ADR 0129 の 2 節): 設定の `ip_orgs` (組織と国の表) を読めず、`user_multi_source` の high を絞っていない・`user_watch` の国外を判定できない (警告。run は止めず、今までの判定に倒す。`config check`・doctor は ng) |
 | `CHECK_UNUSED` | 決定: どのプロファイルにも入っていないチェックがある (警告。run / evaluate / doctor が出す。3 章、ADR 0014) |
 | `CHECK_NO_INPUT` | 決定 (ADR 0118 の 2 節): 走ったチェックの材料 (判定に使う行) が、収集した日の 7 日続けて 0 (警告。run / evaluate が `profile` と `checks` に名前。3 章) |
 | `USER_IP_UNAVAILABLE` | 決定 (ADR 0131): チェックの読む利用者の ID と IP の組の記録が、窓の中の日に無い (警告。run / evaluate が `profile` と `checks` に名前、日と影響は `coverage.notes`。組が 0 件の日には出さない。5-2・5-3) |
@@ -871,6 +871,10 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   設定の `ip_orgs: <パス>` で読む。読めないとき run は止めず (WARN `IP_ORGS_UNREADABLE`)、`config check` と doctor は ng。版は run の stats の `ip_orgs` と report.json の `coverage.ip_orgs` に出す。
   doctor は 45 日を過ぎたら、期限 (`origin_max_age`。62 日) の前に warn。手順と読み方は `arata help ai ip_orgs`
 - doctor: `activity_cost` の行に user_multi_source も入る (A は 1 本のまま)
+- 決定 (見張る利用者。ADR 0144): `user_watch.users` を書いたら、A の印 `a_m` に利用者の ID を足し (`parse user_id` の 1 行)、行の上限で落ちにくくする。クエリの本数も範囲も増えず、書かなければ文は変わらない。
+  A の部品の行から時の値を作る (From は `http_user_activity`): `user_watch_hour` (key = `<kind>:<id>|<時>|<requests か writes>`。writes は `after_reset` を書いたソースだけで、0 件も出す)・
+  `user_watch_country` (key = `<kind>:<id>|<時>|<国か unknown>`、値 = 異なる送り元の数)・`user_watch_hours_read` (key = `<時>`。行の上限で切れた時は 1)。
+  送り元は収集の中で `ip_orgs` の国に変えてから捨てる。key に IP が無いので `metrics` に置く (ADR 0131)。表が無い・読めないと、送り元はどれも unknown (`config check` と doctor が warn、coverage.notes にも出す)
 - 未確認 (実データで確かめる): 正規の利用者の広い送り元の分布 (`multi_source_dist`)、`high_wide`・`critical_wide` の値 (仮の値)、`new_within` の長さ、IP の 256・残す利用者の 500 で足りるか
 
 ### 2-13. TLS の指紋と UA の名乗りの数 (client_mix。ADR 0100)
@@ -1961,6 +1965,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | account_suspension_open | daily | http_user (表 `suspension_open`) | `open_days` を過ぎて解除されていない凍結が、種類ごとの `max_open` を超えた (state 型)。low、`system` は medium。設定は `checks.account_suspension` を読む。決定: ADR 0106 の 2 節・追記 | medium |
 | signup_waf_risk | hourly | waf_signup (`signup_waf.sources` の wafv2 のソース) と http_signup (signup の行で数えるソースの `signup_ids`) | 危険のラベル (`labels`) の付いた作成の POST の (送り元, 分) と、同じ送り元で前後 `join_window` の中の登録の成功を結んだ。登録の日から `follow_days` の間に、その利用者に trap_hit の当たり・user_multi_source か user_inactive_access の finding があれば high (related)。決定: ADR 0106 の 3 節の 3 段目と追記 | medium / high |
 | login_waf_risk | hourly | waf_signup (`signup_waf.sources` の wafv2 のソース) と http_user_activity (`login_ids`・`login_writes`) | 漏れたパスワードの印 (`labels`) の付いたログインの POST と、同じ送り元で前後 `join_window` の中のログインの成功を結んだ (low)。同じ回の評価で、ログインの後 `follow_window` の中の動きを重ねる: メール・連携の変更、別の送り元からの変更、アカウントの変更の後の確かめのリンク、`outbound_min` 件以上の送信、口座の変更、多い退会は high。項目の分からないアカウントの変更だけなら `account_update_severity`。決定: ADR 0140 | low / medium / high |
+| user_watch | hourly | http_user_activity (日の値 `user_watch_hour`・`user_watch_country`・`user_watch_hours_read`) | 設定に書いた利用者 (`users`) の時ごとの要求。`countries` に無い国の送り元が 1 つでもあれば `foreign_severity` (国を引けない送り元は国外にせず、数を送り元の全体の数と並べて出す)。要求の数が利用者ごとの `max_requests` を、通った書き込みが `max_writes` (任意) を超えたら `severity`。A が行の上限で切れた時は数が下限で、超えていなければ「分からない」と注記する。決定: ADR 0144 | 設定に書いた値 (medium / high) |
 | waf_label_spike | hourly | waf_action (`waf_managed_labels.sources` の `collect: hourly` の wafv2 のソース。日の値 `waf_label_hour`) | `labels` のラベルの時の数 (WebACL をまたいで足す) が、同じ時の平常帯 (収集した日のうち、ラベルの名前空間が初めて付いた日以後の中央値 × `factor`、下限 `min_count`) を超えた。`min_baseline_days` に満たない間は判定しない。同じ日の signup_burst を related。決定: ADR 0106 の 3 節 | medium |
 | waf_rule_shift | hourly | waf_action (`collect: hourly` の wafv2 のソース。日の値 `waf_rule_hour`・`waf_rule_hours_read`) | `rules` に書いた終了ルールの時の数 (WebACL と action をまたいで足す) が、同じ時の平常 (その時を読み終えた日の中央値。`since` より前は数えない) より増えた (> 中央値 × `factor`、下限 `min_count`) か、減った (中央値 ≥ `drop_min_median` で ≤ 中央値 × `drop_ratio`)。向きは `rise`・`drop`・`both`。読み終えていない時・行数の上限で切れた時は減りを判定しない。ソースが 2 つ以上なら、そのルールの行が出るソースの全部が読み終えた時だけを読み終えたとする (片方の読み遅れを 0 と数えない)。`min_baseline_days` に満たない間は判定しない。決定: ADR 0141 | rules に書いた値 (medium / high) |
 | waf_collateral | hourly | waf_action (`collect: hourly` の wafv2 のソース。日の値 `waf_collateral_*`・`waf_label_action_hour`) | 止めてはいけない入口 (`endpoints`。メソッドとパス)・ラベル (`labels`)・ログイン中らしい要求 (`session`。セッションの Cookie の印で推定、`countries` で国を絞る) が、BLOCK された・CAPTCHA や Challenge を出された。時の数は BLOCK の要求の数と、入口と session では次の時の終わりまでに解けなかった送り元の数 (ラベルは出した数)。CAPTCHA・Challenge は次の時を読み終えてから数える (23 時は待たない)。`endpoints`・`labels` は `min_count`、session の行は `min_count` か `min_ips`。決定: ADR 0142 | 設定に書いた値 (medium / high) |
@@ -2022,6 +2027,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | account_suspension_open | state | `open\|<種類>` | 重大度だけ (数・ID の出入りで changed にしない) | 材料は表 `suspension_open` (5-2)。複数のソースは足す。数が `max_open` 以下に戻れば resolved |
 | signup_waf_risk | event | `<kind>:<id>\|<登録の日>` | 重大度・付いていたラベル (`labels`)・後の動きの印 (`later`) | 推定の結びつき (`estimated`)。同じ分に同じ送り元の作成の POST か結んだ登録が複数なら `ambiguous`。後の動きは前の run までに記録した finding を見る |
 | login_waf_risk | event | `<kind>:<id>\|<ログインの日>` | 重大度・付いていたラベル (`labels`)・後の動きの印 (`later`) | 推定の結びつき (`estimated`)。評価する日の前の日のログインから見直し、同じ日のログインはまとめて重い方を取る。分からないことは `later_unknown` に出し、重大度は下げない |
+| user_watch | event | `<kind>:<id>\|<日>\|<requests・writes・foreign>` | 重大度だけ (数は入れない) | 材料は 2-12 の時の値。証拠は知らせた時 (`hours`) と国外の国 (`countries`)。`by_hour` に要求・書き込み・国ごとの送り元の数。送り元の値は出さない |
 | waf_label_spike | event | `<ラベル>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_label_hour`。証拠は超えた時 (`hours`)。ACFP のラベルで同じ日に signup_burst があれば `with_signup_burst` |
 | waf_rule_shift | event | `<ルール>\|<日>\|<rise か drop>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_rule_hour` と `waf_rule_hours_read`。証拠は超えた時 (`hours`)。`by_hour` に数・中央値・しきい値・action ごとの数・その時の行の数 |
 | waf_collateral | event | `<endpoint・label・session>\|<名前>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_collateral_*` と `waf_label_action_hour`。証拠は鳴らした時 (`hours`)。`by_hour` に止めた・出した・解いた・解けなかった数と終了ルール。送り元の値は出さない。session は `estimated: true` |

@@ -56,6 +56,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (dest_fanout) | `FuzzValidDestIP` | 日の値の key を送り元の IP として読む (ログ由来。ADR 0117) | 受けるのは netip で読め、ゾーンが無く、正規の形 (IPv4 に写した IPv6 は IPv4) で、読み直して同じ文字列になる値だけ。区切り (`\|`・`=`・`/`) を含まない |
 | `internal/checks` (signup_waf_risk) | `FuzzSignupWAFRisk` | 危険な作成の POST・登録の成功・罠の当たりの日の値の key と値 (ログ由来) | Key は `<kind>:<id>\|<日>` で日は評価する日から follow_days − 1 日前まで。medium か high で、high なら later がある。ip は IP の正規の形、labels は設定したラベルだけ、ja4 は JA4 の形だけ。gap_seconds は join_window と 1 分の中 |
 | `internal/checks` (login_waf_risk) | `FuzzLoginWAFRisk` | 印の付いたログインの POST・ログインの成功・後の書き込みの日の値の key と値 (ログ由来。ADR 0140) | Key は `<kind>:<id>\|<日>` で日は評価する日かその前の日。印が無ければ low、項目の分からないアカウントの変更だけなら設定の重大度、ほかの印があれば必ず high。ips は IP の正規の形、labels は設定したラベルだけ |
+| `internal/checks` (user_watch) | `FuzzUserWatch` | 見張る利用者の時の値と、読んだ時の印の key と値 (ストアの値。ADR 0144) | Key は `<設定に書いた利用者>\|<窓の日>\|<requests・writes・foreign>`。重大度は設定に書いた値だけ。閾値を超えた時・`countries` に無い国のある時だけを出し、国を引けない数だけでは出さない。国は 2 文字の英大文字だけで、ほかの文字列は写さない。data は JSON に書ける |
 | `internal/checks` (signup_burst) | `FuzzSignupBurstJA4` | JA4 の日の値の key と値 (ログ由来) | JA4 の finding の Key は `ja4=<JA4 の形>\|<日>` で日は窓の日、medium。data の送り元はどれも IP の形で 2 つ以上、窓の最大は ja4_min_count 以上、平常の割合は ja4_common_share 未満 |
 | `internal/checks` (signup_burst) | `FuzzSignupBurstPrefix` | 束と方法の日の値の key と値 (ログ由来。ADR 0106 の 4 節) | Key は `prefix\|<正規の束>\|<日>` か `via=<方法>\|<日>` で日は窓の日。束の finding は窓の送り元が 2 つ以上で窓の最大が下限以上、data の送り元はどれも束の中。方法の finding の時は 00〜23 の 2 桁だけ |
 | `internal/checks` (account_suspension) | `FuzzAccountSuspension` | 凍結の日の値の key と値 (時・操作者。ログ由来。ADR 0106 の 2 節) | Key は `spike\|<admin・api_key・system>\|<日>` か `api_key\|<ID の形>\|<日>` で日は窓の日。急増は medium、API の鍵は high。data の時は 00〜23 の 2 桁だけ。証拠の段 `count` は 1 以上 |
@@ -98,6 +99,8 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzSignupWAFTrapJA4` | signup_waf の行の罠の入口の印 (ADR 0106 の 1 節) | key は `<IP の正規の形>\|<分の頭でその日の中>\|<JA4 の形>`、値は 1 以上 |
 | | `FuzzLoginRows` | クエリ A の行と signup_waf の行 (login_waf_risk の材料。ADR 0140) | key の利用者・送り元・種類・分・action・パスの利用者の ID は決まった形だけ。最後の分は最初の分より前にならず、同じ日。値は有限で 1 以上 |
 | | `FuzzLoginWAFPathRegex` | `login_waf_risk.waf_paths` のパス (ADR 0140) | クエリの正規表現は Go でも読める。書いたメソッドだけに当たり、`MatchGlob` が当たるパスには必ず当たる |
+| | `FuzzUserWatchMark` | 設定の `user_watch.users` の ID (クエリ A の印。ADR 0144) | ID の形に合うものだけが文に入り、印の行の `/.../` から抜け出さない。改行で命令を足さない。捕捉は 1 つだけで、書いた ID そのものにだけ当たる |
+| | `FuzzUserWatchRows` | クエリ A の行 (user_watch の材料。ADR 0144) | key は `<見張る利用者>\|<時>\|<requests・writes・2 文字の国・unknown>` だけで、送り元の値はどこにも出ない。書き込みは要求の数を超えない |
 | | `FuzzSignupPrefixWindows` | 登録の行 (B と A。時刻・送り元・数・方法。ADR 0106 の 4 節) | 束の key は IPv4 の /24 か IPv6 の /48 の正規の形で、その日の送り元はどれも束の中にあり 2 つ以上。窓の最大は 1 以上で窓の始まりはその日、窓の送り元は 1 以上。方法の key は方法の形だけ |
 | | `FuzzSuspensionRow` | 解釈率のクエリの結果の凍結の列 (行の数・時刻・ID の列の有無。ADR 0106 の 2 節) | 時ごと・操作者ごとの key は区切りを余計に含まず、時は 00〜23、操作者は種類 (知っている値か other) と ID の形。時ごとの数の和は凍結の数を、操作者の数は lock の数を超えない。表の材料の ID は ID の形、種類は知っている値か other で、最初の lock は最後の lock より後にならない |
 | | `FuzzSuspensionTuple` | 凍結の行の値 (A と解釈率のクエリの結果の行。ADR 0106 の 2 節) | Go の判定 (`ParseSuspension`) が受ける組は、クエリの中で組にする形に全体一致するものと同じ。action は lock・release か other、by の種類は admin・api_key・system か other で、寄せたときだけ unknown。値に区切り (`\|`・空白・`:`) を含まない。罠の lock に凍結の行が無い数は、罠の結果が lock の行だけで、system の lock の凍結があれば数えない |

@@ -315,6 +315,11 @@
         "cause": "idle"
       },
       {
+        "check": "user_watch",
+        "reason": "checks.user_watch.users is empty (nothing to judge; see `arata help ai playbook user_watch`)",
+        "cause": "idle"
+      },
+      {
         "check": "waf_block_trend",
         "reason": "no waf_action source",
         "cause": "idle"
