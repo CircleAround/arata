@@ -162,6 +162,11 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 //   - 長さの上限に近い設定にも入るよう、書いたときだけ、意味の同じ短い形にする: パスの印の中のグループに名前を付けず、同じパスの印は 1 つの列を共有する
 //   - 弾いたパスは 2 段目で、1 段目が作った path の列を読む (1 段目に印の列を足すより短い)
 func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.AfterReset) (MergedQuery, error) {
+	return activityQueryWatch(p, exempt, after, nil)
+}
+
+// activityQueryWatch は、見張る利用者の ID (user_watch。ADR 0144 の 2 節) を印 (a_m) に足した A。watch が空なら ActivityQueryWith と同じ文。
+func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.AfterReset, watch []string) (MergedQuery, error) {
 	r := p.req
 	if r == nil || r.userPrelude == "" {
 		return MergedQuery{}, errors.New("user_activity: the source does not read request.user_id")
@@ -274,6 +279,10 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 	}
 	if auth {
 		marks = append(marks, "a_aid") // 成功の auth の行も、ふつうの利用者の行より先に残す (R・N の材料)
+	}
+	if m := watchMark(watch); state && m != "" {
+		b.WriteString(m)
+		marks = append(marks, "a_uw") // 見張る利用者の行も先に残す (ADR 0144)
 	}
 	if len(present) > 1 {
 		b.WriteString("\n| fields coalesce(" + strings.Join(present, ", ") + ") as a_any\n| filter ispresent(a_any)")
@@ -391,7 +400,11 @@ func (c *Collector) activityQuery() (MergedQuery, error) {
 	if c.inactiveCovered() {
 		after = c.checks.UserInactiveAccess.AfterReset
 	}
-	return ActivityQueryWith(c.prof, exempt, after)
+	var watch []string
+	if c.watchCovered() {
+		watch = c.checks.UserWatch.IDs()
+	}
+	return activityQueryWatch(c.prof, exempt, after, watch)
 }
 
 // inactiveCovered はこのソースで、有効でない利用者の要求 (S) を数えるか。
@@ -426,7 +439,7 @@ func (c *Collector) activityCovered() bool {
 
 func (c *Collector) activitySelected() bool {
 	inactive, signup := c.activityKinds()
-	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin()
+	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch()
 }
 
 // collectActivity は A の読んでいない時を 1 時間ずつ読んで部分の行に残し、読んだ日 (とその前の日) の日の値を作り直す。
@@ -774,6 +787,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	traps := map[string]map[string]*trapIP{}      // 日 → 送り元 → 罠の当たり
 	trap := c.activityTrap()
 	login, logins := c.activityLogin(), newLoginInput()
+	watch, watched := c.activityWatch(), c.newWatchInput()
 	ms := newMultiInput()
 	if multi {
 		in.multi = ms
@@ -796,6 +810,9 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 		in.add(r)
 		if login {
 			logins.add(r)
+		}
+		if watch {
+			watched.add(r)
 		}
 		day := r.t.Format(record.DateLayout)
 		if trap && r.trap != nil {
@@ -854,6 +871,11 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	}
 	if login {
 		if err := c.emitLogins(ctx, from, to, logins, sink); err != nil {
+			return err
+		}
+	}
+	if watch {
+		if err := c.emitWatch(ctx, from, to, spans, watched, sink); err != nil {
 			return err
 		}
 	}

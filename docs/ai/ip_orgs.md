@@ -2,11 +2,12 @@
 
 ## 使い方
 
-`user_multi_source` の high を、送り元の会社と国で絞る (ADR 0129) ための表の、取り方・置き方・読み方。
+`user_multi_source` の high を、送り元の会社と国で絞る (ADR 0129) ための表の、取り方・置き方・読み方。`user_watch` (決めた利用者の国外からの要求。ADR 0144) も、この表の国を使う。
 
 - 表の元は [IP Geolocation by DB-IP](https://db-ip.com) の DB-IP Lite ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))。`arata iporgs build` が 2 つの一覧を 1 つにまとめ、会社名の文字を整える (元のデータから変えている)
 - arata は表を同梱せず、実行中に取りにも行かない。利用者の IP を外に送らない。利用者 (人か、監査のリポジトリのワークフロー) が一覧を取り、設定の `ip_orgs` で読ませる
-- 書かない・読めない・古いときは、絞らずに今までの判定 (high) のまま。**黙って軽くならない** (下の「絞れなかったとき」)
+- 書かない・読めない・古いときは、絞らずに今までの判定 (high) のまま。**黙って軽くならない** (下の「絞れなかったとき」)。
+  `user_watch` は、表が無い・読めないと国外を判定できない (送り元はどれも「分からない」)。coverage.notes と `config check`・doctor の `ip_orgs` の行で知らせる
 - 表の利用が配布元の条件に沿うかは、取る側 (利用者) の判断になる (条件は <https://db-ip.com/db/lite.php>)
 
 ## 手で取る

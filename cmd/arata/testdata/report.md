@@ -81,6 +81,7 @@
   - user_inactive_access: checks.user_inactive_access.sources is empty (nothing to read; see `arata help ai playbook user_inactive_access`)
   - user_multi_source: checks.user_multi_source.sources is empty (nothing to read; see `arata help ai playbook user_multi_source`)
   - user_path_breadth: checks.user_path_breadth.sources is empty (nothing to read; see `arata help ai playbook user_path_breadth`)
+  - user_watch: checks.user_watch.users is empty (nothing to judge; see `arata help ai playbook user_watch`)
   - waf_block_trend: no waf_action source
   - waf_collateral: checks.waf_collateral.endpoints, labels and session are empty (nothing to judge; see `arata help ai playbook waf_collateral`)
   - waf_label_spike: checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`)

@@ -334,6 +334,9 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 					row("ok", "ip_ranges", rp, 0, ipRangesSummary(t))
 				}
 			}
+			if s := engine.UserWatchNoOrgs(cfg); s != "" {
+				row("warn", "ip_orgs", abs, 0, s) // 国外を判定できないまま黙って動かさない (ADR 0144)
+			}
 			// 組織と国の表 (ADR 0129)。run は読めなくても止まらない (user_multi_source が今までの判定に戻る) が、書いた物が読めないのは設定の誤りなので ng
 			if cfg.IPOrgs != "" {
 				rp, orgsNow := displayPath(cfg.IPOrgs), time.Now

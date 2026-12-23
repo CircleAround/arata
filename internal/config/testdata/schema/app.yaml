@@ -108,6 +108,7 @@ checks:
   signup_waf: { sources: [waf], creation_paths: [/users] }
   signup_waf_risk: { labels: ["awswaf:managed:aws:acfp:risk_score:high"], join_window: 2m, follow_days: 3 }
   login_waf_risk: { login_paths: [/login], labels: ["awswaf:managed:aws:atp:signal:credential_compromised"], join_window: 1m, follow_window: 60m, outbound_window: 30m, outbound_min: 5, waf_paths: { account_update: [{ methods: [POST, PATCH], path: "/users/:id", user_in_path: true }], account_change: [{ method: POST, path: /settings/bank_account, any_extension: true }], withdraw: [{ method: POST, path: /account/close }], email_confirm: [{ method: GET, path: /users/confirmation }] }, withdraw_min: 4, account_update_severity: medium, max_logins_per_day: 5000 }
+  user_watch: { users: [{ user: 'admin:1001', max_requests: 2000, max_writes: 0 }, { user: 'staff:1002', max_requests: 500 }], severity: high, countries: [JP], foreign_severity: high }
   credential_hygiene: { unused_days: 90 }
   posture: { min_password_length: 14 }
   log_hygiene: { sources: [app], kinds: [unfiltered_param, url_param], param_fields: [address], url_param_fields: [reset_password_token] }

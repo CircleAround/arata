@@ -206,3 +206,6 @@ login_waf_posts_dropped
 login_waf_writes
 login_ids_dropped
 login_hours
+user_watch_hour
+user_watch_country
+user_watch_hours_read

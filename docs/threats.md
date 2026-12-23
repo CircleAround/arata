@@ -87,6 +87,7 @@
 | user_inactive_access | 対応する公開の事例はまだ無い |
 | user_multi_source | 対応する公開の事例はまだ無い |
 | user_path_breadth | artex-2026-10 |
+| user_watch | 対応する公開の事例はまだ無い |
 | waf_block_trend | 対応する公開の事例はまだ無い |
 | waf_collateral | 対応する公開の事例はまだ無い |
 | waf_label_spike | 対応する公開の事例はまだ無い |

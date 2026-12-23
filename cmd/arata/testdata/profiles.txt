@@ -34,6 +34,7 @@ profile daily (window 24h, max_catchup 7d)
   user_inactive_access     hourly   event  explicit
   user_multi_source        hourly   event  explicit
   user_path_breadth        daily    event  default-daily
+  user_watch               hourly   event  explicit
   waf_block_trend          daily    event  default-daily
   waf_collateral           hourly   event  explicit
   waf_label_spike          hourly   event  explicit
@@ -259,6 +260,10 @@ profile daily (window 24h, max_catchup 7d)
   login_waf_risk.withdraw_min                  既定値     4
   login_waf_risk.account_update_severity       既定値     (書いていない。既定は無い)
   login_waf_risk.max_logins_per_day            既定値     5000
+  user_watch.users                             既定値     []
+  user_watch.severity                          既定値     (書いていない。既定は無い)
+  user_watch.countries                         既定値     []
+  user_watch.foreign_severity                  既定値     (書いていない。既定は無い)
   source_volume_drop.sources                   既定値     []
   source_volume_drop.baseline_days             既定値     14
   source_volume_drop.weekday_weeks             既定値     4

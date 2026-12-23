@@ -84,7 +84,7 @@
     },
     "ip_orgs": {
       "description": "IP の組織 (会社名) と国の表 (arata iporgs build の出力。ADR 0129)。相対パスはこの設定ファイルから",
-      "x-arata-unset": "引かない (user_multi_source は high を絞らない)",
+      "x-arata-unset": "引かない (user_multi_source は high を絞らない。user_watch は国外を判定できない)",
       "$ref": "#/$defs/text"
     },
     "checks": {
@@ -577,6 +577,10 @@
         "login_waf_risk": {
           "description": "login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140)",
           "$ref": "#/$defs/LoginWAFRisk"
+        },
+        "user_watch": {
+          "description": "user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144)",
+          "$ref": "#/$defs/UserWatch"
         },
         "credential_hygiene": {
           "description": "credential_hygiene (認証情報の衛生) の閾値",
@@ -5176,6 +5180,106 @@
           ]
         }
       },
+      "additionalProperties": false
+    },
+    "UserWatch": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "users": {
+          "description": "見張る利用者 (例 [{ user: 'admin:1001', max_requests: 2000 }])。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) が要る。空なら判定しない。集計条件",
+          "x-arata-unset": "判定しない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/UserWatchUser"
+          },
+          "maxItems": 20
+        },
+        "severity": {
+          "description": "max_requests・max_writes を超えたときの重大度 (medium・high)。上げも下げもしない",
+          "x-arata-unset": "users を書いたら誤り (必須)",
+          "x-arata-template": "high",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "medium",
+                "high"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "countries": {
+          "description": "ふだんの国 (2 文字の大文字。例 [JP])。送り元の国がこれ以外なら国外として、1 件から知らせる。国を引けない送り元は国外にせず、分からない数として出す。国は ip_orgs の表で引く",
+          "x-arata-unset": "users を書いたら誤り (必須)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "maxItems": 50
+        },
+        "foreign_severity": {
+          "description": "国外の送り元からの要求の重大度 (medium・high)",
+          "x-arata-unset": "users を書いたら誤り (必須)",
+          "x-arata-template": "high",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "medium",
+                "high"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "UserWatchUser": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "user": {
+          "description": "利用者 (\u003c種類\u003e:\u003cID\u003e。例 admin:1001)。アプリの actor の行の kind と id",
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$"
+        },
+        "max_requests": {
+          "description": "1 時間の要求の数がこれを超えたら知らせる。普段の量を数えて、利用者ごとに書く",
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_writes": {
+          "description": "1 時間の通った書き込み (POST・PUT・PATCH・DELETE の 2xx・3xx) の数がこれを超えたら知らせる (0 なら 1 件でも)。user_inactive_access.after_reset を書いたソースが要る",
+          "x-arata-unset": "数えるだけで知らせない",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "user",
+        "max_requests"
+      ],
       "additionalProperties": false
     },
     "WAFBlockTrend": {
