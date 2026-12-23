@@ -158,7 +158,13 @@ type originVerdict struct {
 	by       []string // high を決めたもの (cloud・tor・hosting・countries・orgs・fallback)
 	fallback []string // 欠けていた材料
 	windows  int      // 見た窓の数
+	// overlap は、印 N に重なる出どころ (cloud・tor・hosting・countries・orgs。どれかの窓で当たったものの和。originOverlapOrder の順)。
+	// ADR 0099 の追記。critical の下限 (critical_wide) の窓から見る。材料の欠け (fallback) は数えない
+	overlap []string
 }
+
+// originOverlapOrder は出どころの条件の名前 (decided_by と同じ語)。
+var originOverlapOrder = []string{"cloud", "tor", "hosting", "countries", "orgs"}
 
 // look は窓の IP を数える (allowlist の source_ips の送り元は除く)。
 func (j *originJudge) look(source string, start time.Time, ips []netip.Addr) originSpan {
@@ -209,29 +215,38 @@ func (j *originJudge) look(source string, start time.Time, ips []netip.Addr) ori
 	return w
 }
 
+// hits は窓 w が当たる出どころの条件。wide は、会社の数 (high_orgs) のほかの条件を見る広い送り元の下限。
+func (j *originJudge) hits(w originSpan, wide int) []string {
+	cfg := j.c.Config
+	var by []string
+	if w.n >= wide {
+		if w.cloud {
+			by = append(by, "cloud")
+		}
+		if w.tor {
+			by = append(by, "tor")
+		}
+		if len(w.hosting) > 0 {
+			by = append(by, "hosting")
+		}
+		if j.orgs != nil && len(w.countries) >= cfg.HighCountries {
+			by = append(by, "countries")
+		}
+	}
+	if j.orgs != nil && len(w.orgs) >= cfg.HighOrgs {
+		by = append(by, "orgs")
+	}
+	return by
+}
+
 // judge は窓 1 つの重大度。missing は窓の外で欠けた材料。
 func (j *originJudge) judge(w originSpan, missing []string) originVerdict {
 	cfg := j.c.Config
-	v := originVerdict{j: j, w: w, fallback: slices.Clone(missing)}
+	v := originVerdict{j: j, w: w, by: j.hits(w, cfg.HighWide), fallback: slices.Clone(missing)}
 	if w.unresolved {
 		v.fallback = append(v.fallback, originUnresolved)
 	}
 	wideEnough := w.n >= cfg.HighWide
-	if wideEnough && w.cloud {
-		v.by = append(v.by, "cloud")
-	}
-	if wideEnough && w.tor {
-		v.by = append(v.by, "tor")
-	}
-	if wideEnough && len(w.hosting) > 0 {
-		v.by = append(v.by, "hosting")
-	}
-	if j.orgs != nil && wideEnough && len(w.countries) >= cfg.HighCountries {
-		v.by = append(v.by, "countries")
-	}
-	if j.orgs != nil && len(w.orgs) >= cfg.HighOrgs {
-		v.by = append(v.by, "orgs")
-	}
 	switch {
 	case len(v.by) > 0:
 		v.sev = High
@@ -250,6 +265,12 @@ func (j *originJudge) user(date, user string, counts map[string]int) *originVerd
 	}
 	var best *originVerdict
 	total := 0
+	overlap, low := map[string]bool{}, min(j.c.Config.CriticalWide, j.c.Config.HighWide)
+	meet := func(w originSpan) {
+		for _, h := range j.hits(w, low) {
+			overlap[h] = true
+		}
+	}
 	take := func(v originVerdict) {
 		if best == nil || v.heavier(*best) {
 			best = &v
@@ -279,6 +300,7 @@ func (j *originJudge) user(date, user string, counts map[string]int) *originVerd
 			}
 			w := j.look(src, at, ips)
 			total++
+			meet(w)
 			take(j.judge(w, missing))
 			if i == 0 || w.n > most.n {
 				most = w
@@ -289,11 +311,18 @@ func (j *originJudge) user(date, user string, counts map[string]int) *originVerd
 			most.source, most.n = src, n
 			take(j.judge(most, missing))
 		}
+		most.n = max(most.n, counts[src])
+		meet(most)
 	}
 	if best == nil { // 窓が無く、日の値も届かない: 出どころの分かる物は無い
 		return &originVerdict{j: j}
 	}
 	best.windows = total
+	for _, h := range originOverlapOrder {
+		if overlap[h] {
+			best.overlap = append(best.overlap, h)
+		}
+	}
 	return best
 }
 

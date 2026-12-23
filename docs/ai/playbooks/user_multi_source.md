@@ -11,7 +11,8 @@
   - `state`: その日に、アプリが actor の行に `state=` を付けた要求がある (退会済み・停止など。user_inactive_access の S)
   - `new_id`: 広い送り元が `critical_wide` 以上の窓のどれかで、窓の終わりから `new_within` (既定 24h) の中に登録 (signup の行) がある。signup の行を読まないソースでは使わない
     (coverage.notes に出る。最後の活動の記録が無いだけの id は、久しぶりに戻った正規の利用者と区別できないので使わない)
-  - `takeover_mark`: その日に user_inactive_access の印 R (再設定の後の利用)・N (認証の行なしの復帰)・D (休眠) のどれかがある (`signals`)。同じソースを user_inactive_access も読むときだけ
+  - `takeover_mark`: その日に user_inactive_access の印 R (再設定の後の利用)・N (認証の行なしの復帰)・D (休眠) のどれかがある (`signals`)。同じソースを user_inactive_access も読むときだけ。**N だけ** (R・D・`state`・`new_id` が無い) のときは、次の重なり (`corroboration`) があるときだけ critical。無ければ high (会社と国で絞る設定でも medium に下げない)。出どころ: 下の「会社と国で絞る」の条件 (`cloud`・`tor`・`hosting`・`countries`・`orgs`) に、広い送り元が `critical_wide` 以上の窓が当たる。書いた設定だけを見る。材料の欠け (`fallback`) は数えない。
+    同じ日のアカウントの変更: `email_change`・`password_change`・`link_change`・`account_update` の通った要求 (`checks.user_inactive_access.after_reset` に書いた入口だけ。書いていなければ分からない)。後の時・別の送り元でも数え、後から見えたら同じ Key のまま critical に上がり、もう一度知らせる
 - 会社と国で絞る (ADR 0129。`high_countries`・`high_orgs` を両方書いたときだけ。雛形は 3 と 8): その日の 60 分の窓を 1 つずつ見て、最も重い結果を採る
   - 会社が `high_orgs` 以上なら high (広い送り元が `high_wide` 未満でも)
   - 広い送り元が `high_wide` 以上で、クラウドの 4 社か Tor の出口が 1 つでもある、または国が `high_countries` 以上なら high。どれでもなければ medium
@@ -42,7 +43,7 @@
   `sources` (送り元の並び。最初の時刻の順に最大 20: `ip`・`wide`・`first_at`・`requests`・`passed`・`cloud` (当たるときだけ `{provider, region}`)・
   `relay` (中継の出口のときだけ `{provider, region}`。region は国)・`ip_list` (当たるときだけ一覧に載った理由))。
   中継の出口をまとめたときは `relay_sources` (事業者ごとの `ips` (残した IP のうち中継の出口の数)・`wide` (その広い送り元の数)) と `wide_sources_raw` (まとめる前の数)。
-  critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`created_at` (`new_id` のとき。登録の時刻。当たる窓が `hour` と違えば、その始まりと数の `new_id_hour`・`new_id_wide_sources` も)、
+  critical は `reasons` (`state`・`new_id`・`takeover_mark`)。`states` (state の値)、`signals` (R・N・D)、`corroboration` (N のときだけ。N に重なった印の名前: `R`・`D`・`state`・`new_id`・出どころ・アカウントの変更。空なら重なりが無く high)、`created_at` (`new_id` のとき。登録の時刻。当たる窓が `hour` と違えば、その始まりと数の `new_id_hour`・`new_id_wide_sources` も)、
   会社と国で絞る設定では `origin` (重大度を決めた窓の `source`・`hour`・`wide_sources`・`sources`・`orgs`・`countries`・`cloud`・`tor`・`hosting`・`hosting_asns`・`org_names`・`country_codes`・`decided_by`・`fallback`・`windows`・`attribution`。
   `hour`・`wide_sources` は上の最も多い窓の値と違うことがある。読み方は `arata help ai ip_orgs`)。
   `state` があれば `related: [user_inactive_access]`。送り元の IP が、同じ日に client_mismatch が止める案のために引いた IP にあれば `related` に `client_mismatch`。
@@ -65,6 +66,7 @@
 7. `origin` があれば `decided_by` を見る。`fallback` だけなら材料が欠けて絞れなかっただけで、high に新しい根拠は無い (`fallback` の理由を先に直す)。
    `cloud`・`tor`・`hosting`・`countries`・`orgs` なら `origin.hour` の 1 時間を見る (見出しの時間と違うことがある)
    `hosting` だけなら、まず `hosting_asns` の事業者に自分たちの VPN の出口やサーバーを置いていないかを、ネットワークの管理者に確かめる (続けて同じ IP から来ているなら固定の出口のことが多い)
+8. `signals` が N だけなら `corroboration` を見る。`account_update` は名前などの変更も含む入口なので、名前だけの変更かをアプリの管理者に確かめてもらう。ほかの変更は本人の操作かを先に確かめる。空 (high) でも cookie の盗用は同じ形になるので、要求の中身を見る。出どころの重なりは `origin.decided_by` に出ないことがある (`high_wide` に届かない窓も見るため)
 
 ## 判断の分かれ目
 
@@ -99,7 +101,7 @@
 | critical・high | なし | snooze・resolve |
 | medium | あり | ack・snooze・resolve |
 
-medium は、同じ日に、クラウド・Tor・多くの国や会社の 1 時間が加われば high になる。上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・閾値を超えた窓の始まり (`hours`)・その時の広い送り元 (`sources`。中継の出口をまとめたときは事業者を 1 つ)・critical の理由 (`reasons`)・日。`origin` があれば、重大度を決めた窓の始まりと広い送り元も入る。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
+N だけの high は、同じ日に重なりが加われば critical に上がる (ack はできない。snooze 中でも出直す)。medium は、同じ日に、クラウド・Tor・多くの国や会社の 1 時間が加われば high になる。上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・閾値を超えた窓の始まり (`hours`)・その時の広い送り元 (`sources`。中継の出口をまとめたときは事業者を 1 つ)・critical の理由 (`reasons`)・日。`origin` があれば、重大度を決めた窓の始まりと広い送り元も入る。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
 
 - resolve: 確かめて片付いた (セッションを失効させた、正規の利用と確かめた)。Key に日が入るので、次の日の使い回しは新規として報告される
 - 表で許さない ack は arata が止める (`ACK_REFUSED`)。終わった出来事だと確かめたうえでどうしても ack するなら、人が `--force --reason "<理由>"` を付ける (記録に force が残り、週次の報告に出る)。LLM は `--force` を提案しない

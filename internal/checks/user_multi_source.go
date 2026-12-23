@@ -28,6 +28,8 @@ import (
 //   - 学習しない。その日の最も多い時の広い送り元の数が high_wide 以上で high、critical_wide 以上で id に印 (state・作ったばかり・0098 の R・N・D) があれば critical。
 //     作ったばかり (new_id) は signup の行の登録の時刻があるときだけ。signup の行を読まないソースでは使わず、coverage.notes に出す
 //     下限より下は報告しない (medium・low は持たない)
+//   - 乗っ取りの印が N だけ (R・D・state・new_id が無い) なら、重なり (出どころ・同じ日のアカウントの変更。overlaps) があるときだけ critical。
+//     無ければ high に留める (組織と国の判定でも medium に下げない。ADR 0099 の追記 2026-12-23)
 //   - finding は (利用者, 日) ごとに 1 つ (key は `<kind>:<id>|<日>`)。同じ利用者が 2 つのソースに出たら、critical になる方、広い送り元の多い方の順に 1 つの値を使う
 //   - allowlist の source_ips の送り元は数えない。収集は IP を最大 20 まで残すので、IP の数がそれ以下 (全部残っている) のときだけ数え直す
 //   - クラウドの事業者の範囲 (ip_ranges) と怪しい IP の一覧 (ip_list) は送り元の data に添えるだけで、重大度を変えない (VPN の出口と重なる)
@@ -183,22 +185,28 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 		for _, user := range sortedMapKeys(per[date]) {
 			var best *multiUser
 			var bestRelay map[string]map[string]int
-			bestN, bestCritical := 0, false
-			counts := map[string]int{}
+			var bestMark multiMark
+			bestN := 0
+			counts, relays := map[string]int{}, map[string]map[string]map[string]int{}
+			changes := map[string]bool{} // アカウントの変更は、どのソースの物でも重なりに数える
+			for src, v := range per[date][user] {
+				counts[src], relays[src] = c.wideCount(v, al)
+				for _, k := range config.AccountChangeKinds {
+					changes[k] = changes[k] || v.marks[k] > 0
+				}
+			}
+			origin := judge.user(date, user, counts)
 			for _, src := range sortedMapKeys(per[date][user]) {
-				v := per[date][user][src]
-				n, relay := c.wideCount(v, al)
-				counts[src] = n
-				reasons, _ := c.reasons(v, n)
-				critical := len(reasons) > 0
-				if best == nil || critical && !bestCritical || critical == bestCritical && n > bestN {
-					best, bestN, bestRelay, bestCritical = v, n, relay, critical
+				v, n := per[date][user][src], counts[src]
+				mark := c.mark(v, n, origin, changes)
+				if a, b := mark.rank(), bestMark.rank(); best == nil || a > b || a == b && n > bestN {
+					best, bestN, bestRelay, bestMark = v, n, relays[src], mark
 				}
 			}
 			if best == nil {
 				continue
 			}
-			if o, ok := c.observe(user, date, best, bestN, bestRelay, al, suspect[date], judge.user(date, user, counts)); ok {
+			if o, ok := c.observe(user, date, best, bestN, bestRelay, bestMark, al, suspect[date], origin); ok {
 				hit := false
 				for ip := range best.first {
 					hit = hit || tools[date][ip]
@@ -252,11 +260,14 @@ func (c UserMultiSource) wideCount(v *multiUser, al *allowlist.List) (int, map[s
 	return c.Counter(al).Count(kept, int(v.ips), int(v.wide))
 }
 
-// reasons は critical の印の理由と、乗っ取りの印 (R・N・D)。広い送り元が critical_wide に届いた印だけ (届かなければ空)。
+// mark は critical の印の理由と、乗っ取りの印 (R・N・D)。広い送り元が critical_wide に届いた印だけ (届かなければ空)。
 //
 // 決定: state と R・N・D はその日の印なので、残した窓の数で決める。new_id だけは窓に依るので、当たる窓の数 (new_id_wide) で決める
 // (残した窓が当たらなくても落とさない。前の版が作った日の値には無いので、そのときは残した窓の数)。
-func (c UserMultiSource) reasons(v *multiUser, n int) (reasons, signals []string) {
+//
+// 決定 (ADR 0099 の追記 2026-12-23): 乗っ取りの印が N だけなら、重なり (overlaps) があるときだけ理由にする。無ければ floor (high が下限)。
+func (c UserMultiSource) mark(v *multiUser, n int, origin *originVerdict, changes map[string]bool) multiMark {
+	var reasons, signals []string
 	for _, s := range []string{"R", "N", "D"} {
 		if v.marks[s] > 0 {
 			signals = append(signals, s)
@@ -269,10 +280,65 @@ func (c UserMultiSource) reasons(v *multiUser, n int) (reasons, signals []string
 	if _, ok := v.marks["new_id"]; ok && (v.newHour == 0 && enough || v.newHour > 0 && int(v.newWide) >= c.Config.CriticalWide) {
 		reasons = append(reasons, "new_id")
 	}
+	out := multiMark{signals: signals}
 	if enough && len(signals) > 0 {
-		reasons = append(reasons, "takeover_mark")
+		if v.marks["N"] > 0 {
+			out.overlaps = overlaps(v, origin, changes)
+		}
+		if v.marks["N"] == 0 || len(out.overlaps) > 0 {
+			reasons = append(reasons, "takeover_mark")
+		}
+		out.floor = len(reasons) == 0
 	}
-	return reasons, signals
+	out.reasons = reasons
+	return out
+}
+
+// multiMark は利用者 1 人・1 つのソースの、印から決めたこと。
+type multiMark struct {
+	reasons  []string // critical の理由 (空なら critical でない)
+	signals  []string // 乗っ取りの印 (R・N・D)
+	overlaps []string // 印 N に重なった印の名前 (広い送り元が critical_wide に届いた N のときだけ。無ければ空の並び。それ以外は nil)
+	floor    bool     // N だけで重なりが無い: high が下限
+}
+
+// rank は 2 つのソースのどちらを先に採るか (critical、N だけの high、ほか)。
+func (m multiMark) rank() int {
+	switch {
+	case len(m.reasons) > 0:
+		return 2
+	case m.floor:
+		return 1
+	}
+	return 0
+}
+
+// overlaps は印 N に重なった印の名前: ほかの印 (R・D・state・new_id)、出どころ (originVerdict.overlap)、同じ日のアカウントの変更。
+// new_id は、当たる窓が critical_wide に届かなくても重なりに数える (今までどおり critical。見落とさない向き)。
+func overlaps(v *multiUser, origin *originVerdict, changes map[string]bool) []string {
+	out := []string{}
+	for _, k := range []string{"R", "D", "state", "new_id"} {
+		if v.marks[k] > 0 {
+			out = append(out, k)
+		}
+	}
+	if origin != nil {
+		out = append(out, origin.overlap...)
+	}
+	for _, k := range config.AccountChangeKinds {
+		if changes[k] {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// multiOverlapLabel は重なった印の、見出しの言葉。
+func multiOverlapLabel(k string) string {
+	if l, ok := multiOverlapLabels[k]; ok {
+		return l
+	}
+	return afterKindLabels[k]
 }
 
 // widePrefix は広い送り元 (IPv4 の /16・IPv6 の /32。ADR 0099 の 3 節)。収集 (cwlogs) と同じ。
@@ -320,12 +386,14 @@ func (c UserMultiSource) suspectIPs(ctx context.Context, q store.Query, al *allo
 	return out, nil
 }
 
-func (c UserMultiSource) observe(user, date string, v *multiUser, n int, relay map[string]map[string]int, al *allowlist.List, suspect map[string][]string, origin *originVerdict) (Observation, bool) {
-	reasons, signals := c.reasons(v, n)
+func (c UserMultiSource) observe(user, date string, v *multiUser, n int, relay map[string]map[string]int, mark multiMark, al *allowlist.List, suspect map[string][]string, origin *originVerdict) (Observation, bool) {
+	reasons, signals := mark.reasons, mark.signals
 	var sev Severity
 	switch {
 	case len(reasons) > 0:
 		sev = Critical
+	case mark.floor:
+		sev = High
 	case origin != nil && origin.sev != "":
 		sev = origin.sev
 	case origin == nil && n >= c.Config.HighWide:
@@ -372,6 +440,9 @@ func (c UserMultiSource) observe(user, date string, v *multiUser, n int, relay m
 	if len(signals) > 0 {
 		data["signals"] = signals
 	}
+	if mark.overlaps != nil {
+		data["corroboration"] = mark.overlaps
+	}
 	if t := v.marks["new_id"]; t > 0 && slices.Contains(reasons, "new_id") {
 		data["created_at"] = rfc3339(t)
 		if v.newHour > 0 && v.newHour != v.hour {
@@ -392,6 +463,16 @@ func (c UserMultiSource) observe(user, date string, v *multiUser, n int, relay m
 	}
 	if h, ok := data["new_id_hour"].(string); ok {
 		summary += fmt.Sprintf("。作ったばかりに当たる 1 時間 (%s から) は %.0f", h, v.newWide)
+	}
+	if len(mark.overlaps) > 0 {
+		var with []string
+		for _, k := range mark.overlaps {
+			with = append(with, multiOverlapLabel(k))
+		}
+		summary += "。重なった印: " + strings.Join(with, "・")
+	}
+	if mark.floor {
+		summary += "。乗っ取りの印は N だけ (認証の行なしの復帰) で、重なる印が無いので critical にしない"
 	}
 	if relay != nil {
 		summary += fmt.Sprintf("。中継の出口は事業者ごとに 1 つと数えた (まとめる前は %.0f)", v.wide)
@@ -452,3 +533,9 @@ func addBlockHint(ctx context.Context, q store.Query, o Observation, source, dat
 }
 
 var multiReasonLabels = map[string]string{"state": "有効でない", "new_id": "作ったばかり", "takeover_mark": "乗っ取りの印のある"}
+
+// multiOverlapLabels は印 N に重なった印の言葉 (アカウントの変更は afterKindLabels)。
+// account_update は名前などの変更も含む入口なので、そう書く (ADR 0099 の追記)。
+var multiOverlapLabels = map[string]string{"R": "再設定の後の利用", "D": "休眠", "state": "有効でない", "new_id": "作ったばかり",
+	"cloud": "クラウドの IP", "tor": "Tor の出口", "hosting": "ホスティングの IP", "countries": "多くの国", "orgs": "多くの会社",
+	"account_update": "アカウントの情報の更新 (名前などの変更も含む)"}
