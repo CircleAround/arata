@@ -248,6 +248,11 @@ var evidenceSpecs = map[string]evidenceSpec{
 	"waf_collateral": {names: []string{"hours"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)
 	}},
+	// 見張る利用者は知らせた時と、国外の国 (ADR 0144)。利用者・日・種類は Key に入る。送り元の値は持たない
+	"user_watch": {names: []string{"hours", "countries"}, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "hours", evStrings(d["hours"])...)
+		addSet(e, "countries", evStrings(d["foreign_countries"])...)
+	}},
 	// 入口の拒否の急増は平常帯を超えた窓の始まりと理由 (ADR 0112 の 4 節)。件数と送り元の数は data にだけ置く
 	"endpoint_denied_spike": {names: []string{"hours", "reasons"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)

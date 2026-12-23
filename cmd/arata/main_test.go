@@ -79,7 +79,7 @@ profiles:
     checks: [root_usage, ecs_exec, unknown_assume_role, oidc_assume_role]
   daily:
     window: 24h
-    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk]
+    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch]
   weekly:
     window: 7d
     checks: [default-weekly]
@@ -379,7 +379,7 @@ func TestExitCodes(t *testing.T) {
 			t.Fatalf("report must still be emitted: %v", err)
 		}
 		cov := rep["coverage"].(map[string]any)
-		if len(cov["sources_failed"].([]any)) != 1 || len(cov["checks_skipped"].([]any)) != 38 { // 利用者ごとの 3 つ・signin_session (session_lookback を書いていない)・signup_burst (path_sources が空)・source_volume_drop (sources が空) を含む
+		if len(cov["sources_failed"].([]any)) != 1 || len(cov["checks_skipped"].([]any)) != 39 { // 利用者ごとの 3 つ・signin_session (session_lookback を書いていない)・signup_burst (path_sources が空)・source_volume_drop (sources が空) を含む
 			t.Fatalf("coverage: %v", cov)
 		}
 		if sf := cov["sources_failed"].([]any)[0].(map[string]any); sf["source"] != "trail" || sf["code"] != "ACCESS_DENIED" {

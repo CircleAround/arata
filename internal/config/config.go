@@ -40,7 +40,7 @@ type Config struct {
 	IPRanges string `yaml:"ip_ranges" unset:"引かない (data に cloud を添えず、クラウド・中継・Tor の出口を見分けない)" desc:"クラウドの事業者などの IP の範囲のファイル (arata ipranges build の出力。ADR 0095)。相対パスはこの設定ファイルから"`
 	// IPOrgs は IP の組織 (AS の会社名) と国の表 (`arata iporgs build` の出力。ADR 0129)。設定のファイルからの相対。書かなければ引かない。
 	// 読めなくても run は止めない (user_multi_source を今までの判定に倒す)。config check は ng を出す
-	IPOrgs string `yaml:"ip_orgs" unset:"引かない (user_multi_source は high を絞らない)" desc:"IP の組織 (会社名) と国の表 (arata iporgs build の出力。ADR 0129)。相対パスはこの設定ファイルから"`
+	IPOrgs string `yaml:"ip_orgs" unset:"引かない (user_multi_source は high を絞らない。user_watch は国外を判定できない)" desc:"IP の組織 (会社名) と国の表 (arata iporgs build の出力。ADR 0129)。相対パスはこの設定ファイルから"`
 	// Checks はアプリ層チェックのパス・閾値 (省略時は既定値)。
 	Checks Checks `yaml:"checks" desc:"チェックの条件と閾値。すべてのプロファイルに効く。ここに書いてもチェックは実行されない (実行するものは profiles に書く)"`
 	// checksRaw は既定値を埋める前の checks: (パラメータの由来の判定に使う)。
@@ -573,6 +573,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateLoginWAFRisk(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
+	if err := c.validateUserWatch(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateSignupSources(); err != nil {

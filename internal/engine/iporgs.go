@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"time"
 
@@ -35,22 +36,50 @@ func LoadIPOrgs(cfg *config.Config, now time.Time) (*iporgs.Table, error) {
 	return t, nil
 }
 
-// loadOrgs は、プロファイルで組織と国の判定を使うときだけ表を読む (25MB あり、ほかに使うチェックは無い)。1 つの Engine で 1 度だけ。
+// loadOrgs は、プロファイルで組織と国の判定 (user_multi_source) か user_watch を使うときだけ表を読む (25MB あり、ほかに使うチェックは無い)。1 つの Engine で 1 度だけ。
 func (e *Engine) loadOrgs(profileName string) (*iporgs.Table, bool) {
-	c := e.cfg.ChecksFor(profileName).UserMultiSource
-	if e.cfg.IPOrgs == "" || !c.OriginEnabled() || len(c.Sources) == 0 {
+	c := e.cfg.ChecksFor(profileName)
+	if (!c.UserMultiSource.OriginEnabled() || len(c.UserMultiSource.Sources) == 0) && !c.UserWatch.Enabled() {
+		return nil, false
+	}
+	return e.orgsTable()
+}
+
+// orgsTable は組織と国の表を 1 度だけ読む (書いていなければ nil)。
+func (e *Engine) orgsTable() (*iporgs.Table, bool) {
+	if e.cfg.IPOrgs == "" {
 		return nil, false
 	}
 	e.orgsOnce.Do(func() {
 		t, err := LoadIPOrgs(e.cfg, e.deps.Now())
 		if err != nil {
 			e.orgsUnreadable = true
-			e.log.Warn("cannot read ip_orgs; user_multi_source keeps its previous severity (high is not narrowed by company and country)", "code", CodeIPOrgsUnreadable, "path", e.cfg.IPOrgs, "error", err.Error())
+			e.log.Warn("cannot read ip_orgs; user_multi_source keeps its previous severity (high is not narrowed by company and country), and user_watch cannot tell foreign sources", "code", CodeIPOrgsUnreadable, "path", e.cfg.IPOrgs, "error", err.Error())
 			return
 		}
 		e.orgs = t
 	})
 	return e.orgs, e.orgsUnreadable
+}
+
+// watchCountry は user_watch の収集が送り元の国を引く関数 (ADR 0144)。表が無い・読めなければ nil (送り元はどれも「分からない」)。
+func (e *Engine) watchCountry() func(netip.Addr) string {
+	t, _ := e.orgsTable()
+	if t == nil {
+		return nil
+	}
+	return func(a netip.Addr) string {
+		_, country := t.Lookup(a)
+		return country
+	}
+}
+
+// UserWatchNoOrgs は、user_watch を書いたのに国の表 (ip_orgs) が無いときの知らせ (無ければ空)。config check と doctor が warn で出す。
+func UserWatchNoOrgs(cfg *config.Config) string {
+	if cfg.IPOrgs != "" || !cfg.Checks.UserWatch.Enabled() {
+		return ""
+	}
+	return "user_watch cannot tell foreign sources without ip_orgs (every source is counted as unknown, and foreign_severity never fires): make the table with arata iporgs build and write ip_orgs (arata help ai ip_orgs)"
 }
 
 // hostingList は埋め込んだホスティングの事業者の一覧 (ADR 0130)。読めなければ nil (user_multi_source が high のままにし、理由を coverage.notes に出す)。
@@ -88,6 +117,9 @@ func (d *doctor) ipOrgs() {
 		}
 		used = true
 	}
+	if s := UserWatchNoOrgs(d.cfg); s != "" {
+		row(DoctorWarn, "", s)
+	}
 	switch {
 	case d.cfg.IPOrgs == "" && !used:
 		return
@@ -102,6 +134,15 @@ func (d *doctor) ipOrgs() {
 	}
 	age := checks.OriginAgeDays(t.Month(), d.now)
 	month := "DB-IP Lite " + t.Month().Format("2006-01")
+	if !used && d.cfg.Checks.UserWatch.Enabled() {
+		// user_watch だけが使う表に期限は無い (古くても国を引く。判定を緩める向きの使い方ではない)
+		if age > checks.OriginWarnDays {
+			row(DoctorWarn, "", fmt.Sprintf("%s は %d 日たっている。user_watch が送り元の国を誤りうる。新しい版を取り込む (arata help ai ip_orgs)", month, age))
+		} else {
+			row(DoctorOK, "", month)
+		}
+		return
+	}
 	switch {
 	case age > limit:
 		row(DoctorWarn, "", fmt.Sprintf("%s は期限 (origin_max_age %d 日) を過ぎた。user_multi_source は今までの判定 (high) に戻っている。新しい版を取り込む (arata help ai ip_orgs)", month, limit))

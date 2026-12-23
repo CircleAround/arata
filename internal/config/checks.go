@@ -68,6 +68,8 @@ type Checks struct {
 	SignupWAFRisk SignupWAFRisk `yaml:"signup_waf_risk" desc:"signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106)"`
 	// LoginWAFRisk は漏れたパスワードの印の付いたログインの成功と、その後の書き込みを結ぶ (ADR 0140。loginwaf.go)。
 	LoginWAFRisk LoginWAFRisk `yaml:"login_waf_risk" desc:"login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140)"`
+	// UserWatch は決めた利用者 (運営の人など) の要求を時ごとに見張る hourly のチェック (ADR 0144。userwatch.go)。
+	UserWatch UserWatch `yaml:"user_watch" desc:"user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144)"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene" desc:"credential_hygiene (認証情報の衛生) の閾値"`
 	Posture           Posture           `yaml:"posture" desc:"posture (アカウントの設定の不備) の閾値"`
@@ -806,6 +808,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.WAFRuleShift.validate(); err != nil {
 		return fmt.Errorf("waf_rule_shift: %w", err)
+	}
+	if err := c.UserWatch.validate(); err != nil {
+		return fmt.Errorf("user_watch: %w", err)
 	}
 	if err := c.ClientMismatch.validate(); err != nil {
 		return fmt.Errorf("client_mismatch: %w", err)

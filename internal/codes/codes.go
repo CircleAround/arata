@@ -207,7 +207,7 @@ var All = []Code{
 	{RepoForkingAllowed, arataOnly, "リポジトリの allow_forking が false でない (非公開の fork を許している。読めなければ警告。repo check --github。ADR 0111)"},
 	{GitHubAPIFailed, arataOnly, "GitHub の API を読めなかった (認証・権限・リポジトリの名前。repo check --github)"},
 	{ListedQueryFailed, arataOnly, "一覧の IP に絞った問い合わせ (count_rule_status の listed。ADR 0069) が失敗し、その日の listed を作っていない (次の run で流し直す。警告)"},
-	{IPOrgsUnreadable, arataOnly, "組織と国の表 (ip_orgs) を読めず、user_multi_source の high を絞っていない (今までの判定のまま。警告。ADR 0129)"},
+	{IPOrgsUnreadable, arataOnly, "組織と国の表 (ip_orgs) を読めず、user_multi_source の high を絞っていない (今までの判定のまま)・user_watch の国外を判定できない (警告。ADR 0129・0144)"},
 	{ConfigIgnored, both, "設定ファイルに、書いてあるが読み込みが使わない行がある (キーが null の行、ソースの kind が読まない項目。config check は行ごと、run は 1 行。警告。ADR 0139)"},
 
 	{InputMissing, aratamOnly, "report.json が無い・読めない (その旨を緊急用に送る)"},

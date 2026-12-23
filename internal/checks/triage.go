@@ -124,6 +124,8 @@ var triageTable = map[string][]TriageRow{
 	"waf_rule_shift": {row(false, noAck, High, Medium)},
 	// waf_collateral (ADR 0142): 重大度は設定に書いた値のままで上がらない (Key に種類・名前・日が入る)
 	"waf_collateral": {row(false, noAck, High, Medium)},
+	// user_watch (ADR 0144): 重大度は設定に書いた値のままで上がらない (Key に利用者・日・種類が入る)
+	"user_watch": {row(false, noAck, High, Medium)},
 	// endpoint_denied_spike (ADR 0112 の 4 節): high (送り元の数も増えた) は ack を止める。medium は同じ Key のまま high に上がりうるので ack できる
 	"endpoint_denied_spike": {row(false, noAck, High), row(true, withAck, Medium)},
 	// dest_fanout (ADR 0117 の 6 節): high は ack を止める。IP の medium は同じ日に宛先が増える (high_dests) か印が重なれば同じ Key のまま high に上がるので ack できる。
