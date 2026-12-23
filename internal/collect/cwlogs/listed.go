@@ -91,6 +91,15 @@ func ListedQueries(p Profile, c config.Checks, ips []string, maxQueries, maxLen 
 	return queries, used
 }
 
+// DoctorListedQuery は、doctor が構文を検査する一覧の問い合わせ (DoctorIPs で作った 1 本。形は CollectListed が流す文と同じ)。
+func (c *Collector) DoctorListedQuery() string {
+	qs, _ := ListedQueries(c.prof, c.checks, DoctorIPs, 1, ListedQueryLen)
+	if len(qs) == 0 {
+		return ""
+	}
+	return qs[0]
+}
+
 // listedParts は問い合わせの文の、IP の並びの前と後ろ。
 func listedParts(p Profile, c config.Checks) (head, tail string) {
 	sp := regexLiteral(p.StripPrefix)

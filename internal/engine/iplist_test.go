@@ -256,3 +256,40 @@ func TestCollectListedHourlyLongWindow(t *testing.T) {
 		t.Fatalf("listed days: %v", marked)
 	}
 }
+
+// doctor: count_suspect を書いたら、一覧の問い合わせ (結果の値から作る文) も、文書用の IP で作った文を Insights に検査させる。書かなければ検査しない。
+func TestDoctorListedQuery(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		conf := ""
+		if on {
+			conf = listedConfig
+		}
+		h := newHarnessWith(t, wafSources, conf)
+		h.logs.LogGroups = []string{"aws-waf-logs-prod"}
+		res := Doctor(context.Background(), h.cfg, h.deps, time.Hour)
+		var detail string
+		for _, r := range res.Rows {
+			if r.Source == "waf" && r.Item == "queries" {
+				if r.Status != DoctorOK {
+					t.Fatalf("%+v", r)
+				}
+				detail = r.Detail
+			}
+		}
+		if strings.Contains(detail, "waf_listed") != on {
+			t.Errorf("count_suspect %v: %s", on, detail)
+		}
+		var sent bool
+		for _, s := range h.logs.Started {
+			if q := *s.QueryString; strings.Contains(q, "as waf_listed") {
+				sent = true
+				if !strings.Contains(q, `filter ip in ["192.0.2.1", "2001:db8::1"]`) {
+					t.Errorf("文書用の IP で作っていない: %s", q)
+				}
+			}
+		}
+		if sent != on {
+			t.Errorf("count_suspect %v: listed sent %v", on, sent)
+		}
+	}
+}
