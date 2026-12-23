@@ -109,6 +109,8 @@ func FuzzLoad(f *testing.F) {
 		// source_volume_drop の sources: all (ADR 0135)
 		"name: a\nstore: dir:///tmp/x\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access}, {id: t, kind: cloudtrail-lookup}]\nprofiles: {daily: {window: 24h, checks: [source_volume_drop]}}\nchecks: {source_volume_drop: {sources: all}}\n",
 		"name: a\nstore: dir:///tmp/x\nsources: [{id: all, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access}]\nchecks: {source_volume_drop: {sources: [all, all]}}\n",
+		// waf_collateral.labels の exclude_rules (ADR 0142 の追記)
+		"name: a\nstore: dir:///tmp/x\nsources: [{id: waf, kind: cloudwatch-logs, log_group: aws-waf-logs-example, format: wafv2, collect: hourly}]\nchecks: {waf_managed_labels: {sources: [waf], labels: ['awswaf:managed:aws:bot-control:bot:verified']}, waf_collateral: {labels: [{label: 'awswaf:managed:aws:bot-control:bot:verified', severity: medium, exclude_rules: [crawler-limit-example, 'a|b', crawler-limit-example]}]}}\n",
 		"sources: [null]\nprofiles: {x: null}\nchecks: null\n", "profiles: {a: {window: 9223372036854775807d}}\n", "name: [1]\n", "- x\n", "a: &a [*a]\n", "",
 	} {
 		f.Add([]byte(s))

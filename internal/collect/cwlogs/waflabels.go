@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,10 @@ import (
 //   - 日の値: waf_label (key = <WebACL>|<ラベル>|<action>)、waf_label_ns (key = <WebACL>|<名前空間>。分母)。0 は書かない。
 //     waf_label_hour (key = <WebACL>|<ラベル>|<時 00〜23>) と waf_label_action_hour (key = <WebACL>|<ラベル>|<action>|<時>。waf_collateral の材料。ADR 0142 の 3 節) は
 //     時の単位で読むソース (collect: hourly) だけ (日の頭から読むソースは時の軸が無い)
+//   - waf_label_rule_hour (key = <WebACL>|<ラベル>|<action>|<終了ルール>|<時>。waf_collateral の labels[].exclude_rules の材料。ADR 0142 の追記) も
+//     時の単位で読むソースだけ。action は waf_collateral が数える BLOCK・CAPTCHA・CHALLENGE だけ (行を増やしすぎない)。
+//     設定の exclude_rules に限らず、どの終了ルールも残す (後から exclude_rules を書いても、その前の日を除いて数え直せる。exclude_rules は判定だけ)。
+//     終了ルールはログ由来の値なので、形が合わなければ OTHER にまとめる (key の区切りを入れない)
 //   - coverage (FormatStats.WAFLabels): 読んだ日の数・どれかのラベルが付いた日の数・WebACL と名前空間ごとの missing_credential の数と分母
 //   - クエリの長さが上限 (ListedQueryLen) を超えれば、LongQueries が知らせ (config check・doctor が ng)、run はそのソースを誤りにする (断られるクエリを送らない)
 const (
@@ -39,6 +44,9 @@ const (
 	MetricWAFLabelHour = "waf_label_hour" // key = <WebACL>|<ラベル>|<時 00〜23> (collect: hourly のソースだけ)
 	MetricWAFLabelNS   = "waf_label_ns"   // key = <WebACL>|<名前空間>。missing_credential の割合の分母
 )
+
+// labelRuleActions は waf_label_rule_hour を残す action (waf_collateral が数える物)。
+var labelRuleActions = []string{"BLOCK", "CAPTCHA", "CHALLENGE"}
 
 // WAFLabelColumn はラベルの数の列の名前 (stats の結果)。
 func WAFLabelColumn(label string) string {
@@ -109,7 +117,7 @@ func (c *Collector) emitWAFLabels(ctx context.Context, rows []map[string]string,
 	if !ok {
 		return nil
 	}
-	day, hour, hourAction, ns := dayCounts{}, dayCounts{}, dayCounts{}, dayCounts{}
+	day, hour, hourAction, hourRule, ns := dayCounts{}, dayCounts{}, dayCounts{}, dayCounts{}, dayCounts{}
 	days, withAny := map[string]bool{}, map[string]bool{}
 	hourly := c.hourly()
 	var read []map[string]string
@@ -135,6 +143,9 @@ func (c *Collector) emitWAFLabels(ctx context.Context, rows []map[string]string,
 			if hasHour {
 				hour.add(d, acl+"|"+l+"|"+h, n)
 				hourAction.add(d, acl+"|"+l+"|"+r["action"]+"|"+h, n)
+				if slices.Contains(labelRuleActions, r["action"]) {
+					hourRule.add(d, acl+"|"+l+"|"+r["action"]+"|"+collateralRule(r["rule"])+"|"+h, n)
+				}
 			}
 		}
 		for _, x := range w.Namespaces() {
@@ -153,7 +164,7 @@ func (c *Collector) emitWAFLabels(ctx context.Context, rows []map[string]string,
 	for _, out := range []struct {
 		name string
 		m    dayCounts
-	}{{MetricWAFLabel, day}, {MetricWAFLabelHour, hour}, {MetricWAFLabelActionHour, hourAction}, {MetricWAFLabelNS, ns}} {
+	}{{MetricWAFLabel, day}, {MetricWAFLabelHour, hour}, {MetricWAFLabelActionHour, hourAction}, {MetricWAFLabelRuleHour, hourRule}, {MetricWAFLabelNS, ns}} {
 		for _, d := range sortedDays(out.m) {
 			for _, k := range sortedNames(out.m[d]) {
 				if err := sink.Emit(ctx, c.metric(d, out.name, k, out.m[d][k])); err != nil {

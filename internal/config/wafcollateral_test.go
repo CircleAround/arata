@@ -26,7 +26,7 @@ func TestWAFCollateral(t *testing.T) {
       - { name: qr, methods: [GET, HEAD], path: "/qr/*", severity: medium }
       - { name: item, method: GET, path: "/items/:id", severity: medium }
     labels:
-      - { label: "`+collateralLabel+`", severity: medium }
+      - { label: "`+collateralLabel+`", severity: medium, exclude_rules: [crawler-limit-example, Default_Action] }
     min_count: 2
     session:
       match: cookie_name
@@ -42,6 +42,14 @@ func TestWAFCollateral(t *testing.T) {
 	w := cfg.Checks.WAFCollateral
 	if !w.Enabled() || len(w.Endpoints) != 3 || w.MinCount != 2 || w.Session.Cookie != "_example_session" || len(w.Session.Lines) != 2 {
 		t.Fatalf("%+v", w)
+	}
+	if fmt.Sprint(w.Labels[0].ExcludeRules) != "[crawler-limit-example Default_Action]" || !w.Labels[0].Excludes("crawler-limit-example") ||
+		w.Labels[0].Excludes("crawler-limit-example/inner") || w.Labels[0].Excludes("crawler-limit") || w.Labels[0].Excludes("other") {
+		t.Fatalf("exclude_rules: %+v", w.Labels[0])
+	}
+	// exclude_rules を書かなければ、どのルールも除かない
+	if (WAFCollateralLabel{Label: collateralLabel, Severity: "medium"}).Excludes("crawler-limit-example") {
+		t.Fatal("書かない exclude_rules")
 	}
 	if got := w.Endpoints[1].Endpoint().MethodList(); fmt.Sprint(got) != "[GET HEAD]" {
 		t.Fatalf("%v", got)
@@ -78,6 +86,12 @@ func TestWAFCollateral(t *testing.T) {
 		{"ラベルが waf_managed_labels に無い", hourlyCollect, "    labels: [{ label: 'awswaf:managed:aws:bot-control:bot:other', severity: medium }]\n", "waf_managed_labels"},
 		{"ラベルの重大度", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "' }]\n", "severity"},
 		{"ラベルを 2 行", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium }, { label: '" + collateralLabel + "', severity: high }]\n", "labels[1]"},
+		{"数えないルールの形", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: ['a b'] }]\n", "exclude_rules"},
+		{"数えないルールに key の区切り", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: ['a|b'] }]\n", "exclude_rules"},
+		{"数えないルールにグループの中のルール", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: ['group/inner'] }]\n", "exclude_rules"},
+		{"数えないルールの長さ", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: [" + strings.Repeat("a", 129) + "] }]\n", "exclude_rules"},
+		{"数えないルールを 2 度", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: [r, r] }]\n", "exclude_rules"},
+		{"数えないルールの数の上限", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10] }]\n", "exclude_rules"},
 		{"min_count の下限", hourlyCollect, goodEP + "    min_count: -1\n", "min_count"},
 		{"session の match が無い", hourlyCollect, sess("cookie: _example_session, " + line), "match"},
 		{"session の match の値", hourlyCollect, sess("match: cookie, cookie: _example_session, " + line), "match"},
@@ -125,13 +139,15 @@ func TestWAFCollateralOverrides(t *testing.T) {
 		{"入口", "{ endpoints: [{ name: a, method: POST, path: /a, severity: high }] }", "waf_collateral.endpoints"},
 		{"session", "{ session: { match: cookie_header, lines: [{ name: a, min_ips: 1, severity: high }] } }", "waf_collateral.session"},
 		{"ラベルの検査", "{ labels: [{ label: 'awswaf:managed:aws:bot-control:bot:other', severity: high }] }", "waf_managed_labels"},
+		{"数えないルールの検査", "{ labels: [{ label: '" + collateralLabel + "', severity: high, exclude_rules: ['a b'] }] }", "exclude_rules"},
 	} {
 		_, err := Load(write(t, with(x.over)))
 		if err == nil || !strings.Contains(err.Error(), x.want) {
 			t.Errorf("%s: got %v, want %q", x.name, err, x.want)
 		}
 	}
-	cfg, err := Load(write(t, with("{ min_count: 5, labels: [{ label: '"+collateralLabel+"', severity: high }] }")))
+	// exclude_rules も判定だけ (時の値は終了ルールを軸に持つ) なので変えられる
+	cfg, err := Load(write(t, with("{ min_count: 5, labels: [{ label: '"+collateralLabel+"', severity: high, exclude_rules: [crawler-limit-example] }] }")))
 	if err != nil {
 		t.Fatal(err)
 	}

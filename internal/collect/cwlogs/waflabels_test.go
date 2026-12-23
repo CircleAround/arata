@@ -129,7 +129,7 @@ func TestWAFLabelsCollect(t *testing.T) {
 	}
 	// 日の頭から読むソースは時の値を作らない
 	for k := range m {
-		if strings.Contains(k, "|waf_label_hour|") || strings.Contains(k, "|waf_label_action_hour|") {
+		if strings.Contains(k, "|waf_label_hour|") || strings.Contains(k, "|waf_label_action_hour|") || strings.Contains(k, "|waf_label_rule_hour|") {
 			t.Fatalf("daily source made %s", k)
 		}
 	}
@@ -169,9 +169,17 @@ func TestWAFLabelsHourly(t *testing.T) {
 		d + "waf_label_action_hour|prod-waf|" + lblACFPMissing + "|ALLOW|05": 3,
 		d + "waf_label_action_hour|prod-waf|" + lblACFPMissing + "|BLOCK|06": 1,
 		d + "waf_label_action_hour|prod-waf|" + lblACFPRisk + "|BLOCK|06":    1,
+		// 終了ルールごとの時の値 (waf_collateral の exclude_rules の材料。ADR 0142 の追記)。BLOCK・CAPTCHA・CHALLENGE だけ
+		d + "waf_label_rule_hour|prod-waf|" + lblACFPMissing + "|BLOCK|Default_Action|06": 1,
+		d + "waf_label_rule_hour|prod-waf|" + lblACFPRisk + "|BLOCK|Default_Action|06":    1,
 	} {
 		if hm[k] != want {
 			t.Errorf("%s = %v, want %v", k, hm[k], want)
+		}
+	}
+	for k := range hm {
+		if strings.Contains(k, "|waf_label_rule_hour|") && (strings.Contains(k, "|ALLOW|") || strings.Contains(k, "|COUNT|")) {
+			t.Errorf("数えない action の終了ルールごとの値: %s", k)
 		}
 	}
 	for _, q := range f.Queries() {
@@ -263,4 +271,34 @@ func FuzzWAFLabelColumn(f *testing.F) {
 			t.Fatalf("%q: %v\n%s", s, rows, q)
 		}
 	})
+}
+
+// waf_collateral の labels[].exclude_rules (ADR 0142 の追記) は判定だけ。クエリの文も本数も変えない (終了ルールは waf_lines の軸に既にある)。
+func TestWAFLabelsExcludeRulesKeepQueries(t *testing.T) {
+	src := wafSource()
+	src.Collect = config.CollectHourlyMode
+	queries := func(c config.Checks) []string {
+		col, err := New(src, c, &cwlogstest.Fake{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, q := range col.formatQueries() {
+			out = append(out, q.Name+"\n"+q.Query)
+		}
+		return out
+	}
+	plain := labelChecks()
+	plain.WAFCollateral.Labels = []config.WAFCollateralLabel{{Label: lblACFPRisk, Severity: "medium"}}
+	with := labelChecks()
+	with.WAFCollateral.Labels = []config.WAFCollateralLabel{{Label: lblACFPRisk, Severity: "medium", ExcludeRules: []string{"crawler-limit-example", "Default_Action"}}}
+	a, b := queries(plain), queries(with)
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("exclude_rules で文が変わった:\n%v\n---\n%v", a, b)
+	}
+	for _, q := range b {
+		if strings.Contains(q, "crawler-limit-example") {
+			t.Fatalf("exclude_rules の名前がクエリに入った: %s", q)
+		}
+	}
 }

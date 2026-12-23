@@ -49,6 +49,7 @@ const (
 	MetricWAFCollateralSessionBlockIPs     = "waf_collateral_session_block_ips"         // key = <行の名前>|<時>。止めた送り元の異なりの数 (次の時を待つ間の min_ips)
 	MetricWAFCollateralHoursRead           = "waf_collateral_hours_read"                // key = <時>。2' と 3' を読み終えた時の印。値は行数の上限で切れた分 (0 なら切れていない)
 	MetricWAFLabelActionHour               = "waf_label_action_hour"                    // key = <WebACL>|<ラベル>|<action>|<時> (waf_managed_labels の collect: hourly のソースだけ)
+	MetricWAFLabelRuleHour                 = "waf_label_rule_hour"                      // key = <WebACL>|<ラベル>|<action>|<終了ルール>|<時> (同じソースの BLOCK・CAPTCHA・CHALLENGE だけ。exclude_rules の材料)
 )
 
 // session の印の列の名前 (部品の行の列。保存する。値は 1 か 0)。
