@@ -619,6 +619,10 @@ func (c *Collector) emitFormat(ctx context.Context, qs []MergedQuery, lines dayC
 			return err
 		}
 	}
+	// 行が 1 本も無いときも、読み終えた時の印は書く (ADR 0141 の 2 節)
+	if err := c.emitWAFRuleHours(ctx, qs[0].Name, linesRows, from, to, sink); err != nil {
+		return err
+	}
 	if c.stats.Total == 0 {
 		if c.hourly() {
 			c.coveredTo = to // 行が無い時も読み終えた

@@ -103,6 +103,7 @@ checks:
     exclude_waf_rules: [ExampleRule]
   waf_managed_labels: { sources: [waf], labels: ["awswaf:managed:aws:atp:signal:missing_credential", "awswaf:managed:aws:acfp:risk_score:high"], missing_credential_share: 0.95, missing_credential_min: 20 }
   waf_label_spike: { labels: ["awswaf:managed:aws:acfp:risk_score:high"], baseline_days: 14, factor: 3, min_count: 20, min_baseline_days: 7 }
+  waf_rule_shift: { rules: [{ rule: block-example, direction: drop, severity: high }, { rule: allow-example, direction: rise, severity: medium, since: 2026-01-15 }], baseline_days: 14, factor: 3, min_count: 20, min_baseline_days: 7, drop_ratio: 0.2, drop_min_median: 20 }
   signup_waf: { sources: [waf], creation_paths: [/users] }
   signup_waf_risk: { labels: ["awswaf:managed:aws:acfp:risk_score:high"], join_window: 2m, follow_days: 3 }
   login_waf_risk: { login_paths: [/login], labels: ["awswaf:managed:aws:atp:signal:credential_compromised"], join_window: 1m, follow_window: 60m, outbound_window: 30m, outbound_min: 5, waf_paths: { account_update: [{ methods: [POST, PATCH], path: "/users/:id", user_in_path: true }], account_change: [{ method: POST, path: /settings/bank_account, any_extension: true }], withdraw: [{ method: POST, path: /account/close }], email_confirm: [{ method: GET, path: /users/confirmation }] }, withdraw_min: 4, account_update_severity: medium, max_logins_per_day: 5000 }

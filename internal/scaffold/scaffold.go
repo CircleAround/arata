@@ -53,6 +53,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"account_suspension":      "アプリの凍結の急増 (by の種類ごとに時間帯の平常帯と比べる。medium) と、API の鍵による凍結 (鍵ごとの平常帯。平常の無い鍵は api_key_min_count。high)。sources が要る。クエリを足さない (ADR 0106)",
 	"account_suspension_open": "解除されないまま open_days を過ぎた凍結が、種類ごとの max_open を超えた (state 型。low、罠の凍結 system は medium)。設定は account_suspension を読む (ADR 0106)",
 	"waf_label_spike":         "WAF のマネージドのラベル (ATP・ACFP) の時の数が、時間帯の平常帯を超えた (medium)。labels と、waf_managed_labels の collect: hourly のソースが要る。クエリを足さない (ADR 0106)",
+	"waf_rule_shift":          "WAF の終了ルールごとの時の数が、同じ時の平常より増えた・減った (重大度は rules に書いた medium / high)。rules と、collect: hourly の wafv2 のソースが要る。クエリを足さない (ADR 0141)",
 	"endpoint_denied_spike":   "入口の束 (ログイン・登録・再設定・API など) への拒否の 60 分の件数が、時間帯の平常帯を超えた (medium)。異なる送り元の数も超えれば high (IP を替える詰め込み・総当たり)。sources・statuses・groups が要る。signup_burst と同じクエリ B に行を足す (ADR 0112)",
 	"dest_fanout":             "1 つの送り元 (IP・/24・/64) が 60 分に多くの別の宛先へ、再設定の申し込み・確認メールの再送・ログインを送った (列挙・乗っ取りの下調べ。medium、多ければ・Tor・怪しい IP の一覧なら high)。アプリの dest の行 (arata help ai dest) と sources・ops が要る。クエリ D が 1 本増える (ADR 0117)",
 	"signup_waf_risk":         "危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)",

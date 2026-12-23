@@ -121,7 +121,7 @@ func TestWAFWidthsEquivalence(t *testing.T) {
 		t.Run(tc.width.String(), func(t *testing.T) {
 			c, f := simWAF(t, spread(wafEvents()), widthParts{&memParts{}, tc.rows})
 			got, _ := runHourly(t, c, DayStart(now.Add(-24*time.Hour)), []time.Time{now.Add(5 * time.Minute)}) // 33 時間
-			if d := diffMetrics(dropMetrics(got, wafRateMetrics...), goldenMetrics(t, "equiv_waf.golden", wafRateMetrics...)); len(d) > 0 {
+			if d := diffMetrics(dropMetrics(dropMetrics(got, wafHourOnly...), wafRateMetrics...), goldenMetrics(t, "equiv_waf.golden", wafRateMetrics...)); len(d) > 0 {
 				t.Errorf("metrics differ from the golden:\n%s", strings.Join(d, "\n"))
 			}
 			for _, q := range []string{blocksFilter, challengesFilter} {
@@ -163,7 +163,7 @@ func TestWAFOldAndNewParts(t *testing.T) {
 	for k, v := range last {
 		first[k] = v
 	}
-	if d := diffMetrics(dropMetrics(first, wafRateMetrics...), goldenMetrics(t, "equiv_waf.golden", wafRateMetrics...)); len(d) > 0 {
+	if d := diffMetrics(dropMetrics(dropMetrics(first, wafHourOnly...), wafRateMetrics...), goldenMetrics(t, "equiv_waf.golden", wafRateMetrics...)); len(d) > 0 {
 		t.Errorf("metrics differ from the golden:\n%s", strings.Join(d, "\n"))
 	}
 }

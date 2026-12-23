@@ -76,6 +76,7 @@
 | [client_mismatch](#client_mismatch) | `checks.client_mismatch` | client_mismatch (TLS の指紋と User-Agent の名乗りの食い違い) の条件と閾値 (ADR 0100) |
 | [waf_managed_labels](#waf_managed_labels) | `checks.waf_managed_labels` | WAF のマネージドのルールグループのラベルの件数を記録する条件 (ADR 0106)。チェックではない |
 | [waf_label_spike](#waf_label_spike) | `checks.waf_label_spike` | waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 0106) |
+| [waf_rule_shift](#waf_rule_shift) | `checks.waf_rule_shift` | waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の条件と閾値 (ADR 0141) |
 | [signup_waf](#signup_waf) | `checks.signup_waf` | WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない |
 | [signup_waf_risk](#signup_waf_risk) | `checks.signup_waf_risk` | signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106) |
 | [login_waf_risk](#login_waf_risk) | `checks.login_waf_risk` | login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140) |
@@ -766,6 +767,26 @@ waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 
 | `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の中央値に掛ける倍率 |
 | `min_count` | 数 (0 以上) | 既定 `20` | 平常帯の下限 (時の数がこれ以下なら鳴らさない) |
 | `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 急増の判定に要る、平常帯に数える過去の日数 |
+
+## waf_rule_shift
+
+waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の条件と閾値 (ADR 0141)。
+
+`checks.waf_rule_shift:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_rule_shift` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `rules` | 節の並び (100 個まで) | 判定しない | 見る終了ルール (例 [{ rule: block-example, direction: drop, severity: high }])。direction は rise (増え)・drop (減り)・both、severity は medium・high (必ず書く)、since は任意の日付 (わざと変えたルールの平常を、その日から数え直す)。同じルールを、向きを変えて複数の行に書ける。collect: hourly の wafv2 のソースが要る。空なら判定しない |
+| `rules[].rule` | 文字列 (形 `^[0-9A-Za-z_-]{1,128}$`) | **必須** | 終了ルールの名前 (terminatingRuleId)。ルールグループで止めるなら、WebACL に置いたグループの名前。既定の action は Default_Action |
+| `rules[].direction` | 文字列 | **必須** | 見る向き。rise (増え)・drop (減り)・both (両方) |
+| `rules[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
+| `rules[].since` | 文字列 (形 `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`) | 記録のある日をすべて数える | 平常を数え直す始まりの日 (UTC。YYYY-MM-DD)。この日より前の日は平常に数えない。わざと変えたルールに書く |
+| `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常に使う過去の日数 (その時を読み終えた日だけを数える) |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 増え: 時の数が、平常の中央値のこの倍 (下限 min_count) を超えたら報告 |
+| `min_count` | 数 (0 以上) | 既定 `20` | 増えのしきい値の下限 (時の数がこれ以下なら鳴らさない) |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 判定に要る、平常に数える過去の日数 |
+| `drop_ratio` | 数 (0 より大きく、1 より小さい) | 既定 `0.2` | 減り: 時の数が、平常の中央値のこの割合以下なら報告 |
+| `drop_min_median` | 数 (1 以上) | 既定 `20` | 減りを見る、平常の中央値の下限 (ふだんからこれより少ない時は、減りを判定しない) |
 
 ## signup_waf
 

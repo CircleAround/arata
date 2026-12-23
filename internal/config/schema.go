@@ -74,7 +74,7 @@ var schemaValues = func() map[string]any {
 		"RecommendedWAFLabels": RecommendedWAFLabels, "VolumeFullBaselineDays": VolumeFullBaselineDays, "maxClientBaselineDays": maxClientBaselineDays, "maxCostLookbackDays": maxCostLookbackDays,
 		"maxDestThreshold": maxDestThreshold, "maxFlowUpdateAttempts": maxFlowUpdateAttempts, "maxPasswordLength": maxPasswordLength, "maxPort": maxPort,
 		"maxSignupFollowDays": maxSignupFollowDays, "maxVolumeBaselineDays": maxVolumeBaselineDays, "maxVolumeWeekdayWeeks": maxVolumeWeekdayWeeks, "maxVolumeRiseRatio": maxVolumeRiseRatio, "maxWide": maxWide,
-		"originMaxAgeDefault": originMaxAgeDefault,
+		"originMaxAgeDefault": originMaxAgeDefault, "MaxWAFRuleShiftRules": MaxWAFRuleShiftRules, "WAFRuleShiftDirections": WAFRuleShiftDirections, "WAFRuleShiftSeverities": WAFRuleShiftSeverities,
 	}
 	for name, re := range map[string]*regexp.Regexp{
 		"accountID": accountID, "bucketName": bucketName, "computeAPI": computeAPI, "deniedGroupName": deniedGroupName,
@@ -83,7 +83,7 @@ var schemaValues = func() map[string]any {
 		"orgID": orgID, "principalGlob": principalGlob, "requestLineName": requestLineName, "resourcePattern": resourcePattern,
 		"stateValue": stateValue, "stripPathPrefix": stripPathPrefix, "trailPrefix": trailPrefix, "trapNamePattern": trapNamePattern,
 		"wafLabelName": wafLabelName, "wafManagedLabelPattern": wafManagedLabelPattern, "wafPathPattern": wafPathPattern, "wafRuleName": wafRuleName,
-		"wafRuleRef": wafRuleRef,
+		"wafRuleRef": wafRuleRef, "wafRuleShiftName": wafRuleShiftName, "wafRuleShiftDate": wafRuleShiftDate,
 	} {
 		m[name] = re.String()
 	}

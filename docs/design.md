@@ -194,6 +194,8 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | metric | key | 値 |
 |---|---|---|
 | `waf_rule_action` | `<WebACL>\|<終了ルール>\|<action>` | 件数。既存の `waf_block` (ルール別) はここから作る。解釈率のクエリと 1 本 (ADR 0031) |
+| `waf_rule_hour` | `<WebACL>\|<終了ルール>\|<action>\|<時 00〜23>` | 同じ件数の時ごとの内訳 (`waf_rule_shift` の材料。ADR 0141)。すべての終了ルール。`collect: hourly` のソースだけ (`waf_lines` の部品の行から作り、クエリは変えない) |
+| `waf_rule_hours_read` | `<時 00〜23>` | その時を読み終えた印。値はその時のログの行の数 (行が無ければ 0)。行数の上限で切れた時は書かない (ADR 0141)。`collect: hourly` のソースだけ |
 | `waf_block_path` / `_ips` | `<WebACL>\|<ルール>[/<グループの中のルール>]\|<method>\|<正規化パス>` | BLOCK の件数 / 異なり IP 数。探索パスは除く。日ごとに上位 `top_paths` (既定 50) |
 | `waf_allow_probe` / `_ips` | `<WebACL>\|<正規化パス>` | 探索パス (probe_paths) への ALLOW の件数 / 異なり IP 数。上位 `top_paths` |
 | `waf_rule_count_match` / `_suspect` | `<WebACL>\|<ルール>` (グループの中は `<ruleGroupId>/<ルール>`) | カウントモードの一致の件数 / そのうち探索パスへの一致と、BLOCK されたリクエストでもカウントのルールが一致した件数 (下の決定。ADR 0067) |
@@ -1935,6 +1937,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_waf_risk | hourly | waf_signup (`signup_waf.sources` の wafv2 のソース) と http_signup (signup の行で数えるソースの `signup_ids`) | 危険のラベル (`labels`) の付いた作成の POST の (送り元, 分) と、同じ送り元で前後 `join_window` の中の登録の成功を結んだ。登録の日から `follow_days` の間に、その利用者に trap_hit の当たり・user_multi_source か user_inactive_access の finding があれば high (related)。決定: ADR 0106 の 3 節の 3 段目と追記 | medium / high |
 | login_waf_risk | hourly | waf_signup (`signup_waf.sources` の wafv2 のソース) と http_user_activity (`login_ids`・`login_writes`) | 漏れたパスワードの印 (`labels`) の付いたログインの POST と、同じ送り元で前後 `join_window` の中のログインの成功を結んだ (low)。同じ回の評価で、ログインの後 `follow_window` の中の動きを重ねる: メール・連携の変更、別の送り元からの変更、アカウントの変更の後の確かめのリンク、`outbound_min` 件以上の送信、口座の変更、多い退会は high。項目の分からないアカウントの変更だけなら `account_update_severity`。決定: ADR 0140 | low / medium / high |
 | waf_label_spike | hourly | waf_action (`waf_managed_labels.sources` の `collect: hourly` の wafv2 のソース。日の値 `waf_label_hour`) | `labels` のラベルの時の数 (WebACL をまたいで足す) が、同じ時の平常帯 (収集した日のうち、ラベルの名前空間が初めて付いた日以後の中央値 × `factor`、下限 `min_count`) を超えた。`min_baseline_days` に満たない間は判定しない。同じ日の signup_burst を related。決定: ADR 0106 の 3 節 | medium |
+| waf_rule_shift | hourly | waf_action (`collect: hourly` の wafv2 のソース。日の値 `waf_rule_hour`・`waf_rule_hours_read`) | `rules` に書いた終了ルールの時の数 (WebACL と action をまたいで足す) が、同じ時の平常 (その時を読み終えた日の中央値。`since` より前は数えない) より増えた (> 中央値 × `factor`、下限 `min_count`) か、減った (中央値 ≥ `drop_min_median` で ≤ 中央値 × `drop_ratio`)。向きは `rise`・`drop`・`both`。読み終えていない時・行数の上限で切れた時は減りを判定しない。ソースが 2 つ以上なら、そのルールの行が出るソースの全部が読み終えた時だけを読み終えたとする (片方の読み遅れを 0 と数えない)。`min_baseline_days` に満たない間は判定しない。決定: ADR 0141 | rules に書いた値 (medium / high) |
 | client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B) で、前の `baseline_days` 日に無かった束 (新顔) は medium、あった束 (常連) と前の日の記録が `min_baseline_days` に満たない間は low。A・B とも (系統, a 部と b 部) で束ね、束の 1 時間の件数が `min_count` (仮 20) 未満なら判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
@@ -1993,6 +1996,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_waf_risk | event | `<kind>:<id>\|<登録の日>` | 重大度・付いていたラベル (`labels`)・後の動きの印 (`later`) | 推定の結びつき (`estimated`)。同じ分に同じ送り元の作成の POST か結んだ登録が複数なら `ambiguous`。後の動きは前の run までに記録した finding を見る |
 | login_waf_risk | event | `<kind>:<id>\|<ログインの日>` | 重大度・付いていたラベル (`labels`)・後の動きの印 (`later`) | 推定の結びつき (`estimated`)。評価する日の前の日のログインから見直し、同じ日のログインはまとめて重い方を取る。分からないことは `later_unknown` に出し、重大度は下げない |
 | waf_label_spike | event | `<ラベル>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_label_hour`。証拠は超えた時 (`hours`)。ACFP のラベルで同じ日に signup_burst があれば `with_signup_burst` |
+| waf_rule_shift | event | `<ルール>\|<日>\|<rise か drop>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_rule_hour` と `waf_rule_hours_read`。証拠は超えた時 (`hours`)。`by_hour` に数・中央値・しきい値・action ごとの数・その時の行の数 |
 | client_mismatch | event | `<系統>\|<JA4 の a 部と b 部>\|<日>` | 重大度 + A の理由 (B は ALPN) | 材料は 2-13 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める) |
 | rate_limited_ip | event | `<ip>` | 重大度 + 理由 (`suggest_shared` / `few_users` / `shared_heavy`。数えていなくて shared でなければ空) | 材料は 2-8 の日の値。窓に重なる日の `rate_limited` が `min_count` 以上の IP を、件数の多い日で 1 つ。`source_ips` は対象外。U3 の印のある日は `ip_users` (無い IP は 0) を添え、`suggest_min_users` 以上なら `suggest_shared`、未満なら `few_users`。`shared_sources` の IP は下限を `shared_min_count` (既定 200) にし、data に `shared`・`shared_note`、理由に `suggest_shared` の代わりに `shared_heavy` を付ける (数えていて `suggest_min_users` 未満なら `few_users` も) |
 

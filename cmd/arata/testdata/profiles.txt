@@ -36,6 +36,7 @@ profile daily (window 24h, max_catchup 7d)
   user_path_breadth        daily    event  default-daily
   waf_block_trend          daily    event  default-daily
   waf_label_spike          hourly   event  explicit
+  waf_rule_shift           hourly   event  explicit
   PARAM                                        ORIGIN     VALUE
   login_bruteforce.paths                       既定値     [/users/sign_in, /login, /signin]
   login_bruteforce.methods                     既定値     [POST]
@@ -233,6 +234,13 @@ profile daily (window 24h, max_catchup 7d)
   waf_label_spike.factor                       既定値     3
   waf_label_spike.min_count                    既定値     20
   waf_label_spike.min_baseline_days            既定値     7
+  waf_rule_shift.rules                         既定値     []
+  waf_rule_shift.baseline_days                 既定値     14
+  waf_rule_shift.factor                        既定値     3
+  waf_rule_shift.min_count                     既定値     20
+  waf_rule_shift.min_baseline_days             既定値     7
+  waf_rule_shift.drop_ratio                    既定値     0.2
+  waf_rule_shift.drop_min_median               既定値     20
   signup_waf_risk.labels                       既定値     []
   signup_waf_risk.join_window                  既定値     2m
   signup_waf_risk.follow_days                  既定値     3

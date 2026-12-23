@@ -58,6 +58,8 @@ type Checks struct {
 	WAFManagedLabels WAFManagedLabels `yaml:"waf_managed_labels" desc:"WAF のマネージドのルールグループのラベルの件数を記録する条件 (ADR 0106)。チェックではない"`
 	// WAFLabelSpike は WAF のラベルの時の数の急増を見る hourly のチェック (ADR 0106 の 3 節の 2 段目。waflabels.go)。
 	WAFLabelSpike WAFLabelSpike `yaml:"waf_label_spike" desc:"waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 0106)"`
+	// WAFRuleShift は WAF の終了ルールごとの時の数の増え・減りを見る hourly のチェック (ADR 0141。wafruleshift.go)。
+	WAFRuleShift WAFRuleShift `yaml:"waf_rule_shift" desc:"waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の条件と閾値 (ADR 0141)"`
 	// SignupWAF は WAF のログとの突き合わせのクエリ signup_waf を流す条件 (ADR 0106 の 3 節の 3 段目。signupwaf.go)。チェックではない。
 	SignupWAF SignupWAF `yaml:"signup_waf" desc:"WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない"`
 	// SignupWAFRisk は危険のラベルの付いた登録の要求と登録の成功を結ぶ (ADR 0106 の 3 節の 3 段目。signupwaf.go)。
@@ -561,6 +563,7 @@ func (b Baseline) validate() error {
 func (c *Checks) applyDefaults() {
 	c.WAFManagedLabels.applyDefaults()
 	c.WAFLabelSpike.Baseline.applyDefaults(20)
+	c.WAFRuleShift.applyDefaults()
 	c.AccountSuspension.applyDefaults()
 	lb := &c.LoginBruteforce
 	if len(lb.Paths) == 0 {
@@ -797,6 +800,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.WAFLabelSpike.Baseline.validate(); err != nil {
 		return fmt.Errorf("waf_label_spike: %w", err)
+	}
+	if err := c.WAFRuleShift.validate(); err != nil {
+		return fmt.Errorf("waf_rule_shift: %w", err)
 	}
 	if err := c.ClientMismatch.validate(); err != nil {
 		return fmt.Errorf("client_mismatch: %w", err)

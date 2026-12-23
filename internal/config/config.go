@@ -563,6 +563,9 @@ func (c *Config) Validate() error {
 	if err := c.validateWAFLabelSpike(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
+	if err := c.validateWAFRuleShift(c.Checks.WAFRuleShift); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
 	if err := c.validateSignupWAF(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
@@ -599,6 +602,9 @@ func (c *Config) Validate() error {
 		}
 		eff := c.ChecksFor(name)
 		if err := eff.validate(); err != nil {
+			return fmt.Errorf("config: profile %s: overrides: %w", name, err)
+		}
+		if err := c.validateWAFRuleShift(eff.WAFRuleShift); err != nil {
 			return fmt.Errorf("config: profile %s: overrides: %w", name, err)
 		}
 		if err := c.validateRecords(p.Records); err != nil {
