@@ -12,7 +12,7 @@
   - `new_id`: 広い送り元が `critical_wide` 以上の窓のどれかで、窓の終わりから `new_within` (既定 24h) の中に登録 (signup の行) がある。signup の行を読まないソースでは使わない
     (coverage.notes に出る。最後の活動の記録が無いだけの id は、久しぶりに戻った正規の利用者と区別できないので使わない)
   - `takeover_mark`: その日に user_inactive_access の印 R (再設定の後の利用)・N (認証の行なしの復帰)・D (休眠) のどれかがある (`signals`)。同じソースを user_inactive_access も読むときだけ。**N だけ** (R・D・`state`・`new_id` が無い) のときは、次の重なり (`corroboration`) があるときだけ critical。無ければ high (会社と国で絞る設定でも medium に下げない)。出どころ: 下の「会社と国で絞る」の条件 (`cloud`・`tor`・`hosting`・`countries`・`orgs`) に、広い送り元が `critical_wide` 以上の窓が当たる。書いた設定だけを見る。材料の欠け (`fallback`) は数えない。
-    同じ日のアカウントの変更: `email_change`・`password_change`・`link_change`・`account_update` の通った要求 (`checks.user_inactive_access.after_reset` に書いた入口だけ。書いていなければ分からない)。後の時・別の送り元でも数え、後から見えたら同じ Key のまま critical に上がり、もう一度知らせる
+    アカウントの変更: `email_change`・`password_change`・`link_change`・`account_update` の通った要求 (`checks.user_inactive_access.after_reset` に書いた入口だけ。書いていなければ分からない)。同じ日 (UTC) と、`critical_wide` に届いた窓の始まりから 24 時間の中 (次の日も) を見る。後の時・別の送り元でも数え、後から見えたら同じ Key のまま critical に上がり、もう一度知らせる。次の日の変更で上がるのも前の日の Key (`<kind>:<id>|<前の日>`) で、次の日の Key は作らない。次の日の run は前の日の finding のうち、変更の重なりで critical に上がったものだけを出す (変わらない前の日の finding は数え直さない)
 - 会社と国で絞る (ADR 0129。`high_countries`・`high_orgs` を両方書いたときだけ。雛形は 3 と 8): その日の 60 分の窓を 1 つずつ見て、最も重い結果を採る
   - 会社が `high_orgs` 以上なら high (広い送り元が `high_wide` 未満でも)
   - 広い送り元が `high_wide` 以上で、クラウドの 4 社か Tor の出口が 1 つでもある、または国が `high_countries` 以上なら high。どれでもなければ medium
@@ -101,7 +101,7 @@
 | critical・high | なし | snooze・resolve |
 | medium | あり | ack・snooze・resolve |
 
-N だけの high は、同じ日に重なりが加われば critical に上がる (ack はできない。snooze 中でも出直す)。medium は、同じ日に、クラウド・Tor・多くの国や会社の 1 時間が加われば high になる。上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・閾値を超えた窓の始まり (`hours`)・その時の広い送り元 (`sources`。中継の出口をまとめたときは事業者を 1 つ)・critical の理由 (`reasons`)・日。`origin` があれば、重大度を決めた窓の始まりと広い送り元も入る。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
+N だけの high は、同じ日に重なりが加われば (アカウントの変更は窓の始まりから 24 時間の中なら次の日でも) critical に上がる (ack はできない。snooze 中・resolve の後でも出直す)。medium は、同じ日に、クラウド・Tor・多くの国や会社の 1 時間が加われば high になる。上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・閾値を超えた窓の始まり (`hours`)・その時の広い送り元 (`sources`。中継の出口をまとめたときは事業者を 1 つ)・critical の理由 (`reasons`)・日。`origin` があれば、重大度を決めた窓の始まりと広い送り元も入る。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
 
 - resolve: 確かめて片付いた (セッションを失効させた、正規の利用と確かめた)。Key に日が入るので、次の日の使い回しは新規として報告される
 - 表で許さない ack は arata が止める (`ACK_REFUSED`)。終わった出来事だと確かめたうえでどうしても ack するなら、人が `--force --reason "<理由>"` を付ける (記録に force が残り、週次の報告に出る)。LLM は `--force` を提案しない

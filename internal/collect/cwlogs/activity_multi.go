@@ -25,7 +25,8 @@ import (
 //   - 印 (critical の材料。4 節): state (その日に state の付いた要求)、new_id (時の終わりから new_within の中の登録。読んだ行の中の signup の行だけ。印のうちこれだけが時に依るので、残す時でなく、
 //     その日の当たる時のうち広い送り元の最も多い時の数と始まりを new_id_wide・new_id_hour に添える)、
 //     R・N・D (user_inactive_access も同じソースを読むときだけ)、アカウントの変更 (after_reset に書いた email_change・password_change・link_change・account_update の通った要求の数。
-//     N だけの critical を絞る材料。ADR 0099 の追記。その日の全部と、その日に入れる窓の中 (日をまたいだ後も)。広い送り元の届いた時の外・別の送り元でもよい)
+//     N だけの critical を絞る材料。ADR 0099 の追記。その日の全部と、その日に入れる窓の中 (日をまたいだ後も)、critical_wide に届いた最初の窓の始まりから 24 時間の中。
+//     広い送り元の届いた時の外・別の送り元でもよい)
 //   - 決定 (new_id は signup の行だけ。#210 のレビュー、開発リードの判断): user_last_seen の記録が無いだけの id は new_id にしない。
 //     記録は導入の日から始まるので、導入から dormant_days の間は久しぶりに戻った正規の利用者も記録が無い (0098 の D の「分からない」と同じ考え)。
 //     signup の行を読まないソースでは new_id を使わず、読んだ日ごとに multi_source_no_signup を出す (チェックが coverage.notes に出す)
@@ -45,10 +46,12 @@ const (
 
 const (
 	multiStoreTop = 500
-	multiIPsTop   = 20
-	maxMultiIPs   = 256 // 利用者・時ごとに数える IP の数の上限 (ログ由来の値で増やさない)
-	multiGEFrom   = 3
-	multiGETo     = 8
+	// multiChangeSpan は、critical_wide に届いた窓の始まりから、アカウントの変更を重なりに数える長さ (ADR 0099 の追記 2026-12-23)
+	multiChangeSpan = 24 * time.Hour
+	multiIPsTop     = 20
+	maxMultiIPs     = 256 // 利用者・時ごとに数える IP の数の上限 (ログ由来の値で増やさない)
+	multiGEFrom     = 3
+	multiGETo       = 8
 )
 
 // widePrefix は広い送り元 (IPv4 の /16・IPv6 の /32)。narrowPrefix は送り元 (IPv4 の /24・IPv6 の /48。principal_new_source と同じ)。
@@ -126,11 +129,16 @@ func (m *multiInput) addChanges(r activityRow) {
 	}
 }
 
-// changesOn は利用者 user の、日 d とその日に入れる窓 wins の中のアカウントの変更の数 (種類 → 数)。
-func (m *multiInput) changesOn(user string, d time.Time, wins []*multiWindow) map[string]float64 {
+// changesOn は利用者 user の、日 d とその日に入れる窓 wins の中、および critical_wide に届いた最初の窓の始まり crit から
+// multiChangeSpan の中 (crit が零なら見ない) のアカウントの変更の数 (種類 → 数)。
+//
+// 決定 (ADR 0099 の追記 2026-12-23、24 時間の材料の作り方): 次の日の変更も、窓の日の値に足す。収集は毎回、前の日の値を作り直す
+// (collectActivity の from) ので、次の日の run が前の日の値に次の日の変更を書き足せる。時刻は 15 分の箱で比べる。
+// 次の日に multi の値の無い利用者 (1 つの送り元から変更だけ) も拾う。クエリも読む行も変えない
+func (m *multiInput) changesOn(user string, d time.Time, wins []*multiWindow, crit time.Time) map[string]float64 {
 	out := map[string]float64{}
 	for h, kinds := range m.changes[user] {
-		in := DayStart(h).Equal(d)
+		in := DayStart(h).Equal(d) || !crit.IsZero() && !h.Before(crit) && h.Before(crit.Add(multiChangeSpan))
 		for _, w := range wins {
 			in = in || slices.ContainsFunc(w.slots, h.Equal)
 		}
@@ -424,6 +432,7 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 	userMax := map[time.Time]map[string]map[string]int{} // 始点の日 → 単位 → 利用者 → 最大
 	best := map[time.Time]map[string]MultiDay{}          // 入れる日 → 利用者 → 窓
 	wins := map[time.Time]map[string][]*multiWindow{}    // 入れる日 → 利用者 → 残す数に届いた窓の全部 (ADR 0129 の 3 節)
+	crit := map[time.Time]map[string]time.Time{}         // 入れる日 → 利用者 → critical_wide に届いた最初の窓の始まり (変更を 24 時間見る起点)
 	for _, st := range g.starts {
 		if st.Before(DayStart(from)) {
 			continue
@@ -457,6 +466,12 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 			wins[od][user] = append(wins[od][user], w)
 			pick := MultiPick{Start: st, Wide: n}
 			pick.N, _ = c.MultiCount.Count(firstMultiIPs(g.ips(w, user)), cnt.ips, n)
+			if _, ok := crit[od][user]; !ok && pick.N >= c.checks.UserMultiSource.CriticalWide {
+				if crit[od] == nil {
+					crit[od] = map[string]time.Time{}
+				}
+				crit[od][user] = st
+			}
 			created, ok := in.created[user]
 			best[od][user] = best[od][user].Add(pick, ok && MultiNewID(created, st, newWithin))
 		}
@@ -528,7 +543,7 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 			return err
 		}
 		for _, user := range users {
-			if err := c.emitMultiUser(day, d, user, bd[user], wins[d][user], g, ms, act[day], in, inactive, emit); err != nil {
+			if err := c.emitMultiUser(day, d, user, bd[user], wins[d][user], crit[d][user], g, ms, act[day], in, inactive, emit); err != nil {
 				return err
 			}
 		}
@@ -536,7 +551,7 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 	return nil
 }
 
-func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b MultiDay, wins []*multiWindow, g *multiGrid, ms *multiInput, a *activityDay, in *signalInput, inactive bool,
+func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b MultiDay, wins []*multiWindow, crit time.Time, g *multiGrid, ms *multiInput, a *activityDay, in *signalInput, inactive bool,
 	emit func(day, name, key string, v float64) error) error {
 	ips := g.ips(g.windows[b.Best.Start], user)
 	cnt := countMulti(ips)
@@ -601,7 +616,7 @@ func (c *Collector) emitMultiUser(day string, d0 time.Time, user string, b Multi
 			return err
 		}
 	}
-	changes := ms.changesOn(user, d0, wins)
+	changes := ms.changesOn(user, d0, wins, crit)
 	for _, k := range sortedKeys(changes) {
 		if err := emit(day, MetricMultiMarks, user+"|"+k, changes[k]); err != nil {
 			return err
