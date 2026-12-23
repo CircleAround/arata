@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
@@ -176,4 +178,77 @@ func (d *doctor) wafCookies(src config.Source) {
 	default:
 		d.add(src, "waf_collateral", DoctorOK, "", detail)
 	}
+}
+
+// wafExcludeRules は waf_collateral.labels[].exclude_rules の名前を、ログの宛先がこのロググループの WebACL の設定と突き合わせる (ADR 0142 の追記)。
+//
+// 決定:
+//   - ログを新しく読まない。WebACL の設定 (wafv2:GetWebACL。waf_labels・resources と同じ 1 回の読み取り) のルールの名前に無ければ warn。
+//     名前は WebACL をまたいで当てるので、このソースの WebACL のどれにも無い名前を挙げる。文言は「誤りの疑い」(断定しない。WebACL から外したルールや、
+//     ほかのソースの WebACL にだけあるルールもある)。Default_Action は WebACL の既定の action の終了ルールなので、どの WebACL にもあるとみなす
+//   - 対象は、labels の材料のソース (collect: hourly で、waf_managed_labels の数えるソース)。checks: とプロファイルの overrides の名前を合わせて見る
+//   - WebACL の設定を読めない・ログの宛先が合う WebACL が無いときは「確かめられない」を ok の行に書く。doctor の行の状態は ok・warn・ng だけで、
+//     状態を足すと閉じた語彙が変わる (ADR 0054)。読めないことそのものは waf_labels の行 (同じ読み取り) が warn にするので、ここで warn を重ねない
+func (d *doctor) wafExcludeRules(ctx context.Context, src config.Source) {
+	if !src.CollectHourly() || !d.cfg.Checks.WAFManagedLabels.Covers(src.ID) {
+		return
+	}
+	names := d.excludeRuleNames()
+	if len(names) == 0 {
+		return
+	}
+	detail := fmt.Sprintf("waf_collateral.labels の exclude_rules %d 個", len(names))
+	r := d.wafConfig(ctx, src)
+	if r.failed != "" {
+		d.add(src, "waf_collateral_rules", DoctorOK, "", detail+"。WebACL の設定を読めないので、名前を確かめられない "+r.failed)
+		return
+	}
+	acls := map[string]bool{}
+	for _, it := range r.items {
+		if it.String("item") == "web_acl" && contains(strings.Split(it.String("log_destinations"), ","), src.LogGroup) {
+			acls[it.String("scope")+"|"+it.String("region")+"|"+it.String("acl")] = true
+		}
+	}
+	if len(acls) == 0 {
+		d.add(src, "waf_collateral_rules", DoctorOK, "", detail+"。ログの宛先が "+src.LogGroup+" の WebACL が見つからないので、名前を確かめられない")
+		return
+	}
+	rules := map[string]bool{"Default_Action": true}
+	for _, it := range r.items {
+		if it.String("item") == "rule" && acls[it.String("scope")+"|"+it.String("region")+"|"+it.String("acl")] {
+			rules[it.String("rule")] = true
+		}
+	}
+	var missing []string
+	for _, n := range names {
+		if !rules[n] {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		d.add(src, "waf_collateral_rules", DoctorWarn, "", "ログの宛先が "+src.LogGroup+" の WebACL に、その名前のルールが無い: "+strings.Join(missing, ", ")+
+			" (名前の誤りの疑い。WebACL から外したルールなら exclude_rules からも外す)。"+detail)
+		return
+	}
+	d.add(src, "waf_collateral_rules", DoctorOK, "", detail+"。どれも WebACL のルールの名前にある")
+}
+
+// excludeRuleNames は checks: とプロファイルの overrides の waf_collateral.labels[].exclude_rules の名前 (重なりを除き、名前の順)。
+func (d *doctor) excludeRuleNames() []string {
+	var names []string
+	add := func(w config.WAFCollateral) {
+		for _, l := range w.Labels {
+			for _, r := range l.ExcludeRules {
+				if !slices.Contains(names, r) {
+					names = append(names, r)
+				}
+			}
+		}
+	}
+	add(d.cfg.Checks.WAFCollateral)
+	for p := range d.cfg.Profiles {
+		add(d.cfg.ChecksFor(p).WAFCollateral)
+	}
+	sort.Strings(names)
+	return names
 }

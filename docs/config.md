@@ -833,6 +833,7 @@ waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や 
 | `labels` | 節の並び (60 個まで) | ラベルを見ない | 止めてはいけない要求に付くラベル (例 [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium }])。waf_managed_labels.labels にあるものだけ。CAPTCHA・Challenge は出した数で数える (解いたかを結べない) |
 | `labels[].label` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) | **必須** | ラベルの完全な名前 (awswaf: から)。waf_managed_labels.labels にあるもの |
 | `labels[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
+| `labels[].exclude_rules` | 文字列 (形 `^[0-9A-Za-z_-]{1,128}$`) の並び (10 個まで) | どの終了ルールの行も数える | このラベルの数に入れない終了ルール (terminatingRuleId の完全一致。ルールグループなら WebACL に置いたグループの名前。例 [crawler-limit-example])。わざと制限をかけている確かめ済みのクローラーなどを巻き添えに数えない。WebACL をまたいで名前だけで当てる。除いた数は data の excluded に出し、除かなければ鳴っていた時と、評価した範囲のログに 1 度も出ていない名前は coverage の注記に出す |
 | `min_count` | 整数 (1 以上) | 既定 `1` | endpoints と labels の時の数 (BLOCK は止めた要求の数、CAPTCHA・Challenge は入口では解けなかった送り元の数、ラベルでは出した数) がこれ以上で報告 |
 | `session` | 節 | ログイン中らしい要求を見ない | ログイン中らしい要求 (セッションの Cookie を持つ要求) が止まった・解けなかったのを数える (推定。例 { match: cookie_name, cookie: \_example_session, countries: [JP], lines: [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }] })。match と lines を書く。クエリ waf_blocks・waf_challenges に印の列を 1 つ足す (Cookie の値は結果に出さない)。集計条件 |
 | `session.match` | 文字列 | 見ない (session のほかの項目を書いたら誤り) | 見方。cookie_name (Cookie のヘッダーに cookie の名前があるか。ログイン中らしい要求の推定) か cookie_header (Cookie のヘッダーがあるかだけ。WAF のログで Cookie の値を伏せているとき。前に来たことのあるブラウザーらしいという弱い推定) |

@@ -240,7 +240,7 @@ func FuzzWAFCollateral(f *testing.F) {
 		metric, key string
 		v           float64
 	}{{"endpoint", "payment-notify|BLOCK|block-example|01", 3}, {"endpoint_unsolved_ips", "qr|CAPTCHA|x|02", 2}, {"session", "rate|BLOCK|r|1", math.Inf(1)},
-		{"session_hour_ips", "rate|07", 5}, {"label", "a|" + collLabel + "|BLOCK|04", 1e300}, {"hours_read", "03", -1}, {"endpoint", "qr|CAPTCHA|a|b|02", math.NaN()}} {
+		{"session_hour_ips", "rate|07", 5}, {"label", "a|" + collLabel + "|BLOCK|04", 1e300}, {"label_rule", "a|" + collLabel + "|BLOCK|crawler-limit-example|04", 1e300}, {"hours_read", "03", -1}, {"endpoint", "qr|CAPTCHA|a|b|02", math.NaN()}} {
 		f.Add(s.metric, s.key, s.v)
 	}
 	f.Fuzz(func(t *testing.T, metric, key string, v float64) {
@@ -249,13 +249,18 @@ func FuzzWAFCollateral(f *testing.F) {
 		}
 		m := metricSeed{newStore(t), t}
 		name := "waf_collateral_" + metric
-		if metric == "label" {
+		switch metric {
+		case "label":
 			name = cwlogs.MetricWAFLabelActionHour
+		case "label_rule":
+			name = cwlogs.MetricWAFLabelRuleHour
 		}
 		m.hoursRead("waf", shiftDay, 0, 23)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelActionHour, "a|"+collLabel+"|BLOCK|04", 3)
 		m.put(shiftDay, "waf", name, key, v)
 		c := collCheck()
-		obs, err := c.Evaluate(context.Background(), m.st, appWindow, appAllowlist(t))
+		c.Config.Labels[0].ExcludeRules = []string{"crawler-limit-example"}
+		obs, _, err := c.EvaluateWithNotes(context.Background(), m.st, appWindow, appAllowlist(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -269,6 +274,10 @@ func FuzzWAFCollateral(f *testing.F) {
 				if !validHour(h) || b.Count < 1 || math.IsInf(b.Count, 0) || math.IsNaN(b.Count) {
 					t.Fatalf("%s %+v", h, b)
 				}
+				// 除いた数は、除く前のラベルの数を超えない (終了ルールの値を信用しない)。ラベルでなければ除かない
+				if b.Excluded < 0 || math.IsInf(b.Excluded, 0) || p[0] != "label" && b.Excluded != 0 || metric != "label" && b.Excluded > 3 {
+					t.Fatalf("excluded %s %+v", h, b)
+				}
 				for _, r := range b.Rules {
 					if !collateralRuleShape.MatchString(r) {
 						t.Fatalf("rule %q", r)
@@ -280,4 +289,102 @@ func FuzzWAFCollateral(f *testing.F) {
 			}
 		}
 	})
+}
+
+// ラベルの exclude_rules (ADR 0142 の追記): そのルールが終了ルールの行は、そのラベルの数に入れない。除いた数は data の excluded に出し、
+// 除かなければ鳴っていた時と、評価した範囲の waf_lines に 1 度も出ていない名前は coverage の注記に出す (重大度は付けない)。
+func TestWAFCollateralLabelExcludeRules(t *testing.T) {
+	seed := func(t *testing.T) metricSeed {
+		m := metricSeed{newStore(t), t}
+		// 04 時: 止めた 5 (除くルール 4、ほかのルール 1)。WebACL をまたいで名前だけで当てる
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelActionHour, "acl-a|"+collLabel+"|BLOCK|04", 3)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelActionHour, "acl-b|"+collLabel+"|BLOCK|04", 2)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelRuleHour, "acl-a|"+collLabel+"|BLOCK|crawler-limit-example|04", 2)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelRuleHour, "acl-b|"+collLabel+"|BLOCK|crawler-limit-example|04", 2)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelRuleHour, "acl-a|"+collLabel+"|BLOCK|block-example|04", 1)
+		// 05 時: CAPTCHA を出した 3 は全部が除くルール (除けば鳴らない)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelActionHour, "acl-a|"+collLabel+"|CAPTCHA|05", 3)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelRuleHour, "acl-a|"+collLabel+"|CAPTCHA|crawler-limit-example|05", 3)
+		// 06 時: 終了ルールの値がラベルの数より大きい (信用しない。ラベルの数を超えて引かない)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelActionHour, "acl-a|"+collLabel+"|CHALLENGE|06", 2)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelRuleHour, "acl-a|"+collLabel+"|CHALLENGE|crawler-limit-example|06", 50)
+		// グループの中のルールの形・前の部分が同じ名前・別のラベルは除かない
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelActionHour, "acl-a|"+collLabel+"|BLOCK|07", 2)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelRuleHour, "acl-a|"+collLabel+"|BLOCK|crawler-limit-example/inner|07", 1)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelRuleHour, "acl-a|"+collLabel+"|BLOCK|crawler-limit|07", 1)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelRuleHour, "acl-a|awswaf:managed:aws:bot-control:bot:other|BLOCK|crawler-limit-example|07", 9)
+		// 形の違う key は読まない
+		m.put(shiftDay, "waf", cwlogs.MetricWAFLabelRuleHour, "acl-a|"+collLabel+"|BLOCK|07", 9)
+		m.put(shiftDay, "other", cwlogs.MetricWAFLabelRuleHour, "acl-a|"+collLabel+"|BLOCK|crawler-limit-example|07", 9)
+		// waf_lines の終了ルール (評価する範囲で crawler-limit-example は出ている)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFRuleHoursRead, "04", 100)
+		m.put(shiftDay, "waf", cwlogs.MetricWAFRuleHour, "acl-a|crawler-limit-example|BLOCK|04", 4)
+		return m
+	}
+	run := func(t *testing.T, m metricSeed, c WAFCollateral) (map[string]Observation, []string) {
+		t.Helper()
+		obs, notes, err := c.EvaluateWithNotes(context.Background(), m.st, appWindow, appAllowlist(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]Observation{}
+		for _, o := range obs {
+			got[o.Key] = o
+		}
+		return got, notes
+	}
+	key := "label|" + collLabel + "|" + shiftDay
+
+	// 書かなければ今までどおり (終了ルールの値を読んでも引かない)
+	got, notes := run(t, seed(t), collCheck())
+	if o := got[key]; fmt.Sprint(o.Data["hours"]) != "[04 05 06 07]" || o.Data["excluded"] != nil || o.Data["exclude_rules"] != nil {
+		t.Fatalf("書かない: %+v", o.Data)
+	}
+	if b := collHourOf(t, got[key], "04"); b.Count != 5 || b.Excluded != 0 {
+		t.Fatalf("%+v", b)
+	}
+	if len(notes) != 0 {
+		t.Fatalf("書かないのに注記: %v", notes)
+	}
+
+	c := collCheck()
+	c.Config.Labels[0].ExcludeRules = []string{"crawler-limit-example"}
+	got, notes = run(t, seed(t), c)
+	o := got[key]
+	if fmt.Sprint(o.Data["hours"]) != "[04 07]" || fmt.Sprint(o.Data["exclude_rules"]) != "[crawler-limit-example]" || o.Data["excluded"] != float64(4) {
+		t.Fatalf("除く: %+v", o.Data)
+	}
+	if b := collHourOf(t, o, "04"); b.Count != 1 || b.Blocked != 1 || b.Excluded != 4 || b.Actions["BLOCK"] != 1 {
+		t.Fatalf("04: %+v", b)
+	}
+	if b := collHourOf(t, o, "07"); b.Count != 2 || b.Excluded != 0 {
+		t.Fatalf("07: %+v", b)
+	}
+	// 除かなければ鳴っていた時 (05・06) は注記。名前は評価する範囲に出ているので、出ていないの注記は無い
+	if len(notes) != 1 || !strings.Contains(notes[0], collLabel) || !strings.Contains(notes[0], shiftDay) || !strings.Contains(notes[0], "05・06") ||
+		!strings.Contains(notes[0], "除かなければ鳴っていた") || !strings.Contains(notes[0], "計 5") {
+		t.Fatalf("notes: %v", notes)
+	}
+	if _, err := json.Marshal(o.Data); err != nil {
+		t.Fatal(err)
+	}
+
+	// 評価する範囲の waf_lines に 1 度も出ていない名前は注記 (綴りの誤りか、めったに当たらないルール)
+	c.Config.Labels[0].ExcludeRules = []string{"crawler-limit-example", "typo-example"}
+	_, notes = run(t, seed(t), c)
+	var seen []string
+	for _, n := range notes {
+		if strings.Contains(n, "1 度も出ていない") {
+			seen = append(seen, n)
+		}
+	}
+	if len(seen) != 1 || !strings.Contains(seen[0], "typo-example") || strings.Contains(seen[0], "crawler-limit-example") {
+		t.Fatalf("出ていない: %v", notes)
+	}
+	// waf_lines を 1 時も読み終えていない範囲では、出ていないと言わない
+	m2 := metricSeed{newStore(t), t}
+	m2.put(shiftDay, "waf", cwlogs.MetricWAFLabelActionHour, "acl-a|"+collLabel+"|BLOCK|04", 3)
+	if _, notes := run(t, m2, c); len(notes) != 0 {
+		t.Fatalf("読んでいない範囲: %v", notes)
+	}
 }
