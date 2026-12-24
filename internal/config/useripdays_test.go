@@ -23,6 +23,13 @@ func TestUserIPNeed(t *testing.T) {
 		c.Checks.SignupWAFRisk.Labels = []string{"awswaf:managed:aws:acfp:example"}
 		c.Checks.SignupWAFRisk.FollowDays = follow
 	}
+	watch := func(c *Config, waf bool) {
+		c.Checks.UserWatch.Users = []UserWatchUser{{User: "admin:1001", MaxRequests: 100}}
+		if waf {
+			c.Checks.UserWatch.WAFActions = []UserWatchWAFAction{{Name: "deletes"}}
+		}
+		c.Profiles["monthly"] = Profile{Window: 30 * 24 * time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"user_watch"}}
+	}
 	for _, tc := range []struct {
 		name   string
 		edit   func(*Config)
@@ -30,23 +37,54 @@ func TestUserIPNeed(t *testing.T) {
 		keep   int
 		reason string // 延ばした理由に含む言葉 (空なら延ばさない)
 	}{
-		{"既定", func(*Config) {}, 7, 15, ""},
-		{"follow_days 3", func(c *Config) { enable(c, 3) }, 9, 15, ""},
-		{"follow_days 9 (ちょうど 15 日)", func(c *Config) { enable(c, 9) }, 15, 15, ""},
-		{"follow_days 14", func(c *Config) { enable(c, 14) }, 20, 20, "profile hourly: max_catchup 7d + signup_waf_risk.follow_days 14 - 1"},
+		{"既定", func(*Config) {}, 8, 15, ""},
+		{"follow_days 3", func(c *Config) { enable(c, 3) }, 10, 15, ""},
+		{"follow_days 8 (ちょうど 15 日)", func(c *Config) { enable(c, 8) }, 15, 15, ""},
+		{"follow_days 9 (15 日を超える)", func(c *Config) { enable(c, 9) }, 16, 16, "follow_days 9 - 1"},
+		{"follow_days 14", func(c *Config) { enable(c, 14) }, 21, 21, "profile hourly: max_catchup 7d + previous day 1d + signup_waf_risk.follow_days 14 - 1"},
 		{"長い窓", func(c *Config) {
 			c.Profiles["monthly"] = Profile{Window: 30 * 24 * time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"trap_hit"}}
-		}, 30, 30, "profile monthly: window 30d"},
+		}, 31, 31, "profile monthly: window 30d + previous day 1d"},
 		{"default-* は読むものとして数える", func(c *Config) {
 			c.Profiles["monthly"] = Profile{Window: 30 * 24 * time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"default-hourly"}}
-		}, 30, 30, "profile monthly"},
+		}, 31, 31, "profile monthly"},
 		{"日に足りない端数は切り上げる", func(c *Config) {
 			c.Profiles["hourly"] = Profile{Window: 16*24*time.Hour + time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"trap_hit"}}
-		}, 17, 17, "window 17d"},
+		}, 18, 18, "window 17d"},
 		{"読むソースが無い", func(c *Config) {
 			c.Checks.TrapHit.Sources = nil
 			c.Profiles["monthly"] = Profile{Window: 30 * 24 * time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"trap_hit"}}
 		}, 0, 15, ""},
+
+		// 周期が 1 日のプロファイルでも、組を読むチェックは前の日を読む (ADR 0147)
+		{"周期が 1 日のプロファイルも前の日を足す", func(c *Config) {
+			c.Profiles["daily"] = Profile{Window: 24 * time.Hour, MaxCatchup: 20 * 24 * time.Hour, Checks: []string{"trap_hit"}}
+		}, 21, 21, "profile daily: max_catchup 20d + previous day 1d"},
+		{"login_waf_risk の前の日は重ねない", func(c *Config) {
+			c.Checks.LoginWAFRisk.LoginPaths, c.Checks.LoginWAFRisk.Labels = []string{"/login"}, []string{"awswaf:managed:aws:atp:example"}
+			c.Profiles["hourly"] = Profile{Window: time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"login_waf_risk"}}
+		}, 8, 15, ""},
+
+		// ingest_delay (再走査の始まりが前の日に入りうる)。最大は全部のソースから (run の再走査と同じ)
+		{"ingest_delay で日をまたぐ", func(c *Config) {
+			c.Sources = []Source{{ID: "web", IngestDelay: 5 * time.Minute}, {ID: "waf"}}
+		}, 9, 15, ""},
+		{"ingest_delay を足しても日をまたがない", func(c *Config) {
+			c.Sources = []Source{{ID: "web", IngestDelay: 5 * time.Minute}}
+			c.Profiles["monthly"] = Profile{Window: 30*24*time.Hour - time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"trap_hit"}}
+		}, 31, 31, "window 30d + ingest_delay 5m (30d) + previous day 1d"},
+		{"ingest_delay でちょうど日の境目", func(c *Config) {
+			c.Sources = []Source{{ID: "web", IngestDelay: time.Hour}}
+			c.Profiles["monthly"] = Profile{Window: 30*24*time.Hour - time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"trap_hit"}}
+		}, 31, 31, "ingest_delay 1h (30d)"},
+		{"ingest_delay の最大で数える", func(c *Config) {
+			c.Sources = []Source{{ID: "web", IngestDelay: 5 * time.Minute}, {ID: "trail", IngestDelay: 2 * time.Hour}}
+			c.Profiles["monthly"] = Profile{Window: 30*24*time.Hour - time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"trap_hit"}}
+		}, 32, 32, "ingest_delay 2h (31d)"},
+
+		// user_watch は waf_actions を書いたときだけ組を読む (ADR 0146)
+		{"user_watch の waf_actions", func(c *Config) { watch(c, true) }, 31, 31, "profile monthly: window 30d + previous day 1d"},
+		{"user_watch の waf_actions が無い", func(c *Config) { watch(c, false) }, 8, 15, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := userIPConfig()
