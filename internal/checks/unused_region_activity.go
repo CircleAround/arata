@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/CircleAround/arata/internal/allowlist"
 	"github.com/CircleAround/arata/internal/collect"
@@ -22,7 +23,9 @@ import (
 //     他の失敗は報告しない (権限の列挙は access_denied の領分。使っていないリージョンの拒否はふだん 0 件だが、ノイズの元にしない)
 //   - allowlist の `tags: [deploy]` の承認済みの主体 (StackSets などで全リージョンに配る IaC) なら 1 段下げる (info にはしない)
 //   - 主体がサービスリンクロール (role/aws-service-role/<サービス>/…) なら、見出しと data (service_linked_role・service_linked_service) で分かるようにする。
-//     利用者が機能を有効にした結果として AWS が書き込むことが多いが、重大度は下げない (有効にしたのが正規の人かは、ここでは分からない)。Fingerprint にも入れない
+//     利用者が機能を有効にした結果として AWS が書き込むことが多いが、書き込みの重大度は下げない (有効にしたのが正規の人かは、ここでは分からない)。Fingerprint にも入れない
+//   - サービスリンクロールの読み取り (serviceLinkedRead。設定の service_linked_read_prefixes) だけなら low (ADR 0149)。AWS が一覧の API を readOnly=false で
+//     記録することがあるため。計算資源の作成の一覧が先に当たる。同じ Key に書き込みが 1 件でもあれば、その重大度
 //   - Key は `<リージョン>|<主体 ARN>`。Fingerprint は重大度と操作の集合 (件数や時刻は入れない)
 type UnusedRegionActivity struct {
 	Config config.UnusedRegionActivity
@@ -57,6 +60,28 @@ func (c UnusedRegionActivity) isCompute(e record.TrailEvent) bool {
 	return false
 }
 
+// serviceLinkedRead は、AWS のサービスリンクロールの読み取りか (ADR 0149)。3 つが全部そろうときだけ true:
+//   - 主体がサービスリンクロール (record.ServiceLinkedRole。path は IAM が予約していて、人や普通のロールは名乗れない)
+//   - 成功している (ErrorCode が空)
+//   - API の名前が prefixes のどれかで始まり、そこで語が切れる (次が小文字でない。List は ListApps に当たり、ListenApps に当たらない)
+//
+// prefixes が空なら、どれも読み取りとみなさない (暗黙の既定を持たない。ADR 0014)。空の文字列は設定の検査で止めるが、ここでも当てない。
+func serviceLinkedRead(e record.TrailEvent, prefixes []string) bool {
+	if e.ErrorCode != "" {
+		return false
+	}
+	if _, ok := record.ServiceLinkedRole(e.PrincipalARN); !ok {
+		return false
+	}
+	for _, p := range prefixes {
+		rest, ok := strings.CutPrefix(e.Name, p)
+		if p != "" && ok && (rest == "" || rest[0] < 'a' || rest[0] > 'z') {
+			return true
+		}
+	}
+	return false
+}
+
 func (c UnusedRegionActivity) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
 	if len(c.Sources) == 0 {
 		return nil, nil
@@ -76,6 +101,9 @@ func (c UnusedRegionActivity) Evaluate(ctx context.Context, q store.Query, w col
 		compute map[string]bool
 		// computeOK は成功した計算資源の作成があったか (無ければ試行だけ)
 		computeOK bool
+		// write は、サービスリンクロールの読み取りでないイベントがあったか。lastWrite はその最後の時刻
+		write     bool
+		lastWrite time.Time
 		failed    int
 	}
 	aggs := map[string]*agg{}
@@ -85,6 +113,7 @@ func (c UnusedRegionActivity) Evaluate(ctx context.Context, q store.Query, w col
 		}
 		compute := c.isCompute(e)
 		var sev Severity
+		read := false
 		switch {
 		case e.ErrorCode != "" && compute:
 			sev = Medium
@@ -92,6 +121,8 @@ func (c UnusedRegionActivity) Evaluate(ctx context.Context, q store.Query, w col
 			continue
 		case compute:
 			sev = Critical
+		case serviceLinkedRead(e, c.Config.ServiceLinkedReadPrefixes):
+			sev, read = Low, true
 		default:
 			sev = High
 		}
@@ -118,6 +149,12 @@ func (c UnusedRegionActivity) Evaluate(ctx context.Context, q store.Query, w col
 		if sev.Rank() > a.sev.Rank() {
 			a.sev = sev
 		}
+		if !read {
+			a.write = true
+			if e.Time.After(a.lastWrite) {
+				a.lastWrite = e.Time
+			}
+		}
 		api := apiOf(e)
 		a.apis[api] = true
 		if compute {
@@ -136,7 +173,18 @@ func (c UnusedRegionActivity) Evaluate(ctx context.Context, q store.Query, w col
 		a.extra["compute_apis"] = compute
 		a.extra["failed"] = a.failed
 		region, principal := a.extra["region"].(string), a.extra["principal"].(string)
-		summary := fmt.Sprintf("ふだん使わないリージョン %s での書き込み: %s (%d 件: %s)", region,
+		act := "書き込み"
+		_, slr := a.extra["service_linked_role"]
+		if slr && a.write && len(c.Config.ServiceLinkedReadPrefixes) > 0 {
+			// 読み取りは last_time だけを進める。書き込みの時刻を別に持たないと、片付けた読み取りより前の時刻で遅れて届いた書き込みが
+			// 片付け済みに埋もれる (証拠の write_through。ADR 0149)
+			a.extra["last_write_time"] = a.lastWrite.UTC().Format(time.RFC3339)
+		}
+		if !a.write {
+			act = "読み取り (CloudTrail の記録は書き込み)"
+			a.extra["service_linked_read"] = true
+		}
+		summary := fmt.Sprintf("ふだん使わないリージョン %s での%s: %s (%d 件: %s)", region, act,
 			record.PrincipalLabel(principal, record.PrincipalKind(a.extra["principal_kind"].(string))), a.count, strings.Join(apis, ", "))
 		switch {
 		case a.computeOK:

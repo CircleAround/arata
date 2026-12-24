@@ -80,7 +80,7 @@ var schemaValues = func() map[string]any {
 		"MaxUserWatchUsers": MaxUserWatchUsers, "MaxUserWatchCountries": MaxUserWatchCountries, "MaxUserWatchWAFActions": MaxUserWatchWAFActions, "UserWatchSeverities": UserWatchSeverities,
 	}
 	for name, re := range map[string]*regexp.Regexp{
-		"accountID": accountID, "bucketName": bucketName, "computeAPI": computeAPI, "deniedGroupName": deniedGroupName,
+		"accountID": accountID, "bucketName": bucketName, "computeAPI": computeAPI, "apiNamePrefix": apiNamePrefix, "deniedGroupName": deniedGroupName,
 		"destOpPattern": destOpPattern, "endpointName": endpointName, "exemptPath": exemptPath, "familyName": familyName,
 		"httpMethod": httpMethod, "hygieneParamField": hygieneParamField, "intendedPath": intendedPath, "logGroupGlob": logGroupGlob,
 		"orgID": orgID, "principalGlob": principalGlob, "requestLineName": requestLineName, "resourcePattern": resourcePattern,

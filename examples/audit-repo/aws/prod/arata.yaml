@@ -135,7 +135,7 @@ sources:
 #   login_bruteforce         daily   event  http_access     sign-in 失敗の IP 別件数が平常帯超え (medium)
 #   probe_paths              daily   event  http_access     機密パス探索の 403/404 が平常帯超え (low)
 #   endpoint_abuse           daily   event  http_access     設定した画面への多数の IP からの短時間の集中・「A のあと B」の連鎖がふだん超え。endpoints が空なら何もしない (medium / low)
-#   unused_region_activity   daily   event  unused_region_event  ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。計算資源の作成は critical、試行は medium。deploy タグの主体なら 1 段下げる (critical / high / medium)
+#   unused_region_activity   daily   event  unused_region_event  ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。計算資源の作成は critical、試行は medium。deploy タグの主体なら 1 段下げる。service_linked_read_prefixes を書けば、AWS のサービスリンクロールの読み取りは low (critical / high / medium / low)
 #   cost_anomaly             daily   event  cost_anomaly    AWS Cost Anomaly Detection の費用の異常を予想に対する増加の割合で (medium / high)。費用の削減の提案はしない
 #   waf_block_trend          daily   event  waf_action      WAF の新しく鳴り始めたルール・Top IP の入れ替わり (low)
 #   ai_path_usage            daily   event  principal_seen  allowlist で tags: [ai] の主体の利用を主体 × 送信元 IP で毎回 1 行 (info。自己監査)
@@ -250,7 +250,7 @@ profiles:
       - login_bruteforce         # sign-in 失敗の IP 別件数が平常帯超え (medium)
       - probe_paths              # 機密パス探索の 403/404 が平常帯超え (low)
       - endpoint_abuse           # 設定した画面への多数の IP からの短時間の集中・「A のあと B」の連鎖がふだん超え。endpoints が空なら何もしない (medium / low)
-      - unused_region_activity   # ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。計算資源の作成は critical、試行は medium。deploy タグの主体なら 1 段下げる (critical / high / medium)
+      - unused_region_activity   # ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。計算資源の作成は critical、試行は medium。deploy タグの主体なら 1 段下げる。service_linked_read_prefixes を書けば、AWS のサービスリンクロールの読み取りは low (critical / high / medium / low)
       - cost_anomaly             # AWS Cost Anomaly Detection の費用の異常を予想に対する増加の割合で (medium / high)。費用の削減の提案はしない
       - waf_block_trend          # WAF の新しく鳴り始めたルール・Top IP の入れ替わり (low)
       - ai_path_usage            # allowlist で tags: [ai] の主体の利用を主体 × 送信元 IP で毎回 1 行 (info。自己監査)
@@ -373,6 +373,7 @@ checks:
   unused_region_activity:
     compute_apis: ['ec2:RunInstances', 'ec2:RequestSpotInstances', 'ec2:RequestSpotFleet', 'ec2:CreateFleet', 'lambda:CreateFunction', 'ecs:CreateCluster', 'ecs:RunTask', 'ecs:CreateService', 'eks:CreateCluster', 'eks:CreateNodegroup', 'batch:CreateComputeEnvironment', 'sagemaker:CreateNotebookInstance', 'sagemaker:CreateTrainingJob', 'lightsail:CreateInstances', 'autoscaling:CreateAutoScalingGroup'] # 計算資源の作成とみなす操作 (<サービス>:<操作>。Lambda の版の接尾辞は吸収)。成功は critical、失敗 (試行) は medium
     ignore_event_sources: [iam.amazonaws.com, sts.amazonaws.com, signin.amazonaws.com, organizations.amazonaws.com, support.amazonaws.com, health.amazonaws.com, ce.amazonaws.com] # 数えない eventSource (グローバルサービス。記録が us-east-1 に入るので、us-east-1 を cloudtrail-lookup の regions に入れていないときの誤報を防ぐ)
+    service_linked_read_prefixes: [List, Describe, Get] # AWS のサービスリンクロール (role/aws-service-role/…) の成功した操作のうち、API の名前がこの語で始まるものを読み取りとみなし、high でなく low にする (CloudTrail が一覧の API を書き込みと記録する誤報を減らす。人と普通のロール、ほかの名前、計算資源の作成は下げない。ADR 0149)。既定は無い (書かない・空なら下げない)
   cost_anomaly:
     lookback_days: 7                             # 直近何日に終わった (続いている) 異常を引くか。問い合わせの条件
     min_impact_usd: 10                           # 影響額 (USD) がこれ未満は割合が大きくても報告しない (1 USD → 5 USD の +400% のような誤報を防ぐ)。問い合わせの絞り込みにも使う

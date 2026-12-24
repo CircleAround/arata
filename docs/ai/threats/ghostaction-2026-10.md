@@ -35,7 +35,7 @@
 | 外への送信: 攻撃者のサーバーへの HTTP POST | 観測 | — | 無し | 見えない (ランナーの通信) |
 | 事前の備え: 履歴に残りがちな、使っていない長期のアクセスキーが有効なまま | 想定 | `credential_hygiene` | IAM の認証情報レポート | 有効で長く使われていないキーが medium、ルートのアクセスキーは high (weekly)。盗まれる前に消す材料 |
 | AWS での利用: 盗んだアクセスキーを攻撃者の環境から使う | 想定 | `principal_new_source`, `access_denied` | CloudTrail: その主体の API 呼び出し | 既知の IAM ユーザーが新しい送信元から使われて low、書き込みがあれば medium、拒否の急増が重なれば high (休眠していたキーは `active_in_baseline: false`)。権限の列挙で拒否の種類が平常帯を超えれば medium か high |
-| AWS での利用: ふだん使わないリージョンで資源を作る | 想定 | `unused_region_activity` | CloudTrail (ふだん使わないリージョン) | 成功した書き込みは high、計算資源の作成は critical |
+| AWS での利用: ふだん使わないリージョンで資源を作る | 想定 | `unused_region_activity` | CloudTrail (ふだん使わないリージョン) | 成功した書き込みは high、計算資源の作成は critical (low に下げるのは AWS のサービスリンクロールの読み取りだけで、盗んだキーの操作には当たらない。ADR 0149) |
 
 ## arata では見えないもの
 

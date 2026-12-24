@@ -36,7 +36,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"login_bruteforce":        "sign-in 失敗の IP 別件数が平常帯超え (medium)",
 	"probe_paths":             "機密パス探索の 403/404 が平常帯超え (low)",
 	"endpoint_abuse":          "設定した画面への多数の IP からの短時間の集中・「A のあと B」の連鎖がふだん超え。endpoints が空なら何もしない (medium / low)",
-	"unused_region_activity":  "ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。計算資源の作成は critical、試行は medium。deploy タグの主体なら 1 段下げる (critical / high / medium)",
+	"unused_region_activity":  "ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。計算資源の作成は critical、試行は medium。deploy タグの主体なら 1 段下げる。service_linked_read_prefixes を書けば、AWS のサービスリンクロールの読み取りは low (critical / high / medium / low)",
 	"cost_anomaly":            "AWS Cost Anomaly Detection の費用の異常を予想に対する増加の割合で (medium / high)。費用の削減の提案はしない",
 	"waf_block_trend":         "WAF の新しく鳴り始めたルール・Top IP の入れ替わり (low)",
 	"ai_path_usage":           "allowlist で tags: [ai] の主体の利用を主体 × 送信元 IP で毎回 1 行 (info。自己監査)",
@@ -85,6 +85,7 @@ var paramComments = config.ParamDescs()
 // 決定 (ADR 0126 の 1 節): signin_session.near_prefix も既定を持たない。守りを弱める側の切り替えなので、雛形には false を書く (見えるようにするだけで、勧めない)。
 // 決定 (ADR 0135 の 1 節): source_volume_drop は雛形で all を書く (設定の cloudwatch-logs のソースを全部見る。書かなければ何も見ないのは今までどおり)。
 // 決定 (ADR 0138): source_volume_drop.rise_ratio (急増) も既定を持たない。雛形には 5 を書く。
+// 決定 (ADR 0149): unused_region_activity.service_linked_read_prefixes も既定を持たない。雛形には [List, Describe, Get] を書く。
 // 値の本体は設定の型のタグの template (ADR 0137)。
 var noDefaultParams = config.TemplateParams()
 
@@ -95,7 +96,7 @@ var RecommendedWAFLabels = config.RecommendedWAFLabels
 var noDefaultOptional = map[string]bool{"signin_session.near_prefix": true, "user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": true, "user_multi_source.high_orgs": true, "user_multi_source.high_hosting": true,
 	"user_inactive_access.strong_ip_reasons": true, "user_inactive_access.anonymous": true,
-	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true, "source_volume_drop.rise_ratio": true}
+	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true, "source_volume_drop.rise_ratio": true, "unused_region_activity.service_linked_read_prefixes": true}
 
 // templateParams は雛形に書くパラメータ (この版の既定値。既定を持たないものは noDefaultParams の値)。
 func templateParams() []config.Param {

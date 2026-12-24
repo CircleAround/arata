@@ -226,3 +226,95 @@ func TestDoctorUnusedRegionsAndCostAnomaly(t *testing.T) {
 		}
 	}
 }
+
+// サービスリンクロールの読み取り (low) が日次に出た後の書き込み (ADR 0149)。
+//   - 毎時のプロファイル (min_severity: high) に unused_region_activity を書いていれば、low は毎時には出ず、書き込みは次の毎時に high で出る。
+//     日次で出したまま・ack・resolve のどれでも同じ
+//   - 雛形の hourly には入らない (Cadence が daily)。入れなければ、書き込みは次の日次で high になる
+func TestUnusedRegionServiceLinkedReadThenWriteRun(t *testing.T) {
+	const withCheck = `  hourly:
+    window: 1h
+    min_severity: high
+    checks: [default-hourly, unused_region_activity]
+`
+	const withoutCheck = `  hourly:
+    window: 1h
+    min_severity: high
+    checks: [default-hourly]
+`
+	const slr = "arn:aws:iam::" + acct + ":role/aws-service-role/sagemaker.amazonaws.com/AWSServiceRoleForExample"
+	who := cloudtrailtest.Identity{"type": "AssumedRole", "principalId": "AROA:s", "arn": "arn:aws:sts::" + acct + ":assumed-role/AWSServiceRoleForExample/s", "accountId": acct,
+		"sessionContext": map[string]any{"sessionIssuer": map[string]any{"type": "Role", "arn": slr, "userName": "AWSServiceRoleForExample"}}}
+	for _, tc := range []struct {
+		name, profile, status string
+		hourly                bool
+	}{
+		{"開いたまま", withCheck, "", true},
+		{"ack", withCheck, store.FindingAcked, true},
+		{"resolve", withCheck, store.FindingResolved, true},
+		{"雛形の hourly", withoutCheck, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			h := newHarnessWith(t, unusedSources, tc.profile)
+			h.cfg.Checks.UnusedRegionActivity.ServiceLinkedReadPrefixes = []string{"List", "Describe", "Get"}
+			eu := &cloudtrailtest.Fake{}
+			regionFakes(h, map[string]*cloudtrailtest.Fake{"eu-west-1": eu})
+			start := h.now
+			ev := func(id, name string, at time.Time) {
+				eu.Add(cloudtrailtest.Event(id, at, who, "sagemaker.amazonaws.com", name, "eu-west-1", "sagemaker.amazonaws.com", false, nil))
+			}
+			run := func(e *Engine, profile string, at time.Time) *report.Report {
+				t.Helper()
+				h.now = at
+				res, err := e.Run(ctx, profile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res.Report
+			}
+			// severity は新規・変化・再発に出た重大度 (無ければ空)
+			severity := func(rep *report.Report) string {
+				for _, l := range [][]report.Finding{rep.Findings.New, rep.Findings.Changed, rep.Findings.Recurred} {
+					for _, f := range l {
+						if f.Check == "unused_region_activity" {
+							if f.Key != "eu-west-1|"+slr {
+								t.Fatalf("key: %s", f.Key)
+							}
+							return f.Severity
+						}
+					}
+				}
+				return ""
+			}
+			e := h.open(t)
+			ev("r1", "ListMlflowApps", start.Add(-30*time.Minute))
+			if got := severity(run(e, "hourly", start)); got != "" {
+				t.Fatalf("low は毎時に出さない: %s", got)
+			}
+			if got := severity(run(e, "daily", start.Add(time.Minute))); got != "low" {
+				t.Fatalf("low は日次に新規で出る: %q", got)
+			}
+			if tc.status != "" {
+				if _, err := e.SetStatus(ctx, findingsOf(t, e, "unused_region_activity")[0].ID, tc.status, time.Time{}, StatusOptions{Reason: "有効にした人を確かめた"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ev("w1", "CreateApp", start.Add(40*time.Minute))
+			rep := run(e, "hourly", start.Add(time.Hour))
+			got := severity(rep)
+			if tc.hourly {
+				if got != "high" || rep.Summary.MaxSeverity != "high" {
+					t.Fatalf("書き込みは次の毎時に high で出る: %q %+v", got, rep.Summary)
+				}
+				return
+			}
+			if got != "" {
+				t.Fatalf("hourly に入れていない: %s", got)
+			}
+			if got := severity(run(e, "daily", start.Add(24*time.Hour))); got != "high" {
+				t.Fatalf("書き込みは次の日次に high で出る: %q", got)
+			}
+		})
+	}
+}

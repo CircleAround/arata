@@ -290,6 +290,13 @@ var evidenceSpecs = map[string]evidenceSpec{
 			}
 		}
 	}},
+	// サービスリンクロールの、読み取りでない最後の記録の時刻 (ADR 0149)。読み取り (low) が進めた through に、遅れて届いた書き込みを埋もれさせない。
+	// 段が無い前の証拠 (読み取りだけ・この版より前) には覆われない
+	"unused_region_activity": {names: []string{"write_through"}, extra: func(d map[string]any, e *Evidence) {
+		if t, err := time.Parse(time.RFC3339, evStr(d, "last_write_time")); err == nil {
+			setLevel(e, "write_through", t.Unix())
+		}
+	}},
 	// 最後の記録の時刻と成功の有無 (ADR 0103 の 4 節の線)。Fingerprint のセッションの要約は回の窓に依るので使わない
 	"ecs_exec": {names: []string{"through", "succeeded"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
 		succeeded := int64(1)

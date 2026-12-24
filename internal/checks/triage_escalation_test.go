@@ -73,6 +73,12 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			heavy := unusedRegionObs(t, "")                      // 作成の成功
 			return key, light[key], heavy[key]
 		},
+		Low: func(t *testing.T) (string, Observation, Observation) {
+			key := "eu-west-1|" + slrArn
+			light := slrObs(t, slrCheck(slrPrefixes), &allowlist.List{}, slrEv{name: "ListMlflowApps"}) // サービスリンクロールの読み取り (ADR 0149)
+			heavy := slrObs(t, slrCheck(slrPrefixes), &allowlist.List{}, slrEv{name: "ListMlflowApps"}, slrEv{name: "CreateApp"})
+			return key, light[key], heavy[key]
+		},
 	},
 	"defense_evasion": {
 		Low: func(t *testing.T) (string, Observation, Observation) {

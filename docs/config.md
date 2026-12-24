@@ -436,6 +436,7 @@ unused_region_activity (ふだん使わないリージョンでの書き込み) 
 |---|---|---|---|
 | `compute_apis` | 文字列 (形 `^[a-z0-9-]+:[A-Za-z0-9]+$`) の並び | 既定 `[ec2:RunInstances, ec2:RequestSpotInstances, ec2:RequestSpotFleet, ec2:CreateFleet, lambda:CreateFunction, ecs:CreateCluster, ecs:RunTask, ecs:CreateService, eks:CreateCluster, eks:CreateNodegroup, batch:CreateComputeEnvironment, sagemaker:CreateNotebookInstance, sagemaker:CreateTrainingJob, lightsail:CreateInstances, autoscaling:CreateAutoScalingGroup]` | 計算資源の作成とみなす操作 (&lt;サービス&gt;:&lt;操作&gt;。Lambda の版の接尾辞は吸収)。成功は critical、失敗 (試行) は medium |
 | `ignore_event_sources` | 文字列の並び | 既定 `[iam.amazonaws.com, sts.amazonaws.com, signin.amazonaws.com, organizations.amazonaws.com, support.amazonaws.com, health.amazonaws.com, ce.amazonaws.com]` | 数えない eventSource (グローバルサービス。記録が us-east-1 に入るので、us-east-1 を cloudtrail-lookup の regions に入れていないときの誤報を防ぐ) |
+| `service_linked_read_prefixes` | 文字列 (形 `^[A-Z][A-Za-z0-9]*$`) の並び | 下げない (high のまま) | AWS のサービスリンクロール (role/aws-service-role/…) の成功した操作のうち、API の名前がこの語で始まるものを読み取りとみなし、high でなく low にする (CloudTrail が一覧の API を書き込みと記録する誤報を減らす。人と普通のロール、ほかの名前、計算資源の作成は下げない。ADR 0149)。既定は無い (書かない・空なら下げない)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `[List, Describe, Get]` |
 
 ## cost_anomaly
 
