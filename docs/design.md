@@ -1967,7 +1967,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | new_principal | daily | principal_seen | allowlist にも principals にも無い主体。決定: principals.status が unknown / expired の主体を毎回観測する (承認されるまで still_open として残る)。root は root_usage が扱うので対象外 | medium |
 | principal_new_source (決定: 当初の new_source_ip を置き換え。国の判定はしない) | daily | trail_event, principal_seen (+ 主体の活動の日次集計) | 既知の主体の初めての送信元 (/24・/48)・書き込みのリージョン。決定: ADR 0027 | low / medium / high |
 | signin_session | daily | trail_event, principal_seen (+ 主体の活動の日次集計) | aws login のログインのセッションの出し直しが、そのセッションでまだ見ていない送信元から来た・失敗した出し直し・1 日のセッションの数の増加。決定: ADR 0092 | high (主体の平常帯の外。平常帯が短い間は medium。`near_prefix: true` なら平常帯と同じ /16・/32 の内は medium。ADR 0126) / low |
-| unused_region_activity (決定: 当初の foreign_region を置き換え) | daily | unused_region_event (`cloudtrail-unused-regions`) | ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。決定: ADR 0032 | critical / high / medium |
+| unused_region_activity (決定: 当初の foreign_region を置き換え) | daily | unused_region_event (`cloudtrail-unused-regions`) | ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。サービスリンクロールの読み取りだけなら low (ADR 0149)。決定: ADR 0032 | critical / high / medium / low |
 | cost_anomaly | daily | cost_anomaly (`cost-anomaly`) | AWS Cost Anomaly Detection の異常を予想に対する増加の割合で。決定: ADR 0032 | high / medium |
 | public_exposure (決定: 当初の network_exposure を置き換え) | daily | trail_event | SG の 0.0.0.0/0・::/0 開放、S3 の公開 (ポリシー・ACL・Public Access Block)、RDS PubliclyAccessible、スナップショット / AMI の公開共有、Lambda の Principal `*`。決定: ADR 0026。Public Access Block は前の状態と比べる (ADR 0086。posture の snapshot はあれば使う) | high / medium / low / info (deploy タグでも下げない) |
 | ecs_exec | hourly | trail_event | 本番のコンテナでシェルを開く操作 (ECS Exec の `ExecuteCommand`) を、主体 × クラスター × コンテナ × UTC の日でまとめて毎回報告する。決定: ADR 0072 | high (知らない主体。root・承認の期限切れを含む) / medium (既知の主体。知らない主体の全部失敗した試行) / low (既知の主体の全部失敗した試行)。deploy タグでも下げない |
@@ -2234,13 +2234,19 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 
 | チェック | Mode | Key | Fingerprint | 判定 |
 |---|---|---|---|---|
-| unused_region_activity | event | `<リージョン>\|<主体 ARN>` | 重大度 + 操作 (`<サービス>:<操作>`) の集合 | `cloudtrail-unused-regions` のソースのイベントのうち、サービスの主体と `ignore_event_sources` を除いた書き込み。成功すれば high、`compute_apis` (計算資源の作成) なら critical。計算資源の作成の失敗 (試行) は medium、他の失敗は報告しない。deploy タグの承認済み主体なら 1 段下げる |
+| unused_region_activity | event | `<リージョン>\|<主体 ARN>` | 重大度 + 操作 (`<サービス>:<操作>`) の集合 | `cloudtrail-unused-regions` のソースのイベントのうち、サービスの主体と `ignore_event_sources` を除いた書き込み。成功すれば high、`compute_apis` (計算資源の作成) なら critical。計算資源の作成の失敗 (試行) は medium、他の失敗は報告しない。deploy タグの承認済み主体なら 1 段下げる。サービスリンクロールの読み取りだけなら low (ADR 0149) |
 | cost_anomaly | event | 異常の ID | 重大度 | 直近 `lookback_days` (7) 日に終わった異常で、影響額が `min_impact_usd` (10 USD) 以上。予想に対する増加の割合 (TotalImpactPercentage、無ければ影響額 / 予想額) が `medium_impact_ratio` (0.5) 以上で medium、`high_impact_ratio` (1.0) 以上で high。予想額が無ければ medium。Feedback が NO / PLANNED_ACTIVITY のものは報告しない |
 
 - 決定: 主体がサービスリンクロール (`arn:aws:iam::<アカウント>:role/aws-service-role/<サービス名>/<ロール名>`。`record.ServiceLinkedRole`) のとき、
   見出しの末尾に「主体は `<サービス名>` のサービスリンクロール (人の操作に付随することが多い)」と書き、data に `service_linked_role`・`service_linked_service` を出す。
-  利用者が機能を有効にした結果として AWS が書き込むことが多いが、重大度は下げない (有効にしたのが正規の人かはこのチェックでは分からない。確かめ方は対処手順に書く)。
+  利用者が機能を有効にした結果として AWS が書き込むことが多いが、書き込みの重大度は下げない (有効にしたのが正規の人かはこのチェックでは分からない。確かめ方は対処手順に書く)。
   Fingerprint にも入れない。ロールの ARN がセッションの ARN からの復元 (パスが落ちる) のときは見分けられない
+- 決定 (ADR 0149): 主体がサービスリンクロールで、成功していて、API の名前が `service_linked_read_prefixes` の語で始まる (語の切れ目まで見る) イベントだけなら low にし、data に `service_linked_read: true` を付ける
+  (AWS が一覧の API を `readOnly: false` で記録することがあるため)。`compute_apis` を先に見る。書き込みが 1 件でもあればその重大度。
+  既定を持たない (ADR 0014)。雛形は `[List, Describe, Get]` を書き、`config init --diff` は無ければ `missing_param` で出す
+  - low で出た後 (開いたまま・ack・snooze・resolve) に書き込みが来れば high で知らせる。読み取りが進めた `through` に、遅れて届いた書き込みが埋もれないよう、
+    証拠に書き込みだけの最後の時刻 `write_through` (data の `last_write_time`) を持つ。どちらも設定を書いたときだけ
+  - 周期は daily のまま。雛形の hourly には入らないので、high は次の日次で出る。hourly の `checks` に書けば毎時に出る
 - 決定: ふだん使わないリージョンは毎回 `account:ListRegions` (ENABLED / ENABLED_BY_DEFAULT) から全 cloudtrail-lookup の `regions` を除いて決める (設定に active_regions を書かせない。opt-in したリージョンは次の run から対象)。
   cloudtrail-lookup のソースが無ければ設定の誤り。各リージョンで LookupEvents を `ReadOnly=false` で窓 (再走査を含む) の分だけ引く (使っていないリージョンはふつう 1 回。レート制限は共有)
 - 決定: 未使用リージョンのイベントは events に残すが、source 列 (`cloudtrail-unused-regions` のソースの ID) で分け、unused_region_activity だけが見る。

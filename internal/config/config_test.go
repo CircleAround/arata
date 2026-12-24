@@ -676,6 +676,10 @@ func TestUnusedRegionAndCostAnomalySources(t *testing.T) {
 	if !contains(ur.ComputeAPIs, "ec2:RunInstances") || !contains(ur.ComputeAPIs, "lambda:CreateFunction") || !contains(ur.IgnoreEventSources, "iam.amazonaws.com") {
 		t.Fatalf("unused_region_activity defaults: %+v", ur)
 	}
+	// サービスリンクロールの読み取りを下げる名前は、書かなければ空 (下げない。ADR 0014・0149)
+	if len(ur.ServiceLinkedReadPrefixes) != 0 {
+		t.Fatalf("service_linked_read_prefixes must have no default: %v", ur.ServiceLinkedReadPrefixes)
+	}
 	if ca != (CostAnomaly{LookbackDays: 7, MinImpactUSD: 10, MediumImpactRatio: 0.5, HighImpactRatio: 1.0}) {
 		t.Fatalf("cost_anomaly defaults: %+v", ca)
 	}
@@ -693,6 +697,10 @@ func TestUnusedRegionAndCostAnomalySources(t *testing.T) {
 		minimal + "checks:\n  cost_anomaly:\n    lookback_days: 100\n",
 		minimal + "checks:\n  unused_region_activity:\n    compute_apis: [RunInstances]\n",
 		minimal + "checks:\n  unused_region_activity:\n    ignore_event_sources: [\"\"]\n",
+		// 空の文字列は全部の名前に当たる。語でない書き方 (*・小文字) も止める
+		minimal + "checks:\n  unused_region_activity:\n    service_linked_read_prefixes: [\"\"]\n",
+		minimal + "checks:\n  unused_region_activity:\n    service_linked_read_prefixes: [\"List*\"]\n",
+		minimal + "checks:\n  unused_region_activity:\n    service_linked_read_prefixes: [list]\n",
 	} {
 		if _, err := Load(write(t, b)); err == nil {
 			t.Fatalf("expected error for %q", b)

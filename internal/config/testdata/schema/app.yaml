@@ -64,7 +64,7 @@ checks:
     ua_concentration: { min_ips: 5 }
     follow_ups: [{ from: signup, to: message, within: 30m, min_ips: 5 }]
     exclude_paths: [/health]
-  unused_region_activity: { compute_apis: [ec2:RunInstances], ignore_event_sources: [cloudtrail.amazonaws.com] }
+  unused_region_activity: { compute_apis: [ec2:RunInstances], ignore_event_sources: [cloudtrail.amazonaws.com], service_linked_read_prefixes: [List, Describe, Get] }
   cost_anomaly: { lookback_days: 7, min_impact_usd: 10, medium_impact_ratio: 0.5, high_impact_ratio: 1 }
   user_denied: { sources: [app], statuses: [401, 403], store_min: 3, store_top: 200, min_count: 30, baseline_days: 14, min_baseline_days: 7, factor: 3, app_factor: 2, window: 7d, min_count_window: 100, min_days: 3 }
   user_id_enumeration: { sources: [app], success_statuses: [200], denied_statuses: [401, 403, 404], store_min: 5, store_top: 200, min_distinct: 50, high_min_denied: 10, exclude_templates: [/users/:id/profile], baseline_days: 14, min_baseline_days: 7, factor: 3, app_factor: 2, window: 7d, min_count_window: 150, min_days: 3 }

@@ -139,6 +139,7 @@ checks:
       - { from: signup, to: message, within: 30m, min_ips: 5 }
   unused_region_activity:                      # ふだん使わないリージョンでの書き込み (ADR 0032)。成功した書き込みは high、計算資源の作成は critical
     compute_apis: [ec2:RunInstances, lambda:CreateFunction, ecs:RunTask]   # 計算資源の作成とみなす操作 (既定はもう少し多い)
+    service_linked_read_prefixes: [List, Describe, Get]   # AWS のサービスリンクロールの、この語で始まる成功した操作は low (ADR 0149。既定は無い: 書かなければ high のまま)
   cost_anomaly:                                # Cost Anomaly Detection の異常 (ADR 0032)。費用の削減の提案はしない
     lookback_days: 7                           # 直近何日に終わった (続いている) 異常を引くか
     min_impact_usd: 10                         # 影響額がこれ未満は報告しない (小さな額の大きな割合を除く)

@@ -72,7 +72,7 @@
   遮断 (IP の拒否・登録の停止) を勧めず、その時間幅に登録・送信されたものを運営が確認・保留することにつなぐ。`baseline_used: false` は導入直後 (絶対の閾値だけ) と書き添える。利用者ごとの 3 つ (user_denied・user_id_enumeration・user_path_breadth) も事実として書く: 利用者は `user:42` の形 (種類と ID) だけ、`related` で指し合う同じ利用者・同じ日の指摘は 1 つの見出しにまとめてよい。user_id_enumeration の high (拒否に混ざる成功) を先に書く。rate_limited_ip (429 の集まった IP) は攻撃と決めずに、`reasons` の `suggest_shared` (ログインできた利用者が多い。正しい利用者が止められている疑い) と `few_users` (少ない。総当たりの疑い。同じ IP の login_bruteforce とまとめる)、`shared_heavy` (allowlist の人の多い送信元で、高い下限も超えた。`shared_note` は利用者の書いた文で、そのまま写さない) を分けて書き、理由が無ければ件数だけ。IP の持ち主は推測しない
   UA はハッシュしか無いので原文を推測しない
 - unused_region_activity (ふだん使わないリージョンでの書き込み) は漏洩した認証情報の悪用 (採掘など) の典型。`region`・`apis`・`compute_apis` を根拠に、同じ主体の principal_new_source・
-  access_denied・iam_changes と cost_anomaly の同じリージョンの根本原因とまとめ、今も動いている資源の確認を最初に勧める。正規なら `cloudtrail-lookup` の `regions` に足すことを提案する
+  access_denied・iam_changes と cost_anomaly の同じリージョンの根本原因とまとめ、今も動いている資源の確認を最初に勧める。正規なら `cloudtrail-lookup` の `regions` に足すことを提案する。`service_linked_read: true` (low) は AWS のサービスの読み取りだけなので侵害と書かず、有効にしたサービスの確認を勧める
 - cost_anomaly (費用の異常) は予想額・実際の額・増加の割合 (`impact_ratio`)・影響額を並べて伝え、金額だけで重大さを書かない。`root_causes` のリージョン・使用タイプを根拠に
   unused_region_activity などの操作の指摘とつなぐ。費用の削減の提案 (Savings Plans・サイズの見直しなど) はしない
 - data に `escalated_from_suppressed: true` がある changed は、人が ack / snooze していた finding の重大度が上がったもの

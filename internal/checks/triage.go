@@ -75,8 +75,9 @@ var triageTable = map[string][]TriageRow{
 	// signin_session (ADR 0092): low の new_prefix は、同じセッションが平常帯の外の /24 に移れば high で出直す。medium は平常帯が短い間の high
 	// 決定 (ADR 0126 の 5 節): near_prefix の medium は同じ Key のまま high に上がりうるが、平常帯が短い間の medium は上がらないので、守りの側に倒して「なし」のまま
 	// (TestSigninSessionNearPrefixThenOutside)
-	"signin_session":         {row(false, noAck, High, Medium), row(true, withAck, Low)},
-	"unused_region_activity": {row(false, noAck, Critical, High), row(true, withAck, Medium)},
+	"signin_session": {row(false, noAck, High, Medium), row(true, withAck, Low)},
+	// unused_region_activity の low はサービスリンクロールの読み取り (ADR 0149)。同じ Key のまま、書き込みが来れば high に上がる
+	"unused_region_activity": {row(false, noAck, Critical, High), row(true, withAck, Medium, Low)},
 	"cost_anomaly":           {row(false, noAck, High, Medium)},
 	"public_exposure":        {row(false, noAck, High, Medium, Low, Info)}, // info は Public Access Block を締めた操作 (ADR 0086)
 	"login_bruteforce":       {row(false, apNoAck, Medium)},                // approve は --shared だけ (人の多い送信元。ADR 0094 の 1 節)

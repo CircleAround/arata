@@ -319,6 +319,9 @@ type UnusedRegionActivity struct {
 	// IgnoreEventSources は数えない eventSource。グローバルサービス (記録は us-east-1) の書き込みを、us-east-1 を
 	// cloudtrail-lookup の regions に入れていない環境で未使用リージョンの書き込みと誤らないため。
 	IgnoreEventSources []string `yaml:"ignore_event_sources" default:"@DefaultIgnoreEventSources" desc:"数えない eventSource (グローバルサービス。記録が us-east-1 に入るので、us-east-1 を cloudtrail-lookup の regions に入れていないときの誤報を防ぐ)"`
+	// ServiceLinkedReadPrefixes は、サービスリンクロールの成功した操作を読み取りとみなす、API の名前の先頭の語。そろえば high でなく low にする (ADR 0149)。
+	// 決定 (ADR 0149): 既定を持たない (ADR 0014)。書かない・空なら下げない (雛形には List・Describe・Get を書く)。空の文字列は全部の名前に当たるので誤り
+	ServiceLinkedReadPrefixes []string `yaml:"service_linked_read_prefixes" unset:"下げない (high のまま)" template:"List|Describe|Get" pattern:"@apiNamePrefix" desc:"AWS のサービスリンクロール (role/aws-service-role/…) の成功した操作のうち、API の名前がこの語で始まるものを読み取りとみなし、high でなく low にする (CloudTrail が一覧の API を書き込みと記録する誤報を減らす。人と普通のロール、ほかの名前、計算資源の作成は下げない。ADR 0149)。既定は無い (書かない・空なら下げない)"`
 }
 
 // CostAnomaly は cost_anomaly (AWS Cost Anomaly Detection の異常) の設定 (ADR 0032)。
@@ -356,6 +359,9 @@ var DefaultIgnoreEventSources = []string{
 
 var computeAPI = regexp.MustCompile(`^[a-z0-9-]+:[A-Za-z0-9]+$`)
 
+// apiNamePrefix は service_linked_read_prefixes の 1 つの形 (API の名前の先頭の語)。
+var apiNamePrefix = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
+
 func (u UnusedRegionActivity) validate() error {
 	for _, a := range u.ComputeAPIs {
 		if !computeAPI.MatchString(a) {
@@ -365,6 +371,11 @@ func (u UnusedRegionActivity) validate() error {
 	for _, e := range u.IgnoreEventSources {
 		if e == "" {
 			return fmt.Errorf("ignore_event_sources must not contain an empty string")
+		}
+	}
+	for _, p := range u.ServiceLinkedReadPrefixes {
+		if !apiNamePrefix.MatchString(p) {
+			return fmt.Errorf("service_linked_read_prefixes: %q must be the first word of an API name (e.g. List)", p)
 		}
 	}
 	return nil
