@@ -439,7 +439,7 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	cm("  user_last_seen: "+r.UserLastSeenRaw, "利用者の最後の活動の日 (user_inactive_access の休眠)。最後の活動がこれより古い利用者の行は消す。dormant_days より短くできない")
 	cm("  suspension_open: "+r.SuspensionOpenRaw, "凍結の状態 (request.suspension の行から作る。対象の ID・種類・時刻だけ)。最後の動きがこれより古い行は消し、解除されないまま消した数を日の値に残す")
 	cm("  ip_user_days: "+r.IPUserDaysRaw, "IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠。IP と数だけ)。これより前の日の行は消す。15d より短くできない")
-	cm(fmt.Sprintf("  user_ip_days: %dd", config.DefaultUserIPDays), "利用者の ID と IP の組 (user_multi_source・user_inactive_access・signup_burst・trap_hit・signup_waf_risk・login_waf_risk の材料)。これより前の日の行は run のたびに消す。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日を足す) より短くできない")
+	cm(fmt.Sprintf("  user_ip_days: %dd", config.DefaultUserIPDays), "利用者の ID と IP の組 (user_multi_source・user_inactive_access・signup_burst・trap_hit・signup_waf_risk・login_waf_risk・user_watch の waf_actions の材料)。これより前の日の行は run のたびに消す。プロファイルの window・max_catchup に最大の ingest_delay を足して日に切り上げ、前の日の 1 日を足した日数 (signup_waf_risk は follow_days − 1 日も足す)より短くできない")
 	return []byte(b.String())
 }
 

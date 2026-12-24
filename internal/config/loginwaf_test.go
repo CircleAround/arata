@@ -84,7 +84,7 @@ func TestLoginWAFRiskUserIPDays(t *testing.T) {
 	}
 	c.Checks.SignupWAF.Sources = []string{"waf"}
 	c.Checks.LoginWAFRisk.Labels, c.Checks.LoginWAFRisk.LoginPaths = []string{atpCompromised}, []string{"/login"}
-	if n := c.UserIPNeed(); n.Days != 2 || !strings.Contains(n.Reason, "login_waf_risk") {
+	if n := c.UserIPNeed(); n.Days != 2 || !strings.Contains(n.Reason, "previous day") {
 		t.Fatalf("%+v", n)
 	}
 }

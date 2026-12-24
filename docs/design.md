@@ -1556,7 +1556,7 @@ retention:
 
 **まだ消えないもの**: `raw_jsonl`・`events`・`metrics`・`findings`・`runs`。これらを期限で消す `prune` は**まだ無い** (設定の値は読むだけで、何も消さない。`docs/roadmap.md`)。
 
-決定 (ADR 0131): `user_ip_days` は、組を読むチェックのあるプロファイルの max(`window`, `max_catchup`) (`signup_waf_risk` は `follow_days` − 1 日、`login_waf_risk` は 1 日を足す) より短くできない (設定の誤り)。
+決定 (ADR 0131): `user_ip_days` は、要る日数より短くできない (設定の誤り)。要る日数は、組を読むチェックのあるプロファイルの max(`window`, `max_catchup`) に最大の `ingest_delay` を足して日に切り上げ、前の日の 1 日を足した日数 (hourly のチェックはいつも前の日も読む。ADR 0147)。`signup_waf_risk` は `follow_days` − 1 日も足す。
 書かなければ 15d で、要る日数がそれより長ければ、その日数まで延ばす (延ばしたときは `config check` と doctor が、実際の日数と、決めたプロファイルと値を warn で出す)。残すのは「今日 − N 日」の日から。
 消した行の中身がファイルの空いた所に残らないように、SQLite は `secure_delete` で開く。クエリ A の時の部品 (`user_activity`。生の行に組が入る) は、設定から外したソースの分も同じ期限で消す
 (どれかのプロファイルの追いつきが読む日と、その前の 3 日は残す)。

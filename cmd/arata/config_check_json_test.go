@@ -194,17 +194,17 @@ checks:
 			found = &r
 		}
 	}
-	if found == nil || found.Status != "warn" || !strings.Contains(found.Message, "30d 残す (profile monthly: window 30d)") {
+	if found == nil || found.Status != "warn" || !strings.Contains(found.Message, "32d 残す (profile monthly: window 30d + ingest_delay 5m (31d) + previous day 1d)") {
 		t.Fatalf("%+v", found)
 	}
-	c.writeConfig(body("retention:\n  user_ip_days: 30d\n"))
+	c.writeConfig(body("retention:\n  user_ip_days: 32d\n"))
 	for _, r := range c.checkJSON(0).Rows {
 		if r.Item == "retention" {
 			t.Fatalf("書いた設定に出した: %+v", r)
 		}
 	}
-	c.writeConfig(body("retention:\n  user_ip_days: 29d\n"))
-	if out := c.checkJSON(2); out.OK || !strings.Contains(c.stdout.String(), "must be at least 30d (profile monthly: window 30d)") {
+	c.writeConfig(body("retention:\n  user_ip_days: 31d\n"))
+	if out := c.checkJSON(2); out.OK || !strings.Contains(c.stdout.String(), "must be at least 32d (profile monthly: window 30d + ingest_delay 5m (31d) + previous day 1d)") {
 		t.Fatalf("%+v", out)
 	}
 }

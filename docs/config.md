@@ -191,7 +191,7 @@
 | `retention.ip_list` | 期間 | 既定 `30d` | 怪しい IP の一覧。これより前の日の行は書くときに消す。ip_list.active より短くできない |
 | `retention.user_last_seen` | 期間 | 既定 `400d` | 利用者の最後の活動の日 (user_inactive_access の休眠の材料)。日の単位。dormant_days より短くできない |
 | `retention.ip_user_days` | 期間 | 既定 `15d` | IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠)。日の単位で 15d 以上 |
-| `retention.user_ip_days` | 期間 | 15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日、login_waf_risk は 1 日を足す) のほうが長ければ、その日数 | 利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131) |
+| `retention.user_ip_days` | 期間 | 15 日。プロファイルの window・max_catchup に最大の ingest_delay を足して日に切り上げ、前の日の 1 日を足した日数 (signup_waf_risk は follow_days − 1 日も足す)のほうが長ければ、その日数 | 利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131) |
 | `retention.suspension_open` | 期間 | 既定 `400d` | 解除されていない凍結の状態。日の単位。最後の動きがこれより古い行は消す |
 
 ## ip_list

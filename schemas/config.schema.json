@@ -3565,7 +3565,7 @@
         },
         "user_ip_days": {
           "description": "利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131)",
-          "x-arata-unset": "15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日、login_waf_risk は 1 日を足す) のほうが長ければ、その日数",
+          "x-arata-unset": "15 日。プロファイルの window・max_catchup に最大の ingest_delay を足して日に切り上げ、前の日の 1 日を足した日数 (signup_waf_risk は follow_days − 1 日も足す)のほうが長ければ、その日数",
           "anyOf": [
             {
               "type": "string",

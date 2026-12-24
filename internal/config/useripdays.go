@@ -29,6 +29,7 @@ var userIPReaders = map[string]func(Checks) bool{
 	"client_mismatch":      func(c Checks) bool { return len(c.ClientMismatch.Sources) > 0 && len(c.UserMultiSource.Sources) > 0 },
 	"signup_waf_risk":      func(c Checks) bool { return c.SignupWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
 	"login_waf_risk":       func(c Checks) bool { return c.LoginWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
+	"user_watch":           func(c Checks) bool { return c.UserWatch.CountsWAF() && len(c.SignupWAF.Sources) > 0 },
 }
 
 // lookbackDays は、窓が d の run の評価がさかのぼる日数 (d を日に切り上げたもの)。
@@ -36,10 +37,14 @@ func lookbackDays(d time.Duration) int { return int((d + 24*time.Hour - 1) / (24
 
 // UserIPNeed は、組を読むチェックの入ったプロファイルが要る日数の最大 (ADR 0131)。
 //
-// 日数は max(window, max_catchup) と、signup_waf_risk なら登録の後の動きを見る follow_days − 1 日、login_waf_risk なら前の日のログインの 1 日の和。
+// 日数は、max(window, max_catchup) に最大の ingest_delay (run の再走査の幅) を足して日に切り上げ、前の日の 1 日を足したもの。signup_waf_risk はさらに、
+// 登録の後の動きを見る follow_days − 1 日を足す。
+// 決定 (ADR 0147): 組を読むチェックはどれも hourly で、プロファイルの周期に依らず、再走査の始まりの日の前の日から読む (checks の hourlyDates)。
+// login_waf_risk の日をまたぐ結び (ADR 0140) が読む前の日はこの 1 日で、重ねない。
 // default-<周期> の書き方は、組を読むチェックを含むものとして数える (短く見積もらない)。
 func (c *Config) UserIPNeed() UserIPNeed {
 	var out UserIPNeed
+	delay := c.MaxIngestDelay()
 	for _, name := range c.ProfileNames() {
 		p, cs := c.Profiles[name], c.ChecksFor(name)
 		checks := make([]string, 0, len(userIPReaders))
@@ -54,14 +59,14 @@ func (c *Config) UserIPNeed() UserIPNeed {
 			if p.Window > span {
 				span, from = p.Window, "window"
 			}
-			n := UserIPNeed{Days: lookbackDays(span), Reason: fmt.Sprintf("profile %s: %s %dd", name, from, lookbackDays(span))}
+			reason := fmt.Sprintf("profile %s: %s %dd", name, from, lookbackDays(span))
+			if delay > 0 {
+				reason += fmt.Sprintf(" + ingest_delay %s (%dd)", shortDuration(delay), lookbackDays(span+delay))
+			}
+			n := UserIPNeed{Days: lookbackDays(span+delay) + 1, Reason: reason + " + previous day 1d"}
 			if follow := cs.SignupWAFRisk.FollowDays; k == "signup_waf_risk" && follow > 1 {
 				n.Days += follow - 1
 				n.Reason += fmt.Sprintf(" + signup_waf_risk.follow_days %d - 1", follow)
-			}
-			if k == "login_waf_risk" { // 窓が日をまたぐログインを見直すため、前の日から読む (ADR 0140)
-				n.Days++
-				n.Reason += " + login_waf_risk 1"
 			}
 			if n.Days > out.Days {
 				out = n
@@ -69,6 +74,18 @@ func (c *Config) UserIPNeed() UserIPNeed {
 		}
 	}
 	return out
+}
+
+// shortDuration は d の末尾の 0 の単位を省いた形 (5m0s → 5m、2h0m0s → 2h)。
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 func hasDefaultSet(checks []string) bool {
