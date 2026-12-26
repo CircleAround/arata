@@ -103,6 +103,12 @@ checks:
   - `login_waf_risk`: 新しい 2 種類を**読まない**。この 2 つは WAF の入口 (`waf_paths` の `account_change`・`withdraw`) で数えていて、両方で数えると二重になる
   - `user_multi_source`: `payout_change` をアカウントの変更として数える (`email_change` などと同じ)。`account_close` は変更でないので数えない
   - `contention` を書かない `user_inactive_access`: `payout_change` は `sensitive_after` と 0115 の対象になる。`account_close` は `sensitive_after` の書き込みの 1 つになる
+- **`user_inactive_access` の指摘を読むほかのチェック**は `signup_waf_risk` だけ (危ない登録の後の動きの印にして、medium を high に上げる)。件数の側に入った再設定は指摘にならないので、
+  そのままでは `contention` を書いただけでこの high が medium に下がる。`contention` を書いた設定では、**今までの見方 (contention だけを外した設定) の観測も後の動きの印に数える**
+  - 印は減らない。増えるのは、取り合いの見方で新しく指摘になった組だけ (指摘を読むので、high に上がる)
+  - 上がる時期だけが早くなる。指摘は前の run までに記録したものを読むので、次の run (重大度の下限のあるプロファイルでは次の日次の後) で high に上がる。今までの見方の観測はその run の中で読むので、待たずに上がる
+  - 送り元の組の記録が無い日は、重大度を変えずに `later_unknown_inactive` (日の一覧) に書く。読む日の範囲は登録・罠と同じで、`user_ip_days` の要る日数は増えない
+  - ほかのチェックの観測と、クエリ A から作るほかの日の値が、`contention` の有無で変わらないことをテストで固定する。例外は行の上限 (1 時間 10,000 行) に当たった時で、並びが違うので残る行が違う
 
 ## 検討した選択肢
 

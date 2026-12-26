@@ -536,3 +536,13 @@ func (rs *resetJudge) surges(ctx context.Context, q store.Query, al *allowlist.L
 	sort.Strings(notes)
 	return obs, notes, nil
 }
+
+// legacyInactive は、contention を書いた設定の、今までの見方 (contention だけを外したもの)。書いていなければ nil (ほかのチェックは finding を読むだけで足りる)。
+func legacyInactive(c config.Checks) *UserInactiveAccess {
+	if !c.UserInactiveAccess.Contention.Enabled() {
+		return nil
+	}
+	u := UserInactiveAccess{Config: c.UserInactiveAccess, Signup: c.SignupBurst, Multi: c.UserMultiSource}
+	u.Config.Contention = config.ResetContention{}
+	return &u
+}

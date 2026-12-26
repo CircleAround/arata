@@ -44,6 +44,12 @@ func (r *Registry) SetCloudRanges(t *ipranges.Table) {
 		c.Ranges = t
 		r.byName[c.Name()] = c
 	}
+	if c, ok := r.byName[wafSignupRiskName].(SignupWAFRisk); ok && c.Inactive != nil {
+		u := *c.Inactive // 今までの見方の評価にも同じ物を渡す (ADR 0150)
+		u.Ranges = t
+		c.Inactive = &u
+		r.byName[c.Name()] = c
+	}
 	if c, ok := r.byName[userMultiSourceName].(UserMultiSource); ok {
 		c.Ranges = t
 		r.byName[c.Name()] = c
@@ -66,6 +72,12 @@ func (r *Registry) SetCloudRanges(t *ipranges.Table) {
 func (r *Registry) SetIPList(l *config.IPList) {
 	if c, ok := r.byName[userInactiveAccessName].(UserInactiveAccess); ok {
 		c.IPList = l
+		r.byName[c.Name()] = c
+	}
+	if c, ok := r.byName[wafSignupRiskName].(SignupWAFRisk); ok && c.Inactive != nil {
+		u := *c.Inactive // 今までの見方の評価にも同じ物を渡す (ADR 0150)
+		u.IPList = l
+		c.Inactive = &u
 		r.byName[c.Name()] = c
 	}
 	if c, ok := r.byName[userMultiSourceName].(UserMultiSource); ok {
