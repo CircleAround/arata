@@ -104,7 +104,8 @@ var triageTable = map[string][]TriageRow{
 	// user_inactive_access (ADR 0098 の 2 節): critical は ack できない。medium (すべて拒まれた) は同じ日に通った要求が来れば critical に上がる。
 	// unknown_state (state の値ごと) は上がる余地が無いので ack できない (片付けは states か ignore_states に書いて resolve)。
 	// 印の組 (ADR 0107) の high も ack できない (high 以上の ack は止める。ADR 0068)。弱い印 1 つの medium は、同じ日に印が増えれば high に上がるので ack できる
-	"user_inactive_access": {row(false, noAck, Critical, High), keyRow(unknownStateKeyPrefix, noAck, Medium), row(true, withAck, Medium)},
+	// 急増 (reset_surge。ADR 0150) も medium のまま上がらない
+	"user_inactive_access": {row(false, noAck, Critical, High), keyRow(unknownStateKeyPrefix, noAck, Medium), keyRow(resetSurgeKeyPrefix, noAck, Medium), row(true, withAck, Medium)},
 	// user_multi_source (ADR 0099): high と critical の ack は止める (ADR 0068)。medium (組織と国で絞ったとき。ADR 0129) は、同じ日に海外・クラウドの窓が増えれば
 	// 同じ Key のまま high に上がるので ack できる
 	"user_multi_source": {row(false, noAck, Critical, High), row(true, withAck, Medium)},

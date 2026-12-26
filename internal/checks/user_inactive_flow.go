@@ -359,7 +359,7 @@ func (c UserInactiveAccess) afterResetData(v map[string]float64) (map[string]any
 }
 
 // afterKindLabels は after_reset の種類の、通知の言葉。
-var afterKindLabels = map[string]string{"outbound": "他人に届く書き込み", "email_change": "メールの変更", "password_change": "パスワードの変更", "link_change": "連携の付け外し", "account_update": "アカウントの情報の更新"} // #nosec G101 -- 入口の種類の名前と表示の言葉で、秘密の値ではない
+var afterKindLabels = map[string]string{"outbound": "他人に届く書き込み", "email_change": "メールの変更", "password_change": "パスワードの変更", "link_change": "連携の付け外し", "account_update": "アカウントの情報の更新", "payout_change": "お金の受け取り先の変更", "account_close": "退会"} // #nosec G101 -- 入口の種類の名前と表示の言葉で、秘密の値ではない
 
 // afterGroups は再設定の後のアカウントの変更の、まとまりごとの日の値 (inactive_signal_after_group) を、日 → 利用者 → 種類 → まとまり → 数で返す (ADR 0115)。
 func (c UserInactiveAccess) afterGroups(ctx context.Context, q store.Query, dates []string) (map[string]map[string]map[string]map[string]float64, error) {

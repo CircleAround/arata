@@ -14,6 +14,7 @@ import (
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/report/schema"
 	"github.com/CircleAround/arata/internal/store"
 )
 
@@ -83,21 +84,32 @@ func (c UserInactiveAccess) Evaluate(ctx context.Context, q store.Query, w colle
 // 決定 (ADR 0098 の 2 節・4 節): D (休眠) だけの利用者は報告せず、数を注記に出す (組み合わせを実データで見直す材料)。
 // D の分からない間 (user_last_seen の始まりの日から dormant_days が過ぎるまで) は、その日と残りの日数を、行の上限に当たった日はそのことを出す。
 func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
+	obs, notes, _, err := c.EvaluateWithResets(ctx, q, w, al)
+	return obs, notes, err
+}
+
+// EvaluateWithResets は EvaluateWithNotes と同じ観測と注記に、1 件ずつ出さなかった再設定の日ごとの数と一覧を添えて返す (ResetCounter。ADR 0150)。
+// 取り合いの見方 (contention) を選んでいなければ、数は nil。
+func (c UserInactiveAccess) EvaluateWithResets(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, []schema.ResetCount, error) {
 	// hourly はいつも前の日も評価する (ADR 0147)。注記は窓の日だけ (own)
 	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	obs, err := c.evaluate(ctx, q, dates)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	obs, combos, err := c.addSignals(ctx, q, w, al, dates, own, obs)
+	rs, err := c.newResetJudge(ctx, q, dates)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	obs, combos, err := c.addSignals(ctx, q, w, al, dates, own, obs, rs)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	if err := c.addSuspendedBy(ctx, q, obs); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	notes, err := c.notes(ctx, q, sortedMapKeys(own))
 	for _, src := range sortedMapKeys(combos) {
@@ -144,7 +156,14 @@ func (c UserInactiveAccess) EvaluateWithNotes(ctx context.Context, q store.Query
 	if len(c.Config.SuspectIPReasons) > 0 && c.IPList == nil {
 		notes = append(notes, "user_inactive_access: suspect_ip_reasons を書いたが ip_list が無いので、X に怪しい IP の一覧を使っていない")
 	}
-	return obs, notes, err
+	if err != nil || rs == nil {
+		return obs, notes, nil, err
+	}
+	surges, surgeNotes, err := rs.surges(ctx, q, al, sortedMapKeys(own))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return append(obs, surges...), append(notes, surgeNotes...), rs.counts(sortedMapKeys(own)), nil
 }
 
 // notes はソースごとの D の注記。

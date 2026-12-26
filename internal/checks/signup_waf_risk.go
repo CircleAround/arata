@@ -30,6 +30,8 @@ import (
 //   - 結べた → medium。登録の日から follow_days の間に、その利用者に後の動きの印があれば high (同じ Key のまま上がる)。
 //     印は trap_hit の当たり (trap_ip_ids。ID の <kind>: の後で比べる)・user_multi_source と user_inactive_access の finding (ストアの finding。
 //     前の run までに記録したもの)。client_mismatch と first_use は後の段 (ADR 0106 の追記)
+//   - 取り合いの見方 (user_inactive_access.contention。ADR 0150) を書いた設定では、件数の側に入って finding にならない再設定がある。後の動きの印まで
+//     減らさないように、今までの見方の観測も印に数える (Inactive)。読み切れない日は、重大度を変えずに later_unknown_inactive に書く
 //   - 後の動きで上がるように、評価する日の follow_days − 1 日前の登録から見直す
 //   - Key は <kind>:<id>|<登録の日>。allowlist の source_ips の送り元は結ばない (signup_burst と同じ)
 type SignupWAFRisk struct {
@@ -37,6 +39,8 @@ type SignupWAFRisk struct {
 	WAF    config.SignupWAF
 	// Signup は登録の行を数えるソース (signup_ids の無い日を見分けるのに使う。ADR 0131)。
 	Signup config.SignupBurst
+	// Inactive は、user_inactive_access の今までの見方 (contention を外した設定)。contention を書いた設定だけに入る (ADR 0150)。
+	Inactive *UserInactiveAccess
 }
 
 const wafSignupRiskName = "signup_waf_risk"
@@ -90,9 +94,22 @@ func (c SignupWAFRisk) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 	if err != nil {
 		return nil, err
 	}
+	if err := c.addLegacyInactive(ctx, q, w, al, first, later); err != nil {
+		return nil, err
+	}
 	trapUnknown, err := missingUserIPs(ctx, q, c.trapNeed(first, last))
 	if err != nil {
 		return nil, err
+	}
+	inactiveUnknown := map[string][]string{}
+	for i, n := range c.inactiveNeeds(first, last) {
+		days, err := missingUserIPs(ctx, q, n)
+		if err != nil {
+			return nil, err
+		}
+		for src, ds := range days {
+			inactiveUnknown[fmt.Sprint(i, src)] = ds
+		}
 	}
 	join := c.Config.JoinWindowDuration()
 	type match struct {
@@ -148,6 +165,10 @@ func (c SignupWAFRisk) Evaluate(ctx context.Context, q store.Query, w collect.Wi
 			o.Data["later_unknown"] = map[string]any{"check": trapHitName, "dates": days}
 			o.Summary += "。後の罠の当たり (trap_hit) は分からない (記録の無い日: " + strings.Join(days, ", ") + ")"
 		}
+		if days := unknownFollowDays(inactiveUnknown, mt.s.date, c.Config.FollowDays); len(days) > 0 && !slices.Contains(marks, userInactiveAccessName) {
+			o.Data["later_unknown_inactive"] = days
+			o.Summary += "。後の再設定・復帰 (user_inactive_access) は読み切れていない (送り元の記録の無い日: " + strings.Join(days, ", ") + ")"
+		}
 		obs = append(obs, o)
 	}
 	sort.Slice(obs, func(i, j int) bool { return obs[i].Key < obs[j].Key })
@@ -161,8 +182,38 @@ func (c SignupWAFRisk) UserIPNeeds(w collect.Window) []UserIPNeed {
 		return nil
 	}
 	first, last := addDays(dates[0], -(c.Config.FollowDays-1)), dates[len(dates)-1]
-	return []UserIPNeed{{From: record.KindHTTPSignup, Read: cwlogs.MetricSignupHours, Covers: c.Signup.CountsLines, First: first, Last: last,
-		Effect: "登録の成功と危険な作成の POST を結べず、指摘が出ない"}, c.trapNeed(first, last)}
+	return append([]UserIPNeed{{From: record.KindHTTPSignup, Read: cwlogs.MetricSignupHours, Covers: c.Signup.CountsLines, First: first, Last: last,
+		Effect: "登録の成功と危険な作成の POST を結べず、指摘が出ない"}, c.trapNeed(first, last)}, c.inactiveNeeds(first, last)...)
+}
+
+// inactiveNeeds は、今までの見方の評価が読む組 (contention を書いた設定だけ)。読む日は登録・罠と同じ範囲なので、要る日数 (config.UserIPNeed) は増えない。
+func (c SignupWAFRisk) inactiveNeeds(first, last string) []UserIPNeed {
+	if c.Inactive == nil {
+		return nil
+	}
+	const effect = "登録の後の再設定・復帰 (user_inactive_access の今までの見方) が分からず、high に上がるはずの指摘が medium のままのことがある"
+	return []UserIPNeed{
+		{From: record.KindHTTPUserActivity, Read: cwlogs.MetricActivityHours, Covers: c.Inactive.Config.Covers, First: first, Last: last, Effect: effect},
+		{From: record.KindHTTPSignup, Read: cwlogs.MetricSignupHours, Covers: c.Inactive.Signup.CountsLines, First: first, Last: last, Effect: effect}}
+}
+
+// addLegacyInactive は、first から窓の終わりまでを user_inactive_access の今までの見方で評価し、観測を後の動きの印に足す (contention を書いた設定だけ)。
+func (c SignupWAFRisk) addLegacyInactive(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List, first string, later laterIndex) error {
+	if c.Inactive == nil || c.Inactive.Disabled() != "" {
+		return nil
+	}
+	d, err := time.Parse(record.DateLayout, first)
+	if err != nil {
+		return err
+	}
+	obs, err := c.Inactive.Evaluate(ctx, q, collect.Window{From: d.AddDate(0, 0, 1), To: w.To}, al) // 窓の前の日 (first) から評価する (hourlyDates)
+	if err != nil {
+		return err
+	}
+	for _, o := range obs {
+		later.addKey(userInactiveAccessName, o.Key)
+	}
+	return nil
 }
 
 func (c SignupWAFRisk) trapNeed(first, last string) UserIPNeed {
@@ -304,22 +355,35 @@ func loadSignupIDs(ctx context.Context, q store.Query, from, to string) ([]signu
 	return out, nil
 }
 
-// loadLater は後の動きの印: 印の名前 → 利用者の ID (<kind>: の後) → 印のあった日。
-func (c SignupWAFRisk) loadLater(ctx context.Context, q store.Query, from, to string) (map[string]map[string][]string, error) {
-	out := map[string]map[string][]string{}
-	add := func(name, id, date string) {
-		if out[name] == nil {
-			out[name] = map[string][]string{}
-		}
-		out[name][id] = append(out[name][id], date)
+// laterIndex は後の動きの印: 印の名前 → 利用者の ID (<kind>: の後) → 印のあった日。
+type laterIndex map[string]map[string][]string
+
+func (l laterIndex) add(name, id, date string) {
+	if l[name] == nil {
+		l[name] = map[string][]string{}
 	}
+	l[name][id] = append(l[name][id], date)
+}
+
+// addKey は finding・観測の key (<kind>:<id>|<日>) を足す。利用者の形でない key は飛ばす。
+func (l laterIndex) addKey(name, key string) {
+	user, date, ok := cutLastSep(key, "|")
+	if !ok || !validUserKey(user) {
+		return
+	}
+	_, id, _ := strings.Cut(user, ":")
+	l.add(name, id, date)
+}
+
+func (c SignupWAFRisk) loadLater(ctx context.Context, q store.Query, from, to string) (laterIndex, error) {
+	out := laterIndex{}
 	ms, err := q.Metrics(ctx, store.MetricFilter{Metric: cwlogs.MetricTrapIPIDs, From: from, To: to})
 	if err != nil {
 		return nil, err
 	}
 	for _, m := range ms {
 		if _, id, ok := cutLastSep(m.Key, "|"); ok && id != "" {
-			add("trap_hit", id, m.Date)
+			out.add("trap_hit", id, m.Date)
 		}
 	}
 	for _, name := range []string{"user_inactive_access", "user_multi_source"} {
@@ -328,19 +392,14 @@ func (c SignupWAFRisk) loadLater(ctx context.Context, q store.Query, from, to st
 			return nil, err
 		}
 		for _, f := range fs {
-			user, date, ok := cutLastSep(f.Key, "|")
-			if !ok || !validUserKey(user) {
-				continue
-			}
-			_, id, _ := strings.Cut(user, ":")
-			add(name, id, date)
+			out.addKey(name, f.Key)
 		}
 	}
 	return out, nil
 }
 
 // laterMarks は登録 s の後の動きの印 (登録の日から follow 日の間。名前の順)。
-func laterMarks(later map[string]map[string][]string, s signupSeenID, follow int) []string {
+func laterMarks(later laterIndex, s signupSeenID, follow int) []string {
 	_, id, _ := strings.Cut(s.id, ":")
 	end := addDays(s.date, follow-1)
 	var out []string

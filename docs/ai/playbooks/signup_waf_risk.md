@@ -16,12 +16,13 @@ WAF のマネージドのルールグループ (ACFP) が危険のラベル (例
 - **high (後の動き)**: 登録の日から `follow_days` (既定 3) 日の間に、その利用者に次のどれかがあれば high。
   - trap_hit の当たり
   - user_multi_source の finding
-  - user_inactive_access の finding
+  - user_inactive_access の finding (`contention` を書いた設定では、件数の側に入った再設定も、今までの見方で指摘になる形なら数える。finding が無くても `later` に出る。ADR 0150)
 
   同じ Key のまま上がる。finding は前の run までに記録されたものを見るので、1 回遅れて上がることがある
 - data: `user`・`date`・`ip`・`signup_at`・`gap_seconds` (登録の時刻 − WAF の要求の分の頭。負は登録が先)・`labels`・`ja4`・`risky_posts`・`ambiguous`・`estimated`・
   `later` (後の動きの印)・`related` (後の動きのチェック)
-  `later_unknown` は、罠の当たりの記録が無い日 (期限を過ぎた・`rebuild --from-scratch` の後など)。重大度は medium のままで、「後の動きが無い」という意味ではない
+  `later_unknown` は、罠の当たりの記録が無い日 (期限を過ぎた・`rebuild --from-scratch` の後など)。重大度は medium のままで、「後の動きが無い」という意味ではない。
+  `later_unknown_inactive` は同じ意味で、user_inactive_access を読み切れていない日の一覧 (`contention` を書いた設定だけ)
 - **Web だけが見える**。アプリの登録はふつう ACFP の範囲の外で、ラベルが付かない
 - **ストアに残るもの**: この判定のために、signup の行で数えるソースのその日の登録の成功が、すべて日の値 `signup_ids` に残る。
   中身は利用者の ID・送り元・時刻で、1 日 5000 件まで。`retention.user_ip_days` (既定 15 日) で消え、原本 (raw) には書かない (ADR 0131)。`signup_waf_risk.labels` を書いたときだけ残す

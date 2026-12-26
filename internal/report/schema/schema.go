@@ -7,6 +7,8 @@ package schema
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -215,6 +217,55 @@ type Coverage struct {
 	// SourcesUnjudged は、走ったチェックが見るはずのソースのうち、設定のせいで判定できないもの (ADR 0135)。今は source_volume_drop だけで、
 	// 窓が 24h 以下のどのプロファイルも形式を読まないソース (日の行の数が残らない)。設定を直すまで毎回同じ。無ければ出さない。
 	SourcesUnjudged []SourceUnjudged `json:"sources_unjudged,omitempty"`
+	// Resets は、user_inactive_access の取り合いの見方 (contention。ADR 0150) で、1 件ずつの指摘にしなかった再設定の、日ごとの数と一覧。
+	// 選んでいない設定と、重大度の下限のあるプロファイル (hourly) では出さない (omitempty)。人が読む 1 行は notes に出る。
+	Resets []ResetCount `json:"resets,omitempty"`
+}
+
+// ResetCount は、1 日の再設定のあった利用者の数と、1 件ずつの指摘にしなかった利用者の一覧。
+type ResetCount struct {
+	Check string `json:"check"`
+	Date  string `json:"date"` // UTC、YYYY-MM-DD
+	// Users は再設定の成功のあった利用者の数、Reported はそのうち再設定の形で指摘にした数、Counted は残り (件数だけ)。
+	Users    int `json:"users"`
+	Reported int `json:"reported"`
+	Counted  int `json:"counted"`
+	// Marks は件数の側の利用者の印ごとの数 (1 人が複数の印を持てる)。NoLink・UpdateRepeat は、指摘にしたかによらないその日の数。
+	Marks        map[string]int `json:"marks"`
+	NoLink       int            `json:"no_link"`
+	UpdateRepeat int            `json:"update_repeat"`
+	// UnknownHours は、ログを読んだ時のうち、ログインの失敗と変更をこの見方で読めていない時の数 (設定を変える前に読んだ時など)。0 件ではなく「分からない」。
+	UnknownHours int `json:"unknown_hours"`
+	// Dropped は 1 日の上限を超えて見なかった利用者の数。
+	Dropped int `json:"dropped,omitempty"`
+	// List は件数の側の利用者 (ID の順)。
+	List []CountedReset `json:"list"`
+}
+
+// CountedReset は件数の側の利用者 1 人と、その印。
+type CountedReset struct {
+	User  string   `json:"user"`
+	Marks []string `json:"marks"`
+}
+
+// Summary は日次の 1 行。
+func (r ResetCount) Summary() string {
+	s := fmt.Sprintf("%s: %s の再設定 %d 人のうち、1 件ずつ出したのは %d 人、件数だけは %d 人", r.Check, r.Date, r.Users, r.Reported, r.Counted)
+	var parts []string
+	for _, k := range slices.Sorted(maps.Keys(r.Marks)) {
+		parts = append(parts, fmt.Sprintf("%s %d", k, r.Marks[k]))
+	}
+	if len(parts) > 0 {
+		s += " (印: " + strings.Join(parts, "、") + ")"
+	}
+	s += fmt.Sprintf("。リンクを開かない再設定 %d、更新の繰り返し %d", r.NoLink, r.UpdateRepeat)
+	if r.UnknownHours > 0 {
+		s += fmt.Sprintf("。%d 時間分は、ログインの失敗と変更を読んでいないので取り合いが分からない (0 件ではない)", r.UnknownHours)
+	}
+	if r.Dropped > 0 {
+		s += fmt.Sprintf("。上限を超えた %d 人は見ていない", r.Dropped)
+	}
+	return s
 }
 
 // SourceUnjudged は、チェック 1 つが判定できないソース 1 つと理由。

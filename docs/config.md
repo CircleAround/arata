@@ -649,7 +649,7 @@ user_inactive_access (有効でない利用者の身元で来た要求) の条�
 | `flow.link_window` | 期間 | window と同じ | 再設定の成功の前に request と link を遡って探す窓 (分の単位で window〜24h)。再設定トークンの有効時間に合わせる (ADR 0113) |
 | `flow.link_elsewhere_window` | 期間 | 見ない (no_link のまま) | 同じまとまりにリンクが無いとき、別のまとまりの申し込みとリンクの対を探す窓 (分の単位で 1m〜15m、link_window 以下)。見つかれば no_link の代わりに弱い link_elsewhere (ADR 0134) |
 | `flow.max_update_attempts` | 整数 (1〜100) | flow のほかの項目を書いたら誤り (必須) | 窓の中の update がこの数以上なら update_repeat (強い印) |
-| `after_reset` | 節 | 再設定の後の書き込みを数えない | 再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change・account_update ごとの [{ method, path }])。account_update は名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (アカウントの変更として扱う)。通った要求は印 sensitive_after (強い。本人の形の再設定なら弱い、ただし別のまとまりからのアカウントの変更は強いまま。ADR 0115)。件数と種類だけを data に出す。書いた種類だけ数える。PUT と PATCH の両方を受ける入口は methods: [PUT, PATCH]、/account.json も同じ処理に届くアプリ (Rails など) は any_extension: true を行に足す (例 { methods: [PUT, PATCH], path: /account, any_extension: true })。集計条件 (ADR 0107・0124) |
+| `after_reset` | 節 | 再設定の後の書き込みを数えない | 再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change・account_update・payout_change・account_close ごとの [{ method, path }])。account_update は名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (アカウントの変更として扱う)。通った要求は印 sensitive_after (強い。本人の形の再設定なら弱い、ただし別のまとまりからのアカウントの変更は強いまま。ADR 0115)。件数と種類だけを data に出す。書いた種類だけ数える。PUT と PATCH の両方を受ける入口は methods: [PUT, PATCH]、/account.json も同じ処理に届くアプリ (Rails など) は any_extension: true を行に足す (例 { methods: [PUT, PATCH], path: /account, any_extension: true })。集計条件 (ADR 0107・0124) |
 | `after_reset.outbound` | 節の並び (10 個まで) | この種類を数えない | 他人に届く書き込み (メッセージの送信など) の入口 |
 | `after_reset.outbound[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
 | `after_reset.outbound[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
@@ -675,10 +675,27 @@ user_inactive_access (有効でない利用者の身元で来た要求) の条�
 | `after_reset.account_update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
 | `after_reset.account_update[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
 | `after_reset.account_update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
+| `after_reset.payout_change` | 節の並び (10 個まで) | この種類を数えない | お金の受け取り先 (振込先の口座など) の変更の入口。アカウントの変更として扱う (ADR 0150) |
+| `after_reset.payout_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `after_reset.payout_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
+| `after_reset.payout_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `after_reset.payout_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
+| `after_reset.account_close` | 節の並び (10 個まで) | この種類を数えない | 退会 (アカウントを閉じる手続き) の入口。アカウントの変更とは別に扱う (ADR 0150) |
+| `after_reset.account_close[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
+| `after_reset.account_close[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
+| `after_reset.account_close[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `after_reset.account_close[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
 | `relogin` | 節 | 入り直しの後も下げない (critical のまま) | 自動でロックされた本人が、ロック中に外部の ID の連携で入り直した後の通った要求を、critical から medium に下げる条件 (例 { states: [locked], via: [oauth], window: 1h })。同じ利用者・同じ IP の auth の成功の後 window の中だけ。via は oauth だけ。前の 24h に after_reset.link_change の要求があれば下げないので、link_change も書く。空なら下げない。集計条件 (ADR 0123) |
 | `relogin.states` | 文字列 (形 `^[a-z_]{1,32}$`) の並び | relogin のほかの項目を書いたら誤り (必須) | 下げてよい状態 (例 [locked])。user_inactive_access.states に書いたもの |
 | `relogin.via` | `oauth` の並び | relogin のほかの項目を書いたら誤り (必須) | 入り直しと認めるログインの手段。oauth だけ |
 | `relogin.window` | 期間 | relogin のほかの項目を書いたら誤り (必須) | ログインの成功の後、入り直しの後と数える窓 (分の単位で 5m〜24h) |
+| `contention` | 節 | 再設定を印の強弱で見る (今までの見方) | 再設定の成功の後 24 時間を、アカウントの取り合い (別の場所からの、同じ利用者のログインの失敗か別の再設定) と、別の場所からのアカウントの変更で見る (例 { ipv4_prefix: 16, ipv6_prefix: 48, surge_baseline_days: 7, surge_min_baseline_days: 5, surge_factor: 3, surge_min: 5 })。取り合いと変更か退会、または別の場所からの変更で high、取り合いと送信だけで medium。ほかの再設定は 1 件ずつ出さず、日次の coverage に件数と一覧を出す。after_reset にアカウントの変更の入口が 1 つは要る。書かなければ今までの見方。集計条件 (ADR 0150) |
+| `contention.ipv4_prefix` | 整数 (8〜32) | contention のほかの項目を書いたら誤り (必須) | 別の場所とみなす IPv4 のまとまりの長さ (例 16。16 なら /16 が違えば別の場所) |
+| `contention.ipv6_prefix` | 整数 (16〜64) | contention のほかの項目を書いたら誤り (必須) | 別の場所とみなす IPv6 のまとまりの長さ (例 48。32 にすると粗くなる) |
+| `contention.surge_baseline_days` | 整数 (1〜14) | contention のほかの項目を書いたら誤り (必須) | no_link・update_repeat の数を比べる過去の日数 (例 7) |
+| `contention.surge_min_baseline_days` | 整数 (1〜14) | contention のほかの項目を書いたら誤り (必須) | 比べるのに要る、全部の時を読めた過去の日数 (例 5)。足りない間は知らせず、分からないと注記する |
+| `contention.surge_factor` | 整数 (1〜100) | contention のほかの項目を書いたら誤り (必須) | 過去の日の最大のこの倍以上で medium を 1 件出す (例 3) |
+| `contention.surge_min` | 整数 (1〜100000) | contention のほかの項目を書いたら誤り (必須) | 急増とみなす数の下限 (例 5) |
 
 ## user_multi_source
 

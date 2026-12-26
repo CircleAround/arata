@@ -45,9 +45,9 @@ func TestActivityQueryLengthCombinations(t *testing.T) {
 		{2, 3, true, true}:  true,  // :id の正規表現を短くした (endpoint.go の idSegment) ので、:id を含む after_reset を 3 つまで書ける
 		{4, 4, true, true}:  false, // 罠と凍結を読むと、after_reset を 4 つ書いた時点で超える
 		{4, 4, true, false}: true,
-		{config.MaxPassedExempt, config.MaxAfterResetEndpoints, true, true}: false, // 上限の数を全部書くと超える
+		{config.MaxPassedExempt, config.MaxResetEndpoints, true, true}: false, // 上限の数を全部書くと超える
 	}
-	for _, ex := range [][2]int{{0, 0}, {2, 2}, {2, 3}, {4, 4}, {6, 6}, {config.MaxPassedExempt, config.MaxAfterResetEndpoints}} {
+	for _, ex := range [][2]int{{0, 0}, {2, 2}, {2, 3}, {4, 4}, {6, 6}, {config.MaxPassedExempt, config.MaxResetEndpoints}} {
 		for _, lines := range [][2]bool{{false, false}, {true, false}, {true, true}} {
 			c := combo{ex[0], ex[1], lines[0], lines[1]}
 			col := build(c)

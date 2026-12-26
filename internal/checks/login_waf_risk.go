@@ -38,6 +38,10 @@ type LoginWAFRisk struct {
 
 const loginWAFRiskName = "login_waf_risk"
 
+// loginAfterKinds は、後の動きとして読む after_reset の種類。
+// 決定 (ADR 0150): 口座の変更 (payout_change) と退会 (account_close) は読まない。この 2 つは WAF の入口 (waf_paths) で数えていて、両方で数えると二重になる
+var loginAfterKinds = []string{"outbound", "email_change", "password_change", "link_change", "account_update"}
+
 // 後の動きの印 (data の later。この順)。
 const (
 	laterEmailChange    = "email_change"
@@ -353,7 +357,7 @@ func (c LoginWAFRisk) severity(marks map[string]bool) Severity {
 // unknownKinds は、数えていない後の動きの種類 (after_reset に書いていない。WAF で数える account_update は除く)。
 func (c LoginWAFRisk) unknownKinds(r *loginResult) []string {
 	var out []string
-	for _, k := range config.AfterResetKinds {
+	for _, k := range loginAfterKinds {
 		if (r.kindsUnknown || len(c.After.Endpoints(k)) == 0) && (k != "account_update" || len(c.Config.WAFPaths.AccountUpdate) == 0) {
 			out = append(out, k)
 		}
@@ -397,7 +401,7 @@ func (c LoginWAFRisk) observe(key string, r *loginResult) Observation {
 	unknown := map[string]any{}
 	if ks := c.unknownKinds(r); len(ks) > 0 {
 		unknown["kinds"] = ks
-		if len(ks) >= len(config.AfterResetKinds)-1 {
+		if len(ks) >= len(loginAfterKinds)-1 {
 			summary += "。後の書き込みは分からない (user_inactive_access.after_reset で数えていない)"
 		}
 	}
@@ -464,7 +468,7 @@ func (c LoginWAFRisk) load(ctx context.Context, q store.Query, first, last strin
 		}},
 		{cwlogs.MetricLoginWrites, first, next, c.Activity, func(m record.Metric) {
 			ks := strings.Split(m.Key, "|")
-			if len(ks) != 5 || !validUserKey(ks[0]) || ks[1] != "-" && !canonicalIP(ks[1]) || !slices.Contains(config.AfterResetKinds, ks[2]) || !countOK(m.Value) {
+			if len(ks) != 5 || !validUserKey(ks[0]) || ks[1] != "-" && !canonicalIP(ks[1]) || !slices.Contains(loginAfterKinds, ks[2]) || !countOK(m.Value) {
 				return
 			}
 			from, ok := keyMinute(ks[3], m.Date)

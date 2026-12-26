@@ -281,8 +281,15 @@ func TestUserInactiveAccessFlow(t *testing.T) {
 	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+many+"]\n")); err == nil || !strings.Contains(err.Error(), "at most") {
 		t.Errorf("入口の数の上限: %v", err)
 	}
-	split := "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }, { method: POST, path: /e }, { method: POST, path: /f }]\n" +
-		"      link_change: [{ method: DELETE, path: /a }, { method: DELETE, path: /b }, { method: DELETE, path: /c }, { method: DELETE, path: /d }, { method: DELETE, path: /e }]\n"
+	row := func(method string, n int) string {
+		var l []string
+		for i := 0; i < n; i++ {
+			l = append(l, "{ method: "+method+", path: /m"+strings.Repeat("x", i)+" }")
+		}
+		return "[" + strings.Join(l, ", ") + "]\n"
+	}
+	// 種類ごとの上限 (10) に収まっても、合計の上限 (16) を超えれば断る
+	split := "    after_reset:\n      outbound: " + row("POST", MaxResetEndpoints) + "      link_change: " + row("DELETE", MaxAfterResetEndpoints-MaxResetEndpoints+1)
 	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+split)); err == nil || !strings.Contains(err.Error(), "in all") {
 		t.Errorf("種類をまたいだ合計の上限: %v", err)
 	}
@@ -385,10 +392,10 @@ func TestUserInactiveAccessFlowLinkElsewhereWindow(t *testing.T) {
 // after_reset.account_update (ADR 0107 の追記): 1 つの入口で名前・メール・パスワードなどをまとめて更新するアプリの、項目を問わない種類。
 // アカウントの変更として扱い、種類の並びの最後に足す (既存の順は変えない)。合計の上限にも数える。パスは架空。
 func TestUserInactiveAccessAfterResetAccountUpdate(t *testing.T) {
-	if got := strings.Join(AfterResetKinds, ","); got != "outbound,email_change,password_change,link_change,account_update" {
+	if got := strings.Join(AfterResetKinds, ","); got != "outbound,email_change,password_change,link_change,account_update,payout_change,account_close" {
 		t.Fatalf("AfterResetKinds (既存の順のまま最後に足す): %s", got)
 	}
-	if got := strings.Join(AccountChangeKinds, ","); got != "email_change,password_change,link_change,account_update" {
+	if got := strings.Join(AccountChangeKinds, ","); got != "email_change,password_change,link_change,account_update,payout_change" {
 		t.Fatalf("AccountChangeKinds: %s", got)
 	}
 	src := railsRequest + actorStateBlock
@@ -415,8 +422,8 @@ func TestUserInactiveAccessAfterResetAccountUpdate(t *testing.T) {
 	for _, c := range []struct{ name, checks, want string }{
 		{"同じ入口を email_change と account_update に", "    after_reset:\n      email_change: [{ method: PUT, path: /account }]\n      account_update: [{ method: PUT, path: /account }]\n", "both email_change and account_update"},
 		{"account_update の method", "    after_reset:\n      account_update: [{ method: put, path: /account }]\n", `after_reset: account_update[0]: method "put"`},
-		{"account_update も合計の上限に数える", "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }, { method: POST, path: /e }]\n" +
-			"      account_update: [{ method: PUT, path: /a }, { method: PUT, path: /b }, { method: PUT, path: /c }, { method: PUT, path: /d }, { method: PUT, path: /e }, { method: PUT, path: /f }]\n", "in all"},
+		{"account_update も合計の上限に数える", "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }, { method: POST, path: /e }, { method: POST, path: /f }, { method: POST, path: /g }, { method: POST, path: /h }, { method: POST, path: /i }]\n" +
+			"      account_update: [{ method: PUT, path: /a }, { method: PUT, path: /b }, { method: PUT, path: /c }, { method: PUT, path: /d }, { method: PUT, path: /e }, { method: PUT, path: /f }, { method: PUT, path: /g }, { method: PUT, path: /h }]\n", "in all"},
 	} {
 		_, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+c.checks))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

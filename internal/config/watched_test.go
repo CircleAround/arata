@@ -40,7 +40,7 @@ func TestWatchedEndpoints(t *testing.T) {
 
 	// 上限は行で数える (メソッドの数では増えない)
 	var rows []string
-	for i := 0; i < MaxAfterResetEndpoints; i++ {
+	for i := 0; i < MaxResetEndpoints; i++ {
 		rows = append(rows, "{ methods: [PUT, PATCH, POST], path: /m"+strings.Repeat("x", i)+" }")
 	}
 	if _, err := load(src, email(strings.Join(rows, ", "))); err != nil {

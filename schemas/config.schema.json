@@ -436,6 +436,30 @@
             "$ref": "#/$defs/Endpoint"
           },
           "maxItems": 10
+        },
+        "payout_change": {
+          "description": "お金の受け取り先 (振込先の口座など) の変更の入口。アカウントの変更として扱う (ADR 0150)",
+          "x-arata-unset": "この種類を数えない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Endpoint"
+          },
+          "maxItems": 10
+        },
+        "account_close": {
+          "description": "退会 (アカウントを閉じる手続き) の入口。アカウントの変更とは別に扱う (ADR 0150)",
+          "x-arata-unset": "この種類を数えない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Endpoint"
+          },
+          "maxItems": 10
         }
       },
       "additionalProperties": false
@@ -3344,6 +3368,99 @@
       ],
       "additionalProperties": false
     },
+    "ResetContention": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "ipv4_prefix": {
+          "description": "別の場所とみなす IPv4 のまとまりの長さ (例 16。16 なら /16 が違えば別の場所)",
+          "x-arata-unset": "contention のほかの項目を書いたら誤り (必須)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 8,
+              "maximum": 32
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "ipv6_prefix": {
+          "description": "別の場所とみなす IPv6 のまとまりの長さ (例 48。32 にすると粗くなる)",
+          "x-arata-unset": "contention のほかの項目を書いたら誤り (必須)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 64
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "surge_baseline_days": {
+          "description": "no_link・update_repeat の数を比べる過去の日数 (例 7)",
+          "x-arata-unset": "contention のほかの項目を書いたら誤り (必須)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 14
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "surge_min_baseline_days": {
+          "description": "比べるのに要る、全部の時を読めた過去の日数 (例 5)。足りない間は知らせず、分からないと注記する",
+          "x-arata-unset": "contention のほかの項目を書いたら誤り (必須)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 14
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "surge_factor": {
+          "description": "過去の日の最大のこの倍以上で medium を 1 件出す (例 3)",
+          "x-arata-unset": "contention のほかの項目を書いたら誤り (必須)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "surge_min": {
+          "description": "急増とみなす数の下限 (例 5)",
+          "x-arata-unset": "contention のほかの項目を書いたら誤り (必須)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "ResetFlow": {
       "type": [
         "object",
@@ -5182,7 +5299,7 @@
           "$ref": "#/$defs/ResetFlow"
         },
         "after_reset": {
-          "description": "再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change・account_update ごとの [{ method, path }])。account_update は名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (アカウントの変更として扱う)。通った要求は印 sensitive_after (強い。本人の形の再設定なら弱い、ただし別のまとまりからのアカウントの変更は強いまま。ADR 0115)。件数と種類だけを data に出す。書いた種類だけ数える。PUT と PATCH の両方を受ける入口は methods: [PUT, PATCH]、/account.json も同じ処理に届くアプリ (Rails など) は any_extension: true を行に足す (例 { methods: [PUT, PATCH], path: /account, any_extension: true })。集計条件 (ADR 0107・0124)",
+          "description": "再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change・account_update・payout_change・account_close ごとの [{ method, path }])。account_update は名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (アカウントの変更として扱う)。通った要求は印 sensitive_after (強い。本人の形の再設定なら弱い、ただし別のまとまりからのアカウントの変更は強いまま。ADR 0115)。件数と種類だけを data に出す。書いた種類だけ数える。PUT と PATCH の両方を受ける入口は methods: [PUT, PATCH]、/account.json も同じ処理に届くアプリ (Rails など) は any_extension: true を行に足す (例 { methods: [PUT, PATCH], path: /account, any_extension: true })。集計条件 (ADR 0107・0124)",
           "x-arata-unset": "再設定の後の書き込みを数えない",
           "$ref": "#/$defs/AfterReset"
         },
@@ -5190,6 +5307,11 @@
           "description": "自動でロックされた本人が、ロック中に外部の ID の連携で入り直した後の通った要求を、critical から medium に下げる条件 (例 { states: [locked], via: [oauth], window: 1h })。同じ利用者・同じ IP の auth の成功の後 window の中だけ。via は oauth だけ。前の 24h に after_reset.link_change の要求があれば下げないので、link_change も書く。空なら下げない。集計条件 (ADR 0123)",
           "x-arata-unset": "入り直しの後も下げない (critical のまま)",
           "$ref": "#/$defs/Relogin"
+        },
+        "contention": {
+          "description": "再設定の成功の後 24 時間を、アカウントの取り合い (別の場所からの、同じ利用者のログインの失敗か別の再設定) と、別の場所からのアカウントの変更で見る (例 { ipv4_prefix: 16, ipv6_prefix: 48, surge_baseline_days: 7, surge_min_baseline_days: 5, surge_factor: 3, surge_min: 5 })。取り合いと変更か退会、または別の場所からの変更で high、取り合いと送信だけで medium。ほかの再設定は 1 件ずつ出さず、日次の coverage に件数と一覧を出す。after_reset にアカウントの変更の入口が 1 つは要る。書かなければ今までの見方。集計条件 (ADR 0150)",
+          "x-arata-unset": "再設定を印の強弱で見る (今までの見方)",
+          "$ref": "#/$defs/ResetContention"
         }
       },
       "additionalProperties": false

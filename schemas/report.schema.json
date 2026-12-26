@@ -227,6 +227,24 @@
         "message"
       ]
     },
+    "CountedReset": {
+      "type": "object",
+      "properties": {
+        "user": {
+          "type": "string"
+        },
+        "marks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "user",
+        "marks"
+      ]
+    },
     "Coverage": {
       "type": "object",
       "properties": {
@@ -294,6 +312,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/SourceUnjudged"
+          }
+        },
+        "resets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResetCount"
           }
         }
       },
@@ -745,6 +769,62 @@
         "starts",
         "request_id_reused",
         "starts_untagged"
+      ]
+    },
+    "ResetCount": {
+      "type": "object",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "users": {
+          "type": "integer"
+        },
+        "reported": {
+          "type": "integer"
+        },
+        "counted": {
+          "type": "integer"
+        },
+        "marks": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "no_link": {
+          "type": "integer"
+        },
+        "update_repeat": {
+          "type": "integer"
+        },
+        "unknown_hours": {
+          "type": "integer"
+        },
+        "dropped": {
+          "type": "integer"
+        },
+        "list": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CountedReset"
+          }
+        }
+      },
+      "required": [
+        "check",
+        "date",
+        "users",
+        "reported",
+        "counted",
+        "marks",
+        "no_link",
+        "update_repeat",
+        "unknown_hours",
+        "list"
       ]
     },
     "ResetFlowCoverage": {
