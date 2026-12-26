@@ -2,8 +2,8 @@ package cwlogs
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"fmt"
+	"hash/fnv"
 	"math"
 	"net/netip"
 	"sort"
@@ -47,7 +47,7 @@ const activityContentionRead = "a_ct_read"
 // maxResetEvents は利用者ごと・種類ごとに残す出来事の数。別の場所の物から残すので、多数の送り元からの失敗で変更や再設定を押し出せない。
 const maxResetEvents = 64
 
-// contentionReadMark は、読んだときの after_reset の入口の短いハッシュ。
+// contentionReadMark は、読んだときの after_reset の入口の短いハッシュ (設定が変わったかを見分ける印で、秘密を守るものではない)。
 func contentionReadMark(a config.AfterReset) string {
 	var l []string
 	for _, k := range a.Kinds() {
@@ -58,8 +58,9 @@ func contentionReadMark(a config.AfterReset) string {
 		}
 	}
 	sort.Strings(l)
-	sum := sha256.Sum256([]byte(strings.Join(l, "\n")))
-	return hex.EncodeToString(sum[:4])
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.Join(l, "\n")))
+	return fmt.Sprintf("%08x", h.Sum32())
 }
 
 // contention はこのソースで、再設定を取り合いで見るか。

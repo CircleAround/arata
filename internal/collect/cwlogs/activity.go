@@ -338,10 +338,10 @@ func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.Af
 		if !after.IsZero() {
 			b.WriteString("\n| parse a_ms /" + writes + "/")
 			aggs = append(aggs, "count(a_w) as "+activityWrites)
-			passed := afterPassed
+			passed := statusMethodExpr
 			if contention {
 				passed = "a_pm"
-				b.WriteString("\n| fields concat(" + afterPassed + ") as a_pm")
+				b.WriteString("\n| fields concat(" + statusMethodExpr + ") as a_pm")
 			}
 			for i, kind := range after.Kinds() {
 				b.WriteString(afterLines(kind, after.Endpoints(kind), col, passed, contention, i))
@@ -401,8 +401,8 @@ func afterMark(kind string, i int) string { return "ar_" + kind + "_" + fmt.Spri
 // notNonePattern は none でない ID (値の形は 1 段目の parse が確かめている)。
 const notNonePattern = `(?:\S{1,3}|\S{5,}|[^n]\S{3}|n[^o]\S\S|no[^n]\S|non[^e])`
 
-// afterPassed は「通った数字か -」とメソッド (種類の印の頭)。取り合いの見方では 1 つの列にして種類の間で共有する。
-const afterPassed = `coalesce(a_ok, a_pr, "-"), " ", coalesce(method, "")`
+// statusMethodExpr は「通った数字か -」とメソッド (種類の印の頭)。取り合いの見方では 1 つの列にして種類の間で共有する。
+const statusMethodExpr = `coalesce(a_ok, a_pr, "-"), " ", coalesce(method, "")`
 
 // afterLines は、2 段目で種類 kind の入口に当たって通った要求に印を付ける行 (exemptLines と同じ形。state は見ない)。
 // 入口は config.MaxResetEndpoints (10) までなので、内側の concat の引数は上限に収まる。
