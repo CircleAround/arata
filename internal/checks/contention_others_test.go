@@ -82,7 +82,7 @@ func runAll(t *testing.T, st *store.Dir, c config.Checks) map[string][]string {
 // seedWeakReset は、弱い印 1 つの再設定 (今までの見方で medium。印は再設定の送り元がクラウド) と、取り合いの見方で読む出来事 (再設定だけ) を置く。
 func seedWeakReset(m metricSeed, user string) {
 	putCand(m, contDay, user, "R", contAt(3, 0), "", "reset", "192.0.2.10", "use", "192.0.2.10")
-	putEvents(m, contDay, user, rev{"reset", contAt(3, 0), "192.0.0.0/16"})
+	putEvents(m, contDay, user, rev{"reset", contAt(3, 0), away})
 }
 
 // putRecorded は、送り元の組を記録した印 (ADR 0131) を置く。
@@ -104,7 +104,7 @@ func seedAll(t *testing.T, st *store.Dir) {
 	// 再設定: 今までの見方で medium・high、取り合いで high、どちらでもない
 	seedWeakReset(m, "user:1")
 	putCand(m, contDay, "user:2", "R", contAt(4, 0), "", "reset", "192.0.2.150", "use", "192.0.2.150") // 強い印 (waf_block)
-	putEvents(m, contDay, "user:2", rev{"reset", contAt(4, 0), "192.0.0.0/16"})
+	putEvents(m, contDay, "user:2", rev{"reset", contAt(4, 0), away})
 	putCand(m, contDay, "user:3", "R+D", contAt(5, 0), "2026-05-01", "reset", "192.0.2.220", "use", "192.0.2.221")
 	putEvents(m, contDay, "user:3", rev{"reset", contAt(5, 0), home}, rev{"fail", contAt(6, 0), away}, rev{"email_change", contAt(6, 5), home})
 	putAfter(m, contDay, "user:3", map[string]float64{"email_change": 1})
