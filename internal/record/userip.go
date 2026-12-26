@@ -7,7 +7,7 @@ package record
 // (足し忘れは internal/collect/cwlogs のテストが落とす)。
 var userIPMetrics = []string{
 	"multi_source_ips", "multi_source_ip_requests", "multi_source_ip_passed",
-	"inactive_first", "inactive_signal_ips", "inactive_signal_ip_wide", "inactive_signal_after_group",
+	"inactive_first", "inactive_signal_ips", "inactive_signal_ip_wide", "inactive_signal_after_group", "inactive_reset_events",
 	"signup_window_ids", "signup_window_use", "signup_ids",
 	"trap_ip_ids",
 	"login_ids", "login_writes", "login_waf_path_users",

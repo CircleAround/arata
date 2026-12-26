@@ -210,12 +210,16 @@ var evidenceSpecs = map[string]evidenceSpec{
 		addSet(e, "reasons", evStrings(d["reasons"])...)
 	}},
 	// state・印 (R・N・D・X・S)・送り元・X の理由。通ったか (すべて拒まれた 0 / 通った 1。ADR 0098)
-	"user_inactive_access": {names: []string{"states", "signals", "sources", "x_reasons", "passed"}, extra: func(d map[string]any, e *Evidence) {
+	"user_inactive_access": {names: []string{"states", "signals", "sources", "x_reasons", "shapes", "passed"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "states", evStrings(d["states"])...)
 		addSet(e, "states", evStr(d, "state"))
 		addSet(e, "signals", evStrings(d["signals"])...)
 		addSet(e, "sources", evStr(d, "first_ip"), evStr(d, "reset_ip"), evStr(d, "use_ip"))
 		addSet(e, "x_reasons", evStrings(d["x_reasons"])...)
+		// 取り合いの見方の形 (ADR 0150)。同じ重さのまま別の形が足されたら、片付けた後でも知らせ直す
+		if ct, ok := d["contention"].(map[string]any); ok {
+			addSet(e, "shapes", evStrings(ct["shapes"])...)
+		}
 		if n, ok := evNum(d["passed"]); ok {
 			setLevel(e, "passed", min(n, 1))
 		}

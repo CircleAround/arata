@@ -218,7 +218,7 @@ func judge(ctx context.Context, cfg *config.Config, deps Deps, now time.Time, di
 		if err != nil {
 			return nil, err
 		}
-		out.coverage = append(out.coverage, ev.ChecksRun, ev.ChecksSkipped, ev.CoverageNotes, ev.Inputs, ev.Proposals, ev.Deferred)
+		out.coverage = append(out.coverage, ev.ChecksRun, ev.ChecksSkipped, ev.CoverageNotes, ev.Resets, ev.Inputs, ev.Proposals, ev.Deferred)
 		for _, n := range ev.ChecksRun {
 			if out.findings[n] == nil {
 				out.findings[n] = map[string]string{}

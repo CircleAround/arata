@@ -816,6 +816,11 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   決定 (ADR 0134): `flow.link_elsewhere_window` (1m〜15m、`link_window` 以下。書かなければ見ない) を書くと、同じまとまりにリンクが無い再設定で、[再設定の分 − 窓, 再設定の分] の中に別のまとまりのリンクがあり、
   その分以前の窓の中に再設定かそのリンクと同じまとまりからの申し込みがあれば、`no_link` (強い) の代わりに `link_elsewhere` (弱い) にする。本人の形は no のまま (X を下げない)。`request_elsewhere` は重ねない。
   data の `flow` に数・窓・秒 (`link_elsewhere`・`link_elsewhere_window`・`link_elsewhere_lag_seconds`) を足し、指摘の文に「リンクは別の送り元で開かれている」と秒を出す。別のまとまりの送り元は出さない。材料は `reset_flow_steps` だけでクエリは変わらない
+  決定 (ADR 0150): `contention` (`ipv4_prefix`・`ipv6_prefix`・`surge_*`。全部必須。書かなければ今までの見方で、A の文・日の値・指摘は変わらない) を書くと、R の重さを出来事で決める。
+  再設定の成功ごとに、取り合い (別の場所からの、後 24h のログインの失敗か、前後 24h の別の再設定) とアカウントの変更か退会で high、別の場所からの変更で high、取り合いと `outbound` だけで medium。匿名の出口と `reset_many` は 0107 のまま。
+  ほかは 1 件ずつ出さず、下限の無いプロファイルの `coverage.resets` と coverage.notes に出す。`no_link`・`update_repeat` は過去の日の最大との比べで急増だけ medium (`reset_surge=<印>|<日>`)。
+  A に失敗の相手の列 `a_fid` を足し、意味の同じ短い形にする (`activity_compact.go`)。日の値は `inactive_reset_events` (key = `<kind>:<id>|<種類>|<最初の秒>|<最後の秒>|<まとまり>`。`user_ip_metrics`。IP は書かない)・`inactive_reset_read_hours`
+  (この見方で読めた時の数。足りない分は「分からない」)・`inactive_reset_dropped`。`after_reset` に `payout_change` (アカウントの変更) と `account_close` (変更とは別) を足し、合計の上限は 16、種類ごとは 10。`login_waf_risk` はこの 2 つを読まない (WAF の入口で数える)
   決定 (coverage): `coverage.formats[].reset_flow` に段ごとの要求の数 (`steps`)・日の数・時の数・残さなかった数、`coverage.formats[].after_reset` に数えた利用者の数・書き込みの和・種類ごとの和を出す
   (この run が日の値を作り直した日の和。送り元・時刻・利用者の ID は出さない。解釈率を測ったソースだけ。init は足さずに最後の日の分を残す)。監査のリポジトリの user-coverage の段が数だけを出す`client_mismatch` との重なりは次の段。
   決定 (ADR 0124): 当たると重くなる側 (`after_reset` と `flow.update`) の行には、`methods` (5 個まで。`method` とどちらか 1 つ) と `any_extension: true` を書ける。`any_extension` の行は、パスの印の最後の区間の後ろに `(?:\.[^\/.?#]+)?` を足し、
@@ -2045,7 +2050,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | endpoint_denied_spike | event | `<ソース>:<束>\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | 材料は 2-18 の日の値。日をまたぐ一続きは最初の窓の日の Key。超えた印は日の値から日の順に作り直す (finding・片付けに依らない。`retention.metrics` は 2 × `baseline_days` + 2 日以上を config check が確かめる)。件数だけの medium は同じ Key のまま high に上がる |
 | endpoint_error_spike | event | `<ソース>:<束>\|<日>`、まとめは `<ソース>:*\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | endpoint_denied_spike と同じ部品 (`internal/checks/endpoint_spike.go`)。まとめた窓に入った束の、その窓に続く (始まりの差が 60 分以内の) 窓と、同じ日の日の判定も、まとめに入れる |
 | dest_fanout | event | `<ip>\|<日>`、`group=<まとまり>\|<日>` | 重大度 + 理由 (`reasons`。数は入れない) | 材料は 2-19 の日の値。複数のソースは足さずに大きい方。`source_ips` は対象外。決定: まとまりの Key は `via=`・`ja4=` と同じ `<種類>=` の形にする (片付けの表の Key の接頭辞に `\|` を書けないため)。同じ日の同じ送り元の signup_burst と `related` で指し合う。IP の medium は同じ日に `high_dests` に届けば同じ Key のまま high に上がる |
-| user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
+| user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>`、`reset_surge=<印>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
 | user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば (N だけの high に、同じ日の後の変更が重なったときも) 同じ Key のまま critical に上がる。会社と国で絞った medium も、同じ日に重い窓が加われば同じ Key のまま high に上がる (ADR 0129) |
 | trap_hit | event | `ip\|<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-14 の日の値。複数のソースは足す。`source_ips` は対象外、`shared_sources` は数えて印を付ける。同じ /24・/48 の別の送り元の当たりを `related`・`same_prefix_ips` で指す。record の後に lock が来れば同じ Key のまま high に上がる。証拠の集合 (`names`・`kinds`・`results`・`ids`) を data に置く (ADR 0106 の 6 節) |
 | account_suspension | event | `spike\|<種類>\|<日>`、`api_key\|<鍵の ID>\|<日>` | 重大度だけ (数は入れない) | 材料は 2-16 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める)。証拠は時 (`hours`) と、API の鍵の日の数の段 (`count`) |

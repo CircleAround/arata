@@ -949,6 +949,7 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			c.LastSeenRetentionDays = int(e.cfg.Retention.UserLastSeen / (24 * time.Hour))
 			// 再設定の後のアカウントの変更の送り元のまとまり (ADR 0115)。チェックが再設定の送り元に使うのと同じ表で中継を引く
 			c.SourceGroup = e.ranges.SourceGroup
+			c.GroupWith = e.ranges.GroupWith
 		}
 		if e.cfg.Checks.UserMultiSource.Covers(src.ID) {
 			// IP ごとの利用者の数 (ADR 0099 の 7 節)。user_multi_source の止める案の巻き添えの根拠
@@ -1048,6 +1049,8 @@ type EvalResult struct {
 	Proposals []schema.Proposal
 	// CoverageNotes はチェックが返した注記 (判定しなかった記録など。checks.Noter)。report.json の coverage.notes に出す。
 	CoverageNotes []string
+	// Resets は 1 件ずつの指摘にしなかった再設定の数 (checks.ResetCounter)。report.json の coverage.resets に出す。
+	Resets        []schema.ResetCount
 	ChecksRun     []string
 	ChecksSkipped []report.SkippedCheck
 	// Inputs は走ったチェックのうち材料を数えられるものの材料の数 (ADR 0118 の 2 節。report.json の coverage.inputs)。
@@ -1121,6 +1124,18 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 			var props []schema.Proposal
 			props, obs, err = p.Propose(ctx, q, w)
 			res.Proposals = append(res.Proposals, props...)
+		} else if n, ok := c.(checks.ResetCounter); ok {
+			var notes []string
+			var resets []schema.ResetCount
+			obs, notes, resets, err = n.EvaluateWithResets(ctx, q, w, e.al)
+			res.CoverageNotes = append(res.CoverageNotes, notes...)
+			// 決定 (ADR 0150): 件数の側は日次に出す。重大度の下限のあるプロファイル (hourly) は、下限より下の観測と同じく次の下限なしの run に任せる
+			if prof.MinSeverity == "" {
+				res.Resets = append(res.Resets, resets...)
+				for _, r := range resets {
+					res.CoverageNotes = append(res.CoverageNotes, r.Summary())
+				}
+			}
 		} else if n, ok := c.(checks.Noter); ok {
 			var notes []string
 			obs, notes, err = n.EvaluateWithNotes(ctx, q, w, e.al)
@@ -1876,6 +1891,7 @@ func (e *Engine) buildReport(profileName, runID string, w collect.Window, now ti
 	// 決定 (ADR 0055): チェックが判定しなかった記録 (以前の版で集めた記録など) は、黙って捨てずに coverage.notes に出す
 	rep.Coverage.Notes = append(rep.Coverage.Notes, ev.CoverageNotes...)
 	rep.Coverage.SourcesUnjudged = ev.SourcesUnjudged
+	rep.Coverage.Resets = ev.Resets
 	rep.Coverage.IPRanges = e.ipRangesSources()
 	rep.Coverage.IPOrgs = IPOrgsSources(e.orgs)
 	return rep

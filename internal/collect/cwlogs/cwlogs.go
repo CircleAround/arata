@@ -122,6 +122,8 @@ type Collector struct {
 	// SourceGroup は送り元のまとまり (ADR 0115。再設定の後のアカウントの変更の日の値の key)。engine が ip_ranges の表から渡す。
 	// nil なら中継を引かない (IPv4 は /24、IPv6 は /64)。チェックの側は同じ表で再設定の送り元のまとまりを決めるので、渡さないと中継の再設定は別のまとまりに見える (強いまま。安全側)
 	SourceGroup func(netip.Addr) string
+	// GroupWith は長さを選べるまとまり (ADR 0150 の「別の場所」)。engine が ip_ranges の表から渡す。nil なら中継を引かない。
+	GroupWith func(ip netip.Addr, v4, v6 int) string
 	// DeniedSource は束の拒否の送り元の数え方 (ADR 0112 の 4 節): allowlist の source_ips は ok = false (数えない)、shared_sources は
 	// その範囲を 1 つの送り元として返す。nil なら IP そのもの。日の値に IP を残さないので収集の側で当てる (denied.go)。
 	DeniedSource func(ip string, at time.Time) (key string, ok bool)

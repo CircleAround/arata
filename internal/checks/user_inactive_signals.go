@@ -224,7 +224,8 @@ type xSource struct {
 
 // addSignals は R・N・D の候補に X を足し、報告する組の観測を obs に足す (同じ利用者・同じ日の S にはまとめる)。
 // 返す combos はソース → X を足した組 → 窓の中の日の和 (coverage.notes)。数えるのは own の日だけ (hourly が足した前の日は数えない。ADR 0147)。
-func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List, dates []string, own map[string]bool, obs []Observation) ([]Observation, map[string]map[string]float64, error) {
+// rs は取り合いの見方 (ADR 0150) の判定の途中 (選んでいなければ nil。今までの見方)。
+func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List, dates []string, own map[string]bool, obs []Observation, rs *resetJudge) ([]Observation, map[string]map[string]float64, error) {
 	cands, resetMany, err := c.candidates(ctx, q, dates)
 	if err != nil {
 		return nil, nil, err
@@ -382,16 +383,8 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 				}
 				owner = ownerShapeUnknown
 				if flowIn != nil {
-					rip, rat := earliestIP(v.ips["reset"])
-					addr, _ := netip.ParseAddr(rip)
 					maxU := c.Config.Flow.MaxUpdateAttempts
-					r := flowIn.evalFlow(addr, time.Unix(int64(rat), 0), c.Config.Flow.WindowDuration(), c.Config.Flow.LinkWindowDuration(), c.Ranges)
-					flowIn.linkElsewhere(&r, time.Unix(int64(rat), 0), c.Config.Flow.LinkElsewhereWindowDuration(), c.Ranges)
-					if al != nil {
-						if _, ok := al.SharedSource(rip, time.Unix(int64(rat), 0).UTC()); ok {
-							r.shared = true
-						}
-					}
+					r := c.flowOf(flowIn, v, al)
 					fm := flowMarks(r, maxU)
 					// 印にしない別の送り元からの申し込み (ADR 0119)。本人の形の条件 2 は満たさないまま (ownerShape は r で決める)
 					unmarked := requestElsewhereUnmarked(r)
@@ -441,6 +434,15 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 			var rSev, sev Severity
 			if flags["R"] {
 				rSev = resetSeverity(rMarks)
+			}
+			if rs != nil && flags["R"] {
+				// 取り合いの見方 (ADR 0150): R の重さは出来事で決める。匿名の出口と reset_many の組だけ、今までの重さのまま残す
+				rs.legacy(date, user, marks, x)
+				if len(anon) == 0 && !hasReason(x, xResetMany) {
+					rSev = ""
+				} else if rSev != "" {
+					rs.kept[date+"|"+user] = true
+				}
 			}
 			sev = rSev
 			if flags["N"] && flags["D"] && marks[markX] != "" {
@@ -498,6 +500,9 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 			obs = append(obs, o)
 		}
 	}
+	if rs != nil {
+		obs = rs.apply(obs, byKey)
+	}
 	// related: 作られた ID が同じ日の signup_burst の送り元のもの
 	for i, o := range obs {
 		user, _ := o.Data["user"].(string)
@@ -517,6 +522,31 @@ func (c UserInactiveAccess) addSignals(ctx context.Context, q store.Query, w col
 		}
 	}
 	return obs, combos, nil
+}
+
+// flowOf は候補 v の (いちばん早い) 再設定の流れの形。
+func (c UserInactiveAccess) flowOf(in *flowInput, v *signalCandidate, al *allowlist.List) flowResult {
+	rip, rat := earliestIP(v.ips["reset"])
+	addr, _ := netip.ParseAddr(rip)
+	at := time.Unix(int64(rat), 0)
+	r := in.evalFlow(addr, at, c.Config.Flow.WindowDuration(), c.Config.Flow.LinkWindowDuration(), c.Ranges)
+	in.linkElsewhere(&r, at, c.Config.Flow.LinkElsewhereWindowDuration(), c.Ranges)
+	if al != nil {
+		if _, ok := al.SharedSource(rip, at.UTC()); ok {
+			r.shared = true
+		}
+	}
+	return r
+}
+
+// hasReason は X の理由 (送り元 → 理由) に reason があるか。
+func hasReason(x map[string][]string, reason string) bool {
+	for _, l := range x {
+		if slices.Contains(l, reason) {
+			return true
+		}
+	}
+	return false
 }
 
 // marksNotePrefix は combos の中で、報告した組の印ごとの数を表す key の頭 (EvaluateWithNotes が別の注記に分ける)。

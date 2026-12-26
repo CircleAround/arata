@@ -46,6 +46,8 @@ type Profile struct {
 	siblings []string
 	// streamAxis は解釈率のクエリの集計の軸に印 (StreamField) を足すか (marked が作ったプロファイルだけ)。
 	streamAxis bool
+	// compact は 1 段目の印を短い形で書くか (クエリ A の取り合いの見方だけ。ADR 0150)。
+	compact bool
 }
 
 // Has は前処理が正規化フィールド name を作るか。

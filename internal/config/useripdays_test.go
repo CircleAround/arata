@@ -23,6 +23,14 @@ func TestUserIPNeed(t *testing.T) {
 		c.Checks.SignupWAFRisk.Labels = []string{"awswaf:managed:aws:acfp:example"}
 		c.Checks.SignupWAFRisk.FollowDays = follow
 	}
+	surge := func(c *Config, days int, flow bool) {
+		u := &c.Checks.UserInactiveAccess
+		u.Sources, u.Contention = []string{"web"}, ResetContention{IPv4Prefix: 16, IPv6Prefix: 48, SurgeBaselineDays: days, SurgeMinBaselineDays: 1, SurgeFactor: 3, SurgeMin: 5}
+		if flow {
+			u.Flow = ResetFlow{Sources: []string{"web"}}
+		}
+		c.Profiles["hourly"] = Profile{Window: time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"user_inactive_access"}}
+	}
 	watch := func(c *Config, waf bool) {
 		c.Checks.UserWatch.Users = []UserWatchUser{{User: "admin:1001", MaxRequests: 100}}
 		if waf {
@@ -42,6 +50,10 @@ func TestUserIPNeed(t *testing.T) {
 		{"follow_days 8 (ちょうど 15 日)", func(c *Config) { enable(c, 8) }, 15, 15, ""},
 		{"follow_days 9 (15 日を超える)", func(c *Config) { enable(c, 9) }, 16, 16, "follow_days 9 - 1"},
 		{"follow_days 14", func(c *Config) { enable(c, 14) }, 21, 21, "profile hourly: max_catchup 7d + previous day 1d + signup_waf_risk.follow_days 14 - 1"},
+		// 取り合いの見方 (ADR 0150) は、窓の日から急増の過去の日数だけ遡る (前の日の 1 日と重なる)
+		{"contention の急増 (ちょうど 15 日)", func(c *Config) { surge(c, 8, true) }, 15, 15, ""},
+		{"contention の急増 (15 日を超える)", func(c *Config) { surge(c, 14, true) }, 21, 21, "previous day 1d + user_inactive_access.contention.surge_baseline_days 14 - 1"},
+		{"contention だけで flow が無ければ数え直さない", func(c *Config) { surge(c, 14, false) }, 8, 15, ""},
 		{"長い窓", func(c *Config) {
 			c.Profiles["monthly"] = Profile{Window: 30 * 24 * time.Hour, MaxCatchup: DefaultMaxCatchup, Checks: []string{"trap_hit"}}
 		}, 31, 31, "profile monthly: window 30d + previous day 1d"},

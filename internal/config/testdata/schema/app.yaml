@@ -87,7 +87,8 @@ checks:
     anonymous: true
     passed_exempt: [{ states: [suspended], method: GET, path: /help }]
     flow: { sources: [app], request: [{ method: POST, path: /password }], link: [{ method: GET, path: /password/edit }], update: [{ methods: [PUT, PATCH], path: /password, any_extension: true }], window: 15m, link_window: 1h, link_elsewhere_window: 5m, max_update_attempts: 3 }
-    after_reset: { outbound: [{ method: POST, path: /messages }], email_change: [{ method: PUT, path: /email }], password_change: [{ method: PUT, path: /settings/password }], link_change: [{ method: POST, path: /links }], account_update: [{ method: PUT, path: /account }] }
+    after_reset: { outbound: [{ method: POST, path: /messages }], email_change: [{ method: PUT, path: /email }], password_change: [{ method: PUT, path: /settings/password }], link_change: [{ method: POST, path: /links }], account_update: [{ method: PUT, path: /account }], payout_change: [{ method: PUT, path: /account/payout }], account_close: [{ method: POST, path: /account/close }] }
+    contention: { ipv4_prefix: 16, ipv6_prefix: 48, surge_baseline_days: 7, surge_min_baseline_days: 5, surge_factor: 3, surge_min: 5 }
     relogin: { states: [locked], via: [oauth], window: 1h }
   user_multi_source: { sources: [app], high_wide: 5, critical_wide: 4, new_within: 24h, relay_ranges: true, high_countries: 3, high_orgs: 8, high_hosting: true, origin_max_age: 62d }
   trap_hit: { sources: [app], names: [admin_link], waf_paths: [/trap] }
