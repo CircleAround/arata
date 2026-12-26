@@ -176,7 +176,8 @@ func (c *Collector) readContention(spans []store.PartSpan) map[string]resetHisto
 		if h := users[r.fail]; h != nil && r.fail != "" {
 			h.add(ResetEventFail, group(r.ip), r, r.n)
 		}
-		if h := users[r.user]; h != nil && r.user != "" {
+		// 再設定の要求と登録の要求は、利用に数えない (signalInput.add と同じ)。再設定の入口が after_reset の種類にも当たる設定で、再設定そのものを変更にしないため
+		if h := users[r.user]; h != nil && r.user != "" && r.authVia != "reset" && r.signup == "" {
 			for k, n := range r.after {
 				h.add(k, group(r.ip), r, n)
 			}

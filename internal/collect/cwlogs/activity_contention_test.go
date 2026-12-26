@@ -234,11 +234,16 @@ func TestActivityQueryContentionKeepsResets(t *testing.T) {
 // contentionRun は、ログ → A → 部品 → 日の値を通し、10-21 の出来事を「種類 まとまり HH:MM:SS 数」で返す。
 func contentionRun(t *testing.T, ev []cwlogstest.Event, now time.Time, parts *memParts) map[string]float64 {
 	t.Helper()
+	return contentionRunWith(t, contentionChecks(), ev, now, parts)
+}
+
+func contentionRunWith(t *testing.T, checks config.Checks, ev []cwlogstest.Event, now time.Time, parts *memParts) map[string]float64 {
+	t.Helper()
 	sim := &cwlogstest.Sim{Events: ev}
 	f := &cwlogstest.Fake{}
 	f.On("as "+activityHits, sim.Response(nil))
 	src := signalSource()
-	col, err := New(src, contentionChecks(), f)
+	col, err := New(src, checks, f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,6 +259,27 @@ func contentionRun(t *testing.T, ev []cwlogstest.Event, now time.Time, parts *me
 		t.Fatal(err)
 	}
 	return sink.metrics()
+}
+
+// 再設定の入口が after_reset のアカウントの変更にも当たる設定: 再設定の要求そのもの (と登録の要求) は変更に数えない。別の要求の変更は数える。
+func TestCollectContentionResetIsNotAChange(t *testing.T) {
+	c := contentionChecks()
+	c.UserInactiveAccess.AfterReset.PasswordChange = []config.Endpoint{{Method: "PUT", Path: "/password/reset"}, {Method: "PUT", Path: "/settings/password"}}
+	var ev []cwlogstest.Event
+	add := func(at time.Time, i int, uri, ip string, lines ...string) {
+		ev = append(ev, userReq(at, rid(i), "PUT", uri, ip, 302, append(lines, "actor kind=user id=70")...)...)
+	}
+	add(day21(2, 0, 0), 1, "/password/reset", "172.20.100.30", "auth result=success kind=user id=70 via=reset")
+	add(day21(3, 0, 0), 2, "/password/reset", "192.168.2.1", "auth result=success kind=user id=70 via=reset")
+	add(day21(4, 0, 0), 3, "/settings/password", "192.168.2.1", "signup result=success kind=user id=70 via=form") // 登録の要求 (今までの見方と同じく利用に数えない)
+	want := "user:70 reset 172.20.0.0/16 21T02:00:00 1\nuser:70 reset 192.168.0.0/16 21T03:00:00 1"
+	if got := strings.Join(resetEventsOf(contentionRunWith(t, c, ev, activityNow, &memParts{}), "2026-10-21"), "\n"); got != want {
+		t.Fatalf("再設定・登録の要求を変更に数えた:\n%s", got)
+	}
+	add(day21(5, 0, 0), 4, "/settings/password", "192.168.2.1")
+	if got := strings.Join(resetEventsOf(contentionRunWith(t, c, ev, activityNow, &memParts{}), "2026-10-21"), "\n"); got != "user:70 password_change 192.168.0.0/16 21T05:00:00 1\n"+want {
+		t.Fatalf("本当の変更:\n%s", got)
+	}
 }
 
 func resetEventsOf(m map[string]float64, date string) []string {

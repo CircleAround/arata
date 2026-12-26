@@ -340,3 +340,56 @@ func TestUserInactiveAccessContention(t *testing.T) {
 		}
 	}
 }
+
+// 再設定の入口が password_change にも書いてある設定 (ADR 0150): 再設定の要求そのものは変更に数えず、取り合いだけ・2 回目の再設定だけなら件数の側。
+// 本当の変更が重なれば high。値はすべて架空。
+func TestUserInactiveAccessContentionResetIsNotAChange(t *testing.T) {
+	src := strings.Replace(activitySource, "      signup:\n", `      auth:
+        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?$'
+      signup:
+`, 1)
+	profiles := activityProfiles + "    after_reset:\n      password_change: [{ method: PUT, path: /password/reset }, { method: PUT, path: /settings/password }]\n" +
+		"    contention: { ipv4_prefix: 16, ipv6_prefix: 48, surge_baseline_days: 7, surge_min_baseline_days: 5, surge_factor: 3, surge_min: 5 }\n"
+	row := func(m int, ip string, kv ...string) map[string]string {
+		return cwlogstest.Rows(append([]string{"t", "2026-10-21 02:00:00.000", "a_t", ms(2, m), "a_t2", ms(2, m), "ip", ip, "a_n", "1"}, kv...)...)
+	}
+	change := []string{"user_kind", "user", "user_id", "70", "a_n_ok", "1", "a_n_w", "1", "a_n_password_change", "1"}
+	reset := append([]string{"a_akind", "user", "a_aid", "70", "a_avia", "reset"}, change...)
+	first := row(10, "192.0.2.220", reset...)
+	fail, second := row(20, "198.51.100.9", "a_fid", "user 70", "a_n_f", "1"), row(20, "198.51.100.9", reset...)
+	real := row(30, "192.0.2.220", change...)
+	for _, c := range []struct {
+		name string
+		rows []map[string]string
+		high bool
+	}{
+		{"再設定と、別の場所からの失敗だけ", []map[string]string{first, fail}, false},
+		{"別の場所からの 2 回目の再設定だけ", []map[string]string{first, second}, false},
+		{"失敗に本当の変更が重なる", []map[string]string{first, fail, real}, true},
+		{"2 回目の再設定に本当の変更が重なる", []map[string]string{first, second, real}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarnessWith(t, src, profiles)
+			h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "1", "rl_user_lines", "1", "rl_kind_user", "1000")))
+			h.logs.On("as a_n,", cwlogstest.Response{Rows: c.rows})
+			r, err := h.open(t).Run(context.Background(), "sdaily")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sev := ""
+			for _, f := range r.Report.Findings.New {
+				if f.Key == "user:70|2026-10-21" {
+					sev = f.Severity
+				}
+			}
+			if want := map[bool]string{true: "high", false: ""}[c.high]; sev != want {
+				t.Fatalf("%q, want %q", sev, want)
+			}
+			for _, n := range r.Report.Coverage.Resets {
+				if n.Date == "2026-10-21" && (n.Users != 1 || (n.Counted == 1) == c.high) {
+					t.Fatalf("%+v", n)
+				}
+			}
+		})
+	}
+}
