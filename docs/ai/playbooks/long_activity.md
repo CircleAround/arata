@@ -28,6 +28,18 @@
 - 稼働した (利用者, 時) の組が 1 日に 5,000 を超えると、書き込みの少ない組を残さない (注記する)
 - `long_activity` を設定に書く前に読んだ時は、数えていない (読み直さない)
 
+### 送り元の単位 (`subjects: [ip]`。ADR 0154。write_repeat も同じ)
+
+- `subjects` に `ip` を書くと、**利用者の番号の無い書き込み**を、送り元ごとに同じ線で数える (long_activity は通った書き込みだけ、write_repeat はステータスの無い要求も)。
+  書かなければ利用者だけ (`[user]`)。番号のある要求は、送り元では数えない。利用者の番号と IP の組は作らない
+- finding は `subject: ip` と `ip` を持ち、`user` は無い。Key は `<ソース>|ip:<送り元>|<連続の始まりの時>`。IPv6 は /64 (例 `2001:db8:1:2::/64`)
+- IP の付いた値 (`long_activity_ip_hour`・`write_repeat_ip_hour`) は期限のある表にだけ置く。連続の始まりをさかのぼるのは 7 日まで (超える連続は始まりを切り、Key が日ごとに変わる)
+- allowlist の `source_ips` の送り元は数えない。`shared_sources` (人の多い送信元) は、long_activity は知らせず数を `coverage.notes` に出し、write_repeat は下限を `high_count` に上げて medium より上げない
+- long_activity の `endpoints` の行に書けるのは `exclude` だけで、送り元の単位にだけ効く (`[{ use: payment_notify, exclude: true }]`)。**外のサービスからの通知の受け口 (webhook)** は、
+  番号が無く休みなく届くので、ここで外す。write_repeat は `ip` を選んでいない口・除外した口を、IP の付いた値にも残さない
+- **ログの源ごとにメソッドの見え方が違う** (フォームの `_method` の PUT・DELETE は、手前のログでは POST に見える)。口の定義は、読むソースのログで見えるメソッドで書く
+- 利用者を読まないソース・`yields: http_user_activity` の書き方と限界 (解釈率を測らない。`arata doctor` で確かめる) は `arata help ai playbook write_repeat` の「設定の書き方」
+
 ## まず確かめること
 
 1. `by_hour` を見る。夜中も含めて毎時ほぼ同じ数が続くなら、機械の操作の形。数が大きく上下し、食事や睡眠の時間に当たる所だけ少ないなら、人の作業が長引いた形

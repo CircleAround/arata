@@ -4503,7 +4503,7 @@
           "$ref": "#/$defs/text"
         },
         "yields": {
-          "description": "ソースが出す記録の種類 (ソースが何を出せるか)。検査の名前は書かない。どの検査が読むかは、検査の sources で決まる。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)。http_user_activity なら、利用者を読まないソースの、番号の無い書き込みの集計 (write_repeat・long_activity の subjects: [ip]) だけを出す (ADR 0154。ほかの検査はこのソースを読まない)",
+          "description": "ソースが出す記録の種類 (ソースが何を出せるか)。検査の名前は書かない。どの検査が読むかは、検査の sources で決まる。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)。http_user_activity なら、利用者を読まないソースの、番号の無い書き込みの集計 (write_repeat・long_activity の subjects: [ip]) だけを出す (ADR 0154。ほかの検査はこのソースを読まない。解釈率は測らないので、ログの形が変わって読めなくなると 0 件に見える。形は arata doctor で確かめる)",
           "x-arata-unset": "形式が出す種類の 1 つ目 (request_lines は http_access)",
           "anyOf": [
             {

@@ -88,10 +88,24 @@ func (c *Config) checkSources() []CheckSources {
 			signup = append(signup, id)
 		}
 	}
+	// login_waf_risk は、signup_waf のソース (WAF のログ) と、利用者の要求を読むソース (クエリ A) を読む。waf_collateral は時の単位で読む WAF のログ
+	loginWAF := entry{check: "login_waf_risk"}
+	if ch.LoginWAFRisk.Enabled() {
+		loginWAF.ids, loginWAF.auto = slices.Clone(ch.SignupWAF.Sources), true
+		for _, s := range c.Sources {
+			if ch.ActivitySource(s.ID) && !slices.Contains(loginWAF.ids, s.ID) {
+				loginWAF.ids = append(loginWAF.ids, s.ID)
+			}
+		}
+	}
+	collateral := entry{check: "waf_collateral"}
+	if ch.WAFCollateral.Enabled() {
+		collateral.ids, collateral.auto = c.HourlyWAFSources(), true
+	}
 	out := []CheckSources{}
 	for _, e := range []entry{abuse, {"endpoint_denied_spike", ch.EndpointDeniedSpike.Sources, false}, {"endpoint_error_spike", errorSpike, false},
 		{"write_repeat", ch.WriteRepeat.Sources, false}, {"long_activity", ch.LongActivity.Sources, false}, {"signup_burst", signup, false},
-		{"signup_waf", ch.SignupWAF.Sources, false}, login, {"user_inactive_access", ch.UserInactiveAccess.Sources, false}, watch} {
+		{"signup_waf", ch.SignupWAF.Sources, false}, login, loginWAF, collateral, {"user_inactive_access", ch.UserInactiveAccess.Sources, false}, watch} {
 		if len(e.ids) == 0 {
 			continue
 		}

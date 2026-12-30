@@ -10,6 +10,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/allowlist"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
 )
 
@@ -349,4 +350,36 @@ func FuzzWriteSubjectsEvaluate(f *testing.F) {
 			}
 		}
 	})
+}
+
+// 設定から読む単位 (Rules を渡さない。engine が組む形): 行の subjects がその口の単位を決め、行に無い口は検査の subjects。
+// 単位を選んでいない口は、その単位の日の値があっても知らせない。除外した口は、どの単位でも知らせない。
+func TestWriteSubjectsFromConfig(t *testing.T) {
+	c := writeRepeatCheck()
+	c.Config.Subjects = []string{WriteSubjectUser}
+	c.Config.Overrides = []config.WriteRepeatOverride{
+		{Path: "/webhooks/pay", Methods: []string{"POST"}, Exclude: true},
+		{Path: "/login", Methods: []string{"POST"}, Subjects: []string{WriteSubjectIP}},
+	}
+	m := metricSeed{newStore(t), t}
+	m.wsHistory(wsLogin, 30)
+	m.wrHistory(wrPay, 30)
+	m.wsHour(wsIP, wsLogin, 300, 1)              // 行が ip を選んだ口 → 送り元で見る
+	m.wrHour("user:301", wsLogin, 300, 1)        // 同じ口の利用者の値は見ない (行は ip だけ)
+	m.wrHour("user:300", wrPay, 120, 1)          // 行に無い口は、検査の単位 (user)
+	m.wsHour("198.51.100.61", wrPay, 900, 1)     // 検査の単位に ip は無い
+	m.wsHour("198.51.100.62", wsWebhook, 900, 1) // 除外した口
+	m.wrHour("user:302", wsWebhook, 900, 1)      // 除外した口 (利用者も)
+	got, _ := runWriteSubjects(t, m, c, nil)
+	if want := wsOne(wsIP, wsLogin) + "=high\n" + wrOne("user:300", wrPay) + "=medium"; wsKeys(got) != want {
+		t.Fatalf("\n%s\n期待\n%s", wsKeys(got), want)
+	}
+	// 設定に単位を書かなければ、利用者だけ
+	c.Config.Subjects, c.Config.Overrides = nil, nil
+	got, _ = runWriteSubjects(t, m, c, nil)
+	for k := range got {
+		if strings.Contains(k, "|ip") {
+			t.Fatalf("単位を書いていないのに、送り元の finding が出た: %s", k)
+		}
+	}
 }

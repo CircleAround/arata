@@ -564,6 +564,10 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	if d.cfg.Checks.UserInactiveAccess.Covers(src.ID) || d.cfg.Checks.UserMultiSource.Covers(src.ID) || d.cfg.Checks.TrapHit.Covers(src.ID) || d.cfg.Checks.SignupBurst.CountsLines(src.ID) {
 		d.partCost(src, "activity_cost", "user_activity (user_inactive_access・user_multi_source・trap_hit・signup_burst の signup の行)", record.KindHTTPUserActivity, record.KindHTTPSignup)
 	}
+	// write_ip (ADR 0154): 利用者を読まないソースの、番号の無い書き込みを送り元で数える 1 本。時の単位で続きから読む
+	if d.cfg.Checks.WriteIPSource(src) {
+		d.partCost(src, "write_ip_cost", "write_ip (write_repeat・long_activity の subjects: [ip]。番号の無い書き込み)", record.KindHTTPUserActivity)
+	}
 	// client_mix (client_mismatch。ADR 0100 の 7 節): wafv2 のソースの 5 本目のクエリ。時の単位で続きから読む
 	if prof.Yields == record.KindWAFAction && d.cfg.Checks.ClientMismatch.Covers(src.ID) && len(d.cfg.Checks.ClientMismatch.Families) > 0 {
 		d.partCost(src, "client_cost", "client_mix (client_mismatch)", record.KindWAFClient)

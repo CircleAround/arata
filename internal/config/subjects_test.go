@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -128,4 +130,64 @@ func TestWriteSubjectsNoUserSource(t *testing.T) {
 			t.Errorf("%s: got %v, want %q", name, err, tc.want)
 		}
 	}
+}
+
+// 数える単位と口の行は、利用者のファイルから読む値 (ADR 0041)。読み込みが通した設定は、次の規則を守る:
+// 単位は user・ip だけで空でも重なりでもない / 除外の行は単位を持たない / long_activity の行は除外だけで、ip を選んだときだけ /
+// 送り元で数える口は、除外していず、ip を選んだ口だけ。
+func FuzzWriteSubjects(f *testing.F) {
+	f.Add("[user, ip]", "[{ use: hook, exclude: true }, { use: cart, subjects: [ip], min_count: 50 }]", "[ip]", "[{ use: hook, exclude: true }]")
+	f.Add("[ip]", "[cart]", "[user]", "[]")
+	f.Add("[]", "[{ use: cart, subjects: [] }]", "[ip, ip]", "[cart]")
+	f.Add("[host]", "[{ use: cart, exclude: true, subjects: [ip] }]", "user", "[{ use: hook }]")
+	f.Add("~", "[{ use: [cart, hook], subjects: [user, ip] }]", "[user, ip]", "[{ use: [cart, hook], exclude: true }]")
+	f.Fuzz(func(t *testing.T, subjects, rows, longSubjects, longRows string) {
+		if len(subjects)+len(rows)+len(longSubjects)+len(longRows) > 2000 || strings.ContainsAny(subjects+rows+longSubjects+longRows, "\n\r") {
+			return
+		}
+		body := eps(subjectDefs) + loginSources(loginUserRegex) + watchBase +
+			"  write_repeat: { sources: [app], subjects: " + subjects + ", endpoints: " + rows + " }\n" +
+			"  long_activity: { subjects: " + longSubjects + ", endpoints: " + longRows + " }\n"
+		path := filepath.Join(t.TempDir(), "arata.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			return
+		}
+		valid := func(where string, l []string) {
+			if validateSubjects(where, l) != nil {
+				t.Fatalf("%s: 読み込みが通した単位が規則に合わない: %q", where, l)
+			}
+		}
+		w, l := cfg.Checks.WriteRepeat, cfg.Checks.LongActivity
+		valid("write_repeat.subjects", w.Subjects)
+		valid("long_activity.subjects", l.Subjects)
+		for _, o := range w.Overrides {
+			if o.Subjects != nil {
+				valid("row", o.Subjects)
+			}
+			if o.Exclude && o.Subjects != nil {
+				t.Fatalf("除外の行が単位を持つ: %+v", o)
+			}
+		}
+		for _, o := range l.Excludes {
+			if !o.Exclude || o.Subjects != nil || o.MinCount != nil || o.HighCount != nil || o.MinSubjects != nil {
+				t.Fatalf("long_activity の行が除外だけでない: %+v", o)
+			}
+		}
+		if len(l.Excludes) > 0 && !l.Uses(WriteSubjectIP) {
+			t.Fatalf("ip を選んでいないのに、long_activity の行が通った: %q", longRows)
+		}
+		for _, ep := range []string{"POST /carts", "POST /hooks/pay", "POST /other"} {
+			o, _ := w.Override(ep)
+			if w.Counts(WriteSubjectIP, ep) && (o.Exclude || !containsString(w.SubjectsOf(o), WriteSubjectIP)) {
+				t.Fatalf("%s: 除外したか ip を選んでいない口を、送り元で数える", ep)
+			}
+			if w.Counts(WriteSubjectIP, ep) && !w.Uses(WriteSubjectIP) {
+				t.Fatalf("%s: 送り元で数える口があるのに、番号の無い行を集めない", ep)
+			}
+		}
+	})
 }
