@@ -1,0 +1,34 @@
+# スキーマのテスト用 (架空の値): 利用者を読まないアプリのログで、番号の無い書き込みを送り元で数える設定 (ADR 0154)
+name: example
+store: dir:///var/lib/arata/example
+sources:
+  - id: trail
+    kind: cloudtrail-lookup
+  - id: app_writes
+    kind: cloudwatch-logs
+    log_group: prod-app
+    format: request_lines
+    yields: http_user_activity
+    request:
+      id: '\[(?P<request_id>[0-9a-f-]+)\]'
+      lines:
+        - { name: started, regex: 'Started (?P<method>[A-Z]+) "(?P<path>[^"]+)" for (?P<ip>\S+)' }
+        - { name: completed, regex: 'Completed (?P<status>\d+)' }
+profiles:
+  daily:
+    window: 24h
+    checks: [default-daily, write_repeat, long_activity]
+endpoints:
+  cart_add: [{ methods: [POST], paths: [/carts] }]
+  payment_notify: [{ methods: [POST], paths: [/webhooks/pay] }]
+checks:
+  write_repeat:
+    sources: [app_writes]
+    subjects: [ip]
+    endpoints:
+      - { use: payment_notify, exclude: true }
+      - { use: cart_add, min_count: 50 }
+  long_activity:
+    sources: [app_writes]
+    subjects: [ip]
+    endpoints: [{ use: payment_notify, exclude: true }]

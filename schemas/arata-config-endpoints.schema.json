@@ -33,6 +33,13 @@
       "items": {
         "$ref": "#/$defs/CheckRows"
       }
+    },
+    "check_sources": {
+      "description": "口を引く検査ごとの、読むソース。ソースは何を出せるか (yields) だけを書き、どのソースを読むかは検査が決める (sources か、自動)。読むソースの無い検査は出さない",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CheckSources"
+      }
     }
   },
   "required": [
@@ -40,7 +47,8 @@
     "schema_version",
     "endpoints",
     "groups",
-    "checks"
+    "checks",
+    "check_sources"
   ],
   "$defs": {
     "CheckRows": {
@@ -82,6 +90,30 @@
         "rows",
         "unlisted",
         "unlisted_endpoints"
+      ]
+    },
+    "CheckSources": {
+      "type": "object",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "auto": {
+          "description": "検査に sources を書いていず、出す種類から自動で選ばれたか (false なら、検査の sources などに書いたソース)",
+          "type": "boolean"
+        },
+        "sources": {
+          "description": "読むソース (設定に書いた順)",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRead"
+          }
+        }
+      },
+      "required": [
+        "check",
+        "auto",
+        "sources"
       ]
     },
     "EndpointDefView": {
@@ -269,6 +301,25 @@
         "members",
         "values",
         "covers"
+      ]
+    },
+    "SourceRead": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "yields": {
+          "description": "ソースが出す記録の種類 (sources[].yields と、ユーザー ID を読む http_access のソースの http_user)。1 つなら、その種類だけを出す",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "yields"
       ]
     }
   }

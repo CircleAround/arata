@@ -975,6 +975,11 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			// 束の拒否の送り元の数え方 (ADR 0112 の 4 節)。日の値に IP を残さないので、allowlist を収集の側で当てる
 			c.DeniedSource = deniedSourceKey(e.al)
 		}
+		if c.Write != nil && e.al != nil {
+			// 番号の無い書き込みを送り元で数える (ADR 0154)。allowlist の source_ips の送り元は数えない (平常帯の値に IP を残さないので、収集の側で外す)
+			al := e.al
+			c.Write.Counted = func(ip netip.Addr, _ time.Time) bool { return !al.SourceIPAllowed(ip.Unmap().String()) }
+		}
 		if e.cfg.Checks.DestFanout.Covers(src.ID) {
 			// 宛先の数の送り元のまとまり (ADR 0117 の 5 節)。source_ips・shared_sources・中継の出口はまとまりにしない
 			c.DestGroup = destGroupKey(e.al, e.ranges)
@@ -1991,7 +1996,10 @@ func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Yields == config.YieldsHTTPAccess && cfg.Checks.EndpointDeniedSpike.Covers(src.ID) {
 		out = append(out, record.KindHTTPDenied) // 同じ B の行から作る (ADR 0112 の 2 節)
 	}
-	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) || cfg.Checks.TrapHit.Covers(src.ID) {
+	// 利用者を読まないソースの、番号の無い書き込み (write_ip。ADR 0154 の (b)) も、時の単位で続きから読む。
+	// yields: http_user_activity のソースは、形式の種類 (formatKinds) として出すので、ここでは足さない
+	writeIP := cfg.Checks.WriteIPSource(src) && src.Yields != config.YieldsHTTPUserActivity
+	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) || cfg.Checks.TrapHit.Covers(src.ID) || writeIP {
 		out = append(out, record.KindHTTPUserActivity)
 	}
 	if src.Format == config.FormatWAFv2 && cfg.Checks.ClientMismatch.Covers(src.ID) && len(cfg.Checks.ClientMismatch.Families) > 0 {

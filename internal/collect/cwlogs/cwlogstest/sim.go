@@ -63,7 +63,9 @@ var (
 	presentExpr = regexp.MustCompile(`^filter ispresent\((\S+)\)$`)
 	absentExpr  = regexp.MustCompile(`^filter not ispresent\((\S+)\)$`)
 	sortLine    = regexp.MustCompile(`^sort (\S+) desc$`)
-	inExpr      = regexp.MustCompile(`^filter (\S+) in \[("[^"\\]*"(?:, "[^"\\]*")*)\]$`)
+	inExpr      = regexp.MustCompile(`^filter (\S+) in \[("[^"\\]*"(?:, ?"[^"\\]*")*)\]$`)
+	// presentOrIn は「値がある、または、別の項目が並びのどれか」(クエリ A の、番号の無い書き込みも残す filter。ADR 0154)。
+	presentOrIn = regexp.MustCompile(`^filter ispresent\((\S+)\) or (\S+) in \[("[^"\\]*"(?:, ?"[^"\\]*")*)\]$`)
 	inItem      = regexp.MustCompile(`^"([^"\\]*)"$`)
 	// laterTimeAgg は 2 段目以降の stats で使えない集計 (行の時刻を暗に使う)。
 	laterTimeAgg = regexp.MustCompile(`(?:^|[ ,])(?:earliest|latest)\(`)
@@ -217,17 +219,13 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 		case sortLine.MatchString(line) && seenStats == nStats && seenStats > 0:
 			// 最後の stats の後の sort は、その項目の降順 (書かなければ最後の stats の最初の集計の降順)
 			sortField = sortLine.FindStringSubmatch(line)[1]
+		case presentOrIn.MatchString(line):
+			m := presentOrIn.FindStringSubmatch(line)
+			present, name, set := m[1], m[2], inSet(m[3])
+			ops = append(ops, keep(func(f map[string]string) bool { v, ok := f[name]; return f[present] != "" || ok && set[v] }))
 		case inExpr.MatchString(line):
 			m := inExpr.FindStringSubmatch(line)
-			set := map[string]bool{}
-			for _, it := range strings.Split(m[2], ", ") {
-				im := inItem.FindStringSubmatch(it)
-				if im == nil {
-					panic("sim: unsupported item in `in [...]`: " + it)
-				}
-				set[im[1]] = true
-			}
-			name := m[1]
+			name, set := m[1], inSet(m[2])
 			ops = append(ops, keep(func(f map[string]string) bool { v, ok := f[name]; return ok && set[v] }))
 		case strings.HasPrefix(line, "filter "):
 			if firstStats >= 0 {
@@ -303,6 +301,19 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 		out = out[:limit]
 	}
 	return out
+}
+
+// inSet は `in [...]` の中身 ("a", "b" か "a","b") の集合。
+func inSet(list string) map[string]bool {
+	set := map[string]bool{}
+	for _, it := range strings.Split(list, ",") {
+		im := inItem.FindStringSubmatch(strings.TrimSpace(it))
+		if im == nil {
+			panic("sim: unsupported item in `in [...]`: " + it)
+		}
+		set[im[1]] = true
+	}
+	return set
 }
 
 // statsOp は stats の 1 段。last は最後の段か (時刻の出し方が変わる)。返す名前は最初の集計の名前 (結果の並び順に使う)。

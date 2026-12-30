@@ -33,6 +33,62 @@ import (
 //   - Key は one_subject|<ソース>|<利用者>|<日>|<口> と many_subjects|<ソース>|<日>|<口>。同じ日の時は 1 つにまとめる。IP は読まない・書かない (日の値に無い)
 type WriteRepeat struct {
 	Config config.WriteRepeat
+	// Subjects は見る単位 (空なら Config の subjects と行から。それも無ければ利用者だけ。ADR 0154)。
+	Subjects []string
+	// Rules は、口 endpoint を単位 subject で見るときの線 (nil なら Config の値と行から)。
+	Rules func(subject, endpoint string) WriteRule
+}
+
+// subjects は見る単位 (書かなければ利用者だけ)。
+func (c WriteRepeat) subjects() []string {
+	if len(c.Subjects) > 0 {
+		return c.Subjects
+	}
+	if u := c.Config.SubjectUnits(); len(u) > 0 {
+		return u
+	}
+	return []string{WriteSubjectUser}
+}
+
+// rule は、口 endpoint を単位 subject で見るときの線。
+func (c WriteRepeat) rule(subject, endpoint string) WriteRule {
+	if c.Rules != nil {
+		return c.Rules(subject, endpoint)
+	}
+	o, _ := c.Config.Override(endpoint)
+	// 口を数える単位は、行の subjects、無ければ検査の subjects、それも無ければ利用者 (設定を通さずに作った検査)
+	units := c.Config.SubjectsOf(o)
+	if len(units) == 0 {
+		units = config.DefaultWriteSubjects
+	}
+	if !slices.Contains(units, subject) {
+		return WriteRule{Skip: true}
+	}
+	return WriteRule{Skip: o.Exclude, MinCount: c.Config.MinCountOf(o), HighCount: c.Config.HighCountOf(o), MinSubjects: c.Config.MinSubjectsOf(o), MinSubjectsSet: o.MinSubjects != nil}
+}
+
+// writeUnit は、1 つの単位の日の値の名前。
+type writeUnit struct {
+	subject                                    string
+	peak, subjects, floor, hour, read, dropped string
+}
+
+var writeUnits = map[string]writeUnit{
+	WriteSubjectUser: {WriteSubjectUser, cwlogs.MetricWriteRepeatPeak, cwlogs.MetricWriteRepeatSubjects, cwlogs.MetricWriteRepeatFloor, cwlogs.MetricWriteRepeatHour, cwlogs.MetricWriteRepeatHoursRead, cwlogs.MetricWriteRepeatDropped},
+	WriteSubjectIP:   {WriteSubjectIP, cwlogs.MetricWriteRepeatIPPeak, cwlogs.MetricWriteRepeatIPSubjects, cwlogs.MetricWriteRepeatIPFloor, cwlogs.MetricWriteRepeatIPHour, cwlogs.MetricWriteRepeatIPHoursRead, cwlogs.MetricWriteRepeatIPDropped},
+}
+
+// UserIPNeeds は読む、期限のある日の値 (送り元の単位の、線に届きうる組。ADR 0154)。利用者の単位だけなら読まない。
+func (c WriteRepeat) UserIPNeeds(w collect.Window) []UserIPNeed {
+	if !slices.Contains(c.subjects(), WriteSubjectIP) || c.Disabled() != "" {
+		return nil
+	}
+	dates := hourlyDates(w)
+	if len(dates) == 0 {
+		return nil
+	}
+	return []UserIPNeed{{From: record.KindHTTPUserActivity, Read: cwlogs.MetricWriteRepeatIPHoursRead, Covers: c.Config.Covers, First: dates[0], Last: dates[len(dates)-1],
+		Effect: "送り元の単位の write_repeat が判定できない (0 件を「無かった」と読まない)"}}
 }
 
 const writeRepeatName = "write_repeat"
@@ -84,7 +140,7 @@ type writeSource struct {
 // maxWriteCount は日の値の上限 (ストアの値は信用しない。JSON に書ける範囲に収める)。
 const maxWriteCount = 1e15
 
-func (c WriteRepeat) load(ctx context.Context, q store.Query, from, to string) (map[string]*writeSource, error) {
+func (c WriteRepeat) load(ctx context.Context, q store.Query, u writeUnit, from, to string) (map[string]*writeSource, error) {
 	out := map[string]*writeSource{}
 	src := func(id string) *writeSource {
 		if out[id] == nil {
@@ -117,13 +173,13 @@ func (c WriteRepeat) load(ctx context.Context, q store.Query, from, to string) (
 			pick(s)[m.Key][m.Date] = m.Value
 		}
 	}
-	if err := get(cwlogs.MetricWriteRepeatPeak, series(func(s *writeSource) map[string]map[string]float64 { return s.peaks })); err != nil {
+	if err := get(u.peak, series(func(s *writeSource) map[string]map[string]float64 { return s.peaks })); err != nil {
 		return nil, err
 	}
-	if err := get(cwlogs.MetricWriteRepeatSubjects, series(func(s *writeSource) map[string]map[string]float64 { return s.subjects })); err != nil {
+	if err := get(u.subjects, series(func(s *writeSource) map[string]map[string]float64 { return s.subjects })); err != nil {
 		return nil, err
 	}
-	if err := get(cwlogs.MetricWriteRepeatFloor, func(s *writeSource, m record.Metric) {
+	if err := get(u.floor, func(s *writeSource, m record.Metric) {
 		switch m.Key {
 		case cwlogs.WriteRepeatPeakOf:
 			s.floorPeak[m.Date] = m.Value
@@ -133,7 +189,7 @@ func (c WriteRepeat) load(ctx context.Context, q store.Query, from, to string) (
 	}); err != nil {
 		return nil, err
 	}
-	if err := get(cwlogs.MetricWriteRepeatHoursRead, func(s *writeSource, m record.Metric) {
+	if err := get(u.read, func(s *writeSource, m record.Metric) {
 		if !validHour(m.Key) {
 			return
 		}
@@ -144,16 +200,16 @@ func (c WriteRepeat) load(ctx context.Context, q store.Query, from, to string) (
 	}); err != nil {
 		return nil, err
 	}
-	if err := get(cwlogs.MetricWriteRepeatDropped, func(s *writeSource, m record.Metric) {
+	if err := get(u.dropped, func(s *writeSource, m record.Metric) {
 		if m.Key == cwlogs.WriteRepeatHourOf && m.Value > 0 {
 			s.dropped[m.Date] = true
 		}
 	}); err != nil {
 		return nil, err
 	}
-	err := get(cwlogs.MetricWriteRepeatHour, func(s *writeSource, m record.Metric) {
+	err := get(u.hour, func(s *writeSource, m record.Metric) {
 		p := strings.SplitN(m.Key, "|", 4)
-		if len(p) != 4 || !validOperator(p[0]) || !validHour(p[1]) || !cwlogs.ValidWriteEndpoint(p[3]) {
+		if len(p) != 4 || !validWriteSubject(u.subject, p[0]) || !validHour(p[1]) || !cwlogs.ValidWriteEndpoint(p[3]) {
 			return
 		}
 		k := writeCellKey{m.Date, p[1], p[0], p[3]}
@@ -250,7 +306,8 @@ type writeManyHour struct {
 	Paths      float64  `json:"distinct_paths"`
 	Status4xx  float64  `json:"status_4xx"`
 	Status5xx  float64  `json:"status_5xx"`
-	Users      []string `json:"users"` // 件数の多い順に maxWriteUsers まで
+	Users      []string `json:"users,omitempty"` // 件数の多い順に maxWriteUsers まで (利用者の単位)
+	IPs        []string `json:"ips,omitempty"`   // 同じく、送り元の単位
 	LowerBound bool     `json:"lower_bound,omitempty"`
 }
 
@@ -263,20 +320,48 @@ func newWriteHour(v *writeCell) writeHour {
 }
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (平常帯の蓄積待ち、切れた時、落とした候補) を添えて返す (Noter)。
-func (c WriteRepeat) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
+func (c WriteRepeat) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
 	// hourly はいつも前の日も評価する (ADR 0147)。注記は窓の日だけ (own)
 	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || c.Disabled() != "" {
 		return nil, nil, nil
 	}
-	in, err := c.load(ctx, q, addDays(dates[0], -c.Config.RebuildDays()-c.Config.BaselineDays), dates[len(dates)-1])
+	var obs []Observation
+	var notes []string
+	// 単位ごとに、別の日の値と平常帯で、同じ規則を当てる (ADR 0154)
+	for _, subject := range c.subjects() {
+		u, ok := writeUnits[subject]
+		if !ok {
+			continue
+		}
+		o, n, err := c.evaluateUnit(ctx, q, u, dates, own, al)
+		if err != nil {
+			return nil, nil, err
+		}
+		obs = append(obs, o...)
+		for _, s := range n {
+			if !slices.Contains(notes, s) {
+				notes = append(notes, s)
+			}
+		}
+	}
+	return obs, notes, nil
+}
+
+func (c WriteRepeat) evaluateUnit(ctx context.Context, q store.Query, u writeUnit, dates []string, own map[string]bool, al *allowlist.List) ([]Observation, []string, error) {
+	in, err := c.load(ctx, q, u, addDays(dates[0], -c.Config.RebuildDays()-c.Config.BaselineDays), dates[len(dates)-1])
 	if err != nil {
 		return nil, nil, err
+	}
+	ip := u.subject == WriteSubjectIP
+	word, lead := writeSubjectWord(u.subject), ""
+	if ip {
+		lead = "送り元の単位: "
 	}
 	var obs []Observation
 	var notes []string
 	note := func(format string, a ...any) {
-		if s := writeRepeatName + ": " + fmt.Sprintf(format, a...); !slices.Contains(notes, s) {
+		if s := writeRepeatName + ": " + lead + fmt.Sprintf(format, a...); !slices.Contains(notes, s) {
 			notes = append(notes, s)
 		}
 	}
@@ -297,7 +382,7 @@ func (c WriteRepeat) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 					}
 				}
 				if s.dropped[date] {
-					note("%s の %s は、線に届きうる (利用者, 口, 時) の組が多く、件数の少ない組を残していない (many_subjects の利用者の数は下限)", date, src)
+					note("%s の %s は、線に届きうる (%s, 口, 時) の組が多く、件数の少ない組を残していない (many_subjects の%sの数は下限)", date, src, word, word)
 				}
 			}
 			// 読んだ日の数は、口に依らない (口を読んだ日)
@@ -309,6 +394,7 @@ func (c WriteRepeat) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 			}
 			type oneKey struct{ user, endpoint string }
 			ones := map[oneKey]map[string]writeHour{}
+			sharedOf := map[oneKey]*allowlist.SharedSourceEntry{}
 			type manyKey struct{ endpoint, hour string }
 			subjects := map[manyKey][]writeCellKey{}
 			bands := map[string]writeBand{}
@@ -316,15 +402,22 @@ func (c WriteRepeat) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 				if k.date != date || v.n < 1 {
 					continue
 				}
-				o, _ := cfg.Override(k.endpoint)
-				if o.Exclude {
+				o := c.rule(u.subject, k.endpoint)
+				if o.Skip || ip && writeIPAllowed(al, k.user) {
 					continue
 				}
 				if v.n >= float64(cfg.SubjectMin) {
 					mk := manyKey{k.endpoint, k.hour}
 					subjects[mk] = append(subjects[mk], k)
 				}
-				lo, hi := cfg.MinCountOf(o), cfg.HighCountOf(o)
+				lo, hi := o.MinCount, o.HighCount
+				var shared *allowlist.SharedSourceEntry
+				if ip {
+					// 人の多い送信元は、下限を high_count に上げ、medium より上げない (dest_fanout と同じ扱い)
+					if e, ok := writeIPShared(al, k.user, date); ok {
+						shared, lo = e, hi
+					}
+				}
 				if v.n < lo {
 					continue
 				}
@@ -338,13 +431,16 @@ func (c WriteRepeat) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 				}
 				h := newWriteHour(v)
 				sev := Medium
-				if hf := cfg.HighBandFactor(); v.n >= hi || ready && hf > 0 && v.n >= hf*b.max {
+				if hf := cfg.HighBandFactor(); shared == nil && (v.n >= hi || ready && hf > 0 && v.n >= hf*b.max) {
 					sev = High
 				}
 				if sc := cfg.Scatter(); sc > 0 && h.Count/h.Paths < sc {
 					sev, h.Scattered = Low, true
 				}
 				h.Severity, h.LowerBound = string(sev), s.cut[date][k.hour]
+				if shared != nil {
+					sharedOf[oneKey{k.user, k.endpoint}] = shared
+				}
 				ok1 := oneKey{k.user, k.endpoint}
 				if ones[ok1] == nil {
 					ones[ok1] = map[string]writeHour{}
@@ -362,16 +458,15 @@ func (c WriteRepeat) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 				return oneKeys[i].user < oneKeys[j].user
 			})
 			for _, k := range oneKeys {
-				o, _ := cfg.Override(k.endpoint)
-				obs = append(obs, c.observeOne(src, date, k.user, k.endpoint, ones[k], bands[k.endpoint], ready, o))
+				obs = append(obs, c.observeOne(u.subject, src, date, k.user, k.endpoint, ones[k], bands[k.endpoint], ready, c.rule(u.subject, k.endpoint), sharedOf[k]))
 			}
 			// many_subjects
 			manyHours := map[string]map[string]writeManyHour{}
 			manyBand := map[string]writeBand{}
 			for mk, cells := range subjects {
-				o, _ := cfg.Override(mk.endpoint)
-				need := cfg.MinSubjectsOf(o)
-				if len(cells) < need || !ready && o.MinSubjects == nil {
+				o := c.rule(u.subject, mk.endpoint)
+				need := o.MinSubjects
+				if len(cells) < need || !ready && !o.MinSubjectsSet {
 					continue
 				}
 				b, ok := manyBand[mk.endpoint]
@@ -392,7 +487,9 @@ func (c WriteRepeat) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 				for i, ck := range cells {
 					x := newWriteHour(s.cells[ck])
 					h.Count, h.Paths, h.Status4xx, h.Status5xx = h.Count+x.Count, h.Paths+x.Paths, h.Status4xx+x.Status4xx, h.Status5xx+x.Status5xx
-					if i < maxWriteUsers {
+					if i < maxWriteUsers && ip {
+						h.IPs = append(h.IPs, ck.user)
+					} else if i < maxWriteUsers {
 						h.Users = append(h.Users, ck.user)
 					}
 				}
@@ -407,15 +504,14 @@ func (c WriteRepeat) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 			}
 			sort.Strings(eps)
 			for _, ep := range eps {
-				o, _ := cfg.Override(ep)
-				obs = append(obs, c.observeMany(src, date, ep, manyHours[ep], manyBand[ep], ready, o))
+				obs = append(obs, c.observeMany(u.subject, src, date, ep, manyHours[ep], manyBand[ep], ready, c.rule(u.subject, ep)))
 			}
 		}
 	}
 	return obs, notes, nil
 }
 
-func (c WriteRepeat) observeOne(src, date, user, ep string, by map[string]writeHour, b writeBand, ready bool, o config.WriteRepeatOverride) Observation {
+func (c WriteRepeat) observeOne(subject, src, date, user, ep string, by map[string]writeHour, b writeBand, ready bool, o WriteRule, shared *allowlist.SharedSourceEntry) Observation {
 	hours := make([]string, 0, len(by))
 	sev, most := Low, writeHour{}
 	for hh, h := range by {
@@ -430,7 +526,14 @@ func (c WriteRepeat) observeOne(src, date, user, ep string, by map[string]writeH
 	sort.Strings(hours)
 	cfg := c.Config
 	data := map[string]any{"reason": writeReasonOne, "source": src, "date": date, "user": user, "endpoint": ep, "hours": hours, "by_hour": by, "baseline": b.data(ready),
-		"min_count": cfg.MinCountOf(o), "high_count": cfg.HighCountOf(o), "factor": cfg.Factor, "high_factor": cfg.HighBandFactor()}
+		"min_count": o.MinCount, "high_count": o.HighCount, "factor": cfg.Factor, "high_factor": cfg.HighBandFactor()}
+	who := "1 人の利用者が同じ書き込みの口をくり返した"
+	if subject == WriteSubjectIP {
+		// 送り元の単位: IP をそのまま出す (利用者の番号は出さない。組を作らない)
+		delete(data, "user")
+		data["subject"], data["ip"] = WriteSubjectIP, user
+		who = "1 つの送り元が、番号の無い書き込みで同じ口をくり返した"
+	}
 	band := "平常帯なし"
 	if ready {
 		band = fmt.Sprintf("ふだんの最大 %.0f 件", b.max)
@@ -439,12 +542,16 @@ func (c WriteRepeat) observeOne(src, date, user, ep string, by map[string]writeH
 	if sev == Low {
 		shape = "。対象が散っている (一括作業の形)"
 	}
-	summary := fmt.Sprintf("1 人の利用者が同じ書き込みの口をくり返した: %s の %s が %s (%s。時 %s。最も多い時 %.0f 件、異なる実パス %.0f、4xx %.0f・5xx %.0f。%s%s)",
-		date, user, ep, src, strings.Join(hours, "・"), most.Count, most.Paths, most.Status4xx, most.Status5xx, band, shape)
-	return Observation{Check: writeRepeatName, Key: writeReasonOne + "|" + src + "|" + user + "|" + date + "|" + ep, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data}
+	summary := fmt.Sprintf("%s: %s の %s が %s (%s。時 %s。最も多い時 %.0f 件、異なる実パス %.0f、4xx %.0f・5xx %.0f。%s%s)",
+		who, date, user, ep, src, strings.Join(hours, "・"), most.Count, most.Paths, most.Status4xx, most.Status5xx, band, shape)
+	if shared != nil {
+		summary += "。人の多い送信元 (shared_sources) の下限を超えた"
+		addShared(data, shared)
+	}
+	return Observation{Check: writeRepeatName, Key: writeReasonOne + "|" + src + "|" + writeSubjectKey(subject, user) + "|" + date + "|" + ep, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data}
 }
 
-func (c WriteRepeat) observeMany(src, date, ep string, by map[string]writeManyHour, b writeBand, ready bool, o config.WriteRepeatOverride) Observation {
+func (c WriteRepeat) observeMany(subject, src, date, ep string, by map[string]writeManyHour, b writeBand, ready bool, o WriteRule) Observation {
 	hours := make([]string, 0, len(by))
 	most := writeManyHour{}
 	for hh, h := range by {
@@ -456,12 +563,17 @@ func (c WriteRepeat) observeMany(src, date, ep string, by map[string]writeManyHo
 	sort.Strings(hours)
 	cfg := c.Config
 	data := map[string]any{"reason": writeReasonMany, "source": src, "date": date, "endpoint": ep, "hours": hours, "by_hour": by, "baseline": b.data(ready),
-		"subject_min": cfg.SubjectMin, "min_subjects": cfg.MinSubjectsOf(o), "factor": cfg.Factor}
+		"subject_min": cfg.SubjectMin, "min_subjects": o.MinSubjects, "factor": cfg.Factor}
+	who, unit, key := "同じ書き込みの口を、多くの利用者がそれぞれくり返した", "人", writeReasonMany+"|"+src
+	if subject == WriteSubjectIP {
+		data["subject"] = WriteSubjectIP
+		who, unit, key = "同じ書き込みの口を、多くの送り元がそれぞれ番号の無い書き込みでくり返した", "個", key+"|ip"
+	}
 	band := "平常帯なし"
 	if ready {
-		band = fmt.Sprintf("ふだんの最大 %.0f 人", b.max)
+		band = fmt.Sprintf("ふだんの最大 %.0f %s", b.max, unit)
 	}
-	summary := fmt.Sprintf("同じ書き込みの口を、多くの利用者がそれぞれくり返した: %s の %s (%s。時 %s。最も多い時 %d 人が %d 回以上、合わせて %.0f 件、4xx %.0f・5xx %.0f。%s)",
-		date, ep, src, strings.Join(hours, "・"), most.Subjects, cfg.SubjectMin, most.Count, most.Status4xx, most.Status5xx, band)
-	return Observation{Check: writeRepeatName, Key: writeReasonMany + "|" + src + "|" + date + "|" + ep, Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data}
+	summary := fmt.Sprintf("%s: %s の %s (%s。時 %s。最も多い時 %d %sが %d 回以上、合わせて %.0f 件、4xx %.0f・5xx %.0f。%s)",
+		who, date, ep, src, strings.Join(hours, "・"), most.Subjects, unit, cfg.SubjectMin, most.Count, most.Status4xx, most.Status5xx, band)
+	return Observation{Check: writeRepeatName, Key: key + "|" + date + "|" + ep, Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data}
 }

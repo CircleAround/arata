@@ -64,7 +64,7 @@ func TestDescListsTheKinds(t *testing.T) {
 }
 
 // 雛形のほかに、全部の項目を書いた設定で確かめる (スキーマのどの項目も、どれかの設定に出る)。
-var schemaCorpus = []string{"testdata/schema/app.yaml", "testdata/schema/trail-s3.yaml", "../../examples/arata.yaml", "../../examples/arata-trail-s3.yaml", "../../examples/audit-repo/aws/prod/arata.yaml", "../../examples/audit-repo/aws/staging/arata.yaml", "../scaffold/testdata/config.yaml"}
+var schemaCorpus = []string{"testdata/schema/app.yaml", "testdata/schema/trail-s3.yaml", "testdata/schema/app-ip.yaml", "../../examples/arata.yaml", "../../examples/arata-trail-s3.yaml", "../../examples/audit-repo/aws/prod/arata.yaml", "../../examples/audit-repo/aws/staging/arata.yaml", "../scaffold/testdata/config.yaml"}
 
 func TestSchemaAcceptsTheCorpus(t *testing.T) { schemaInput.Corpus(t, schemaCorpus...) }
 

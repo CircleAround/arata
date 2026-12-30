@@ -38,6 +38,78 @@ type EndpointsView struct {
 	Endpoints     []EndpointInfo `json:"endpoints" desc:"口 (設定の endpoints:)。名前の順"`
 	Groups        []GroupInfo    `json:"groups" desc:"束 (設定の endpoint_groups:)。名前の順"`
 	Checks        []CheckRows    `json:"checks" desc:"口の行を書いた場所 (検査の項目) ごとの、行と最終の値。設定を読む順"`
+	CheckSources  []CheckSources `json:"check_sources" desc:"口を引く検査ごとの、読むソース。ソースは何を出せるか (yields) だけを書き、どのソースを読むかは検査が決める (sources か、自動)。読むソースの無い検査は出さない"`
+}
+
+// CheckSources は、検査 1 つが読むソース (ADR 0154)。
+type CheckSources struct {
+	Check   string       `json:"check"`
+	Auto    bool         `json:"auto" desc:"検査に sources を書いていず、出す種類から自動で選ばれたか (false なら、検査の sources などに書いたソース)"`
+	Sources []SourceRead `json:"sources" desc:"読むソース (設定に書いた順)"`
+}
+
+// SourceRead は、読むソース 1 つと、そのソースが出す記録の種類。
+type SourceRead struct {
+	ID     string   `json:"id"`
+	Yields []string `json:"yields" desc:"ソースが出す記録の種類 (sources[].yields と、ユーザー ID を読む http_access のソースの http_user)。1 つなら、その種類だけを出す"`
+}
+
+// checkSources は、口を引く検査ごとの、読むソース。
+func (c *Config) checkSources() []CheckSources {
+	byID := map[string]Source{}
+	for _, s := range c.Sources {
+		byID[s.ID] = s
+	}
+	ch := c.Checks
+	type entry struct {
+		check string
+		ids   []string
+		auto  bool
+	}
+	abuse := entry{"endpoint_abuse", ch.EndpointAbuse.Sources, false}
+	if len(abuse.ids) == 0 && len(ch.EndpointAbuse.Endpoints) > 0 {
+		abuse.ids, abuse.auto = c.httpAccessSources(), true
+	}
+	login := entry{check: "login_bruteforce"}
+	if len(ch.LoginBruteforce.Paths) > 0 {
+		login.ids, login.auto = c.httpAccessSources(), true
+	}
+	watch := entry{check: "user_watch"}
+	if ch.UserWatch.Enabled() {
+		watch.ids, watch.auto = c.UserWatchSources(), true
+	}
+	var errorSpike []string
+	if len(ch.EndpointErrorSpike.ErrorStatuses) > 0 {
+		errorSpike = ch.EndpointDeniedSpike.Sources
+	}
+	signup := slices.Clone(ch.SignupBurst.Sources)
+	for _, id := range ch.SignupBurst.PathSources {
+		if !slices.Contains(signup, id) {
+			signup = append(signup, id)
+		}
+	}
+	out := []CheckSources{}
+	for _, e := range []entry{abuse, {"endpoint_denied_spike", ch.EndpointDeniedSpike.Sources, false}, {"endpoint_error_spike", errorSpike, false},
+		{"write_repeat", ch.WriteRepeat.Sources, false}, {"long_activity", ch.LongActivity.Sources, false}, {"signup_burst", signup, false},
+		{"signup_waf", ch.SignupWAF.Sources, false}, login, {"user_inactive_access", ch.UserInactiveAccess.Sources, false}, watch} {
+		if len(e.ids) == 0 {
+			continue
+		}
+		cs := CheckSources{Check: e.check, Auto: e.auto, Sources: []SourceRead{}}
+		for _, id := range e.ids {
+			s := byID[id]
+			y := []string{}
+			if s.Yields != "" {
+				y = append(y, s.Yields)
+			}
+			if s.Yields == YieldsHTTPAccess && s.UserIDFrom() != UserIDFromNone {
+				y = append(y, YieldsHTTPUser)
+			}
+			cs.Sources = append(cs.Sources, SourceRead{ID: id, Yields: y})
+		}
+		out = append(out, cs)
+	}
+	return out
 }
 
 // EndpointInfo は口 1 つ。
@@ -107,6 +179,8 @@ func (c *Config) rowsAt(where string) reflect.Value {
 		rows = ch.EndpointErrorSpike.Use
 	case "checks.write_repeat.endpoints":
 		rows = ch.WriteRepeat.Use
+	case "checks.long_activity.endpoints":
+		rows = ch.LongActivity.Use
 	case "checks.user_watch.waf_actions":
 		rows = ch.UserWatch.WAFUse
 	case "checks.waf_collateral.endpoints":
@@ -129,7 +203,7 @@ func (c *Config) rowsAt(where string) reflect.Value {
 
 // EndpointsView は、設定の口と、検査ごとの行・最終の値を返す (Load した設定で呼ぶ)。
 func (c *Config) EndpointsView() EndpointsView {
-	v := EndpointsView{Schema: EndpointsViewSchema, SchemaVersion: EndpointsViewSchemaVersion, Endpoints: []EndpointInfo{}, Groups: []GroupInfo{}, Checks: []CheckRows{}}
+	v := EndpointsView{Schema: EndpointsViewSchema, SchemaVersion: EndpointsViewSchemaVersion, Endpoints: []EndpointInfo{}, Groups: []GroupInfo{}, Checks: []CheckRows{}, CheckSources: c.checkSources()}
 	params := map[string]Param{}
 	for _, p := range c.ParamsFor("") {
 		params[p.Check+"."+p.Key] = p
@@ -158,7 +232,7 @@ func (c *Config) EndpointsView() EndpointsView {
 		check := strings.Split(s.where, ".")[1]
 		cr := CheckRows{Check: check, Where: s.where, Rows: []RowView{}, Unlisted: UnlistedNotCounted, UnlistedEndpoints: []string{}}
 		// 決定 (ADR 0153): 行に書いていない口も数えるのは write_repeat だけ (全部の書き込みを数え、行は既定と違う口だけ)。ほかの検査は、行に書いた口だけを見る
-		if s.where == "checks.write_repeat.endpoints" {
+		if s.where == "checks.write_repeat.endpoints" || s.where == "checks.long_activity.endpoints" {
 			cr.Unlisted = UnlistedCheckValues
 		}
 		rows := c.rowsAt(s.where)

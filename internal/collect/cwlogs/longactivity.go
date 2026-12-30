@@ -78,6 +78,19 @@ func (c *Collector) emitLongActivity(ctx context.Context, from, to time.Time, sp
 			writes[k] = math.Min(writes[k]+r.writes, maxRequestCount)
 		}
 	}
+	return c.emitLongHours(ctx, sink, longUserNames, cfg.ActiveWrites, first, to, read, writes)
+}
+
+// longNames は、1 つの単位 (利用者・送り元) の日の値の名前。
+type longNames struct{ hour, read, dropped string }
+
+var (
+	longUserNames = longNames{MetricLongActivityHour, MetricLongActivityHoursRead, MetricLongActivityDropped}
+	longIPNames   = longNames{MetricLongActivityIPHour, MetricLongActivityIPHoursRead, MetricLongActivityIPDropped}
+)
+
+// emitLongHours は、読んだ時 read と (単位の値, 時) の通った書き込みの数 writes から、[first, to) の日の値を names の名前で出す (activeWrites 以上の時だけ)。
+func (c *Collector) emitLongHours(ctx context.Context, sink collect.RecordSink, names longNames, activeWrites int, first, to time.Time, read map[time.Time]bool, writes map[longSlot]float64) error {
 	for d := first; d.Before(to); d = d.AddDate(0, 0, 1) {
 		day := d.Format(record.DateLayout)
 		emit := func(name, key string, v float64) error {
@@ -92,13 +105,13 @@ func (c *Collector) emitLongActivity(ctx context.Context, from, to time.Time, sp
 			if cut {
 				mark = 1
 			}
-			if err := emit(MetricLongActivityHoursRead, fmt.Sprintf("%02d", h.Hour()), mark); err != nil {
+			if err := emit(names.read, fmt.Sprintf("%02d", h.Hour()), mark); err != nil {
 				return err
 			}
 		}
 		var active []longSlot
 		for k, v := range writes {
-			if DayStart(k.hour).Equal(d) && v >= float64(cfg.ActiveWrites) {
+			if DayStart(k.hour).Equal(d) && v >= float64(activeWrites) {
 				active = append(active, k)
 			}
 		}
@@ -114,13 +127,13 @@ func (c *Collector) emitLongActivity(ctx context.Context, from, to time.Time, sp
 			return a.user < b.user
 		})
 		if len(active) > longActivityHourTop {
-			if err := emit(MetricLongActivityDropped, LongActivityHourOf, float64(len(active)-longActivityHourTop)); err != nil {
+			if err := emit(names.dropped, LongActivityHourOf, float64(len(active)-longActivityHourTop)); err != nil {
 				return err
 			}
 			active = active[:longActivityHourTop]
 		}
 		for _, k := range active {
-			if err := emit(MetricLongActivityHour, fmt.Sprintf("%s|%02d", k.user, k.hour.Hour()), writes[k]); err != nil {
+			if err := emit(names.hour, fmt.Sprintf("%s|%02d", k.user, k.hour.Hour()), writes[k]); err != nil {
 				return err
 			}
 		}

@@ -279,7 +279,7 @@ func TestEndpointRowYAML(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 	for body, want := range map[string]string{
-		"- {use: a, nope: 1}":         `"nope" cannot be written in this check's row (it accepts use, exclude, min_count, high_count, min_subjects)`,
+		"- {use: a, nope: 1}":         `"nope" cannot be written in this check's row (it accepts use, exclude, min_count, high_count, subjects, min_subjects)`,
 		"- {use: a, use: b}":          "written twice",
 		"- {use: [a, [b]]}":           "each item must be a name",
 		"- {use: {a: b}}":             "must be a name or a list of names",

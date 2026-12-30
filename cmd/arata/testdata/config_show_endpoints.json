@@ -35,6 +35,13 @@
               "origin": "default"
             },
             {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
               "key": "min_subjects",
               "value": 3,
               "origin": "endpoint"
@@ -87,6 +94,13 @@
             {
               "key": "high_count",
               "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
               "origin": "default"
             },
             {
@@ -143,6 +157,13 @@
             {
               "key": "high_count",
               "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
               "origin": "default"
             },
             {
@@ -210,6 +231,13 @@
               "origin": "default"
             },
             {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
               "key": "min_subjects",
               "value": 3,
               "origin": "default"
@@ -267,6 +295,13 @@
               "origin": "default"
             },
             {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
               "key": "min_subjects",
               "value": 3,
               "origin": "default"
@@ -307,6 +342,13 @@
             {
               "key": "high_count",
               "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
               "origin": "default"
             },
             {
@@ -428,6 +470,13 @@
               "origin": "default"
             },
             {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
               "key": "min_subjects",
               "value": 3,
               "origin": "default"
@@ -450,6 +499,13 @@
             {
               "key": "high_count",
               "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
               "origin": "default"
             },
             {
@@ -478,6 +534,13 @@
               "origin": "default"
             },
             {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
               "key": "min_subjects",
               "value": 3,
               "origin": "default"
@@ -500,6 +563,13 @@
             {
               "key": "high_count",
               "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
               "origin": "default"
             },
             {
@@ -538,6 +608,32 @@
         "password_reset_app",
         "password_reset_web",
         "payment_notify"
+      ]
+    }
+  ],
+  "check_sources": [
+    {
+      "check": "endpoint_abuse",
+      "auto": false,
+      "sources": [
+        {
+          "id": "web",
+          "yields": [
+            "http_access"
+          ]
+        }
+      ]
+    },
+    {
+      "check": "login_bruteforce",
+      "auto": true,
+      "sources": [
+        {
+          "id": "web",
+          "yields": [
+            "http_access"
+          ]
+        }
       ]
     }
   ]

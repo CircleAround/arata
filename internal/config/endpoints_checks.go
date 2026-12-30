@@ -44,12 +44,25 @@ func (r *ErrorRow) UnmarshalYAML(v *yaml.Node) error { return unmarshalRow(v, r)
 // MarshalYAML は行を書き出す。
 func (r ErrorRow) MarshalYAML() (any, error) { return marshalRow(r) }
 
+// LongRow は long_activity の行 (書けるのは exclude だけ。ADR 0154)。
+type LongRow struct {
+	Use     Names `yaml:"use" json:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前"`
+	Exclude bool  `yaml:"exclude,omitempty" json:"exclude,omitempty" unset:"誤り (この行に書けるのは exclude: true だけ)" desc:"この口を、送り元の単位では数えない"`
+}
+
+// UnmarshalYAML は行を読む。
+func (r *LongRow) UnmarshalYAML(v *yaml.Node) error { return unmarshalRow(v, r) }
+
+// MarshalYAML は行を書き出す。
+func (r LongRow) MarshalYAML() (any, error) { return marshalRow(r) }
+
 // WriteRow は write_repeat の行。
 type WriteRow struct {
 	Use         Names    `yaml:"use" json:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前。並びでも束でも、当たる口に同じ扱いをする (日の値の鍵は、ログから作った口のまま)"`
 	Exclude     bool     `yaml:"exclude,omitempty" json:"exclude,omitempty" unset:"除外しない" desc:"この口を判定しない (日の値には残る)。線の上書きと一緒には書けない"`
 	MinCount    *float64 `yaml:"min_count,omitempty" json:"min_count,omitempty" unset:"write_repeat.min_count" minimum:"1" desc:"この口の one_subject の件数の下限"`
 	HighCount   *float64 `yaml:"high_count,omitempty" json:"high_count,omitempty" unset:"write_repeat.high_count" minimum:"1" desc:"この口の one_subject を high にする件数"`
+	Subjects    []string `yaml:"subjects,omitempty" json:"subjects,omitempty" unset:"write_repeat.subjects" jsonschema:"enum=@WriteSubjects" desc:"この口を数える単位 (user・ip。例 [ip])。subjects だけの行も書ける。行にだけ ip を書いても、番号の無い書き込みを集める (数えるのは、ip を選んだ口だけ)"`
 	MinSubjects *int     `yaml:"min_subjects,omitempty" json:"min_subjects,omitempty" unset:"write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない)" minimum:"2" desc:"この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する"`
 }
 
@@ -196,7 +209,7 @@ func (c *Config) resolveEndpoints() error {
 	c.endpointUse, c.endpointRows = nil, nil
 	ch := &c.Checks
 	steps := []func() error{
-		c.resolveAbuse, c.resolveDenied, c.resolveErrorSpike, c.resolveWriteRepeat, c.resolveSignup, c.resolveLogin,
+		c.resolveAbuse, c.resolveDenied, c.resolveErrorSpike, c.resolveWriteRepeat, c.resolveLongActivity, c.resolveSignup, c.resolveLogin,
 		c.resolveLoginWAF, c.resolveUserWatch, c.resolveCollateral, c.resolveInactive,
 	}
 	_ = ch
@@ -333,7 +346,51 @@ func (c *Config) resolveWriteRepeat() error {
 				}
 				for _, p := range paths {
 					w.Overrides = append(w.Overrides, WriteRepeatOverride{Path: p, Methods: methods, Exclude: row.Exclude,
-						MinCount: row.MinCount, HighCount: row.HighCount, MinSubjects: row.MinSubjects})
+						MinCount: row.MinCount, HighCount: row.HighCount, MinSubjects: row.MinSubjects, Subjects: slices.Clone(row.Subjects)})
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// resolveLongActivity は long_activity の行 (書けるのは exclude だけ) を、送り元の単位で数えない口に開く (ADR 0154)。口の当て方は write_repeat と同じ。
+func (c *Config) resolveLongActivity() error {
+	l := &c.Checks.LongActivity
+	const where = "checks.long_activity.endpoints"
+	if l.Use == nil {
+		return nil
+	}
+	uses := make([]Names, len(l.Use))
+	for i, r := range l.Use {
+		uses[i] = r.Use
+	}
+	targets, err := c.resolveRows(where, uses)
+	if err != nil {
+		return err
+	}
+	l.Excludes = nil
+	for _, t := range targets {
+		if !l.Use[t.Row].Exclude {
+			return fmt.Errorf("%s: %q: a row of long_activity can only exclude an endpoint: write { use: %s, exclude: true }", where, t.Name, t.Name)
+		}
+		for _, d := range t.Defs {
+			var methods []string
+			for _, m := range d.Methods {
+				if slices.Contains(WriteRepeatMethods, m) {
+					methods = append(methods, m)
+				}
+			}
+			if len(d.Methods) > 0 && len(methods) == 0 {
+				return fmt.Errorf("%s: %q: methods %v has none of %v (long_activity counts writes only; the row would never match)", where, t.Name, d.Methods, WriteRepeatMethods)
+			}
+			for _, p := range d.Paths {
+				paths := []string{p}
+				if d.AnyExtension {
+					paths = append(paths, p+".*")
+				}
+				for _, p := range paths {
+					l.Excludes = append(l.Excludes, WriteRepeatOverride{Path: p, Methods: methods, Exclude: true})
 				}
 			}
 		}

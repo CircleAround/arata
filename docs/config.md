@@ -120,7 +120,7 @@
 | `sources[].stream_prefix` | 文字列 | すべてのストリームを読む | 読むログストリームの名前の接頭辞 (例 web/)。混在したロググループを絞る。cloudwatch-logs 用 |
 | `sources[].format` | `alb_access` / `json` / `nginx_access` / `regex` / `request_lines` / `text` / `wafv2` | cloudwatch-logs では誤り (必須) | ログの形式。nginx_access・alb_access・wafv2 は決まった形、json は fields、regex は regex、request_lines は request で読み方を書く。text は行を解釈せず log_hygiene だけが読む。cloudwatch-logs 用 |
 | `sources[].regex` | 文字列 | format: regex では誤り (必須) | format: regex の、行を読む正規表現 (RE2)。名前付きキャプチャ (?P&lt;ip&gt;...) と (?P&lt;path&gt;...) は必須 |
-| `sources[].yields` | `http_access` / `http_user` / `waf_action` | 形式が出す種類の 1 つ目 (request_lines は http_access) | ソースが出す記録の種類。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075) |
+| `sources[].yields` | `http_access` / `http_user` / `http_user_activity` / `waf_action` | 形式が出す種類の 1 つ目 (request_lines は http_access) | ソースが出す記録の種類 (ソースが何を出せるか)。検査の名前は書かない。どの検査が読むかは、検査の sources で決まる。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)。http_user_activity なら、利用者を読まないソースの、番号の無い書き込みの集計 (write_repeat・long_activity の subjects: [ip]) だけを出す (ADR 0154。ほかの検査はこのソースを読まない) |
 | `sources[].fields` | 対応表 (名前 → 文字列) | format: json では誤り (ip と path が必須) | format: json の、項目の対応表。key は arata の項目 (ip・path・method・status・ua・duration・time・user_id)、値はログの項目の名前 |
 | `sources[].expected_match_rate` | 数 (0 より大きく、1 以下) | 既定 `0.8` | 解釈できた行の割合の閾値。下回ると FORMAT_MISMATCH。別の行が混ざるロググループでは下げる。cloudwatch-logs 用 |
 | `sources[].sample_lines` | 真偽値 | 既定 `true` | FORMAT_MISMATCH のログに、解釈できなかった行の例 (伏せたもの) を添えるか。個人情報を含み得るログでは false。cloudwatch-logs 用 |
@@ -945,11 +945,13 @@ write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・�
 | `high_factor` | 数 (0 以上) | 既定 `10` | one_subject を、件数が high_count に届かなくても high にする倍率 (min_count 以上かつ平常帯のこの倍以上)。0 なら使わない。factor より大きい値 |
 | `scatter_ratio` | 数 (0 以上) | 既定 `2` | 対象が散った一括作業とみなす線。件数 ÷ 異なる実パスの数がこれ未満なら one_subject を low にする (many_subjects は下げない)。0 なら下げない。1 以上 |
 | `min_subjects` | 整数 (2 以上) | 既定 `3` | many_subjects の利用者の数の下限 (同じ時・同じ口で subject_min 以上くり返した利用者がこれ以上、かつ、その口のふだんの数の factor 倍を超えたら high) |
+| `subjects` | `user` / `ip` の並び | 既定 `[user]` | 数える単位。user は利用者 (アプリの actor の行の番号)、ip は送り元 (利用者の番号の無い書き込みだけを、IP で数える。ログインの前の口・番号を出さないアプリ用。IPv6 は /64)。線は同じで、平常帯は単位ごとに別に持つ。ip を足すと、番号の無い書き込みも集める (クエリ A の条件が少し広がる)。利用者を読まないソース (request.user_id の無い request_lines) は [ip] だけ。ログの源ごとにメソッドの見え方が違う (口の methods はアプリのログのメソッド)。集計条件なので 周期ごとには変えられない |
 | `endpoints` | 文字列、または節の並び (50 個まで) | どの口も同じ線で見る | 既定と違う扱いの口の行 (例 [{ use: payment_notify, exclude: true }, { use: card_register, min_count: 30, high_count: 100 }])。上から最初に当たった 1 行を使う (全部に当たる口は最後に書く)。どの行にも当たらない口は、検査の既定の線で見る。パスは finding の endpoint の形 (ID は :id) に当てる。アプリのログのメソッド (methods) で当て、front_methods は使わない |
 | `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びでも束でも、当たる口に同じ扱いをする (日の値の鍵は、ログから作った口のまま) |
 | `endpoints[].exclude` | 真偽値 | 除外しない | この口を判定しない (日の値には残る)。線の上書きと一緒には書けない |
 | `endpoints[].min_count` | 数 (1 以上) | write_repeat.min_count | この口の one_subject の件数の下限 |
 | `endpoints[].high_count` | 数 (1 以上) | write_repeat.high_count | この口の one_subject を high にする件数 |
+| `endpoints[].subjects` | `user` / `ip` の並び | write_repeat.subjects | この口を数える単位 (user・ip。例 [ip])。subjects だけの行も書ける。行にだけ ip を書いても、番号の無い書き込みを集める (数えるのは、ip を選んだ口だけ) |
 | `endpoints[].min_subjects` | 整数 (2 以上) | write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない) | この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する |
 
 ## long_activity
@@ -963,6 +965,10 @@ long_activity (1 人の利用者の書き込みが、休みなく何時間も続
 | `sources` | 文字列の並び | 数えない (チェックは skip) | 連続した書き込みを数えるソースの id。クエリ A が通った書き込みを数えるソース (user_inactive_access.sources に書き、user_inactive_access.after_reset を書いたもの) だけ。空なら数えない。集計条件 |
 | `active_writes` | 整数 (1 以上) | 既定 `20` | 稼働した時とみなす、1 利用者・1 時間 (UTC) の通った書き込み (POST・PUT・PATCH・DELETE) の数の下限。これ以上の時だけ日の値に残す。集計条件 |
 | `min_hours` | 整数 (2〜72) | 既定 `6` | 稼働した時がこれ以上続いたら high (日をまたいでも 1 つの連続に数える) |
+| `subjects` | `user` / `ip` の並び | 既定 `[user]` | 数える単位。user は利用者、ip は送り元 (利用者の番号の無い、通った書き込みだけを IP で数える。IPv6 は /64)。線は同じ。利用者を読まないソース (request.user_id の無い request_lines) は [ip] だけ。集計条件なので 周期ごとには変えられない |
+| `endpoints` | 節の並び (50 個まで) | どの口も数える | 数えない口の行 (例 [{ use: payment_notify, exclude: true }])。書けるのは exclude だけ。送り元の単位 (subjects の ip。番号の無い書き込み) にだけ効く (利用者の単位は口を分けずに数える。外すのは exempt_users)。外のサービスからの通知の受け口など、同じ送り元から続くのが正常な口を外す。集計条件なので 周期ごとには変えられない |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前 |
+| `endpoints[].exclude` | 真偽値 | 誤り (この行に書けるのは exclude: true だけ) | この口を、送り元の単位では数えない |
 | `exempt_users` | 節の並び (50 個まで) | 除外しない | 数えない利用者 (連携のアカウントなど。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値に入れない。集計条件 |
 | `exempt_users[].user` | 文字列 (形 `^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$`) | **必須** | 利用者 (&lt;種類&gt;:&lt;ID&gt;。例 user:42)。アプリの actor の行の kind と id |
 | `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |

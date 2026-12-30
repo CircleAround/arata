@@ -144,6 +144,24 @@ func writeEndpointsText(d *Deps, v config.EndpointsView) error {
 		}
 		fmt.Fprintf(&b, "    行に無い口: %s (%s)\n", rest, names)
 	}
+	if len(v.CheckSources) > 0 {
+		b.WriteString("検査が読むソース (ソースは出す種類だけを書き、どのソースを読むかは検査が決める)\n")
+	}
+	for _, c := range v.CheckSources {
+		parts := make([]string, len(c.Sources))
+		for i, s := range c.Sources {
+			y := strings.Join(s.Yields, "・")
+			if len(s.Yields) == 1 {
+				y += " だけ"
+			}
+			parts[i] = fmt.Sprintf("%s (%s)", s.ID, y)
+		}
+		how := "sources"
+		if c.Auto {
+			how = "sources (書いていないので自動)"
+		}
+		fmt.Fprintf(&b, "  %s  %s: %s\n", c.Check, how, strings.Join(parts, ", "))
+	}
 	_, err := d.Stdout.Write([]byte(b.String()))
 	return err
 }

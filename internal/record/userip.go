@@ -12,6 +12,8 @@ var userIPMetrics = []string{
 	"trap_ip_ids",
 	"login_ids", "login_writes", "login_waf_path_users",
 	"user_watch_ips",
+	// 送り元だけを key に持つ値 (利用者の ID は無い。ADR 0154)。IP を長く残さないために、同じ期限のある表に置く
+	"write_repeat_ip_hour", "long_activity_ip_hour",
 }
 
 // MetricUserIPRecorded は、ある (日, ソース, From) の組を記録し終えた印 (key なし。値 1)。組と同じ表に置き、同じ期限で消える。

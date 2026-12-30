@@ -1,27 +1,27 @@
 口 (endpoints)
   all_writes
     POST,PUT,PATCH,DELETE  /**
-    → checks.write_repeat.endpoints  min_count=100 (default)、high_count=300 (default)、min_subjects=3 (endpoint)
+    → checks.write_repeat.endpoints  min_count=100 (default)、high_count=300 (default)、subjects=[user] (default)、min_subjects=3 (endpoint)
   card_register
     POST  /cards*
     → checks.endpoint_abuse.endpoints  min_count=40 (endpoint)、min_distinct_ips=10 (default)
-    → checks.write_repeat.endpoints (パスが all_writes の行に入る)  min_count=100 (default)、high_count=300 (default)、min_subjects=3 (endpoint)
+    → checks.write_repeat.endpoints (パスが all_writes の行に入る)  min_count=100 (default)、high_count=300 (default)、subjects=[user] (default)、min_subjects=3 (endpoint)
   login
     POST  /sign_in
     → checks.endpoint_abuse.endpoints  min_count=25 (checks)、min_distinct_ips=10 (default)
-    → checks.write_repeat.endpoints (パスが all_writes の行に入る)  min_count=100 (default)、high_count=300 (default)、min_subjects=3 (endpoint)
+    → checks.write_repeat.endpoints (パスが all_writes の行に入る)  min_count=100 (default)、high_count=300 (default)、subjects=[user] (default)、min_subjects=3 (endpoint)
     → checks.login_bruteforce.endpoints
   password_reset_app  (束: password_reset)
     POST  /api/app/password
     → checks.endpoint_abuse.endpoints (束 password_reset の行)  min_count=25 (checks)、min_distinct_ips=10 (default)
-    → checks.write_repeat.endpoints  min_count=50 (endpoint)、high_count=300 (default)、min_subjects=3 (default)
+    → checks.write_repeat.endpoints  min_count=50 (endpoint)、high_count=300 (default)、subjects=[user] (default)、min_subjects=3 (default)
   password_reset_web  (束: password_reset)
     POST  /password
     → checks.endpoint_abuse.endpoints (束 password_reset の行)  min_count=25 (checks)、min_distinct_ips=10 (default)
-    → checks.write_repeat.endpoints (束 password_reset の行)  min_count=70 (group)、high_count=300 (default)、min_subjects=3 (default)
+    → checks.write_repeat.endpoints (束 password_reset の行)  min_count=70 (group)、high_count=300 (default)、subjects=[user] (default)、min_subjects=3 (default)
   payment_notify
     POST  /webhooks/pay
-    → checks.write_repeat.endpoints  exclude=true (endpoint)、min_count=100 (default)、high_count=300 (default)、min_subjects=3 (default)
+    → checks.write_repeat.endpoints  exclude=true (endpoint)、min_count=100 (default)、high_count=300 (default)、subjects=[user] (default)、min_subjects=3 (default)
 束 (endpoint_groups)
   password_reset: password_reset_web, password_reset_app
 検査の行 (1 つの要求は、上から最初に当たった 1 行だけ)
@@ -31,11 +31,14 @@
     3. card_register  min_count=40 (endpoint)、min_distinct_ips=10 (default)
     行に無い口: 数えない (all_writes, payment_notify)
   checks.write_repeat.endpoints
-    1. payment_notify  exclude=true (endpoint)、min_count=100 (default)、high_count=300 (default)、min_subjects=3 (default)
-    2. password_reset_app  min_count=50 (endpoint)、high_count=300 (default)、min_subjects=3 (default)
-    3. password_reset [束: password_reset_web]  min_count=70 (group)、high_count=300 (default)、min_subjects=3 (default)
-    4. all_writes [パスが入る口: card_register, login]  min_count=100 (default)、high_count=300 (default)、min_subjects=3 (endpoint)
+    1. payment_notify  exclude=true (endpoint)、min_count=100 (default)、high_count=300 (default)、subjects=[user] (default)、min_subjects=3 (default)
+    2. password_reset_app  min_count=50 (endpoint)、high_count=300 (default)、subjects=[user] (default)、min_subjects=3 (default)
+    3. password_reset [束: password_reset_web]  min_count=70 (group)、high_count=300 (default)、subjects=[user] (default)、min_subjects=3 (default)
+    4. all_writes [パスが入る口: card_register, login]  min_count=100 (default)、high_count=300 (default)、subjects=[user] (default)、min_subjects=3 (endpoint)
     行に無い口: 検査の値で数える (なし)
   checks.login_bruteforce.endpoints
     1. login
     行に無い口: 数えない (all_writes, card_register, password_reset_app, password_reset_web, payment_notify)
+検査が読むソース (ソースは出す種類だけを書き、どのソースを読むかは検査が決める)
+  endpoint_abuse  sources: web (http_access だけ)
+  login_bruteforce  sources (書いていないので自動): web (http_access だけ)
