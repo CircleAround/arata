@@ -105,7 +105,7 @@ func errorStatusOf(p Profile, es config.EndpointErrorSpike) func(map[string]stri
 // emitErrors は [from, to) の部分の行から、部分の行のある日の束の 5xx の値を作る。
 func (c *Collector) emitErrors(ctx context.Context, from, to time.Time, sink collect.RecordSink) error {
 	es := c.checks.EndpointErrorSpike
-	return c.emitGroups(ctx, from, to, errorMetrics, errorTrunc, func(rows []map[string]string) []deniedHit {
+	return c.emitGroups(ctx, from, to, errorMetrics, countedErrors(c.prof, es), errorTrunc, func(rows []map[string]string) []deniedHit {
 		return readGroupRows(rows, deniedGroupsOf(c.checks.EndpointDeniedSpike), errorStatusOf(c.prof, es), c.DeniedSource)
 	}, func(emit emitFunc, day string, rows []map[string]string, _ int) error {
 		hours := errorHours(rows)

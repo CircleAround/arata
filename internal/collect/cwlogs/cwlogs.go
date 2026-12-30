@@ -63,8 +63,9 @@ type Collector struct {
 	// Now は保持期間の判定に使う今。
 	Now func() time.Time
 
-	stats   *collect.FormatStats
-	scanned float64
+	stats      *collect.FormatStats
+	scanned    float64
+	partReread rereadState // この収集の、定義の違う部品の読み直し (partdef.go)
 	// uses はこの収集で流したクエリの名前ごとの記録 (流した順。querystats.go)。current はいま流しているクエリの記録 (無ければ nil)。
 	uses    []*queryUse
 	current *queryUse
@@ -475,9 +476,10 @@ func DayStart(t time.Time) time.Time {
 // 決定 (ADR 0031): 集計はソースごとに数本にまとめる (MergedQuery)。
 // 決定 (ADR 0050): log_hygiene を求められていれば (Select)、最後に衛生のクエリを 1 本流す (hygiene.go)。どちらかが失敗すればソースの失敗。
 func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.RecordSink) error {
-	c.scanned = 0
+	c.scanned, c.partReread = 0, rereadState{}
 	c.stats, c.uses = nil, nil
 	defer c.finishQueries()
+	defer c.finishReread()
 	if c.formatSelected() {
 		if err := c.collectFormat(ctx, w, sink); err != nil {
 			return err

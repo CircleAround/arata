@@ -344,6 +344,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `NO_LOG_LINES` / `LOG_GROUP_UNVERIFIED` | 決定 (ADR 0054): 窓の中にログの行が無い (警告) / ロググループの保存期間などを確かめられないまま問い合わせた (範囲の確認をしていない。警告) |
 | `TRAIL_FILE_INVALID` | 決定 (ADR 0063): `cloudtrail-s3` で trail の S3 のファイルを読めず (gzip・JSON の誤り、大きさの上限)、飛ばした (警告。`key` にオブジェクトのキー)。他のファイルは読み続ける |
 | `AGGREGATE_TRUNCATED` / `REQUESTS_UNTAGGED` | 決定 (ADR 0054): 集計が行の上限で切れ、件数が下限になった (警告) / request id の無い最初の行を数えていない (警告) |
+| `PARTS_REREAD_LIMITED` | 決定 (ADR 0155): 口の設定を変えた後の、貯めた部品の読み直しを、1 回の量の上限で止めた (警告。残りは次の回が読む) |
 | `USER_ID_MISSING` / `USER_ID_INVALID` | 決定 (ADR 0054): ユーザー ID の付いたリクエストが無く、要るチェックを skip した (警告) / 形に合わないユーザー ID・ログインの結果を捨てた (警告) |
 | `WAF_RESOURCES_UNKNOWN` / `WAF_LABELS_UNKNOWN` | 決定 (ADR 0054): WebACL に付いた資源の一覧を取れず、不明として扱った (予定どおりの不明 = その種類のサービス側の権限が無い拒否・リージョンで使えない種類は INFO で WebACL ごとに 1 行 (`reasons`)。予定外の失敗は種類ごとに警告 (`resource_type`・`reason`)。ADR 0023) / 決定 (ADR 0070): マネージドのルールグループのラベルの名前空間を読めず (`wafv2:DescribeManagedRuleGroup`)、その中の COUNT のルールが目印のルールかを見分けられない (警告。今までどおり BLOCK にするかの材料として出す) |
 | `MATCH_RATE_HISTORY_UNAVAILABLE` | 決定 (ADR 0054): 直近の解釈率を読めず、急落 (`FORMAT_DRIFT`) の判定をしていない (警告)。続くと「見ていない」状態が隠れるので、INFO にしない |
@@ -1098,6 +1099,8 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
   登録の無い組の `s_mark` は列なしで返るので、`coalesce` で 0 にしてから足す (無いと順位が値なしになり、束の拒否の行が件数の順に並ばない。2026-12-10)
 - 決定 (ステータス): alb_access はターゲットのステータス (`app_status`。parse に名前付きの捕獲を 1 つ足した。`-` はターゲットに届いていない) で数える。ほかの形式は `status`
 - 決定 (束への振り分け): Go で、設定の順で最初に印が付きメソッドも合う束に入れる (二重に数えない)。印の正規表現は glob の全体一致 (`MatchGlob` と同じ意味。`FuzzDeniedMarks`)
+- 決定 (印の定義。ADR 0155): 印は設定の並びの番号なので、部品ごとに番号の指す物の要約 (`p_def`) を残す。違う・無い部品は数えずに読み直し、読み直した日は値の無い窓に 0 を書く
+  (前の番号で数えた値を残さない)。`collect: hourly` のソースの `endpoint_abuse` も同じ
 - 決定 (送り元): netip で読める IP を正規の形で数え、allowlist の `source_ips` は数えず、`shared_sources` (期限内) はその範囲を 1 つの送り元にする。
   日の値に IP を残さないので、engine が allowlist を収集に渡す (`DeniedSource`。client_mismatch の `ClientAllowed` と同じ形)
 - 日の値 (From は `http_denied`。読んだ日だけ。key の `<束>` は設定の名前、`<HH:MM>` は窓の始まり (UTC)): `endpoint_denied_hours`・`endpoint_denied_truncated` (行の上限に当たった部品の数。key なし)、

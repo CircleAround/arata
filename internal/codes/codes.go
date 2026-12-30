@@ -55,6 +55,7 @@ const (
 	LogGroupUnverified          = "LOG_GROUP_UNVERIFIED"
 	TrailFileInvalid            = "TRAIL_FILE_INVALID"
 	AggregateTruncated          = "AGGREGATE_TRUNCATED"
+	PartsRereadLimited          = "PARTS_REREAD_LIMITED"
 	RequestsUntagged            = "REQUESTS_UNTAGGED"
 	UserIDMissing               = "USER_ID_MISSING"
 	UserIDInvalid               = "USER_ID_INVALID"
@@ -180,6 +181,7 @@ var All = []Code{
 	{LogGroupUnverified, arataOnly, "ロググループの保存期間などを確かめられないまま問い合わせた (範囲の確認をしていない。警告)"},
 	{TrailFileInvalid, arataOnly, "trail の S3 のファイルを読めず (gzip・JSON の誤り、大きさの上限)、飛ばした (その中の記録は数えていない。警告)"},
 	{AggregateTruncated, arataOnly, "集計が行の上限で切れ、件数が下限になった (警告)"},
+	{PartsRereadLimited, arataOnly, "口の設定を変えた後の、貯めた部品の読み直しを、1 回の量の上限で止めた。残りの時は次の収集まで数えない (警告。ADR 0155)"},
 	{RequestsUntagged, arataOnly, "request id の無い最初の行があり、リクエストに数えていない (警告)"},
 	{UserIDMissing, arataOnly, "ユーザー ID の付いたリクエストが無く、ユーザー ID の要るチェックを skip した (警告)"},
 	{UserIDInvalid, arataOnly, "形に合わないユーザー ID・ログインの結果を捨てた (警告)"},

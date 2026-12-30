@@ -51,7 +51,7 @@
 5. **設定の修正**: ふだんの量に合わないなら `min_count`・`band_factor`・`min_sources`・`sources_factor`・`min_day_count`・`day_factor` を見直す (値は `checks:` に書く。どのプロファイルでも同じ)。
    束の分け方・数えるステータス・ソースは `endpoints`・`statuses`・`sources` (集計の条件)。束に入るパスとメソッドは最上位の `endpoints:` の口の定義で、束にまとめるなら `endpoint_groups:` に書く
    (例: `endpoints: { login: [{ methods: [POST], paths: [/sign_in] }] }` と `checks.endpoint_denied_spike.endpoints: [login, password_reset]`)。どの口がどの行に入っているかは `arata config show endpoints` で見る。
-   **平常帯は行に書いた名前ごとに貯まる。名前を変える・口を束にまとめる・束から口を出すと、その名前の平常帯は 0 から始まり、`min_baseline_days` が貯まるまで判定しない。**404 と 429 は書けない (404 は巡回・探りで揺れ、429 は rate_limited_ip が見る)
+   **平常帯は行に書いた名前ごとに貯まる。名前を変える・口を束にまとめる・束から口を出すと、その名前の平常帯は 0 から始まり、`min_baseline_days` が貯まるまで判定しない。**口のパス・メソッド・並びを変えた後の最初の回は、貯めた分を多くて 2 日分読み直す (ADR 0155)。404 と 429 は書けない (404 は巡回・探りで揺れ、429 は rate_limited_ip が見る)
 
 ## 片付け
 
