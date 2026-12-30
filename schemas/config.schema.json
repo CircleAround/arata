@@ -610,6 +610,10 @@
           "description": "user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144)",
           "$ref": "#/$defs/UserWatch"
         },
+        "write_repeat": {
+          "description": "write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151)",
+          "$ref": "#/$defs/WriteRepeat"
+        },
         "credential_hygiene": {
           "description": "credential_hygiene (認証情報の衛生) の閾値",
           "$ref": "#/$defs/CredentialHygiene"
@@ -6609,6 +6613,272 @@
         "rule",
         "direction",
         "severity"
+      ],
+      "additionalProperties": false
+    },
+    "WriteRepeat": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sources": {
+          "description": "口ごとのくり返しを数えるソースの id。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) だけ。空なら数えない。集計条件",
+          "x-arata-unset": "数えない (クエリ A の文も変わらない)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "subject_min": {
+          "description": "many_subjects で「くり返した利用者」に数える、1 利用者・1 時間・1 つの口の件数の下限。変えると、口ごとの利用者の数の平常帯は貯め直しになる。集計条件",
+          "default": 20,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "store_min": {
+          "description": "日の値に残す口の下限 (1 利用者・1 時間の件数の最大がこれ以上の口だけ残す)。残っていない日の口は、0 でなくこの値とみなす。subject_min と min_count 以下。集計条件",
+          "default": 10,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "exempt_users": {
+          "description": "数えない利用者 (連携のアカウント・代行など。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値にも平常帯にも入れない。集計条件",
+          "x-arata-unset": "除外しない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WriteRepeatExempt"
+          },
+          "maxItems": 50
+        },
+        "baseline_days": {
+          "description": "口ごとの平常帯 (1 利用者・1 時間の件数の最大) に使う過去の日数。線を超えた日を外すのに 2 倍の日を読む",
+          "default": 14,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "min_baseline_days": {
+          "description": "平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は overrides に min_subjects を書いた口だけ判定する",
+          "default": 7,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "min_count": {
+          "description": "one_subject の件数の下限 (1 利用者・1 時間・1 つの口。これ以上かつ平常帯の factor 倍を超えたら medium)",
+          "default": 100,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "high_count": {
+          "description": "one_subject を high にする件数 (これ以上かつ平常帯の factor 倍を超えたら high)。min_count 以上",
+          "default": 300,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "factor": {
+          "description": "平常帯 (件数にも、利用者の数にも) に掛ける倍率。これを超えたら、ふだんと違うとみなす",
+          "default": 3,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "high_factor": {
+          "description": "one_subject を、件数が high_count に届かなくても high にする倍率 (min_count 以上かつ平常帯のこの倍以上)。0 なら使わない。factor より大きい値",
+          "default": 10,
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "scatter_ratio": {
+          "description": "対象が散った一括作業とみなす線。件数 ÷ 異なる実パスの数がこれ未満なら one_subject を low にする (many_subjects は下げない)。0 なら下げない。1 以上",
+          "default": 2,
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "min_subjects": {
+          "description": "many_subjects の利用者の数の下限 (同じ時・同じ口で subject_min 以上くり返した利用者がこれ以上、かつ、その口のふだんの数の factor 倍を超えたら high)",
+          "default": 3,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 2
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "overrides": {
+          "description": "口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う",
+          "x-arata-unset": "どの口も同じ線で見る",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WriteRepeatOverride"
+          },
+          "maxItems": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "WriteRepeatExempt": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "user": {
+          "description": "利用者 (\u003c種類\u003e:\u003cID\u003e。例 user:42)。アプリの actor の行の kind と id",
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$"
+        },
+        "reason": {
+          "description": "除外する理由 (200 文字まで。個人を特定できる値を書かない)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "expires": {
+          "description": "除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        }
+      },
+      "required": [
+        "user",
+        "reason",
+        "expires"
+      ],
+      "additionalProperties": false
+    },
+    "WriteRepeatOverride": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "path": {
+          "description": "口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい)",
+          "type": "string",
+          "pattern": "^/[A-Za-z0-9/_.~%:@*-]{0,200}$"
+        },
+        "methods": {
+          "description": "口のメソッド (POST・PUT・PATCH・DELETE)",
+          "x-arata-unset": "メソッドを問わない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "enum": [
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          }
+        },
+        "exclude": {
+          "description": "この口を判定しない (日の値には残る)。線の上書きと一緒には書けない",
+          "x-arata-unset": "除外しない",
+          "$ref": "#/$defs/flag"
+        },
+        "min_count": {
+          "description": "この口の one_subject の件数の下限",
+          "x-arata-unset": "write_repeat.min_count",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "high_count": {
+          "description": "この口の one_subject を high にする件数",
+          "x-arata-unset": "write_repeat.high_count",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "min_subjects": {
+          "description": "この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する",
+          "x-arata-unset": "write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない)",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 2
+        }
+      },
+      "required": [
+        "path"
       ],
       "additionalProperties": false
     },

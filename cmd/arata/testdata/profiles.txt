@@ -40,6 +40,7 @@ profile daily (window 24h, max_catchup 7d)
   waf_collateral           hourly   event  explicit
   waf_label_spike          hourly   event  explicit
   waf_rule_shift           hourly   event  explicit
+  write_repeat             hourly   event  explicit
   PARAM                                                ORIGIN     VALUE
   login_bruteforce.paths                               既定値     [/users/sign_in, /login, /signin]
   login_bruteforce.methods                             既定値     [POST]
@@ -281,6 +282,19 @@ profile daily (window 24h, max_catchup 7d)
   user_watch.countries                                 既定値     []
   user_watch.foreign_severity                          既定値     (書いていない。既定は無い)
   user_watch.waf_actions                               既定値     []
+  write_repeat.sources                                 既定値     []
+  write_repeat.subject_min                             既定値     20
+  write_repeat.store_min                               既定値     10
+  write_repeat.exempt_users                            既定値     []
+  write_repeat.baseline_days                           既定値     14
+  write_repeat.min_baseline_days                       既定値     7
+  write_repeat.min_count                               既定値     100
+  write_repeat.high_count                              既定値     300
+  write_repeat.factor                                  既定値     3
+  write_repeat.high_factor                             既定値     10
+  write_repeat.scatter_ratio                           既定値     2
+  write_repeat.min_subjects                            既定値     3
+  write_repeat.overrides                               既定値     []
   source_volume_drop.sources                           既定値     []
   source_volume_drop.baseline_days                     既定値     14
   source_volume_drop.weekday_weeks                     既定値     4

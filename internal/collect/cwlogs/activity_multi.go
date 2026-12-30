@@ -425,6 +425,7 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 	if err != nil {
 		return err
 	}
+	spans = mergeWriteSpans(spans) // 口ごとに割れた行を足し戻す (ADR 0151)
 	g := newMultiGrid(spans, ms)
 	// 日ごとの、利用者の最も多い窓と分布
 	units := []string{"ip", "p24", "wide4", "wide6", "wide"}

@@ -15,6 +15,8 @@ import (
 //   - `<項目> * <整数>` は数の積 (B の sort の順 `coalesce(s_mark, 0) * 1000000000 + signup_hits`。ADR 0112 の 2 節。`+` より強く結ぶ)
 //   - strcontains(<項目>, '<文字列>') は、含めば "1"、含まなければ "0" (Insights の関数の説明どおり。ADR 0106 の 3 節のラベルの列)。
 //     文字列は一重引用符で包み、中に ' と \ を置かない (二重引用符は置ける。'"name":"<ラベル>"' の形)
+//   - replace(<項目か replace>, "<文字列>", "<文字列>") は、文字どおりの置き換え (正規表現ではない)。入れ子は本物で通ることを確かめた (ADR 0151)。
+//     無い項目の replace は値なしにする (本物の null の扱いは確かめていない。値なしの組は 1 つにまとまるので、結果の行の数は変わらない)
 //   - concat の引数は MaxConcatArgs 個まで (本物は項目・式の引数が 11 個で「Too Many Arguments」の MalformedQueryException。
 //     2026-11-28 に確かめた。文字列だけなら 20 個でも通ったが、ここでは数え分けずに引数の数で止める)
 //
@@ -82,6 +84,10 @@ func parseExpr(s string) *simExpr {
 	case "strcontains":
 		if len(e.args) != 2 || e.args[0].fld == "" || e.args[1].lit == nil {
 			panic("sim: strcontains takes a field and a string: " + s)
+		}
+	case "replace":
+		if len(e.args) != 3 || e.args[1].lit == nil || e.args[2].lit == nil || *e.args[1].lit == "" || e.args[0].fld == "" && e.args[0].fn != "replace" {
+			panic("sim: replace takes a field (or a replace) and two strings: " + s)
 		}
 	case "if":
 		if len(e.args) != 3 || e.args[0].fn != "ispresent" {
@@ -162,6 +168,12 @@ func (e *simExpr) eval(f map[string]string) (string, bool) {
 			return "1", true
 		}
 		return "0", true
+	case "replace":
+		v, ok := e.args[0].eval(f)
+		if !ok {
+			return "", false
+		}
+		return strings.ReplaceAll(v, *e.args[1].lit, *e.args[2].lit), true
 	case "ispresent":
 		if _, ok := f[e.args[0].fld]; ok {
 			return "1", true

@@ -217,6 +217,7 @@ func (c *Collector) emitContention(ctx context.Context, from, to time.Time, sink
 	if err != nil {
 		return err
 	}
+	spans = mergeWriteSpans(spans) // 口ごとに割れた行を足し戻す (ADR 0151)
 	read := contentionHours(spans, contentionReadMark(c.checks.UserInactiveAccess.AfterReset))
 	users := c.readContention(spans)
 	kinds := append([]string{ResetEventReset, ResetEventFail}, c.checks.UserInactiveAccess.AfterReset.Kinds()...)

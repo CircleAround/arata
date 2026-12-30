@@ -162,7 +162,7 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 //   - 長さの上限に近い設定にも入るよう、書いたときだけ、意味の同じ短い形にする: パスの印の中のグループに名前を付けず、同じパスの印は 1 つの列を共有する
 //   - 弾いたパスは 2 段目で、1 段目が作った path の列を読む (1 段目に印の列を足すより短い)
 func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.AfterReset) (MergedQuery, error) {
-	return activityQueryWatch(p, exempt, after, nil, false)
+	return activityQueryWatch(p, exempt, after, nil, false, false)
 }
 
 // activityQueryWatch は、見張る利用者の ID (user_watch。ADR 0144 の 2 節) を印 (a_m) に足した A。watch が空なら ActivityQueryWith と同じ文。
@@ -172,7 +172,9 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 //   - 後ろで使わない 1 段目の集計と値の突き合わせを落とす (dropUnused)
 //   - 問い合わせと # の後ろを落としたパスを先に 1 度だけ作り、入口の印はそれに当てる (Profile.compact)
 //   - 「通った数字とメソッド」の列を種類の間で共有し、途中の列の名前を短くする
-func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.AfterReset, watch []string, contention bool) (MergedQuery, error) {
+//
+// byWrite は書き込みの口の軸と列 (write_repeat。ADR 0151。writerepeat.go) を足すか。false なら文は 1 文字も変わらない。state を読む設定でだけ使う。
+func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.AfterReset, watch []string, contention, byWrite bool) (MergedQuery, error) {
 	r := p.req
 	if r == nil || r.userPrelude == "" {
 		return MergedQuery{}, errors.New("user_activity: the source does not read request.user_id")
@@ -204,6 +206,7 @@ func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.Af
 	if !state {
 		exempt, after = nil, config.AfterReset{}
 	}
+	byWrite = byWrite && state && p.Has("path")
 	var rejected []string
 	if state {
 		rejected = r.rejected
@@ -352,6 +355,12 @@ func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.Af
 				aggs = append(aggs, "count("+capt+") as "+AfterCol(kind))
 			}
 		}
+		if byWrite {
+			// 口の軸と列は最後に足す (今の列と軸の並びを変えない)。書き込みでない要求では口が無く、行は割れない
+			lines, cols, axis := writeKeyLines()
+			b.WriteString(lines)
+			aggs, group = append(aggs, cols...), append(group, axis)
+		}
 	}
 	b.WriteString("\n| stats " + strings.Join(aggs, ", ") + " by " + strings.Join(group, ", "))
 	order := "a_mark"
@@ -366,9 +375,16 @@ func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.Af
 		text = dropUnused(text)
 	}
 	out := MergedQuery{Name: ActivityPartsQuery, Query: text, Metrics: []string{MetricInactiveRequests, MetricSignupWindowMax}, Bin: p.binName("t")}
+	if byWrite {
+		// 口の列を読んだ部品の印 (口の無い時と、口を読んでいない旧い部品を分ける)
+		out.Stamp = map[string]string{activityWriteRead: "1"}
+	}
 	if contention {
 		// 行の無い部品も「この見方で読んだ」と言えるように、部品ごとの印の行を残す。relogin が見る連携の印も添える (無いと「読んでいない」になる)
-		out.Stamp = map[string]string{activityContentionRead: contentionReadMark(after)}
+		if out.Stamp == nil {
+			out.Stamp = map[string]string{}
+		}
+		out.Stamp[activityContentionRead] = contentionReadMark(after)
 		if len(after.LinkChange) > 0 {
 			out.Stamp[activityLinkRead] = linkReadMark(after.LinkChange)
 		}
@@ -463,7 +479,7 @@ func (c *Collector) activityQuery() (MergedQuery, error) {
 	if c.watchCovered() {
 		watch = c.checks.UserWatch.IDs()
 	}
-	return activityQueryWatch(c.prof, exempt, after, watch, c.contention())
+	return activityQueryWatch(c.prof, exempt, after, watch, c.contention(), c.writeCovered())
 }
 
 // inactiveCovered はこのソースで、有効でない利用者の要求 (S) を数えるか。
@@ -498,7 +514,7 @@ func (c *Collector) activityCovered() bool {
 
 func (c *Collector) activitySelected() bool {
 	inactive, signup := c.activityKinds()
-	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch()
+	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch() || c.activityWrite()
 }
 
 // collectActivity は A の読んでいない時を 1 時間ずつ読んで部分の行に残し、読んだ日 (とその前の日) の日の値を作り直す。
@@ -744,6 +760,9 @@ func (c *Collector) readsTrapSuspension() bool {
 // annotateActivity は、読んだ時 h の A の行に、user_last_seen を進めた結果を書き添える (部分の行に置く前。ADR 0098 の 4 節)。
 // user_inactive_access のソースで、ストアがあるときだけ。行の上限に当たった時の印・凍結の行を読んだ印・連携の変更の入口の印は、ストアが無くても書き添える。
 func (c *Collector) annotateActivity(ctx context.Context, h time.Time, rows []map[string]string, truncated bool) error {
+	if c.writeCovered() {
+		normalizeWriteRows(rows) // 口は、部品に置く前に形を整え、形で決まる区間を伏せる (ADR 0151)
+	}
 	if truncated {
 		for _, r := range rows {
 			r[activityTrunc] = "1"
@@ -833,9 +852,16 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	if inactive {
 		rl = reloginLook(c.checks.UserInactiveAccess)
 	}
-	spans, err := c.Parts.PartSpans(ctx, c.src.ID, ActivityPartsQuery, from.Add(-max(look, rl)).UTC().Truncate(time.Hour), to.UTC())
+	raw, err := c.Parts.PartSpans(ctx, c.src.ID, ActivityPartsQuery, from.Add(-max(look, rl)).UTC().Truncate(time.Hour), to.UTC())
 	if err != nil {
 		return err
+	}
+	// 口ごとに割れた行は、今までの読み手に渡す前に足し戻す (ADR 0151)。口を読むのは emitWriteRepeat だけ
+	spans := mergeWriteSpans(raw)
+	if c.activityWrite() {
+		if err := c.emitWriteRepeat(ctx, from, to, raw, sink); err != nil {
+			return err
+		}
 	}
 	var relogin *reloginInput
 	if rl > 0 {

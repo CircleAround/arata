@@ -128,6 +128,8 @@ var triageTable = map[string][]TriageRow{
 	"waf_collateral": {row(false, noAck, High, Medium)},
 	// user_watch (ADR 0144): 重大度は設定に書いた値のままで上がらない (Key に利用者・日・種類が入る)
 	"user_watch": {row(false, noAck, High, Medium)},
+	// write_repeat (ADR 0151): high は ack を止める。medium と low (対象の散った形) は、同じ日の後の時に件数が増えれば同じ Key のまま上がるので ack できる
+	"write_repeat": {row(false, noAck, High), row(true, withAck, Medium, Low)},
 	// endpoint_denied_spike (ADR 0112 の 4 節): high (送り元の数も増えた) は ack を止める。medium は同じ Key のまま high に上がりうるので ack できる
 	"endpoint_denied_spike": {row(false, noAck, High), row(true, withAck, Medium)},
 	// endpoint_error_spike (ADR 0145): 片付けは endpoint_denied_spike と同じ。medium (件数だけ・新しい種類) は送り元が増えれば同じ Key のまま high に上がる

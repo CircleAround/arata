@@ -72,7 +72,9 @@ var CollectionParams = map[string]bool{"paths": true, "methods": true, "failure_
 	// user_watch の利用者は、クエリ A の印と、日の値 (user_watch_hour・user_watch_country) の key を決める (ADR 0144 の 2 節。閾値も同じ行に書く)
 	"users": true,
 	// user_watch の操作の種類は、クエリ signup_waf の列と日の値 (user_watch_waf) の key を決める (ADR 0146 の 2 節。種類ごとの全体の閾値も同じ行に書く)
-	"waf_actions": true}
+	"waf_actions": true,
+	// write_repeat の利用者の足切り・残す下限・利用者の除外は、日の値 (write_repeat_*) の中身を決める (ADR 0151。sources は上にある)
+	"subject_min": true, "exempt_users": true} // store_min は上にある
 
 // JudgmentParams は、CollectionParams と同じ名前でも判定にだけ使うパラメータ (<チェック>.<キー>)。overrides で変えられる。
 // 利用者ごとのチェックの window は日の値を足し上げる日数で、日の値の形を変えない (endpoint_abuse の window は集計の時間幅)。
@@ -136,7 +138,12 @@ func ParamChecks() []string {
 func (c Checks) Params() []Param {
 	var out []Param
 	for _, f := range paramFields(&c) {
-		out = append(out, Param{Check: f.check, Key: f.key, Value: f.v.Interface()})
+		v := f.v
+		if v.Kind() == reflect.Pointer && !v.IsNil() {
+			// 「書かない」と「0 を書く」を分けるためのポインター (write_repeat の high_factor など) は、指す値を出す (アドレスを見せない)
+			v = v.Elem()
+		}
+		out = append(out, Param{Check: f.check, Key: f.key, Value: v.Interface()})
 	}
 	return out
 }
