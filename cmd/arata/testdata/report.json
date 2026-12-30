@@ -338,6 +338,11 @@
         "check": "waf_rule_shift",
         "reason": "checks.waf_rule_shift.rules is empty (nothing to judge; see `arata help ai playbook waf_rule_shift`)",
         "cause": "idle"
+      },
+      {
+        "check": "write_repeat",
+        "reason": "checks.write_repeat.sources is empty (nothing to count; see `arata help ai playbook write_repeat`)",
+        "cause": "idle"
       }
     ],
     "formats": []

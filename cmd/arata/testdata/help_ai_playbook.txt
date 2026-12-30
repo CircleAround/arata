@@ -64,3 +64,4 @@ LLM はこの手順に沿って、根拠 (finding の `data`) と利用者の事
 | waf_label_spike | WAF のマネージドのラベルの急増 | `arata help ai playbook waf_label_spike` |
 | waf_review | WAF の修正提案の候補 | `arata help ai playbook waf_review` |
 | waf_rule_shift | WAF のルールごとの数の増え・減り | `arata help ai playbook waf_rule_shift` |
+| write_repeat | 同じ書き込みの口のくり返し | `arata help ai playbook write_repeat` |

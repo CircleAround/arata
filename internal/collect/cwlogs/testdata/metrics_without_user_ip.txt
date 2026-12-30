@@ -225,3 +225,9 @@ user_watch_waf
 user_watch_waf_hours_read
 inactive_reset_dropped
 inactive_reset_read_hours
+write_repeat_peak
+write_repeat_subjects
+write_repeat_floor
+write_repeat_hour
+write_repeat_hours_read
+write_repeat_dropped

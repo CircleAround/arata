@@ -79,6 +79,11 @@ var schemaValues = func() map[string]any {
 		"MaxWAFCollateralEndpoints": MaxWAFCollateralEndpoints, "MaxWAFCollateralLines": MaxWAFCollateralLines, "MaxWAFCollateralRules": MaxWAFCollateralRules, "MaxWAFCollateralExcludeRules": MaxWAFCollateralExcludeRules,
 		"MaxWAFCollateralCountries": MaxWAFCollateralCountries, "WAFCollateralSeverities": WAFCollateralSeverities, "WAFCollateralMatches": WAFCollateralMatches,
 		"MaxUserWatchUsers": MaxUserWatchUsers, "MaxUserWatchCountries": MaxUserWatchCountries, "MaxUserWatchWAFActions": MaxUserWatchWAFActions, "UserWatchSeverities": UserWatchSeverities,
+		"DefaultWriteRepeatSubjectMin": DefaultWriteRepeatSubjectMin, "DefaultWriteRepeatStoreMin": DefaultWriteRepeatStoreMin, "DefaultWriteRepeatBaselineDays": DefaultWriteRepeatBaselineDays,
+		"DefaultWriteRepeatMinBaselineDays": DefaultWriteRepeatMinBaselineDays, "DefaultWriteRepeatMinCount": DefaultWriteRepeatMinCount, "DefaultWriteRepeatHighCount": DefaultWriteRepeatHighCount,
+		"DefaultWriteRepeatFactor": DefaultWriteRepeatFactor, "DefaultWriteRepeatHighFactor": DefaultWriteRepeatHighFactor, "DefaultWriteRepeatScatterRatio": DefaultWriteRepeatScatterRatio,
+		"DefaultWriteRepeatMinSubjects": DefaultWriteRepeatMinSubjects, "MaxWriteRepeatBaselineDays": MaxWriteRepeatBaselineDays, "MaxWriteRepeatOverrides": MaxWriteRepeatOverrides,
+		"MaxWriteRepeatExempt": MaxWriteRepeatExempt, "WriteRepeatMethods": WriteRepeatMethods,
 	}
 	for name, re := range map[string]*regexp.Regexp{
 		"accountID": accountID, "bucketName": bucketName, "computeAPI": computeAPI, "apiNamePrefix": apiNamePrefix, "deniedGroupName": deniedGroupName,

@@ -57,7 +57,7 @@ var (
 	captureName = regexp.MustCompile(`\(\?<[A-Za-z_][A-Za-z0-9_]*>`)
 	statsLine   = regexp.MustCompile(`^stats (.*?)(?: by (.*))?$`)
 	binExpr     = regexp.MustCompile(`^bin\((\d+)([dhm])\) as (\S+)$`)
-	aggExpr     = regexp.MustCompile(`^(count|sum|min|max|earliest|latest)\(([^)]*)\) as (\S+)$`)
+	aggExpr     = regexp.MustCompile(`^(count_distinct|count|sum|min|max|earliest|latest)\(([^)]*)\) as (\S+)$`)
 	ifExpr      = regexp.MustCompile(`^fields if\((.+), "([^"]*)", ([A-Za-z_]\w*)\) as (\S+)$`)
 	coalesceIf  = regexp.MustCompile(`^fields coalesce\((\S+), if\((\S+) > 0, "([^"]*)", ""\)\) as (\S+)$`)
 	presentExpr = regexp.MustCompile(`^filter ispresent\((\S+)\)$`)
@@ -335,6 +335,7 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 		at       time.Time
 		min, max time.Time
 		has      bool
+		set      map[string]bool // count_distinct の値
 	}
 	type acc struct {
 		row simRow
@@ -374,6 +375,15 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 				case ag.fn == "count" && ag.arg == "*":
 					st.sum += r.n
 					st.has = true
+				case ag.fn == "count_distinct":
+					// 異なる値の数 (本物は数が多いと概数。ここでは正確に数える)。値の無い行は数えない
+					if present {
+						if st.set == nil {
+							st.set = map[string]bool{}
+						}
+						st.set[v] = true
+						st.has = true
+					}
 				case ag.fn == "count":
 					if present {
 						st.sum += r.n
@@ -426,6 +436,8 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 				st := a.st[i]
 				switch {
 				case !st.has:
+				case ag.fn == "count_distinct":
+					a.row.f[ag.name] = strconv.Itoa(len(st.set))
 				case ag.fn == "count" || ag.fn == "sum":
 					a.row.f[ag.name] = strconv.FormatFloat(st.sum, 'f', -1, 64)
 				case ag.arg == "@timestamp":

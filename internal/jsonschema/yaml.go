@@ -60,6 +60,10 @@ func (g *generator) yamlDef(name string) *schema {
 
 // TagValue はタグに書いた値を型 t の値にする。`@名前` なら values から引く。並びは `a|b`。
 func TagValue(t reflect.Type, tag string, values map[string]any) (any, error) {
+	if t.Kind() == reflect.Pointer {
+		// 書かないことと 0 を分けるポインターの項目 (ADR 0151 の high_factor)。値は指す先の型で読み、指す先の値で返す
+		return TagValue(t.Elem(), tag, values)
+	}
 	if name, ok := strings.CutPrefix(tag, "@"); ok {
 		v, ok := values[name]
 		if !ok {

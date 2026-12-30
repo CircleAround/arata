@@ -385,6 +385,17 @@
     },
     {
       "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
+      "message": "write_repeat watches nothing (reports 0 findings without looking): checks.write_repeat.sources is empty (nothing to count; see `arata help ai playbook write_repeat`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "write_repeat",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
       "item": "allowlist",
       "path": "<dir>/allowlist.yaml",
       "line": 7,

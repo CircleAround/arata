@@ -83,6 +83,7 @@
 | [signup_waf_risk](#signup_waf_risk) | `checks.signup_waf_risk` | signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106) |
 | [login_waf_risk](#login_waf_risk) | `checks.login_waf_risk` | login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140) |
 | [user_watch](#user_watch) | `checks.user_watch` | user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144) |
+| [write_repeat](#write_repeat) | `checks.write_repeat` | write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151) |
 | [credential_hygiene](#credential_hygiene) | `checks.credential_hygiene` | credential_hygiene (認証情報の衛生) の閾値 |
 | [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
 | [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
@@ -954,6 +955,37 @@ user_watch (決めた利用者の、国外の送り元・要求の数・通っ�
 | `waf_actions[].entries[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
 | `waf_actions[].entries[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
 | `waf_actions[].max_total` | 整数 (0 以上) | 全体の数では知らせない | 見張る利用者と結ばずに、1 時間のこの種類の全体の数 (WAF が通した要求) がこれを超えたら知らせる (0 なら 1 件でも)。見張る人以外のアカウントの乗っ取りも拾うため |
+
+## write_repeat
+
+write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151)。
+
+`checks.write_repeat:` の下。判定のパラメータは `profiles.<名前>.overrides.write_repeat` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 数えない (クエリ A の文も変わらない) | 口ごとのくり返しを数えるソースの id。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) だけ。空なら数えない。集計条件 |
+| `subject_min` | 整数 (1 以上) | 既定 `20` | many_subjects で「くり返した利用者」に数える、1 利用者・1 時間・1 つの口の件数の下限。変えると、口ごとの利用者の数の平常帯は貯め直しになる。集計条件 |
+| `store_min` | 整数 (1 以上) | 既定 `10` | 日の値に残す口の下限 (1 利用者・1 時間の件数の最大がこれ以上の口だけ残す)。残っていない日の口は、0 でなくこの値とみなす。subject_min と min_count 以下。集計条件 |
+| `exempt_users` | 節の並び (50 個まで) | 除外しない | 数えない利用者 (連携のアカウント・代行など。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値にも平常帯にも入れない。集計条件 |
+| `exempt_users[].user` | 文字列 (形 `^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$`) | **必須** | 利用者 (&lt;種類&gt;:&lt;ID&gt;。例 user:42)。アプリの actor の行の kind と id |
+| `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |
+| `exempt_users[].expires` | 文字列 | **必須** | 除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える |
+| `baseline_days` | 整数 (1〜60) | 既定 `14` | 口ごとの平常帯 (1 利用者・1 時間の件数の最大) に使う過去の日数。線を超えた日を外すのに 2 倍の日を読む |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は overrides に min_subjects を書いた口だけ判定する |
+| `min_count` | 数 (1 以上) | 既定 `100` | one_subject の件数の下限 (1 利用者・1 時間・1 つの口。これ以上かつ平常帯の factor 倍を超えたら medium) |
+| `high_count` | 数 (1 以上) | 既定 `300` | one_subject を high にする件数 (これ以上かつ平常帯の factor 倍を超えたら high)。min_count 以上 |
+| `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯 (件数にも、利用者の数にも) に掛ける倍率。これを超えたら、ふだんと違うとみなす |
+| `high_factor` | 数 (0 以上) | 既定 `10` | one_subject を、件数が high_count に届かなくても high にする倍率 (min_count 以上かつ平常帯のこの倍以上)。0 なら使わない。factor より大きい値 |
+| `scatter_ratio` | 数 (0 以上) | 既定 `2` | 対象が散った一括作業とみなす線。件数 ÷ 異なる実パスの数がこれ未満なら one_subject を low にする (many_subjects は下げない)。0 なら下げない。1 以上 |
+| `min_subjects` | 整数 (2 以上) | 既定 `3` | many_subjects の利用者の数の下限 (同じ時・同じ口で subject_min 以上くり返した利用者がこれ以上、かつ、その口のふだんの数の factor 倍を超えたら high) |
+| `overrides` | 節の並び (50 個まで) | どの口も同じ線で見る | 口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う |
+| `overrides[].path` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) | **必須** | 口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい)。どの口にも当たりえない区間 (数字だけ、口では :id や :x になる値) は誤り |
+| `overrides[].methods` | `POST` / `PUT` / `PATCH` / `DELETE` の並び | メソッドを問わない | 口のメソッド (POST・PUT・PATCH・DELETE) |
+| `overrides[].exclude` | 真偽値 | 除外しない | この口を判定しない (日の値には残る)。線の上書きと一緒には書けない |
+| `overrides[].min_count` | 数 (1 以上) | write_repeat.min_count | この口の one_subject の件数の下限 |
+| `overrides[].high_count` | 数 (1 以上) | write_repeat.high_count | この口の one_subject を high にする件数 |
+| `overrides[].min_subjects` | 整数 (2 以上) | write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない) | この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する |
 
 ## credential_hygiene
 

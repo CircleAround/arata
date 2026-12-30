@@ -156,7 +156,7 @@ func TestTagValue(t *testing.T) {
 		tag  string
 		want any
 	}{{"", "3d", "3d"}, {0, "3", 3}, {0.0, "0.5", 0.5}, {false, "true", true}, {[]string{}, "a|b", []string{"a", "b"}}, {[]int{}, "1|2", []int{1, 2}},
-		{yamlWords{}, "all", yamlWords{"all"}}, {[]string{}, "@list", []string{"a", "b"}}} {
+		{yamlWords{}, "all", yamlWords{"all"}}, {[]string{}, "@list", []string{"a", "b"}}, {(*float64)(nil), "0.5", 0.5}, {(*int)(nil), "3", 3}} {
 		if got, err := TagValue(reflect.TypeOf(c.zero), c.tag, values); err != nil || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%T %q: %#v, %v", c.zero, c.tag, got, err)
 		}
