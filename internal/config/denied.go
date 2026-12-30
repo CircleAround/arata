@@ -22,7 +22,7 @@ type EndpointDeniedSpike struct {
 	// Groups は入口の束。
 	Groups []DeniedGroup `yaml:"-" unset:"読まない" maxItems:"@MaxDeniedGroups" desc:"入口の束 (name・paths (glob の全体一致)・methods)。8 つまで、パスは束ごとに 10 個まで。重なるパスは先に書いた束に入れる。空なら読まない。集計条件"`
 	// Use は入口の束の行 (ADR 0153)。読み込みが Groups に開く。
-	Use []UseRow `yaml:"endpoints" unset:"読まない" maxItems:"@MaxDeniedGroups" desc:"拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件"`
+	Use []UseRow `yaml:"endpoints" unset:"読まない" maxItems:"@MaxDeniedGroups" desc:"拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件"`
 
 	// 以下は判定の閾値 (既定は ADR 0112 の追記 1 節で実データから決めた値)。
 	// BaselineDays は平常帯 (同じ UTC の時の最大) に使う過去の日数。MinBaselineDays は判定に要る、B を読んだ過去の日数。
@@ -64,7 +64,12 @@ type DeniedGroup struct {
 	Paths []string `yaml:"paths" jsonschema:"required" pattern:"@wafPathPattern" maxItems:"@MaxDeniedGroupPaths" desc:"束のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)"`
 	// Methods は束のメソッド。空ならメソッドを問わない。
 	Methods []string `yaml:"methods" unset:"メソッドを問わない" pattern:"@httpMethod" desc:"束のメソッド (大文字。例 [POST])"`
+	// Parts は、メソッドの組の違う口や any_extension の口を入れた行の、部分の並び (ADR 0153 の 5 節)。あるときは Paths・Methods を使わない。
+	Parts []PathPart `yaml:"-"`
 }
+
+// PathParts は束の部分の並び (メソッドの組・拡張子の扱いごとのパスの一覧)。
+func (g DeniedGroup) PathParts() []PathPart { return pathParts(g.Paths, g.Methods, g.Parts) }
 
 // 束の数と、束ごとのパスの数の上限 (クエリの文の長さ)。
 const (
@@ -82,8 +87,10 @@ func (d EndpointDeniedSpike) Covers(id string) bool {
 // UsesMethods はメソッドを書いた束があるか (クエリ B を method でも分ける)。
 func (d EndpointDeniedSpike) UsesMethods() bool {
 	for _, g := range d.Groups {
-		if len(g.Methods) > 0 {
-			return true
+		for _, p := range g.PathParts() {
+			if len(p.Methods) > 0 {
+				return true
+			}
 		}
 	}
 	return false
@@ -133,19 +140,23 @@ func (d EndpointDeniedSpike) validate() error {
 			return fmt.Errorf("groups: %q is listed twice", g.Name)
 		}
 		seen[g.Name] = true
-		if len(g.Paths) == 0 {
-			return fmt.Errorf("groups: %s: paths is required", g.Name)
-		}
-		if err := validateWAFPaths("groups: "+g.Name+": paths", g.Paths); err != nil {
-			return err
-		}
-		if len(g.Paths) > MaxDeniedGroupPaths {
-			return fmt.Errorf("groups: %s: paths: up to %d (got %d)", g.Name, MaxDeniedGroupPaths, len(g.Paths))
-		}
-		for _, m := range g.Methods {
-			if !httpMethod.MatchString(m) {
-				return fmt.Errorf("groups: %s: methods: %q must be an upper-case HTTP method", g.Name, m)
+		n := 0
+		for _, p := range g.PathParts() {
+			if len(p.Paths) == 0 {
+				return fmt.Errorf("groups: %s: paths is required", g.Name)
 			}
+			if err := validateWAFPaths("groups: "+g.Name+": paths", p.Paths); err != nil {
+				return err
+			}
+			n += len(p.Paths)
+			for _, m := range p.Methods {
+				if !httpMethod.MatchString(m) {
+					return fmt.Errorf("groups: %s: methods: %q must be an upper-case HTTP method", g.Name, m)
+				}
+			}
+		}
+		if n > MaxDeniedGroupPaths {
+			return fmt.Errorf("groups: %s: paths: up to %d (got %d)", g.Name, MaxDeniedGroupPaths, n)
 		}
 	}
 	if len(d.Sources) > 0 && len(d.Groups) > 0 && len(d.Statuses) == 0 {

@@ -167,6 +167,12 @@ func FuzzWatchedEndpoint(f *testing.F) {
 				t.Fatalf("short %v: %q %q on %q = %v, Go は %v (%s)", short, prefix, glob, path, got, want, re)
 			}
 		}
+		// filter の条件と束の印 (endpoint_abuse・endpoint_denied_spike の any_extension の口。ADR 0153) も、同じパスに当たる
+		for name, re := range map[string]string{"filter": pathRegexExt(prefix, glob), "flag": flagRegexExt("f", prefix, glob, true), "any": flagRegexAnyExt("f", prefix, []string{glob, glob}, true)} {
+			if got := regexp.MustCompile(strings.ReplaceAll(re, "(?<", "(?P<")).MatchString(path); got != want {
+				t.Fatalf("%s: %q %q on %q = %v, Go は %v (%s)", name, prefix, glob, path, got, want, re)
+			}
+		}
 		plain := MatchGlob(prefix, glob, path)
 		if plain && !want {
 			t.Fatalf("%q は拡張子を落とすと %q に当たらなくなった", glob, path)

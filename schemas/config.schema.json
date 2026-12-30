@@ -1177,7 +1177,7 @@
       ],
       "properties": {
         "endpoints": {
-          "description": "見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は 1 行だけに数えるので、パスが重なりうる 2 行は誤り。行に出した名前の平常帯は 0 から貯まる。集計条件",
+          "description": "見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は、上から最初に当たった 1 行だけに数える (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。行に出した名前の平常帯は 0 から貯まる。集計条件",
           "x-arata-unset": "何もしない (Logs Insights も流さない)",
           "type": [
             "array",
@@ -1405,7 +1405,7 @@
           }
         },
         "endpoints": {
-          "description": "拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件",
+          "description": "拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件",
           "x-arata-unset": "読まない",
           "type": [
             "array",

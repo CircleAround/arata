@@ -61,7 +61,7 @@ func (n *Names) UnmarshalYAML(v *yaml.Node) error {
 		out := Names{}
 		for _, c := range v.Content {
 			if c.Kind != yaml.ScalarNode || c.Tag == "!!null" || c.Value == "" {
-				return fmt.Errorf("line %d: use: each item must be a name of endpoints: or endpoint_groups:", c.Line)
+				return fmt.Errorf("line %d: use: each item must be a name under endpoints or endpoint_groups", c.Line)
 			}
 			out = append(out, c.Value)
 		}
@@ -508,6 +508,52 @@ func sameMethodSet(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// PathPart は、行の部分 1 つ (同じメソッドの組・同じ拡張子の扱いの、パスの一覧。ADR 0153 の 5 節)。
+// 1 行にメソッドの組の違う口を入れられる検査 (endpoint_abuse・endpoint_denied_spike) が、行を部分の並びで持つ。
+type PathPart struct {
+	// Paths は部分のパス (glob の全体一致)。
+	Paths []string
+	// Methods は部分のメソッド。空ならメソッドを問わない。
+	Methods []string
+	// AnyExtension は、パスの最後の区間の後ろの拡張子 1 つも当てるか (ADR 0124)。
+	AnyExtension bool
+}
+
+// pathParts は、内部の形の「パスとメソッド 1 組」と「部分の並び」のどちらで持っていても、部分の並びで返す。
+func pathParts(paths, methods []string, parts []PathPart) []PathPart {
+	if len(parts) > 0 {
+		return parts
+	}
+	return []PathPart{{Paths: paths, Methods: methods}}
+}
+
+// parts は、行の定義を部分の並びにまとめる。メソッドの組と any_extension が同じ定義のパスは、1 つの部分に入れる (定義の順)。
+func (t RowTarget) parts(front bool) []PathPart {
+	var out []PathPart
+	for _, d := range t.Defs {
+		m := d.MethodsSeen(front)
+		i := slices.IndexFunc(out, func(p PathPart) bool { return p.AnyExtension == d.AnyExtension && sameMethodSet(p.Methods, m) })
+		if i < 0 {
+			out = append(out, PathPart{Methods: m, AnyExtension: d.AnyExtension})
+			i = len(out) - 1
+		}
+		for _, p := range d.Paths {
+			if !slices.Contains(out[i].Paths, p) {
+				out[i].Paths = append(out[i].Paths, p)
+			}
+		}
+	}
+	return out
+}
+
+// single は、部分の並びが「パスとメソッド 1 組」で書けるときに、その組を返す (内部の形とクエリの文を、部分が 1 つのときは前と同じにする)。
+func single(parts []PathPart) (paths, methods []string, more []PathPart) {
+	if len(parts) == 1 && !parts[0].AnyExtension {
+		return parts[0].Paths, parts[0].Methods, nil
+	}
+	return nil, nil, parts
 }
 
 // flatten は、行の定義を「メソッドの組 1 つ + パスの一覧」にまとめる (内部の形が 1 つの組しか持てない検査用)。

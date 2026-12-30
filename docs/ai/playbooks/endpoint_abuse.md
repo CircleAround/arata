@@ -9,7 +9,8 @@
 
 - 画面は、設定の最上位の `endpoints:` に名前を付けて定義した口 (メソッドとパス) か、口をまとめた束 (`endpoint_groups:`)。`checks.endpoint_abuse.endpoints` の行に、名前だけか
   `{ use: 名前, min_count, min_distinct_ips, statuses }` で書く。行に書かない値は検査の値 (`checks.endpoint_abuse.min_count` など) を継ぐ。読むソースは検査に 1 つ (`sources`)
-- 1 つの要求は、上から最初に当たった 1 行にだけ数える (上の行で使った口は、下の束から除く)
+- 1 つの要求は、上から最初に当たった 1 行にだけ数える (上の行で使った口は、下の束から除く。パスが重なる 2 行も書け、広い口は下に書く)。
+  1 行 (束) に、メソッドの違う口 (画面の表示の GET と送信の POST など) や `any_extension` の口も入れられる
 - Key は行に書いた名前 (`signup` など。束なら束の名前)、連鎖は `<from>><to>` (`signup>message` など)。重大度は medium まで
 - `endpoints` が空 (既定) なら何も見ない。黙って 0 件にせず skip し、`coverage.checks_skipped` に `cause: idle` で理由を出し、run は `CHECK_IDLE` を警告する (ADR 0118)。
   そのときの 0 件は「平常」ではない

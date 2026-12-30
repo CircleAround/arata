@@ -423,7 +423,7 @@ endpoint_abuse (画面への短時間の集中と連鎖) の条件と閾値 (ADR
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `endpoints` | 文字列、または節の並び (30 個まで) | 何もしない (Logs Insights も流さない) | 見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は 1 行だけに数えるので、パスが重なりうる 2 行は誤り。行に出した名前の平常帯は 0 から貯まる。集計条件 |
+| `endpoints` | 文字列、または節の並び (30 個まで) | 何もしない (Logs Insights も流さない) | 見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は、上から最初に当たった 1 行だけに数える (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。行に出した名前の平常帯は 0 から貯まる。集計条件 |
 | `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
 | `endpoints[].min_count` | 数 (1 以上) | endpoint_abuse.min_count | この行の、時間幅ごとの件数の下限 |
 | `endpoints[].min_distinct_ips` | 数 (1 以上) | endpoint_abuse.min_distinct_ips | この行の、時間幅ごとの異なり IP 数の下限 |
@@ -585,7 +585,7 @@ endpoint_denied_spike (入口の束ごとの拒否の急増) の条件と閾値 
 |---|---|---|---|
 | `sources` | 文字列の並び | 読まない | 入口の束ごとの拒否を数えるソースの id (http_access で ip・path・method・status を取り出すもの。束ごとに 1 つのソースを勧める)。空なら読まない。集計条件 |
 | `statuses` | 整数 (400〜499) の並び | sources と groups を書いたら誤り (必須) | 数える拒否のステータス (400〜499。404 と 429 は書けない。alb_access はターゲットのステータスで数える)。集計条件。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `[400, 401, 403, 422]` |
-| `endpoints` | 文字列、または節の並び (8 個まで) | 読まない | 拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件 |
+| `endpoints` | 文字列、または節の並び (8 個まで) | 読まない | 拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件 |
 | `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
 | `baseline_days` | 整数 (1〜60) | 既定 `14` | 平常帯 (同じ UTC の時の最大) に使う過去の日数。超えた印を作り直すのに 2 倍の日を読む (retention.metrics は 2 × baseline_days + 2 日以上) |
 | `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 判定に要る、クエリ B を読んだ過去の日数 |

@@ -106,7 +106,7 @@ func TestEndpointsResolve(t *testing.T) {
 	}
 	// endpoint_denied_spike: 広い口を下に書ける (上から最初の 1 行)。メソッドを書かない口は、メソッドを問わない。
 	// 束 account は、上の束 password_reset で使った口を除いた残り (profile_update)。同じ口を、別の検査では口の名前で引ける
-	if got := fmt.Sprintf("%+v", c.EndpointDeniedSpike.Groups); got != "[{Name:login Paths:[/sign_in] Methods:[POST]} {Name:password_reset Paths:[/password /api/app/password] Methods:[POST]} {Name:account Paths:[/users/:id] Methods:[PUT PATCH POST]} {Name:app_auth Paths:[/api/app/auth/**] Methods:[]} {Name:app_all Paths:[/api/app/**] Methods:[]}]" {
+	if got := strings.ReplaceAll(fmt.Sprintf("%+v", c.EndpointDeniedSpike.Groups), " Parts:[]", ""); got != "[{Name:login Paths:[/sign_in] Methods:[POST]} {Name:password_reset Paths:[/password /api/app/password] Methods:[POST]} {Name:account Paths:[/users/:id] Methods:[PUT PATCH POST]} {Name:app_auth Paths:[/api/app/auth/**] Methods:[]} {Name:app_all Paths:[/api/app/**] Methods:[]}]" {
 		t.Errorf("endpoint_denied_spike: %s", got)
 	}
 	if got := fmt.Sprintf("%+v", c.EndpointErrorSpike.GroupOverrides); got != "[{Group:login MinCount:5 Severity:high}]" {
@@ -222,43 +222,43 @@ func TestEndpointsInvalid(t *testing.T) {
 		mod  modFn
 		want string
 	}{
-		"無い名前":                    {rep("endpoints: [login]\n  signup_burst", "endpoints: [nope]\n  signup_burst"), `no endpoint or endpoint group is named "nope"`},
-		"口と束の名前の重なり":              {rep("  password_reset: [password_reset_web, password_reset_app]", "  login: [password_reset_web, password_reset_app]"), "also the name of an endpoint"},
-		"束の中の束":                   {rep("  account:        [password_reset_web, profile_update]", "  account:        [password_reset, profile_update]"), "is a group"},
-		"束に無い口":                   {rep("  account:        [password_reset_web, profile_update]", "  account:        [nope]"), `no endpoint is named "nope"`},
-		"同じメソッドとパスの二重の定義":         {rep("  signup:             [{methods: [POST], paths: [/users]}]", "  signup:             [{methods: [POST, GET], paths: [/sign_in]}]"), "both define POST /sign_in"},
-		"any_extension で同じ":       {rep("  signup:             [{methods: [POST], paths: [/users]}]", "  signup:             [{methods: [PATCH], paths: ['/users/:id.json']}]").andThen(rep("paths: ['/users/:id']}]", "paths: ['/users/:id'], any_extension: true}]")), "both define PATCH"},
-		"メソッドの無い口の二重の定義":          {rep("  app_all:            [{paths: ['/api/app/**']}]", "  app_all:            [{paths: ['/api/app/auth/**']}]"), "for any method"},
-		"front_methods のぶつかり":     {rep("  signup:             [{methods: [POST], paths: [/users]}]", "  signup:             [{methods: [POST], paths: ['/users/:id']}]"), "front_methods POST"},
-		"front_methods だけ":        {rep("[{methods: [PUT, PATCH], front_methods: [POST], paths: ['/users/:id']}]", "[{front_methods: [POST], paths: ['/users/:id']}]"), "front_methods needs methods"},
-		"パスが無い":                   {rep("  login:              [{methods: [POST], paths: [/sign_in]}]", "  login:              [{methods: [POST]}]"), "paths is required"},
-		"正規表現のパス":                 {rep("paths: [/sign_in]", "paths: ['^/sign_in$']"), "not a regular expression"},
-		"小文字のメソッド":                {rep("  login:              [{methods: [POST], paths: [/sign_in]}]", "  login:              [{methods: [post], paths: [/sign_in]}]"), "upper-case"},
-		"名前の形":                    {rep("  login:              [{methods: [POST], paths: [/sign_in]}]\n", "  login:              [{methods: [POST], paths: [/sign_in]}]\n  'a b': [{paths: [/x]}]\n"), "must be 1-64"},
-		"口の定義に線":                  {rep("  login:              [{methods: [POST], paths: [/sign_in]}]", "  login:              [{methods: [POST], paths: [/sign_in], min_count: 5}]"), "min_count"},
-		"使われない口":                  {rep("  login:              [{methods: [POST], paths: [/sign_in]}]\n", "  login:              [{methods: [POST], paths: [/sign_in]}]\n  unused: [{paths: [/x]}]\n"), `"unused" is not used by any check`},
-		"使われない束":                  {rep("  account:        [password_reset_web, profile_update]", "  account:        [password_reset_web, profile_update]\n  spare: [login]"), `"spare" is not used by any check`},
-		"同じ名前の行が 2 つ":             {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [login, password_reset, login]"), "already listed in row 0"},
-		"上の束で使った口":                {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [password_reset, password_reset_web]"), "already used by row 0"},
-		"口が残らない束":                 {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [password_reset_web, password_reset_app, password_reset]"), "every endpoint of the group"},
-		"前の行に全部隠れた行":              {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [app_all, app_auth]"), `"app_auth" is hidden by "app_all"`},
-		"全部に当たる口を先に書いた":           {rep("      - {use: payment_notify, exclude: true}\n", "      - {use: all_writes, min_subjects: 4}\n      - {use: payment_notify, exclude: true}\n"), `hidden by "all_writes"`},
-		"その検査に書けない上書き":            {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [{use: login, min_count: 5}]"), `"min_count" cannot be written in this check's row`},
-		"行に use が無い":              {rep("    endpoints: [{use: login, min_count: 5, severity: high}]", "    endpoints: [{min_count: 5, severity: high}]"), "use is required"},
-		"古い行の書き方":                 {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [{name: login, paths: [/sign_in]}]"), "defined once under the top-level"},
-		"古い groups":               {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    groups: [{name: login, paths: [/sign_in]}]"), "checks.endpoint_denied_spike.groups is no longer read"},
-		"古い overrides":            {rep("      - {use: payment_notify, exclude: true}\n", "").andThen(rep("  write_repeat:\n    endpoints:\n", "  write_repeat:\n    overrides:\n")), "checks.write_repeat.overrides is no longer read"},
-		"古い sign-in の paths":      {rep("  login_bruteforce:\n    endpoints: [login]", "  login_bruteforce:\n    paths: [/sign_in]"), "checks.login_bruteforce.paths is no longer read"},
-		"周期ごとの上書き":                {rep("    checks: [default-daily]", "    checks: [default-daily]\n    overrides: {login_bruteforce: {min_count: 50}}"), "A profile can differ in checks, window, min_severity"},
-		"endpoint_abuse の重なる 2 行": {rep("    endpoints: [login, password_reset, {use: card_register, min_count: 40, statuses: [200, 302]}]", "    endpoints: [login, all_writes]").andThen(rep("    follow_ups: [{from: login, to: card_register}]\n", "")), "can match the same request"},
-		"endpoint_abuse のメソッドの組":  {rep("    endpoints: [login, password_reset, {use: card_register, min_count: 40, statuses: [200, 302]}]", "    endpoints: [login, orders]").andThen(rep("    follow_ups: [{from: login, to: card_register}]\n", "")), "one set of methods per row"},
-		"denied の名前の形":            {rep("  app_all:            [{paths: ['/api/app/**']}]", "  App-All:            [{paths: ['/api/app/**']}]").andThen(rep("app_auth, app_all]", "app_auth, App-All]")), "must be 1-32 of a-z, 0-9 and _ here"},
-		"error_spike の無い行":        {rep("    endpoints: [{use: login, min_count: 5, severity: high}]", "    endpoints: [{use: signup, min_count: 5}]"), "not a name listed in endpoint_denied_spike"},
-		"sign-in の glob":          {rep("  login_bruteforce:\n    endpoints: [login]", "  login_bruteforce:\n    endpoints: [card_register]"), "must be written out"},
-		"WAF で POST に見えない口":       {rep("  signup_waf:\n    sources: [waf]\n    endpoints: [signup]", "  signup_waf:\n    sources: [waf]\n    endpoints: [signup, orders]"), "counts POST in the WAF log"},
-		"waf_collateral の口の形":     {rep("    endpoints: [{use: payment_notify, severity: high}]", "    endpoints: [{use: card_register, severity: high}]"), "one path and one set of methods"},
-		"write_repeat の書き込みでない口":  {rep("  app_auth:           [{paths: ['/api/app/auth/**']}]", "  app_auth:           [{methods: [GET], paths: ['/api/app/auth/**']}]").andThen(rep("      - {use: card_register, min_count: 30", "      - {use: app_auth, exclude: true}\n      - {use: card_register, min_count: 30")), "counts writes only"},
-		"write_repeat の当たりえない区間":  {rep("  payment_notify:     [{methods: [POST], paths: [/webhooks/pay]}]", "  payment_notify:     [{methods: [POST], paths: [/webhooks/0a1b2c3d4e5f60718293a4b5]}]"), "becomes :id"},
+		"無い名前":                   {rep("endpoints: [login]\n  signup_burst", "endpoints: [nope]\n  signup_burst"), `no endpoint or endpoint group is named "nope"`},
+		"口と束の名前の重なり":             {rep("  password_reset: [password_reset_web, password_reset_app]", "  login: [password_reset_web, password_reset_app]"), "also the name of an endpoint"},
+		"束の中の束":                  {rep("  account:        [password_reset_web, profile_update]", "  account:        [password_reset, profile_update]"), "is a group"},
+		"束に無い口":                  {rep("  account:        [password_reset_web, profile_update]", "  account:        [nope]"), `no endpoint is named "nope"`},
+		"同じメソッドとパスの二重の定義":        {rep("  signup:             [{methods: [POST], paths: [/users]}]", "  signup:             [{methods: [POST, GET], paths: [/sign_in]}]"), "both define POST /sign_in"},
+		"any_extension で同じ":      {rep("  signup:             [{methods: [POST], paths: [/users]}]", "  signup:             [{methods: [PATCH], paths: ['/users/:id.json']}]").andThen(rep("paths: ['/users/:id']}]", "paths: ['/users/:id'], any_extension: true}]")), "both define PATCH"},
+		"メソッドの無い口の二重の定義":         {rep("  app_all:            [{paths: ['/api/app/**']}]", "  app_all:            [{paths: ['/api/app/auth/**']}]"), "for any method"},
+		"front_methods のぶつかり":    {rep("  signup:             [{methods: [POST], paths: [/users]}]", "  signup:             [{methods: [POST], paths: ['/users/:id']}]"), "front_methods POST"},
+		"front_methods だけ":       {rep("[{methods: [PUT, PATCH], front_methods: [POST], paths: ['/users/:id']}]", "[{front_methods: [POST], paths: ['/users/:id']}]"), "front_methods needs methods"},
+		"パスが無い":                  {rep("  login:              [{methods: [POST], paths: [/sign_in]}]", "  login:              [{methods: [POST]}]"), "paths is required"},
+		"正規表現のパス":                {rep("paths: [/sign_in]", "paths: ['^/sign_in$']"), "not a regular expression"},
+		"小文字のメソッド":               {rep("  login:              [{methods: [POST], paths: [/sign_in]}]", "  login:              [{methods: [post], paths: [/sign_in]}]"), "upper-case"},
+		"名前の形":                   {rep("  login:              [{methods: [POST], paths: [/sign_in]}]\n", "  login:              [{methods: [POST], paths: [/sign_in]}]\n  'a b': [{paths: [/x]}]\n"), "must be 1-64"},
+		"口の定義に線":                 {rep("  login:              [{methods: [POST], paths: [/sign_in]}]", "  login:              [{methods: [POST], paths: [/sign_in], min_count: 5}]"), "min_count"},
+		"使われない口":                 {rep("  login:              [{methods: [POST], paths: [/sign_in]}]\n", "  login:              [{methods: [POST], paths: [/sign_in]}]\n  unused: [{paths: [/x]}]\n"), `"unused" is not used by any check`},
+		"使われない束":                 {rep("  account:        [password_reset_web, profile_update]", "  account:        [password_reset_web, profile_update]\n  spare: [login]"), `"spare" is not used by any check`},
+		"同じ名前の行が 2 つ":            {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [login, password_reset, login]"), "already listed in row 0"},
+		"上の束で使った口":               {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [password_reset, password_reset_web]"), "already used by row 0"},
+		"口が残らない束":                {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [password_reset_web, password_reset_app, password_reset]"), "every endpoint of the group"},
+		"前の行に全部隠れた行":             {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [app_all, app_auth]"), `"app_auth" is hidden by "app_all"`},
+		"全部に当たる口を先に書いた":          {rep("      - {use: payment_notify, exclude: true}\n", "      - {use: all_writes, min_subjects: 4}\n      - {use: payment_notify, exclude: true}\n"), `hidden by "all_writes"`},
+		"その検査に書けない上書き":           {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [{use: login, min_count: 5}]"), `"min_count" cannot be written in this check's row`},
+		"行に use が無い":             {rep("    endpoints: [{use: login, min_count: 5, severity: high}]", "    endpoints: [{min_count: 5, severity: high}]"), "use is required"},
+		"古い行の書き方":                {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [{name: login, paths: [/sign_in]}]"), "defined once under the top-level"},
+		"古い groups":              {rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    groups: [{name: login, paths: [/sign_in]}]"), "checks.endpoint_denied_spike.groups is no longer read"},
+		"古い overrides":           {rep("      - {use: payment_notify, exclude: true}\n", "").andThen(rep("  write_repeat:\n    endpoints:\n", "  write_repeat:\n    overrides:\n")), "checks.write_repeat.overrides is no longer read"},
+		"古い sign-in の paths":     {rep("  login_bruteforce:\n    endpoints: [login]", "  login_bruteforce:\n    paths: [/sign_in]"), "checks.login_bruteforce.paths is no longer read"},
+		"周期ごとの上書き":               {rep("    checks: [default-daily]", "    checks: [default-daily]\n    overrides: {login_bruteforce: {min_count: 50}}"), "A profile can differ in checks, window, min_severity"},
+		"endpoint_abuse の隠れた行":   {rep("    endpoints: [login, password_reset, {use: card_register, min_count: 40, statuses: [200, 302]}]", "    endpoints: [all_writes, login]").andThen(rep("    follow_ups: [{from: login, to: card_register}]\n", "")), `"login" is hidden by "all_writes"`},
+		"signup_burst のメソッドの組":   {rep("  signup_burst:\n    path_sources: [web]\n    success_statuses: [302]\n    endpoints: [signup]", "  signup_burst:\n    path_sources: [web]\n    success_statuses: [302]\n    endpoints: [orders]"), "one set of methods per row"},
+		"denied の名前の形":           {rep("  app_all:            [{paths: ['/api/app/**']}]", "  App-All:            [{paths: ['/api/app/**']}]").andThen(rep("app_auth, app_all]", "app_auth, App-All]")), "must be 1-32 of a-z, 0-9 and _ here"},
+		"error_spike の無い行":       {rep("    endpoints: [{use: login, min_count: 5, severity: high}]", "    endpoints: [{use: signup, min_count: 5}]"), "not a name listed in endpoint_denied_spike"},
+		"sign-in の glob":         {rep("  login_bruteforce:\n    endpoints: [login]", "  login_bruteforce:\n    endpoints: [card_register]"), "must be written out"},
+		"WAF で POST に見えない口":      {rep("  signup_waf:\n    sources: [waf]\n    endpoints: [signup]", "  signup_waf:\n    sources: [waf]\n    endpoints: [signup, orders]"), "counts POST in the WAF log"},
+		"waf_collateral の口の形":    {rep("    endpoints: [{use: payment_notify, severity: high}]", "    endpoints: [{use: card_register, severity: high}]"), "one path and one set of methods"},
+		"write_repeat の書き込みでない口": {rep("  app_auth:           [{paths: ['/api/app/auth/**']}]", "  app_auth:           [{methods: [GET], paths: ['/api/app/auth/**']}]").andThen(rep("      - {use: card_register, min_count: 30", "      - {use: app_auth, exclude: true}\n      - {use: card_register, min_count: 30")), "counts writes only"},
+		"write_repeat の当たりえない区間": {rep("  payment_notify:     [{methods: [POST], paths: [/webhooks/pay]}]", "  payment_notify:     [{methods: [POST], paths: [/webhooks/0a1b2c3d4e5f60718293a4b5]}]"), "becomes :id"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := write0(t, tc.mod(epBase))
@@ -385,5 +385,68 @@ func TestSourceMethodView(t *testing.T) {
 		if _, err := Load(write0(t, js(ng))); err == nil || !strings.Contains(err.Error(), "method_view") || !strings.Contains(err.Error(), "front") {
 			t.Errorf("%s: %v", ng, err)
 		}
+	}
+}
+
+// endpoint_abuse・endpoint_denied_spike の行は、メソッドの組の違う口や any_extension の口を、部分の並びで持つ (ADR 0153 の 5 節)。
+// 重なる 2 行は誤りにしない (上から最初の 1 行に数える)。
+func TestEndpointsRowParts(t *testing.T) {
+	rep := func(old, new string) modFn {
+		return func(s string) string {
+			if !strings.Contains(s, old) {
+				t.Fatalf("置き換える行が無い: %q", old)
+			}
+			return strings.Replace(s, old, new, 1)
+		}
+	}
+	body := rep("  login:              [{methods: [POST], paths: [/sign_in]}]\n", `  login:              [{methods: [POST], paths: [/sign_in]}]
+  reset_form:   [{methods: [GET], paths: [/password/new]}]
+  reset_update: [{methods: [PUT, PATCH], paths: [/password]}]
+  bank_account: [{methods: [PUT, PATCH], front_methods: [POST], paths: ['/users/:id/bank'], any_extension: true}]
+`).andThen(rep("  account:        [password_reset_web, profile_update]", "  account:        [password_reset_web, profile_update]\n  reset_all: [reset_form, password_reset_web, reset_update]")).
+		andThen(rep("    endpoints: [login, password_reset, {use: card_register, min_count: 40, statuses: [200, 302]}]", "    endpoints: [login, reset_all, bank_account, orders, {use: card_register, min_count: 40, statuses: [200, 302]}, all_writes]")).
+		andThen(rep("    endpoints: [login, password_reset, account, app_auth, app_all]", "    endpoints: [login, reset_all, bank_account, account, app_auth, app_all]")).
+		andThen(rep("    endpoints: [{use: login, min_count: 5, severity: high}]", "    endpoints: [{use: reset_all, min_count: 5, severity: high}]"))(epBase)
+	cfg, err := loadEP(t, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReset := "[{Paths:[/password/new] Methods:[GET] AnyExtension:false} {Paths:[/password] Methods:[POST] AnyExtension:false} {Paths:[/password] Methods:[PUT PATCH] AnyExtension:false}]"
+	// 手前のログ (nginx) を読むので、front_methods の POST も足す
+	wantBank := "[{Paths:[/users/:id/bank] Methods:[PUT PATCH POST] AnyExtension:true}]"
+	ea := map[string]AbuseEndpoint{}
+	var order []string
+	for _, ep := range cfg.Checks.EndpointAbuse.Endpoints {
+		ea[ep.Name] = ep
+		order = append(order, ep.Name)
+	}
+	if got := strings.Join(order, " "); got != "login reset_all bank_account orders card_register all_writes" {
+		t.Fatalf("endpoint_abuse の行の順: %s", got)
+	}
+	if got := fmt.Sprintf("%+v", ea["reset_all"].PathParts()); got != wantReset || len(ea["reset_all"].Paths) != 0 {
+		t.Errorf("endpoint_abuse の reset_all: %s", got)
+	}
+	if got := fmt.Sprintf("%+v", ea["bank_account"].PathParts()); got != wantBank {
+		t.Errorf("endpoint_abuse の bank_account: %s", got)
+	}
+	if got := fmt.Sprintf("%+v", ea["orders"].PathParts()); got != "[{Paths:[/orders /orders/:id/pay] Methods:[POST] AnyExtension:false} {Paths:[/orders/:id] Methods:[PUT PATCH] AnyExtension:false}]" {
+		t.Errorf("endpoint_abuse の orders: %s", got)
+	}
+	// 部分が 1 つで拡張子も無い行は、前と同じ形 (パスとメソッド 1 組)
+	if ep := ea["login"]; len(ep.Parts) != 0 || fmt.Sprint(ep.Paths, ep.Methods) != "[/sign_in] [POST]" {
+		t.Errorf("endpoint_abuse の login: %+v", ep)
+	}
+	ed := map[string]DeniedGroup{}
+	for _, g := range cfg.Checks.EndpointDeniedSpike.Groups {
+		ed[g.Name] = g
+	}
+	if got := fmt.Sprintf("%+v", ed["reset_all"].PathParts()); got != wantReset {
+		t.Errorf("endpoint_denied_spike の reset_all: %s", got)
+	}
+	if got := fmt.Sprintf("%+v", ed["bank_account"].PathParts()); got != wantBank {
+		t.Errorf("endpoint_denied_spike の bank_account: %s", got)
+	}
+	if !cfg.Checks.EndpointDeniedSpike.UsesMethods() {
+		t.Error("UsesMethods = false")
 	}
 }

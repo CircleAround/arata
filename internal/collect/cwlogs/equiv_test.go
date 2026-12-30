@@ -385,9 +385,17 @@ func (p httpPreds) probe(f map[string]string) bool {
 
 // endpoint は画面 ep のクエリの filter と同じ意味。
 func (p httpPreds) endpoint(ep config.AbuseEndpoint) func(map[string]string) bool {
-	var res []*regexp.Regexp
-	for _, g := range ep.Paths {
-		res = append(res, regexp.MustCompile(EndpointPathRegex(p.sp, g)))
+	type part struct {
+		res     []*regexp.Regexp
+		methods []string
+	}
+	var parts []part
+	for _, pt := range ep.PathParts() {
+		x := part{methods: pt.Methods}
+		for _, g := range pt.Paths {
+			x.res = append(x.res, regexp.MustCompile(partPathRegex(p.sp, g, pt.AnyExtension)))
+		}
+		parts = append(parts, x)
 	}
 	var ex []*regexp.Regexp
 	for _, g := range p.c.EndpointAbuse.ExcludePaths {
@@ -395,15 +403,20 @@ func (p httpPreds) endpoint(ep config.AbuseEndpoint) func(map[string]string) boo
 	}
 	return func(f map[string]string) bool {
 		ok := false
-		for _, re := range res {
-			ok = ok || re.MatchString(f["path"])
+		for _, x := range parts {
+			if len(x.methods) > 0 && !strIn(f["method"], x.methods) {
+				continue
+			}
+			for _, re := range x.res {
+				ok = ok || re.MatchString(f["path"])
+			}
 		}
 		for _, re := range ex {
 			if re.MatchString(f["path"]) {
 				return false
 			}
 		}
-		return ok && (len(ep.Methods) == 0 || strIn(f["method"], ep.Methods)) && (len(ep.Statuses) == 0 || intIn(f["status"], ep.Statuses))
+		return ok && (len(ep.Statuses) == 0 || intIn(f["status"], ep.Statuses))
 	}
 }
 

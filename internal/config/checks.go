@@ -400,7 +400,7 @@ type EndpointAbuse struct {
 	// Endpoints は見る画面。名前ごとに集計する。
 	Endpoints []AbuseEndpoint `yaml:"-" unset:"何もしない (Logs Insights も流さない)" desc:"見る画面 (例 [{ name: signup, paths: [/signup], methods: [POST] }])。空なら何もしない。paths は glob (* は 1 区間、** は 0 区間以上、:id は数字か UUID)。sources: [<ソース ID>] で数えるソースを選ぶ (http_access のみ)。集計条件"`
 	// Use は見る口の行 (ADR 0153)。読み込みが Endpoints に開く。
-	Use []AbuseRow `yaml:"endpoints" unset:"何もしない (Logs Insights も流さない)" maxItems:"@MaxAbuseRows" desc:"見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は 1 行だけに数えるので、パスが重なりうる 2 行は誤り。行に出した名前の平常帯は 0 から貯まる。集計条件"`
+	Use []AbuseRow `yaml:"endpoints" unset:"何もしない (Logs Insights も流さない)" maxItems:"@MaxAbuseRows" desc:"見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は、上から最初に当たった 1 行だけに数える (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。行に出した名前の平常帯は 0 から貯まる。集計条件"`
 	// Sources は数える cloudwatch-logs のソース (検査に 1 つ。ADR 0153)。
 	Sources []string `yaml:"sources" unset:"http_access を出すソース全部" desc:"数えるソースの id。複数のソースが同じ口を数えると件数が重なる。集計条件"`
 	// Window は集計の時間幅 (1m 以上 1h 以下、1 日を割り切る分単位。例 10m)。
@@ -439,7 +439,12 @@ type AbuseEndpoint struct {
 	// MinCount・MinDistinctIPs は、この画面の線 (書かなければ検査の値。ADR 0153)。
 	MinCount       *float64 `yaml:"min_count" unset:"endpoint_abuse.min_count" desc:"この画面の件数の下限"`
 	MinDistinctIPs *float64 `yaml:"min_distinct_ips" unset:"endpoint_abuse.min_distinct_ips" desc:"この画面の異なり IP 数の下限"`
+	// Parts は、メソッドの組の違う口や any_extension の口を入れた行の、部分の並び (ADR 0153 の 5 節)。あるときは Paths・Methods を使わない。
+	Parts []PathPart `yaml:"-"`
 }
+
+// PathParts は画面の部分の並び (メソッドの組・拡張子の扱いごとのパスの一覧)。
+func (ep AbuseEndpoint) PathParts() []PathPart { return pathParts(ep.Paths, ep.Methods, ep.Parts) }
 
 // UAConcentration は同じ User-Agent の広がりの条件。
 type UAConcentration struct {
@@ -529,17 +534,19 @@ func (e EndpointAbuse) validate() error {
 			return fmt.Errorf("endpoints: duplicate name %q", ep.Name)
 		}
 		names[ep.Name] = true
-		if len(ep.Paths) == 0 {
-			return fmt.Errorf("endpoints: %s: paths is required", ep.Name)
-		}
-		for _, p := range ep.Paths {
-			if len(p) == 0 || p[0] != '/' {
-				return fmt.Errorf("endpoints: %s: path %q must start with /", ep.Name, p)
+		for _, part := range ep.PathParts() {
+			if len(part.Paths) == 0 {
+				return fmt.Errorf("endpoints: %s: paths is required", ep.Name)
 			}
-		}
-		for _, m := range ep.Methods {
-			if m == "" {
-				return fmt.Errorf("endpoints: %s: methods must not contain an empty string", ep.Name)
+			for _, p := range part.Paths {
+				if len(p) == 0 || p[0] != '/' {
+					return fmt.Errorf("endpoints: %s: path %q must start with /", ep.Name, p)
+				}
+			}
+			for _, m := range part.Methods {
+				if m == "" {
+					return fmt.Errorf("endpoints: %s: methods must not contain an empty string", ep.Name)
+				}
 			}
 		}
 	}

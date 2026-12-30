@@ -8,7 +8,7 @@
 
 - 材料は、クエリ B が数える束の拒否の行から作った日の値 (`endpoint_denied_window` など。From は `http_denied`)。束・数えるステータス・ソースは `checks.endpoint_denied_spike` の
   `endpoints`・`statuses`・`sources` (既定は空で、書かなければ判定しない)。`endpoints` の行は、設定の最上位の `endpoints:` に定義した口 (メソッドとパス) か、
-  口をまとめた束 (`endpoint_groups:`) の名前。行ごとに 1 つの束として数える (下の「束」は、この行のこと)。1 つの要求は、上から最初に当たった 1 行にだけ数える。alb_access はターゲットのステータスで数える (WAF の BLOCK と ALB 自身の 400 は数えない)
+  口をまとめた束 (`endpoint_groups:`) の名前。行ごとに 1 つの束として数える (下の「束」は、この行のこと)。1 つの要求は、上から最初に当たった 1 行にだけ数える。1 行 (束) に、メソッドの違う口や `any_extension` の口も入れられる。alb_access はターゲットのステータスで数える (WAF の BLOCK と ALB 自身の 400 は数えない)
 - 窓は 60 分で、部品の格子 (1 時間か 15 分) の上を滑らせる。平常帯は、直近 `baseline_days` (既定 14) 日のうち B を読んだ日の、同じ UTC の時の値の**最大**
   (正時をまたぐ窓は 2 つの時の大きいほう)
 - **medium** (`volume`): 窓の件数が `min_count` (既定 30) 以上かつ平常帯の `band_factor` (既定 3) 倍以上

@@ -187,17 +187,6 @@ func (c *Config) httpAccessSources() []string {
 	return out
 }
 
-// wafSources は wafv2 のソースの id。
-func (c *Config) wafSources() []string {
-	var out []string
-	for _, s := range c.Sources {
-		if s.Kind == KindCloudWatchLogs && s.Format == FormatWAFv2 {
-			out = append(out, s.ID)
-		}
-	}
-	return out
-}
-
 // resolveEndpoints は、検査の行に書いた名前を、内部の形に開く (Load が、既定値を埋める前に呼ぶ)。
 // 行を書いていない検査の内部の形には触らない (Go から直接作った設定は、そのまま通る)。
 func (c *Config) resolveEndpoints() error {
@@ -250,63 +239,21 @@ func (c *Config) resolveAbuse() error {
 	if err != nil {
 		return err
 	}
-	// 1 つの要求は 1 行だけ: このクエリは行ごとの印で数えるので、重なりうる 2 行は誤りにする (どちらに数えるかを順で決められない)
-	for i, a := range targets {
-		for _, b := range targets[:i] {
-			if p, q, ok := defsOverlap(a.Defs, b.Defs, front); ok {
-				return fmt.Errorf("%s: %q (%s) and %q (%s) can match the same request; endpoint_abuse counts a request in one row only, so narrow one of them (or put both in one endpoint group to count them together)", where, b.Name, q, a.Name, p)
-			}
-		}
-	}
+	// 1 つの要求は、上から最初に当たった 1 行だけ (収集が、結果の行を設定の順に振り分ける)。重なる 2 行は誤りにしない。
+	// 1 度も当たらない行 (前の行に全部隠れた行) は、ほかの検査と同じく resolveRows が誤りにする
 	ea.Endpoints = nil
 	for _, t := range targets {
 		row := ea.Use[t.Row]
-		methods, paths, err := t.flatten(front)
-		if err != nil {
-			return fmt.Errorf("%s: %w", where, err)
-		}
+		paths, methods, more := single(t.parts(front))
 		for name, v := range map[string]*float64{"min_count": row.MinCount, "min_distinct_ips": row.MinDistinctIPs} {
 			if v != nil && *v < 1 {
 				return fmt.Errorf("%s: %q: %s >= 1", where, t.Name, name)
 			}
 		}
-		ea.Endpoints = append(ea.Endpoints, AbuseEndpoint{Name: t.Name, Paths: paths, Methods: methods, Statuses: slices.Clone(row.Statuses),
+		ea.Endpoints = append(ea.Endpoints, AbuseEndpoint{Name: t.Name, Paths: paths, Methods: methods, Parts: more, Statuses: slices.Clone(row.Statuses),
 			Sources: slices.Clone(ea.Sources), MinCount: row.MinCount, MinDistinctIPs: row.MinDistinctIPs})
 	}
 	return nil
-}
-
-// defsOverlap は、2 つの定義の並びの両方に当たる要求がありうるか (メソッドが重なり、パスの glob が重なる)。重なる組のパスを返す。
-func defsOverlap(a, b []EndpointDef, front bool) (string, string, bool) {
-	for _, x := range a {
-		for _, y := range b {
-			mx, my := x.MethodsSeen(front), y.MethodsSeen(front)
-			if len(mx) > 0 && len(my) > 0 && !slices.ContainsFunc(mx, func(m string) bool { return slices.Contains(my, m) }) {
-				continue
-			}
-			for _, p := range x.Paths {
-				for _, q := range y.Paths {
-					if GlobsOverlap(p, q) || x.AnyExtension || y.AnyExtension {
-						if GlobsOverlap(p, q) || extensionOverlap(x, p, y, q) {
-							return p, q, true
-						}
-					}
-				}
-			}
-		}
-	}
-	return "", "", false
-}
-
-// extensionOverlap は、any_extension の側のパスに拡張子を足すと、相手のパスと重なりうるか (見落とさない向きの近似: 相手の拡張子を落として比べる)。
-func extensionOverlap(x EndpointDef, p string, y EndpointDef, q string) bool {
-	if base, ok := cutExtension(q); ok && x.AnyExtension && GlobsOverlap(p, base) {
-		return true
-	}
-	if base, ok := cutExtension(p); ok && y.AnyExtension && GlobsOverlap(base, q) {
-		return true
-	}
-	return false
 }
 
 func (c *Config) resolveDenied() error {
@@ -328,11 +275,8 @@ func (c *Config) resolveDenied() error {
 		if !deniedGroupName.MatchString(t.Name) {
 			return fmt.Errorf("%s: name %q must be 1-32 of a-z, 0-9 and _ here (it becomes a key of the stored values)", where, t.Name)
 		}
-		methods, paths, err := t.flatten(front)
-		if err != nil {
-			return fmt.Errorf("%s: %w", where, err)
-		}
-		d.Groups = append(d.Groups, DeniedGroup{Name: t.Name, Paths: paths, Methods: methods})
+		paths, methods, more := single(t.parts(front))
+		d.Groups = append(d.Groups, DeniedGroup{Name: t.Name, Paths: paths, Methods: methods, Parts: more})
 	}
 	return nil
 }

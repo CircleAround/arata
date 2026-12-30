@@ -57,9 +57,14 @@ const (
 	MetricDeniedTruncated       = "endpoint_denied_truncated"         // key なし。その日の、行の上限に当たった部品の数 (件数と送り元の数は少なめ)
 )
 
-// deniedGroup は束 1 つと、その束の印の名前。
+// deniedGroup は束 1 つと、その部分ごとの印の名前。
 type deniedGroup struct {
-	name    string
+	name  string
+	parts []deniedPart
+}
+
+// deniedPart は束の部分 1 つ (メソッドの組と、パスの一覧の印。ADR 0153 の 5 節)。
+type deniedPart struct {
 	methods []string
 	mark    string
 }
@@ -75,15 +80,22 @@ func deniedMarks(d config.EndpointDeniedSpike, prefix string) ([]deniedGroup, []
 	var marks []mark
 	byPaths := map[string]string{}
 	for _, g := range d.Groups {
-		k := strings.Join(g.Paths, "\n")
-		name, ok := byPaths[k]
-		if !ok {
-			name = deniedMarkPrefix + strconv.Itoa(len(marks))
-			byPaths[k] = name
-			paths := g.Paths
-			marks = append(marks, mark{name, func(n string) string { return flagRegexAny(n, prefix, paths) }})
+		dg := deniedGroup{name: g.Name}
+		for _, part := range g.PathParts() {
+			k := strings.Join(part.Paths, "\n")
+			if part.AnyExtension {
+				k += "\n\next"
+			}
+			name, ok := byPaths[k]
+			if !ok {
+				name = deniedMarkPrefix + strconv.Itoa(len(marks))
+				byPaths[k] = name
+				paths, ext := part.Paths, part.AnyExtension
+				marks = append(marks, mark{name, func(n string) string { return flagRegexAnyExt(n, prefix, paths, ext) }})
+			}
+			dg.parts = append(dg.parts, deniedPart{methods: part.Methods, mark: name})
 		}
-		gs = append(gs, deniedGroup{name: g.Name, methods: g.Methods, mark: name})
+		gs = append(gs, dg)
 	}
 	return gs, marks
 }
@@ -114,11 +126,14 @@ func BQuery(p Profile, srcID string, checks config.Checks) (MergedQuery, error) 
 	gs, marks := deniedMarks(ed, p.StripPrefix)
 	var conds []string
 	for _, g := range ed.Groups {
-		paths := make([]string, len(g.Paths))
-		for i, glob := range g.Paths {
-			paths[i] = "path like /" + EndpointPathRegex(p.StripPrefix, glob) + "/"
+		// 部分ごとの条件の or (部分が 1 つの束は、前と同じ文)
+		for _, part := range g.PathParts() {
+			paths := make([]string, len(part.Paths))
+			for i, glob := range part.Paths {
+				paths[i] = "path like /" + partPathRegex(p.StripPrefix, glob, part.AnyExtension) + "/"
+			}
+			conds = append(conds, "("+and("("+strings.Join(paths, " or ")+")", inList("method", quoteAll(part.Methods)))+")")
 		}
-		conds = append(conds, "("+and("("+strings.Join(paths, " or ")+")", inList("method", quoteAll(g.Methods)))+")")
 	}
 	es := checks.EndpointErrorSpike
 	countErrors := checks.CountsErrors(srcID)
@@ -153,9 +168,11 @@ func BQuery(p Profile, srcID string, checks config.Checks) (MergedQuery, error) 
 	}
 	seen := map[string]bool{}
 	for _, g := range gs {
-		if !seen[g.mark] {
-			seen[g.mark] = true
-			group = append(group, g.mark)
+		for _, pt := range g.parts {
+			if !seen[pt.mark] {
+				seen[pt.mark] = true
+				group = append(group, pt.mark)
+			}
 		}
 	}
 	var b strings.Builder
@@ -328,16 +345,18 @@ func containsInt(l []int, v int) bool {
 	return false
 }
 
-// deniedGroupOf は行の入る束 (設定の順で最初に、印が付きメソッドも合う束)。
+// deniedGroupOf は行の入る束 (設定の順で最初に、どれかの部分の印が付き、その部分のメソッドも合う束)。
 func deniedGroupOf(r map[string]string, groups []deniedGroup) (string, bool) {
 	for _, g := range groups {
-		if r[g.mark] == "" {
-			continue
+		for _, pt := range g.parts {
+			if r[pt.mark] == "" {
+				continue
+			}
+			if len(pt.methods) > 0 && !containsStr(pt.methods, r["method"]) {
+				continue
+			}
+			return g.name, true
 		}
-		if len(g.methods) > 0 && !containsStr(g.methods, r["method"]) {
-			continue
-		}
-		return g.name, true
 	}
 	return "", false
 }
