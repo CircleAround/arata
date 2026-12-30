@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -61,7 +62,7 @@ var WriteRepeatMethods = []string{"POST", "PUT", "PATCH", "DELETE"}
 
 // WriteRepeatOverride は write_repeat.overrides の 1 つ。
 type WriteRepeatOverride struct {
-	Path        string   `yaml:"path" jsonschema:"required" pattern:"@wafPathPattern" desc:"口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい)"`
+	Path        string   `yaml:"path" jsonschema:"required" pattern:"@wafPathPattern" desc:"口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい)。どの口にも当たりえない区間 (数字だけ、口では :id や :x になる値) は誤り"`
 	Methods     []string `yaml:"methods,omitempty" unset:"メソッドを問わない" jsonschema:"enum=@WriteRepeatMethods" desc:"口のメソッド (POST・PUT・PATCH・DELETE)"`
 	Exclude     bool     `yaml:"exclude,omitempty" unset:"除外しない" desc:"この口を判定しない (日の値には残る)。線の上書きと一緒には書けない"`
 	MinCount    *float64 `yaml:"min_count,omitempty" unset:"write_repeat.min_count" minimum:"1" desc:"この口の one_subject の件数の下限"`
@@ -181,6 +182,63 @@ func (w WriteRepeat) CandidateMin() float64 {
 }
 
 // dropDigits は s から数字を落とす (クエリ A が口の軸を作るのと同じ)。
+// 口の区間の形 (ADR 0151)。収集 (cwlogs.WriteEndpoint) と、overrides の検査が同じ関数を使う。
+const (
+	WriteRepeatID = ":id" // ID の区間 (空・数字だけ・UUID・長い 16 進)
+	WriteRepeatX  = ":x"  // 伏せた区間 (パスに使わない文字、長い値)
+	// WriteRepeatMaxLiteral より長い区間は伏せる。ただし、英小文字の語を _ でつないだ名前は WriteRepeatMaxName まで残す。
+	WriteRepeatMaxLiteral = 24
+	WriteRepeatMaxName    = 64 // _ でつないだ名前の全体の長さ
+	WriteRepeatMaxWord    = 20 // その 1 語の長さ
+)
+
+var (
+	writeRepeatUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	// writeRepeatName は、英小文字の語を _ でつないだ名前 (2 語以上)。画面や操作の名前の形で、トークンや slug と見分けられる。
+	writeRepeatName = regexp.MustCompile(`^[a-z]{1,20}(?:_[a-z]{1,20})+$`)
+)
+
+// WriteRepeatSegment は、パスの 1 つの区間 (数字を落とす前でも後でもよい) を口の区間の形にする。規則は上から:
+//  1. 空・数字だけ・UUID・数字を含む 16 文字以上の 16 進 → :id
+//  2. 数字を落とした残りが、16 進の英字と - だけで - が 4 つ (数字を落とした UUID)、または 16 進の英字だけで 8 文字以上 → :id
+//  3. パスに使わない文字 (英字と . _ ~ - の外) を含む、. か .. → :x
+//  4. WriteRepeatMaxLiteral より長い → :x。ただし、英小文字の語を _ でつないだ名前 (各語 WriteRepeatMaxWord 以下、全体 WriteRepeatMaxName 以下) は残す
+//  5. ほかは、数字を落とした文字のまま
+//
+// 決定 (ADR 0151 の追記): 長い名前を残すのは _ つなぎの英小文字だけ。大文字の混ざる値・- つなぎの slug・長い 1 語は、利用者の入れた値やトークンと
+// 見分けられないので伏せる。伏せると、同じ階層の別々の口が 1 つに混ざって件数と平常帯が足され、overrides も当たらない。
+func WriteRepeatSegment(s string) string {
+	if s == "" || writeRepeatUUID.MatchString(s) {
+		return WriteRepeatID
+	}
+	d := dropDigits(s)
+	hex, dashes, plain := true, 0, true
+	for _, r := range d {
+		switch {
+		case r == '-':
+			dashes++
+		case r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F':
+		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '.' || r == '_' || r == '~':
+			hex = false
+		default:
+			hex, plain = false, false
+		}
+	}
+	switch {
+	case d == "":
+		return WriteRepeatID // 数字だけ
+	case hex && dashes == 4:
+		return WriteRepeatID // 数字を落とした UUID
+	case hex && dashes == 0 && (len(d) >= 8 || len(s) >= 16 && len(d) < len(s)):
+		return WriteRepeatID // 長い 16 進
+	case !plain || d == "." || d == "..":
+		return WriteRepeatX
+	case len(d) > WriteRepeatMaxLiteral && !(len(d) <= WriteRepeatMaxName && writeRepeatName.MatchString(d)):
+		return WriteRepeatX
+	}
+	return d
+}
+
 func dropDigits(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
@@ -217,6 +275,36 @@ func matchWriteGlob(glob, path string) bool {
 	return match(0, 0)
 }
 
+// WriteRepeatMaxSegments は口に残す区間の数 (これより深い所は … にまとめる)。
+const WriteRepeatMaxSegments = 12
+
+// writeGlobUnmatchable は、overrides の path がどの口にも当たりえない理由 (当たりうるなら空)。
+// 区間 (*・**・:id・:x のほか) が、口の形にしたときに別の文字になる (伏せられる、:id になる) なら、黙って当たらない上書きになる。
+// 数字は口と同じに落として比べる (/api/v1 は書いてよい)。
+func writeGlobUnmatchable(path string) string {
+	if path == "/" {
+		return ""
+	}
+	segs := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	deep := true
+	for _, seg := range segs {
+		switch seg {
+		case "**":
+			deep = false
+			continue
+		case "*", WriteRepeatID, WriteRepeatX:
+			continue
+		}
+		if got := WriteRepeatSegment(seg); got != dropDigits(seg) {
+			return fmt.Sprintf("segment %q becomes %s in an endpoint (write %s, * or **; see the endpoint of a finding for the exact form)", seg, got, got)
+		}
+	}
+	if deep && len(segs) > WriteRepeatMaxSegments {
+		return fmt.Sprintf("an endpoint keeps only the first %d segments (write ** after them)", WriteRepeatMaxSegments)
+	}
+	return ""
+}
+
 func (w WriteRepeat) validate() error {
 	seen := map[string]bool{}
 	for _, id := range w.Sources {
@@ -251,6 +339,9 @@ func (w WriteRepeat) validate() error {
 	for i, o := range w.Overrides {
 		if !ValidWAFPath(o.Path) {
 			return fmt.Errorf("overrides[%d]: path %q must start with / and use only letters, digits and /_.~%%:@*- (up to 200)", i, o.Path)
+		}
+		if why := writeGlobUnmatchable(o.Path); why != "" {
+			return fmt.Errorf("overrides[%d]: path %q can never match an endpoint: %s", i, o.Path, why)
 		}
 		for _, m := range o.Methods {
 			if !containsString(WriteRepeatMethods, m) {

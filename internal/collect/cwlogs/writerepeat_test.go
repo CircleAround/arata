@@ -585,6 +585,8 @@ func TestWriteEndpoint(t *testing.T) {
 // 口はログ由来の値 (ADR 0041)。どんな値からも、作る口は形に合う: 数字・空白・日の値の区切り・パスに使わない文字を含まず、長さに上限がある。
 // 数字をクエリが落とした後の値からも、落とす前の値からも、同じ口になる。
 func FuzzWriteEndpoint(f *testing.F) {
+	f.Add("POST /admin/confirm_monthly_report_export_settings_change/12")
+	f.Add("PUT " + strings.Repeat("/bulk_update_shipping_notes_and_more_words_here", 14))
 	for _, s := range []string{"POST /orders/123/cancel", "DELETE /slots/3f2a9c1e-7b4d-4e8a-9f10-0123456789ab", "PUT /a|b/c d/%00", "PATCH /users/alice@example.com", "POST /" + strings.Repeat("9/", 40), "GET /x", "POST /:id/…/:x"} {
 		f.Add(s)
 	}
@@ -597,7 +599,7 @@ func FuzzWriteEndpoint(f *testing.F) {
 			}
 			return
 		}
-		if !ValidWriteEndpoint(ep) || strings.ContainsAny(ep, "0123456789|?#@%\n\t") || strings.Count(ep, " ") != 1 || len(ep) > 400 {
+		if !ValidWriteEndpoint(ep) || strings.ContainsAny(ep, "0123456789|?#@%\n\t") || strings.Count(ep, " ") != 1 || len(ep) > writeMaxEndpoint {
 			t.Fatalf("%q → 形に合わない口 %q", raw, ep)
 		}
 		method, _, _ := strings.Cut(raw, " ")
@@ -708,5 +710,51 @@ func TestMergeWriteRowsOrder(t *testing.T) {
 	want := []string{"198.51.100.2 02:40-02:50 2 2", "198.51.100.3 02:05-02:30 2 ", "198.51.100.1 02:20-02:20 1 "}
 	if !slices.Equal(got, want) {
 		t.Fatalf("%q, want %q", got, want)
+	}
+}
+
+// _ でつないだ英小文字の語の名前 (画面や操作の名前) は、24 文字を超えても残す (ADR 0151 の追記)。伏せると、同じ階層の別々の口が 1 つに混ざる。
+// 各語 20 文字以下・全体 64 文字以下。ほかの形の長い値 (1 語、大文字の混ざる値、- つなぎ) は今までどおり伏せる。名前はすべて架空。
+func TestWriteEndpointLongNames(t *testing.T) {
+	const n26, n45 = "bulk_update_shipping_notes", "confirm_monthly_report_export_settings_change" // 26 文字と 45 文字
+	if len(n26) != 26 || len(n45) != 45 {
+		t.Fatalf("%d %d", len(n26), len(n45))
+	}
+	for raw, want := range map[string]string{
+		"POST /admin/" + n26:                                         "POST /admin/" + n26,
+		"POST /admin/" + n45:                                         "POST /admin/" + n45,
+		"PUT /admin/items/12/" + n26 + "?a=1":                        "PUT /admin/items/:id/" + n26,
+		"POST /admin/bulk_update2_shipping_notes_v3":                 "POST /admin/bulk_update_shipping_notes_v",                  // 数字を落とした後の形で見る
+		"POST /a/" + strings.Repeat("abcdefghij_", 5) + "abcdefghi":  "POST /a/" + strings.Repeat("abcdefghij_", 5) + "abcdefghi", // 全体 64 文字
+		"POST /a/" + strings.Repeat("abcdefghij_", 5) + "abcdefghij": "POST /a/:x",                                                // 全体 65 文字
+		"POST /a/short_" + strings.Repeat("w", 20) + "_name":         "POST /a/short_" + strings.Repeat("w", 20) + "_name",        // 語が 20 文字
+		"POST /a/short_" + strings.Repeat("w", 21) + "_name":         "POST /a/:x",                                                // 語が 21 文字
+		"POST /a/" + strings.Repeat("longword", 4):                   "POST /a/:x",                                                // 長い 1 語
+		"POST /a/Bulk_Update_Shipping_Notes_Now":                     "POST /a/:x",                                                // 大文字が混ざる
+		"POST /a/bulk-update-shipping-notes-now":                     "POST /a/:x",                                                // - つなぎ (slug と見分けられない)
+		"POST /a/bulk_update_shipping__notes":                        "POST /a/:x",                                                // 空の語
+		"POST /a/_bulk_update_shipping_notes":                        "POST /a/:x",
+		"POST /a/bulk_update_shipping.notes_now":                     "POST /a/:x",
+		"DELETE /a/abcdefabcdefabcdefabcdefabcdef":                   "DELETE /a/:id", // 長い 16 進の規則が先
+		"DELETE /a/3f2a9c1e-7b4d-4e8a-9f10-0123456789ab":             "DELETE /a/:id",
+	} {
+		got, ok := WriteEndpoint(raw)
+		if !ok || got != want {
+			t.Errorf("%q → %q (%v), want %q", raw, got, ok, want)
+		}
+		if !ValidWriteEndpoint(got) {
+			t.Errorf("%q: 作った口 %q が、読む側の検査を通らない", raw, got)
+		}
+	}
+	// 同じ階層の 2 つの長い名前は、別々の口になる
+	a, _ := WriteEndpoint("POST /admin/bulk_update_shipping_notes")
+	b, _ := WriteEndpoint("POST /admin/bulk_delete_shipping_notes")
+	if a == b {
+		t.Fatalf("別々の口が混ざった: %q", a)
+	}
+	// 12 区間がどれも長い名前でも、作った口は読む側を通る
+	long := "POST" + " " + strings.Repeat("/"+n45+"_and_more_words_to_fill", 14)
+	if got, ok := WriteEndpoint(long); !ok || !ValidWriteEndpoint(got) || strings.Count(got, "/") != 13 {
+		t.Fatalf("%q %v", got, ok)
 	}
 }

@@ -222,6 +222,8 @@ func TestWriteRepeatLoad(t *testing.T) {
 		{"理由の無い除外", src, watchBase + "  write_repeat: { sources: [app], exempt_users: [{ user: 'user:42', expires: '2027-03-31' }] }\n", "reason"},
 		{"知らないメソッド", src, watchBase + "  write_repeat: { sources: [app], overrides: [{ path: '/a', methods: [GET], exclude: true }] }\n", "methods"},
 		{"sources が空でも値は確かめる", src, "  write_repeat: { min_count: -1 }\n", "min_count"},
+		{"当たりえない上書き (数字の区間)", src, watchBase + "  write_repeat: { sources: [app], overrides: [{ path: '/orders/123/pay', exclude: true }] }\n", "never match"},
+		{"当たりえない上書き (伏せられる区間)", src, watchBase + "  write_repeat: { sources: [app], overrides: [{ path: '/a/bulk-update-shipping-notes-now', exclude: true }] }\n", "never match"},
 	} {
 		if _, err := Load(write(t, x.src+x.checks)); err == nil || !strings.Contains(err.Error(), x.want) || !strings.Contains(err.Error(), "write_repeat") {
 			t.Errorf("%s: got %v, want error containing %q", x.name, err, x.want)
@@ -243,5 +245,54 @@ func TestWriteRepeatLoad(t *testing.T) {
 		if strings.Contains(src, p+":\n    overrides") && (w.MinCount != 50 || w.Scatter() != 0) {
 			t.Fatalf("%s: %+v", p, w)
 		}
+	}
+}
+
+// 当たりえない overrides は誤りにする (ADR 0151 の追記): path の区間が、口の形にしたときに別の文字になる (伏せられる、:id になる) なら、
+// その上書きは黙って当たらない。大きな口が鳴り続けるか、狙った線で見ていないことに誰も気づけない。名前はすべて架空。
+func TestWriteRepeatOverrideUnmatchable(t *testing.T) {
+	check := func(path string) error {
+		w := writeRepeatOK()
+		w.Overrides = []WriteRepeatOverride{{Path: path, Exclude: true}}
+		return w.validate()
+	}
+	const long = "confirm_monthly_report_export_settings_change" // 45 文字
+	for _, path := range []string{"/", "/orders", "/api/v1/orders/:id/pay", "/orders/*/pay", "/api/**", "/orders/:x/pay", "/admin/bulk_update_shipping_notes", "/admin/" + long + "/**",
+		"/a.b/c~d/e-f", "/v2"} {
+		if err := check(path); err != nil {
+			t.Errorf("%q: %v", path, err)
+		}
+	}
+	for path, want := range map[string]string{
+		"/orders/123/pay": `"123"`, // 数字だけの区間は :id になる
+		"/orders/":        `""`,    // 末尾の / も :id になる
+		"/orders//pay":    `""`,    //
+		"/orders/3f2a9c1e-7b4d-4e8a-9f10-0123456789ab": `:id`, // UUID
+		"/files/deadbeefcafe":                          `:id`, // 長い 16 進
+		"/users/a@b/invite":                            `:x`,  // パスに使わない文字
+		"/items*":                                      `:x`,  // * は区間の全体にだけ書ける
+		"/orders/:ID":                                  `:x`,  //
+		"/a/" + strings.Repeat("longword", 4):          `:x`,  // 長い 1 語は伏せられる
+		"/a/Bulk_Update_Shipping_Notes_Now":            `:x`,  // 大文字の混ざる長い値
+		"/a/bulk-update-shipping-notes-now":            `:x`,  // 長い - つなぎ
+		"/a/b/c/d/e/f/g/h/i/j/k/l/m":                   "12",  // 12 区間より深い所は … にまとまる
+	} {
+		err := check(path)
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "overrides[0]") || !strings.Contains(err.Error(), "never match") {
+			t.Errorf("%q: got %v, want error containing %s", path, err, want)
+		}
+	}
+	// 書ける path は、その名前の口に当たる (数字は落として比べる)
+	w := writeRepeatOK()
+	lo, hi := 500.0, 900.0
+	w.Overrides = []WriteRepeatOverride{{Path: "/admin/v2/" + long, Methods: []string{"POST"}, MinCount: &lo, HighCount: &hi}}
+	if err := w.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if o, ok := w.Override("POST /admin/v/" + long); !ok || w.MinCountOf(o) != 500 {
+		t.Fatalf("長い名前の上書きが当たらない: %+v %v", o, ok)
+	}
+	if _, ok := w.Override("POST /admin/v/confirm_monthly_report_export_settings_cancel"); ok {
+		t.Fatal("別の名前の口に当たった")
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -101,30 +100,53 @@ func writeKeyLines() (lines string, aggs []string, axis string) {
 
 // 口の形。
 const (
-	writeMaxSegments = 12   // これより深い区間は … にまとめる
-	writeMaxLiteral  = 24   // これより長い区間は伏せる
-	writeMaxRaw      = 2048 // これより長い値は読まない
-	writeID          = ":id"
-	writeX           = ":x"
+	writeMaxSegments = config.WriteRepeatMaxSegments // これより深い区間は … にまとめる
+	writeMaxRaw      = 2048                          // これより長い値は読まない
+	writeID          = config.WriteRepeatID
+	writeX           = config.WriteRepeatX
 	writeMore        = "…"
 )
 
-var (
-	writeUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	// validWriteEndpoint は形を整えた口 (部品の行もログ由来の値として読み直す)。数字・空白・日の値の区切り (|) を含まない。
-	validWriteEndpoint = regexp.MustCompile(`^(?:POST|PUT|PATCH|DELETE) (?:/|(?:/(?:[A-Za-z._~-]{1,24}|:id|:x)){1,12}(?:/…)?)$`)
-)
+// writeMaxEndpoint は口の長さの上限 (12 区間がどれも 64 文字の名前でも収まる)。
+const writeMaxEndpoint = 1024
 
-// ValidWriteEndpoint は s が形を整えた口か。
-func ValidWriteEndpoint(s string) bool { return len(s) <= 400 && validWriteEndpoint.MatchString(s) }
+// ValidWriteEndpoint は s が形を整えた口か (部品の行と日の値の key も、ログ由来の値として読み直す)。数字・空白・日の値の区切り (|) を含まない。
+// WriteEndpoint が ok で返した口は、必ずこれを通る (ファズで確かめる)。区間の形は WriteEndpoint と同じ関数で確かめる。
+func ValidWriteEndpoint(s string) bool {
+	if len(s) > writeMaxEndpoint {
+		return false
+	}
+	method, path, ok := strings.Cut(s, " ")
+	if !ok || !containsStr(config.WriteRepeatMethods, method) || !strings.HasPrefix(path, "/") {
+		return false
+	}
+	if path == "/" {
+		return true
+	}
+	segs := strings.Split(path[1:], "/")
+	if n := len(segs); n == writeMaxSegments+1 && segs[n-1] == writeMore {
+		segs = segs[:n-1]
+	}
+	if len(segs) > writeMaxSegments {
+		return false
+	}
+	for _, seg := range segs {
+		if seg != writeID && seg != writeX && (seg == "" || writeSegment(seg) != seg) {
+			return false
+		}
+	}
+	return true
+}
 
 // WriteEndpoint は「<メソッド> <パス>」(数字を落とす前でも後でもよい) を口にする。口にならない値 (メソッドが違う、/ で始まらない、長すぎる) は ok = false。
 //
 // 区間ごとの規則 (上から):
 //  1. 空・数字だけ・UUID・数字を含む 16 文字以上の 16 進 → :id
 //  2. 数字を落とした残りが、16 進の英字と - だけで - が 4 つ (数字を落とした UUID)、または 16 進の英字だけで 8 文字以上 → :id
-//  3. パスに使わない文字 (英字と . _ ~ - の外。@・%・: など) を含む、または writeMaxLiteral より長い → :x
-//  4. ほかは、数字を落とした文字のまま (ふつうの語は残す)
+//  3. パスに使わない文字 (英字と . _ ~ - の外。@・%・: など) を含む → :x
+//  4. config.WriteRepeatMaxLiteral (24 文字) より長い → :x。ただし、英小文字の語を _ でつないだ名前 (各語 20 文字以下、全体 64 文字以下) は残す
+//     (画面や操作の名前。伏せると、同じ階層の別々の口が 1 つに混ざり、overrides も当たらない)
+//  5. ほかは、数字を落とした文字のまま (ふつうの語は残す)
 //
 // 決定: 伏せるのは形で決まる区間だけ。短い英字だけのトークンや名前の区間は語と見分けられないので残る (playbook に書く)。
 // 末尾が / のパス (/orders/) と、末尾が数字の ID のパス (/orders/123) は、クエリが数字を落とすと同じ文字になるので、どちらも /orders/:id にする。
@@ -155,40 +177,8 @@ func WriteEndpoint(raw string) (string, bool) {
 	return b.String(), true
 }
 
-func writeSegment(s string) string {
-	if s == "" || writeUUID.MatchString(s) {
-		return writeID
-	}
-	d := strings.Map(func(r rune) rune {
-		if r >= '0' && r <= '9' {
-			return -1
-		}
-		return r
-	}, s)
-	hex, dashes, plain := true, 0, true
-	for _, r := range d {
-		switch {
-		case r == '-':
-			dashes++
-		case r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F':
-		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '.' || r == '_' || r == '~':
-			hex = false
-		default:
-			hex, plain = false, false
-		}
-	}
-	switch {
-	case d == "":
-		return writeID // 数字だけ
-	case hex && dashes == 4:
-		return writeID // 数字を落とした UUID
-	case hex && dashes == 0 && (len(d) >= 8 || len(s) >= 16 && len(d) < len(s)):
-		return writeID // 長い 16 進
-	case !plain || len(d) > writeMaxLiteral || d == "." || d == "..":
-		return writeX
-	}
-	return d
-}
+// writeSegment は 1 つの区間の形 (規則は config.WriteRepeatSegment。設定の overrides の検査と同じ関数)。
+func writeSegment(s string) string { return config.WriteRepeatSegment(s) }
 
 // writeHash は、形を整える前の口の短いハッシュ (秘密を守るものではない。同じ形の行を見分ける印)。
 func writeHash(raw string) string {

@@ -6823,7 +6823,7 @@
       ],
       "properties": {
         "path": {
-          "description": "口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい)",
+          "description": "口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい)。どの口にも当たりえない区間 (数字だけ、口では :id や :x になる値) は誤り",
           "type": "string",
           "pattern": "^/[A-Za-z0-9/_.~%:@*-]{0,200}$"
         },

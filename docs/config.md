@@ -980,7 +980,7 @@ write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・�
 | `scatter_ratio` | 数 (0 以上) | 既定 `2` | 対象が散った一括作業とみなす線。件数 ÷ 異なる実パスの数がこれ未満なら one_subject を low にする (many_subjects は下げない)。0 なら下げない。1 以上 |
 | `min_subjects` | 整数 (2 以上) | 既定 `3` | many_subjects の利用者の数の下限 (同じ時・同じ口で subject_min 以上くり返した利用者がこれ以上、かつ、その口のふだんの数の factor 倍を超えたら high) |
 | `overrides` | 節の並び (50 個まで) | どの口も同じ線で見る | 口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う |
-| `overrides[].path` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) | **必須** | 口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい) |
+| `overrides[].path` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) | **必須** | 口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい)。どの口にも当たりえない区間 (数字だけ、口では :id や :x になる値) は誤り |
 | `overrides[].methods` | `POST` / `PUT` / `PATCH` / `DELETE` の並び | メソッドを問わない | 口のメソッド (POST・PUT・PATCH・DELETE) |
 | `overrides[].exclude` | 真偽値 | 除外しない | この口を判定しない (日の値には残る)。線の上書きと一緒には書けない |
 | `overrides[].min_count` | 数 (1 以上) | write_repeat.min_count | この口の one_subject の件数の下限 |
