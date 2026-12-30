@@ -98,7 +98,7 @@ type Source struct {
 	StreamPrefix string            `yaml:"stream_prefix" kinds:"cloudwatch-logs" unset:"すべてのストリームを読む" desc:"読むログストリームの名前の接頭辞 (例 web/)。混在したロググループを絞る。cloudwatch-logs 用"`
 	Format       string            `yaml:"format" kinds:"cloudwatch-logs" jsonschema:"enum=@formats" unset:"cloudwatch-logs では誤り (必須)" desc:"ログの形式。nginx_access・alb_access・wafv2 は決まった形、json は fields、regex は regex、request_lines は request で読み方を書く。text は行を解釈せず log_hygiene だけが読む。cloudwatch-logs 用"`
 	Regex        string            `yaml:"regex" kinds:"cloudwatch-logs" unset:"format: regex では誤り (必須)" desc:"format: regex の、行を読む正規表現 (RE2)。名前付きキャプチャ (?P<ip>...) と (?P<path>...) は必須"`
-	Yields       string            `yaml:"yields" kinds:"cloudwatch-logs" jsonschema:"enum=@yields" unset:"形式が出す種類の 1 つ目 (request_lines は http_access)" desc:"ソースが出す記録の種類。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)"`
+	Yields       string            `yaml:"yields" kinds:"cloudwatch-logs" jsonschema:"enum=@yields" unset:"形式が出す種類の 1 つ目 (request_lines は http_access)" desc:"ソースが出す記録の種類 (ソースが何を出せるか)。検査の名前は書かない。どの検査が読むかは、検査の sources で決まる。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)。http_user_activity なら、利用者を読まないソースの、番号の無い書き込みの集計 (write_repeat・long_activity の subjects: [ip]) だけを出す (ADR 0154。ほかの検査はこのソースを読まない。解釈率は測らないので、ログの形が変わって読めなくなると 0 件に見える。形は arata doctor で確かめる)"`
 	Fields       map[string]string `yaml:"fields" kinds:"cloudwatch-logs" unset:"format: json では誤り (ip と path が必須)" desc:"format: json の、項目の対応表。key は arata の項目 (ip・path・method・status・ua・duration・time・user_id)、値はログの項目の名前"`
 	// ExpectedMatchRate は解釈率の閾値 (既定 0.8)。下回ると FORMAT_MISMATCH。
 	ExpectedMatchRate    float64  `yaml:"-"`

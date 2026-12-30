@@ -162,7 +162,7 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 //   - 長さの上限に近い設定にも入るよう、書いたときだけ、意味の同じ短い形にする: パスの印の中のグループに名前を付けず、同じパスの印は 1 つの列を共有する
 //   - 弾いたパスは 2 段目で、1 段目が作った path の列を読む (1 段目に印の列を足すより短い)
 func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.AfterReset) (MergedQuery, error) {
-	return activityQueryWatch(p, exempt, after, nil, false, false)
+	return activityQueryWatch(p, exempt, after, nil, false, false, false)
 }
 
 // activityQueryWatch は、見張る利用者の ID (user_watch。ADR 0144 の 2 節) を印 (a_m) に足した A。watch が空なら ActivityQueryWith と同じ文。
@@ -174,7 +174,7 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 //   - 「通った数字とメソッド」の列を種類の間で共有し、途中の列の名前を短くする
 //
 // byWrite は書き込みの口の軸と列 (write_repeat。ADR 0151。writerepeat.go) を足すか。false なら文は 1 文字も変わらない。state を読む設定でだけ使う。
-func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.AfterReset, watch []string, contention, byWrite bool) (MergedQuery, error) {
+func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.AfterReset, watch []string, contention, byWrite, anon bool) (MergedQuery, error) {
 	r := p.req
 	if r == nil || r.userPrelude == "" {
 		return MergedQuery{}, errors.New("user_activity: the source does not read request.user_id")
@@ -206,7 +206,9 @@ func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.Af
 	if !state {
 		exempt, after = nil, config.AfterReset{}
 	}
-	byWrite = byWrite && state && p.Has("path")
+	// 番号の無い書き込みも残す形 (ADR 0154) は、口の軸と列を write_repeat と共有する
+	anon = anon && state && p.Has("path")
+	byWrite = (byWrite || anon) && state && p.Has("path")
 	var rejected []string
 	if state {
 		rejected = r.rejected
@@ -306,11 +308,16 @@ func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.Af
 		b.WriteString(m)
 		marks = append(marks, "a_uw") // 見張る利用者の行も先に残す (ADR 0144)
 	}
+	keep := present[0]
 	if len(present) > 1 {
-		b.WriteString("\n| fields coalesce(" + strings.Join(present, ", ") + ") as a_any\n| filter ispresent(a_any)")
-	} else {
-		b.WriteString("\n| filter ispresent(" + present[0] + ")")
+		b.WriteString("\n| fields coalesce(" + strings.Join(present, ", ") + ") as a_any")
+		keep = "a_any"
 	}
+	keep = "ispresent(" + keep + ")"
+	if anon {
+		keep += anonWriteCond // 番号の無い書き込みも残す (送り元の単位。今までの読み手には stripAnonSpans で渡さない)
+	}
+	b.WriteString("\n| filter " + keep)
 	mark := marks[0]
 	if len(marks) > 1 {
 		b.WriteString("\n| fields coalesce(" + strings.Join(marks, ", ") + ") as a_m")
@@ -378,6 +385,13 @@ func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.Af
 	if byWrite {
 		// 口の列を読んだ部品の印 (口の無い時と、口を読んでいない旧い部品を分ける)
 		out.Stamp = map[string]string{activityWriteRead: "1"}
+	}
+	if anon {
+		// 番号の無い書き込みも読んだ部品の印 (印の無い旧い部品は、送り元の単位では「読んでいない時」)
+		if out.Stamp == nil {
+			out.Stamp = map[string]string{}
+		}
+		out.Stamp[activityIPRead] = "1"
 	}
 	if contention {
 		// 行の無い部品も「この見方で読んだ」と言えるように、部品ごとの印の行を残す。relogin が見る連携の印も添える (無いと「読んでいない」になる)
@@ -479,7 +493,7 @@ func (c *Collector) activityQuery() (MergedQuery, error) {
 	if c.watchCovered() {
 		watch = c.checks.UserWatch.IDs()
 	}
-	return activityQueryWatch(c.prof, exempt, after, watch, c.contention(), c.writeCovered())
+	return activityQueryWatch(c.prof, exempt, after, watch, c.contention(), c.writeCovered(), c.anonCovered())
 }
 
 // inactiveCovered はこのソースで、有効でない利用者の要求 (S) を数えるか。
@@ -514,7 +528,7 @@ func (c *Collector) activityCovered() bool {
 
 func (c *Collector) activitySelected() bool {
 	inactive, signup := c.activityKinds()
-	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch() || c.activityWrite() || c.activityLong()
+	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch() || c.activityWrite() || c.activityLong() || c.activityAnon()
 }
 
 // collectActivity は A の読んでいない時を 1 時間ずつ読んで部分の行に残し、読んだ日 (とその前の日) の日の値を作り直す。
@@ -543,7 +557,7 @@ func (c *Collector) collectActivity(ctx context.Context, w collect.Window, sink 
 func (c *Collector) markUserIPs(ctx context.Context, from, to time.Time, sink collect.RecordSink) error {
 	inactive, signup := c.activityKinds()
 	var kinds []record.Kind
-	if inactive || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch() && c.watchIPsCovered() {
+	if inactive || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch() && c.watchIPsCovered() || c.activityAnon() {
 		kinds = append(kinds, record.KindHTTPUserActivity)
 	}
 	if signup {
@@ -760,7 +774,7 @@ func (c *Collector) readsTrapSuspension() bool {
 // annotateActivity は、読んだ時 h の A の行に、user_last_seen を進めた結果を書き添える (部分の行に置く前。ADR 0098 の 4 節)。
 // user_inactive_access のソースで、ストアがあるときだけ。行の上限に当たった時の印・凍結の行を読んだ印・連携の変更の入口の印は、ストアが無くても書き添える。
 func (c *Collector) annotateActivity(ctx context.Context, h time.Time, rows []map[string]string, truncated bool) error {
-	if c.writeCovered() {
+	if c.writeCovered() || c.anonCovered() {
 		normalizeWriteRows(rows) // 口は、部品に置く前に形を整え、形で決まる区間を伏せる (ADR 0151)
 	}
 	if truncated {
@@ -857,6 +871,13 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 		return err
 	}
 	// 口ごとに割れた行は、今までの読み手に渡す前に足し戻す (ADR 0151)。口を読むのは emitWriteRepeat だけ
+	// 番号の無い書き込みの行 (ADR 0154) は送り元の単位だけが読む。今までの読み手に渡す行からは外す
+	if c.activityAnon() {
+		if err := c.emitWriteIP(ctx, from, to, raw, sink); err != nil {
+			return err
+		}
+	}
+	raw = stripAnonSpans(raw)
 	spans := mergeWriteSpans(raw)
 	if c.activityWrite() {
 		if err := c.emitWriteRepeat(ctx, from, to, raw, sink); err != nil {
@@ -895,6 +916,14 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	for _, raw := range rows {
 		r, ok := readActivityRow(raw)
 		if !ok {
+			// 番号の無い行だけが切れた印を持っていた時 (stripAnonSpans の残した行) も、切れた時として残す
+			if t, tok := parseTime(raw["t"]); tok && raw[activityAnonCut] == "1" && !t.Before(from) {
+				day := t.UTC().Format(record.DateLayout)
+				if act[day] == nil {
+					act[day] = &activityDay{users: map[string]string{}, truncated: map[time.Time]bool{}}
+				}
+				act[day].truncated[t.UTC().Truncate(time.Hour)] = true
+			}
 			continue
 		}
 		if multi {

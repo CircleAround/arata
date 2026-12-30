@@ -31,6 +31,47 @@ import (
 //   - 日の値に IP は無い。finding にも出さない
 type LongActivity struct {
 	Config config.LongActivity
+	// Subjects は見る単位 (空なら Config の subjects。それも無ければ利用者だけ。ADR 0154)。送り元の単位は、番号の無い書き込みだけを数えた日の値を読む。
+	Subjects []string
+}
+
+// longIPLookbackDays は、送り元の単位で連続の始まりをさかのぼる日数の上限。IP を key に持つ日の値は期限 (retention.user_ip_days) で消えるので、
+// 利用者の単位 (config.LongActivityLookbackDays) より短くする。これより長い連続は始まりを切り、Key は日ごとに変わる (外す口に書くか、allowlist に書く)。
+const longIPLookbackDays = 7
+
+// longUnit は、1 つの単位の日の値の名前と、さかのぼる日数。
+type longUnit struct {
+	subject             string
+	hour, read, dropped string
+	lookback            int
+}
+
+var longUnits = map[string]longUnit{
+	WriteSubjectUser: {WriteSubjectUser, cwlogs.MetricLongActivityHour, cwlogs.MetricLongActivityHoursRead, cwlogs.MetricLongActivityDropped, config.LongActivityLookbackDays},
+	WriteSubjectIP:   {WriteSubjectIP, cwlogs.MetricLongActivityIPHour, cwlogs.MetricLongActivityIPHoursRead, cwlogs.MetricLongActivityIPDropped, longIPLookbackDays},
+}
+
+func (c LongActivity) subjects() []string {
+	if len(c.Subjects) > 0 {
+		return c.Subjects
+	}
+	if len(c.Config.Subjects) > 0 {
+		return c.Config.Subjects
+	}
+	return []string{WriteSubjectUser}
+}
+
+// UserIPNeeds は読む、期限のある日の値 (送り元の単位の、稼働した時。ADR 0154)。利用者の単位だけなら読まない。
+func (c LongActivity) UserIPNeeds(w collect.Window) []UserIPNeed {
+	if !slices.Contains(c.subjects(), WriteSubjectIP) || c.Disabled() != "" {
+		return nil
+	}
+	dates := hourlyDates(w)
+	if len(dates) == 0 {
+		return nil
+	}
+	return []UserIPNeed{{From: record.KindHTTPUserActivity, Read: cwlogs.MetricLongActivityIPHoursRead, Covers: c.Config.Covers, First: dates[0], Last: dates[len(dates)-1],
+		Effect: "送り元の単位の long_activity が判定できない (0 件を「無かった」と読まない)"}}
 }
 
 const longActivityName = "long_activity"
@@ -72,7 +113,7 @@ type longHour struct {
 
 const longHourLayout = "2006-01-02T15"
 
-func (c LongActivity) load(ctx context.Context, q store.Query, from, to string) (map[string]*longSource, error) {
+func (c LongActivity) load(ctx context.Context, q store.Query, u longUnit, from, to string) (map[string]*longSource, error) {
 	out := map[string]*longSource{}
 	get := func(metric string, fn func(s *longSource, m record.Metric, day time.Time)) error {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: metric, From: from, To: to, Sources: c.Config.Sources})
@@ -95,7 +136,7 @@ func (c LongActivity) load(ctx context.Context, q store.Query, from, to string) 
 	hourOf := func(day time.Time, hh string) time.Time {
 		return day.Add(time.Duration(int(hh[0]-'0')*10+int(hh[1]-'0')) * time.Hour)
 	}
-	if err := get(cwlogs.MetricLongActivityHoursRead, func(s *longSource, m record.Metric, day time.Time) {
+	if err := get(u.read, func(s *longSource, m record.Metric, day time.Time) {
 		if validHour(m.Key) {
 			h := hourOf(day, m.Key)
 			s.read[h] = s.read[h] || m.Value > 0
@@ -103,17 +144,23 @@ func (c LongActivity) load(ctx context.Context, q store.Query, from, to string) 
 	}); err != nil {
 		return nil, err
 	}
-	if err := get(cwlogs.MetricLongActivityDropped, func(s *longSource, m record.Metric, _ time.Time) {
+	if err := get(u.dropped, func(s *longSource, m record.Metric, _ time.Time) {
 		if m.Key == cwlogs.LongActivityHourOf && m.Value > 0 {
 			s.dropped[m.Date] = true
 		}
 	}); err != nil {
 		return nil, err
 	}
-	err := get(cwlogs.MetricLongActivityHour, func(s *longSource, m record.Metric, day time.Time) {
-		user, hh, ok := strings.Cut(m.Key, "|")
+	err := get(u.hour, func(s *longSource, m record.Metric, day time.Time) {
+		// 送り元は : を含むので、最後の | で切る
+		i := strings.LastIndex(m.Key, "|")
+		ok := i >= 0
+		user, hh := "", ""
+		if ok {
+			user, hh = m.Key[:i], m.Key[i+1:]
+		}
 		// 線に届かない値は稼働した時に数えない (収集は残さないが、ストアの値は信用しない)
-		if !ok || !validOperator(user) || !validHour(hh) || m.Value < float64(c.Config.ActiveWrites) {
+		if !ok || !validWriteSubject(u.subject, user) || !validHour(hh) || m.Value < float64(c.Config.ActiveWrites) {
 			return
 		}
 		if s.active[user] == nil {
@@ -125,7 +172,7 @@ func (c LongActivity) load(ctx context.Context, q store.Query, from, to string) 
 }
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (読んでいない時、切れた時、落とした組) を添えて返す (Noter)。
-func (c LongActivity) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
+func (c LongActivity) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
 	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || c.Disabled() != "" {
 		return nil, nil, nil
@@ -134,12 +181,41 @@ func (c LongActivity) EvaluateWithNotes(ctx context.Context, q store.Query, w co
 	if err != nil {
 		return nil, nil, nil
 	}
-	limit := first.AddDate(0, 0, -config.LongActivityLookbackDays)
+	var obs []Observation
+	var notes []string
+	// 単位ごとに、別の日の値で、同じ規則を当てる (ADR 0154)
+	for _, subject := range c.subjects() {
+		u, ok := longUnits[subject]
+		if !ok {
+			continue
+		}
+		o, n, err := c.evaluateUnit(ctx, q, u, dates, own, first, al)
+		if err != nil {
+			return nil, nil, err
+		}
+		obs = append(obs, o...)
+		for _, s := range n {
+			if !slices.Contains(notes, s) {
+				notes = append(notes, s)
+			}
+		}
+	}
+	return obs, notes, nil
+}
+
+func (c LongActivity) evaluateUnit(ctx context.Context, q store.Query, u longUnit, dates []string, own map[string]bool, first time.Time, al *allowlist.List) ([]Observation, []string, error) {
+	var err error
+	ip := u.subject == WriteSubjectIP
+	word, lead := writeSubjectWord(u.subject), ""
+	if ip {
+		lead = "送り元の単位: "
+	}
+	limit := first.AddDate(0, 0, -u.lookback)
 	// はじめは 2 日前から読み、連続が読んだ範囲の初めに届いたときだけ広げる (ふだんの run で 31 日ぶんを読まない)
 	from := first.AddDate(0, 0, -2)
 	var in map[string]*longSource
 	for {
-		in, err = c.load(ctx, q, from.Format(record.DateLayout), dates[len(dates)-1])
+		in, err = c.load(ctx, q, u, from.Format(record.DateLayout), dates[len(dates)-1])
 		if err != nil {
 			return nil, nil, err
 		}
@@ -161,7 +237,7 @@ func (c LongActivity) EvaluateWithNotes(ctx context.Context, q store.Query, w co
 	var obs []Observation
 	var notes []string
 	note := func(format string, a ...any) {
-		if s := longActivityName + ": " + fmt.Sprintf(format, a...); !slices.Contains(notes, s) {
+		if s := longActivityName + ": " + lead + fmt.Sprintf(format, a...); !slices.Contains(notes, s) {
 			notes = append(notes, s)
 		}
 	}
@@ -201,10 +277,10 @@ func (c LongActivity) EvaluateWithNotes(ctx context.Context, q store.Query, w co
 				note("%s の %s の %s 時を読んでいない (連続はそこで途切れたとみなす。その時を読めば、次の run が判定する)", day, src, strings.Join(hs, "・"))
 			}
 			if hs := cut[day]; len(hs) > 0 {
-				note("%s の %s の %s 時はクエリ A が行の上限で切れた (書き込みの数は下限。線に届かなかった利用者の連続は、そこで途切れたとみなす)", day, src, strings.Join(hs, "・"))
+				note("%s の %s の %s 時はクエリ A が行の上限で切れた (書き込みの数は下限。線に届かなかった%sの連続は、そこで途切れたとみなす)", day, src, strings.Join(hs, "・"), word)
 			}
 			if own[day] && s.dropped[day] {
-				note("%s の %s は、稼働した (利用者, 時) の組が多く、書き込みの少ない組を残していない (その利用者の連続は途切れて見えうる)", day, src)
+				note("%s の %s は、稼働した (%s, 時) の組が多く、書き込みの少ない組を残していない (その%sの連続は途切れて見えうる)", day, src, word, word)
 			}
 		}
 		// maybe は「分からない」時 (読んだ範囲の中の、読んでいない時か切れた時)
@@ -220,9 +296,12 @@ func (c LongActivity) EvaluateWithNotes(ctx context.Context, q store.Query, w co
 			users = append(users, u)
 		}
 		sort.Strings(users)
-		bridged := 0
+		bridged, sharedRuns := 0, 0
 		for _, user := range users {
 			hours := s.active[user]
+			if ip && writeIPAllowed(al, user) {
+				continue // allowlist の source_ips (収集の後に足した項目も当てる)
+			}
 			starts := make([]time.Time, 0, len(hours))
 			for h := range hours {
 				if _, prev := hours[h.Add(-time.Hour)]; !prev {
@@ -246,7 +325,14 @@ func (c LongActivity) EvaluateWithNotes(ctx context.Context, q store.Query, w co
 					continue
 				}
 				reported[start] = true
-				obs = append(obs, c.observe(src, user, start, end, hours, s.read, start.Equal(from) && !from.After(limit)))
+				if ip {
+					// 人の多い送信元は知らせず、数を注記する (login_bruteforce の new_top_ip と同じ扱い)
+					if _, ok := writeIPShared(al, user, end.Format(record.DateLayout)); ok {
+						sharedRuns++
+						continue
+					}
+				}
+				obs = append(obs, c.observe(u, src, user, start, end, hours, s.read, start.Equal(from) && !from.After(limit)))
 			}
 			// 分からない時を挟めば線に届く連続 (どれも知らせていないもの) があるか
 			for i := 0; i < len(starts); i++ {
@@ -269,14 +355,19 @@ func (c LongActivity) EvaluateWithNotes(ctx context.Context, q store.Query, w co
 				i = j
 			}
 		}
-		if bridged > 0 {
+		if bridged > 0 && ip {
+			note("%s は、読んでいない時・切れた時を挟むと %d 時間以上続く送り元が %d 個ある (判定していない。0 件を「無かった」と読まない)", src, cfg.MinHours, bridged)
+		} else if bridged > 0 {
 			note("%s は、読んでいない時・切れた時を挟むと %d 時間以上続く利用者が %d 人いる (判定していない。0 件を「無かった」と読まない)", src, cfg.MinHours, bridged)
+		}
+		if sharedRuns > 0 {
+			note("%s は、人の多い送信元 (shared_sources) の %d 時間以上の連続が %d 個ある (知らせていない)", src, cfg.MinHours, sharedRuns)
 		}
 	}
 	return obs, notes, nil
 }
 
-func (c LongActivity) observe(src, user string, start, end time.Time, hours map[time.Time]float64, read map[time.Time]bool, truncated bool) Observation {
+func (c LongActivity) observe(u longUnit, src, user string, start, end time.Time, hours map[time.Time]float64, read map[time.Time]bool, truncated bool) Observation {
 	n := int(end.Sub(start)/time.Hour) + 1
 	var by []longHour
 	total := 0.0
@@ -291,9 +382,16 @@ func (c LongActivity) observe(src, user string, start, end time.Time, hours map[
 	cutNote := ""
 	if truncated {
 		data["start_truncated"] = true
-		cutNote = fmt.Sprintf("。始まりは %d 日より前 (さかのぼる上限で切った)", config.LongActivityLookbackDays)
+		cutNote = fmt.Sprintf("。始まりは %d 日より前 (さかのぼる上限で切った)", u.lookback)
 	}
-	summary := fmt.Sprintf("1 人の利用者の書き込みが、休みなく %d 時間続いた: %s の %s が %s から (UTC。1 時間に %d 回以上の書き込みが続いた。合わせて %.0f 回%s)",
-		n, src, user, start.Format(longHourLayout), c.Config.ActiveWrites, total, cutNote)
-	return Observation{Check: longActivityName, Key: src + "|" + user + "|" + start.Format(longHourLayout), Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data}
+	who := "1 人の利用者の書き込みが"
+	if u.subject == WriteSubjectIP {
+		// 送り元の単位: IP をそのまま出す (利用者の番号は出さない。組を作らない)
+		delete(data, "user")
+		data["subject"], data["ip"] = WriteSubjectIP, user
+		who = "1 つの送り元の、番号の無い書き込みが"
+	}
+	summary := fmt.Sprintf("%s、休みなく %d 時間続いた: %s の %s が %s から (UTC。1 時間に %d 回以上の書き込みが続いた。合わせて %.0f 回%s)",
+		who, n, src, user, start.Format(longHourLayout), c.Config.ActiveWrites, total, cutNote)
+	return Observation{Check: longActivityName, Key: src + "|" + writeSubjectKey(u.subject, user) + "|" + start.Format(longHourLayout), Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data}
 }

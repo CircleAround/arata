@@ -314,6 +314,11 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 					out.Rows = append(out.Rows, configCheckRow{Status: "ok", Item: "source", Path: abs, Check: "source_volume_drop", Source: u.Source,
 						Message: fmt.Sprintf("source_volume_drop judges %s from CloudWatch IncomingLogEvents (%s); the read-only role needs %s (arata doctor checks it)", u.Source, u.Reason, cwmetrics.ActionGetMetricData)})
 				}
+				// 決定 (ADR 0154): 同じロググループを別のソースが見るなら、指標を読むのも知らせるのも 1 つだけ
+				for _, u := range engine.VolumeSameGroupSources(cfg, reg) {
+					out.Rows = append(out.Rows, configCheckRow{Status: "ok", Item: "source", Path: abs, Check: "source_volume_drop", Source: u.Source,
+						Message: fmt.Sprintf("source_volume_drop judges %s with %s (same log group; %s is the one that reports)", u.Source, u.SameAs, u.SameAs)})
+				}
 				// 決定 (ADR 0135 の 2 節): どのチェックも読まないソースは warn (ng にしない。CHECK_IDLE と同じ考え)
 				for _, id := range engine.UnreadSources(cfg, reg) {
 					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "source", Path: abs, Code: engine.CodeSourceUnread, Source: id,

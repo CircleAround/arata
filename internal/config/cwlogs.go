@@ -33,7 +33,8 @@ var formatYields = map[string][]string{
 	FormatJSON:        {YieldsHTTPAccess},
 	FormatRegex:       {YieldsHTTPAccess},
 	// request_lines は request.go (ADR 0051)。http_user だけを出す指定もできる (ADR 0075)
-	FormatRequestLines: {YieldsHTTPAccess, YieldsHTTPUser},
+	// 利用者を読まないソースは、番号の無い書き込みの集計だけを出す指定もできる (ADR 0154)
+	FormatRequestLines: {YieldsHTTPAccess, YieldsHTTPUser, YieldsHTTPUserActivity},
 	FormatText:         {},
 }
 

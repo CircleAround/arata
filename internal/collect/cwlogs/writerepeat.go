@@ -206,7 +206,7 @@ func normalizeWriteRows(rows []map[string]string) {
 }
 
 // writeCols は、口を足した A にだけある列 (足し戻した行からは落とす)。
-var writeCols = []string{activityWriteKey, activityWriteRaw, activityWritePath, activityWrite4xx, activityWrite5xx, activityWriteHash, activityWriteRead}
+var writeCols = []string{activityWriteKey, activityWriteRaw, activityWritePath, activityWrite4xx, activityWrite5xx, activityWriteHash, activityWriteRead, activityIPRead}
 
 // mergeWriteSpans は、部品の行のうち口ごとに割れた行を足し戻す (口の列の無い部品は、そのまま返す)。
 func mergeWriteSpans(spans []store.PartSpan) []store.PartSpan {
@@ -430,6 +430,25 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 			v.paths[r.hash] = math.Max(v.paths[r.hash], r.paths)
 		}
 	}
+	return c.emitWriteCells(ctx, sink, writeUserNames, writeLines{cfg.SubjectMin, cfg.StoreMin, cfg.CandidateMin()}, first, to, read, cells)
+}
+
+// writeNames は、1 つの単位 (利用者・送り元) の日の値の名前。平常帯は単位ごとに別の名前で持つ (ADR 0154)。
+type writeNames struct{ peak, subjects, floor, hour, read, dropped string }
+
+var (
+	writeUserNames = writeNames{MetricWriteRepeatPeak, MetricWriteRepeatSubjects, MetricWriteRepeatFloor, MetricWriteRepeatHour, MetricWriteRepeatHoursRead, MetricWriteRepeatDropped}
+	writeIPNames   = writeNames{MetricWriteRepeatIPPeak, MetricWriteRepeatIPSubjects, MetricWriteRepeatIPFloor, MetricWriteRepeatIPHour, MetricWriteRepeatIPHoursRead, MetricWriteRepeatIPDropped}
+)
+
+// writeLines は日の値に残す線 (単位に依らず同じ意味)。
+type writeLines struct {
+	subjectMin, storeMin int
+	candidateMin         float64
+}
+
+// emitWriteCells は、読んだ時 read と (単位の値, 口, 時) の件数 cells から、[first, to) の日の値を names の名前で出す。
+func (c *Collector) emitWriteCells(ctx context.Context, sink collect.RecordSink, names writeNames, ln writeLines, first, to time.Time, read map[time.Time]bool, cells map[writeSlot]*writeCount) error {
 	for d := first; d.Before(to); d = d.AddDate(0, 0, 1) {
 		day := d.Format(record.DateLayout)
 		emit := func(name, key string, v float64) error {
@@ -446,7 +465,7 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 			if cut {
 				mark = 1
 			}
-			if err := emit(MetricWriteRepeatHoursRead, fmt.Sprintf("%02d", h.Hour()), mark); err != nil {
+			if err := emit(names.read, fmt.Sprintf("%02d", h.Hour()), mark); err != nil {
 				return err
 			}
 		}
@@ -461,18 +480,18 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 				continue
 			}
 			peak[k.endpoint] = math.Max(peak[k.endpoint], v.n)
-			if v.n >= float64(cfg.SubjectMin) {
+			if v.n >= float64(ln.subjectMin) {
 				if subjHour[k.endpoint] == nil {
 					subjHour[k.endpoint] = map[time.Time]float64{}
 				}
 				subjHour[k.endpoint][k.hour]++
 			}
-			if v.n >= cfg.CandidateMin() {
+			if v.n >= ln.candidateMin {
 				cands = append(cands, k)
 			}
 		}
 		for ep, v := range peak {
-			if v < float64(cfg.StoreMin) {
+			if v < float64(ln.storeMin) {
 				delete(peak, ep)
 			}
 		}
@@ -486,7 +505,7 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 			metric, of string
 			vals       map[string]float64
 			floor      float64
-		}{{MetricWriteRepeatPeak, WriteRepeatPeakOf, peak, float64(cfg.StoreMin)}, {MetricWriteRepeatSubjects, WriteRepeatSubjOf, subjects, 0}} {
+		}{{names.peak, WriteRepeatPeakOf, peak, float64(ln.storeMin)}, {names.subjects, WriteRepeatSubjOf, subjects, 0}} {
 			keys := topWriteKeys(x.vals, writeRepeatStoreTop)
 			floor := x.floor
 			for _, ep := range keys {
@@ -497,11 +516,11 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 			if dropped := len(x.vals) - len(keys); dropped > 0 {
 				// 切った日は、残した口の最小の値を「無い口」の値にする (下限とみなすと、落ちた口がふだんより低く見えて誤って鳴る)
 				floor = x.vals[keys[len(keys)-1]]
-				if err := emit(MetricWriteRepeatDropped, x.of, float64(dropped)); err != nil {
+				if err := emit(names.dropped, x.of, float64(dropped)); err != nil {
 					return err
 				}
 			}
-			if err := emit(MetricWriteRepeatFloor, x.of, floor); err != nil {
+			if err := emit(names.floor, x.of, floor); err != nil {
 				return err
 			}
 		}
@@ -520,7 +539,7 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 			return a.endpoint < b.endpoint
 		})
 		if len(cands) > writeRepeatHourTop {
-			if err := emit(MetricWriteRepeatDropped, WriteRepeatHourOf, float64(len(cands)-writeRepeatHourTop)); err != nil {
+			if err := emit(names.dropped, WriteRepeatHourOf, float64(len(cands)-writeRepeatHourTop)); err != nil {
 				return err
 			}
 			cands = cands[:writeRepeatHourTop]
@@ -530,10 +549,10 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 			key := func(part string) string {
 				return k.user + "|" + fmt.Sprintf("%02d", k.hour.Hour()) + "|" + part + "|" + k.endpoint
 			}
-			if err := emit(MetricWriteRepeatHour, key(WriteRepeatN), v.n); err != nil {
+			if err := emit(names.hour, key(WriteRepeatN), v.n); err != nil {
 				return err
 			}
-			if err := emit(MetricWriteRepeatHour, key(WriteRepeatPaths), v.distinct()); err != nil {
+			if err := emit(names.hour, key(WriteRepeatPaths), v.distinct()); err != nil {
 				return err
 			}
 			for _, x := range []struct {
@@ -541,7 +560,7 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 				n    float64
 			}{{WriteRepeat4xx, v.s4}, {WriteRepeat5xx, v.s5}} {
 				if x.n > 0 {
-					if err := emit(MetricWriteRepeatHour, key(x.part), x.n); err != nil {
+					if err := emit(names.hour, key(x.part), x.n); err != nil {
 						return err
 					}
 				}

@@ -87,6 +87,8 @@ checks:
 - 線の値 (`min_count`・`high_count`・`factor`・`high_factor`・`scatter_ratio`・`subject_min`・`min_subjects`) は書かなければ既定の値。`high_factor: 0` で「平常帯の 10 倍以上で high」を切り、`scatter_ratio: 0` で low に下げるのを切る
 - `subject_min`・`store_min`・`exempt_users`・`sources` は集計の条件。変えると、その後に読んだ時から日の値が変わり、口ごとの人数の平常帯は貯め直しになる
 - 利用者の ID と口のパスは、監査を回すリポジトリの設定にだけ書く
+- **送り元の単位** (`subjects: [ip]`。ADR 0154): 利用者の番号の無い書き込み (ログインの前の口、番号をログに出さないアプリ) を、送り元ごとに同じ線で数える (書かなければ `[user]`。行にも書ける: `{ use: password_reset, subjects: [ip] }`)。finding は `subject: ip` と `ip` を持ち (`user` は無い)、Key は `one_subject|<ソース>|ip:<送り元>|<日>|<口>`・`many_subjects|<ソース>|ip|<日>|<口>` (IPv6 は /64)。平常帯は単位ごとに別 (`write_repeat_ip_*`)。外のサービスからの通知の受け口 (webhook) は `exclude: true` の行で外す。ログの源ごとにメソッドの見え方が違う (フォームの `_method` の PUT・DELETE は、手前のログでは POST) ので、口は読むソースのログで見えるメソッドで書く。詳しくは `arata help ai playbook long_activity` の「送り元の単位」
+- **利用者を読まないソース** (`request.user_id` などの無い `request_lines`) は `subjects: [ip]` だけ。`sources[].yields: http_user_activity` を書くと、番号の無い書き込みを数える問い合わせ 1 本だけを流す (ソースは出す種類だけを書く。どの検査が読むかは検査の `sources` で決まり、`arata config show endpoints` の「検査が読むソース」で見える)。**このソースは解釈率を測らない** (ログの形が変わって読めなくなると 0 件に見える)。設定した後と、アプリのログの形を変えた後は、最初に `arata doctor` を流し、そのソースの `match_rate`・`requests` の行が ok で、`write_ip_cost` の行に読むプロファイルが出ることを確かめる
 - 口の軸と列でクエリ A の文が約 400 文字増える。文の長さが上限を超えれば `arata config check` と doctor が止める
 
 ## 片付け

@@ -2637,6 +2637,35 @@
             }
           ]
         },
+        "subjects": {
+          "description": "数える単位。user は利用者、ip は送り元 (利用者の番号の無い、通った書き込みだけを IP で数える。IPv6 は /64)。線は同じ。利用者を読まないソース (request.user_id の無い request_lines) は [ip] だけ。集計条件なので 周期ごとには変えられない",
+          "default": [
+            "user"
+          ],
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "enum": [
+              "user",
+              "ip"
+            ]
+          }
+        },
+        "endpoints": {
+          "description": "数えない口の行 (例 [{ use: payment_notify, exclude: true }])。書けるのは exclude だけ。送り元の単位 (subjects の ip。番号の無い書き込み) にだけ効く (利用者の単位は口を分けずに数える。外すのは exempt_users)。外のサービスからの通知の受け口など、同じ送り元から続くのが正常な口を外す。集計条件なので 周期ごとには変えられない",
+          "x-arata-unset": "どの口も数える",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LongRow"
+          },
+          "maxItems": 50
+        },
         "exempt_users": {
           "description": "数えない利用者 (連携のアカウントなど。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値に入れない。集計条件",
           "x-arata-unset": "除外しない",
@@ -2650,6 +2679,37 @@
           "maxItems": 50
         }
       },
+      "additionalProperties": false
+    },
+    "LongRow": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "exclude": {
+          "description": "この口を、送り元の単位では数えない",
+          "x-arata-unset": "誤り (この行に書けるのは exclude: true だけ)",
+          "$ref": "#/$defs/flag"
+        }
+      },
+      "required": [
+        "use"
+      ],
       "additionalProperties": false
     },
     "MaxOpen": {
@@ -4443,7 +4503,7 @@
           "$ref": "#/$defs/text"
         },
         "yields": {
-          "description": "ソースが出す記録の種類。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)",
+          "description": "ソースが出す記録の種類 (ソースが何を出せるか)。検査の名前は書かない。どの検査が読むかは、検査の sources で決まる。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)。http_user_activity なら、利用者を読まないソースの、番号の無い書き込みの集計 (write_repeat・long_activity の subjects: [ip]) だけを出す (ADR 0154。ほかの検査はこのソースを読まない。解釈率は測らないので、ログの形が変わって読めなくなると 0 件に見える。形は arata doctor で確かめる)",
           "x-arata-unset": "形式が出す種類の 1 つ目 (request_lines は http_access)",
           "anyOf": [
             {
@@ -4451,6 +4511,7 @@
               "enum": [
                 "http_access",
                 "http_user",
+                "http_user_activity",
                 "waf_action"
               ]
             },
@@ -6976,6 +7037,23 @@
             }
           ]
         },
+        "subjects": {
+          "description": "数える単位。user は利用者 (アプリの actor の行の番号)、ip は送り元 (利用者の番号の無い書き込みだけを、IP で数える。ログインの前の口・番号を出さないアプリ用。IPv6 は /64)。線は同じで、平常帯は単位ごとに別に持つ。ip を足すと、番号の無い書き込みも集める (クエリ A の条件が少し広がる)。利用者を読まないソース (request.user_id の無い request_lines) は [ip] だけ。ログの源ごとにメソッドの見え方が違う (口の methods はアプリのログのメソッド)。集計条件なので 周期ごとには変えられない",
+          "default": [
+            "user"
+          ],
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "enum": [
+              "user",
+              "ip"
+            ]
+          }
+        },
         "endpoints": {
           "description": "既定と違う扱いの口の行 (例 [{ use: payment_notify, exclude: true }, { use: card_register, min_count: 30, high_count: 100 }])。上から最初に当たった 1 行を使う (全部に当たる口は最後に書く)。どの行にも当たらない口は、検査の既定の線で見る。パスは finding の endpoint の形 (ID は :id) に当てる。アプリのログのメソッド (methods) で当て、front_methods は使わない",
           "x-arata-unset": "どの口も同じ線で見る",
@@ -7040,6 +7118,21 @@
             "null"
           ],
           "minimum": 1
+        },
+        "subjects": {
+          "description": "この口を数える単位 (user・ip。例 [ip])。subjects だけの行も書ける。行にだけ ip を書いても、番号の無い書き込みを集める (数えるのは、ip を選んだ口だけ)",
+          "x-arata-unset": "write_repeat.subjects",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "enum": [
+              "user",
+              "ip"
+            ]
+          }
         },
         "min_subjects": {
           "description": "この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する",

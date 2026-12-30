@@ -31,6 +31,8 @@ type WriteRepeat struct {
 	ScatterRatio *float64 `yaml:"scatter_ratio" default:"@DefaultWriteRepeatScatterRatio" minimum:"0" desc:"対象が散った一括作業とみなす線。件数 ÷ 異なる実パスの数がこれ未満なら one_subject を low にする (many_subjects は下げない)。0 なら下げない。1 以上"`
 	// MinSubjects は many_subjects (同じ口で多くの利用者がそれぞれくり返した) の線。
 	MinSubjects int `yaml:"min_subjects" default:"@DefaultWriteRepeatMinSubjects" minimum:"2" desc:"many_subjects の利用者の数の下限 (同じ時・同じ口で subject_min 以上くり返した利用者がこれ以上、かつ、その口のふだんの数の factor 倍を超えたら high)"`
+	// Subjects は数える単位 (ADR 0154)。行 (endpoints) に書かない口の単位。
+	Subjects []string `yaml:"subjects" default:"@DefaultWriteSubjects" jsonschema:"enum=@WriteSubjects" desc:"数える単位。user は利用者 (アプリの actor の行の番号)、ip は送り元 (利用者の番号の無い書き込みだけを、IP で数える。ログインの前の口・番号を出さないアプリ用。IPv6 は /64)。線は同じで、平常帯は単位ごとに別に持つ。ip を足すと、番号の無い書き込みも集める (クエリ A の条件が少し広がる)。利用者を読まないソース (request.user_id の無い request_lines) は [ip] だけ。ログの源ごとにメソッドの見え方が違う (口の methods はアプリのログのメソッド)。集計条件なので 周期ごとには変えられない"`
 	// Overrides は口ごとの除外と線の上書き。
 	Overrides []WriteRepeatOverride `yaml:"-" unset:"どの口も同じ線で見る" maxItems:"@MaxWriteRepeatOverrides" desc:"口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う"`
 	// Use は口ごとの除外と線の上書きの行 (ADR 0153)。読み込みが Overrides に開く。
@@ -59,6 +61,76 @@ const (
 	maxWriteRepeatReason       = 200
 )
 
+// 数える単位 (write_repeat・long_activity。ADR 0154)。
+const (
+	// WriteSubjectUser は利用者 (アプリの actor の行の番号)。
+	WriteSubjectUser = "user"
+	// WriteSubjectIP は送り元 (利用者の番号の無い書き込みだけを、IP で数える)。
+	WriteSubjectIP = "ip"
+)
+
+// WriteSubjects は subjects に書ける値。DefaultWriteSubjects は書かないときの値 (今までと同じ。クエリの文も日の値も結果も変わらない)。
+var (
+	WriteSubjects        = []string{WriteSubjectUser, WriteSubjectIP}
+	DefaultWriteSubjects = []string{WriteSubjectUser}
+)
+
+// validateSubjects は subjects の値を確かめる (空・知らない値・重なりは誤り)。
+func validateSubjects(where string, l []string) error {
+	if len(l) == 0 {
+		return fmt.Errorf("%s must list user, ip or both", where)
+	}
+	seen := map[string]bool{}
+	for _, s := range l {
+		if !containsString(WriteSubjects, s) {
+			return fmt.Errorf("%s: %q must be one of %s", where, s, strings.Join(WriteSubjects, ", "))
+		}
+		if seen[s] {
+			return fmt.Errorf("%s: %q is listed twice", where, s)
+		}
+		seen[s] = true
+	}
+	return nil
+}
+
+// SubjectsOf は、上書き o を重ねた、口を数える単位 (行に書かなければ検査の値)。
+func (w WriteRepeat) SubjectsOf(o WriteRepeatOverride) []string {
+	if len(o.Subjects) > 0 {
+		return o.Subjects
+	}
+	return w.Subjects
+}
+
+// Counts は、口 endpoint を単位 subject で数えるか (除外した口と、その単位を選んでいない口は数えない)。
+func (w WriteRepeat) Counts(subject, endpoint string) bool {
+	o, _ := w.Override(endpoint)
+	return !o.Exclude && containsString(w.SubjectsOf(o), subject)
+}
+
+// Uses は、単位 subject で数える口がありうるか (検査の値か、どれかの行に書いてある)。
+func (w WriteRepeat) Uses(subject string) bool {
+	if containsString(w.Subjects, subject) {
+		return true
+	}
+	for _, o := range w.Overrides {
+		if !o.Exclude && containsString(o.Subjects, subject) {
+			return true
+		}
+	}
+	return false
+}
+
+// SubjectUnits は見る単位 (user・ip の順。どの口にも選ばれていない単位は入れない)。
+func (w WriteRepeat) SubjectUnits() []string {
+	var out []string
+	for _, s := range WriteSubjects {
+		if w.Uses(s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // WriteRepeatMethods は口に数えるメソッド (クエリ A の文に並べるもの。ADR 0151)。
 var WriteRepeatMethods = []string{"POST", "PUT", "PATCH", "DELETE"}
 
@@ -69,6 +141,7 @@ type WriteRepeatOverride struct {
 	Exclude     bool     `yaml:"exclude,omitempty" unset:"除外しない" desc:"この口を判定しない (日の値には残る)。線の上書きと一緒には書けない"`
 	MinCount    *float64 `yaml:"min_count,omitempty" unset:"write_repeat.min_count" minimum:"1" desc:"この口の one_subject の件数の下限"`
 	HighCount   *float64 `yaml:"high_count,omitempty" unset:"write_repeat.high_count" minimum:"1" desc:"この口の one_subject を high にする件数"`
+	Subjects    []string `yaml:"subjects,omitempty" unset:"write_repeat.subjects" jsonschema:"enum=@WriteSubjects" desc:"この口を数える単位 (ADR 0154)"`
 	MinSubjects *int     `yaml:"min_subjects,omitempty" unset:"write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない)" minimum:"2" desc:"この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する"`
 }
 
@@ -88,6 +161,9 @@ func (w *WriteRepeat) applyDefaults() {
 	setFloat(&w.HighCount, DefaultWriteRepeatHighCount)
 	setFloat(&w.Factor, DefaultWriteRepeatFactor)
 	setInt(&w.MinSubjects, DefaultWriteRepeatMinSubjects)
+	if w.Subjects == nil {
+		w.Subjects = append([]string(nil), DefaultWriteSubjects...)
+	}
 	// 0 (使わない) と書かない (既定) を分けるので、書かないときだけ既定を入れる
 	if w.HighFactor == nil {
 		v := DefaultWriteRepeatHighFactor
@@ -386,6 +462,9 @@ func (w WriteRepeat) validate() error {
 	case w.MinSubjects < 2:
 		return fmt.Errorf("min_subjects >= 2")
 	}
+	if err := validateSubjects("subjects", w.Subjects); err != nil {
+		return err
+	}
 	if len(w.Overrides) > MaxWriteRepeatOverrides {
 		return fmt.Errorf("endpoints: up to %d paths in all the rows (got %d)", MaxWriteRepeatOverrides, len(w.Overrides))
 	}
@@ -401,10 +480,15 @@ func (w WriteRepeat) validate() error {
 				return fmt.Errorf("endpoints: %s %s: methods: %q must be one of %s", strings.Join(o.Methods, ","), o.Path, m, strings.Join(WriteRepeatMethods, ", "))
 			}
 		}
-		change := o.MinCount != nil || o.HighCount != nil || o.MinSubjects != nil
+		change := o.MinCount != nil || o.HighCount != nil || o.MinSubjects != nil || o.Subjects != nil
+		if o.Subjects != nil {
+			if err := validateSubjects("endpoints: "+strings.Join(o.Methods, ",")+" "+o.Path+": subjects", o.Subjects); err != nil {
+				return err
+			}
+		}
 		switch {
 		case o.Exclude && change:
-			return fmt.Errorf("endpoints: %s %s: exclude cannot be written with min_count, high_count or min_subjects", strings.Join(o.Methods, ","), o.Path)
+			return fmt.Errorf("endpoints: %s %s: exclude cannot be written with min_count, high_count, min_subjects or subjects", strings.Join(o.Methods, ","), o.Path)
 		// 決定 (ADR 0153): 何も変えない行も書ける。1 つの要求は上から最初の 1 行だけなので、検査の値のままにしたい口を、下の広い行 (全部に当たる口など) より上に置く使い方がある
 		case o.MinCount != nil && *o.MinCount < 1, o.HighCount != nil && *o.HighCount < 1:
 			return fmt.Errorf("endpoints: %s %s: min_count and high_count must be 1 or more", strings.Join(o.Methods, ","), o.Path)
@@ -451,8 +535,16 @@ func (c *Config) validateWriteRepeat() error {
 		if !defined {
 			return fmt.Errorf("write_repeat: sources: source %q is not defined", id)
 		}
-		if !contains(ok, id) {
-			return fmt.Errorf("write_repeat: sources: source %q must be in user_inactive_access.sources, user_multi_source.sources or trap_hit.sources and capture user_state in request.user_id (the endpoints are read by the user_activity query; no query is added)", id)
+		if s.ReadsNoUser() {
+			// 利用者を読まないソース (ADR 0154 の (b)): 送り元の単位だけ。毎時の短い問い合わせを 1 本足す
+			if w.Uses(WriteSubjectUser) {
+				return fmt.Errorf("write_repeat: sources: source %q does not read users (no request.user_id), so write_repeat can count it by ip only: write subjects: [ip] (and no user in the rows' subjects)", id)
+			}
+			if !s.providesField("ip") {
+				return fmt.Errorf("write_repeat: sources: source %q does not extract ip (subjects: [ip] counts requests by source address)", id)
+			}
+		} else if !contains(ok, id) {
+			return fmt.Errorf("write_repeat: sources: source %q must be in user_inactive_access.sources, user_multi_source.sources or trap_hit.sources and capture user_state in request.user_id (the endpoints are read by the user_activity query; no query is added), or be a request_lines source without request.user_id counted by subjects: [ip]", id)
 		}
 		for _, f := range []string{"method", "path", "status"} {
 			if !s.providesField(f) {

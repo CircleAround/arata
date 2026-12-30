@@ -294,10 +294,13 @@ profile daily (window 24h, max_catchup 7d)
   write_repeat.high_factor                             既定値   10
   write_repeat.scatter_ratio                           既定値   2
   write_repeat.min_subjects                            既定値   3
+  write_repeat.subjects                                既定値   [user]
   write_repeat.endpoints                               既定値   []
   long_activity.sources                                既定値   []
   long_activity.active_writes                          既定値   20
   long_activity.min_hours                              既定値   6
+  long_activity.subjects                               既定値   [user]
+  long_activity.endpoints                              既定値   []
   long_activity.exempt_users                           既定値   []
   source_volume_drop.sources                           既定値   []
   source_volume_drop.baseline_days                     既定値   14

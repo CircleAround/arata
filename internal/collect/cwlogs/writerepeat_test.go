@@ -201,6 +201,12 @@ func writeEvents() []cwlogstest.Event {
 
 func collectWrite(t *testing.T, c config.Checks, ev []cwlogstest.Event, step time.Duration) *sinkRecorder {
 	t.Helper()
+	return collectWritePlan(t, c, nil, ev, step)
+}
+
+// collectWritePlan は collectWrite と同じ収集を、送り元の単位の指定 plan (ADR 0154。nil なら無し) を付けて流す。
+func collectWritePlan(t *testing.T, c config.Checks, plan *WritePlan, ev []cwlogstest.Event, step time.Duration) *sinkRecorder {
+	t.Helper()
 	src := signalSource()
 	src.Request.Trap = &config.RequestTrap{Regex: trapRegex}
 	sim := &cwlogstest.Sim{Events: ev}
@@ -211,6 +217,7 @@ func collectWrite(t *testing.T, c config.Checks, ev []cwlogstest.Event, step tim
 		t.Fatal(err)
 	}
 	col.Parts = &memParts{}
+	col.Write = plan
 	col.LastSeen = &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{"user:80": "2026-10-20", "user:180": "2026-05-01"}}
 	col.Select(map[record.Kind]bool{record.KindHTTPUserActivity: true, record.KindHTTPSignup: true})
 	sink := &sinkRecorder{}

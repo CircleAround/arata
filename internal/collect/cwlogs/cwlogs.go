@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -115,6 +116,10 @@ type Collector struct {
 	destTruncated bool
 	// activityTruncated は A (user_activity。activity.go) が行数の上限に当たった時があったか。
 	activityTruncated bool
+	// Write は、番号の無い書き込みを送り元で数えるときの口と線 (ADR 0154。writeip.go)。nil なら数えない (A の文も変わらない)。
+	Write *WritePlan
+	// writeIPTruncated は write_ip (利用者を読まないソースの書き込み。writeip.go) が行数の上限に当たった時があったか。
+	writeIPTruncated bool
 	// clientTruncated は client_mix (client.go) が行数の上限に当たった時があったか。
 	clientTruncated bool
 	// ClientAllowed は allowlist の client_fingerprints に (JA4, 系統) があるか (止める案の IP を引かない組。client_ip.go)。nil なら無い。
@@ -153,7 +158,7 @@ func New(src config.Source, checks config.Checks, api API) (*Collector, error) {
 		return nil, err
 	}
 	return &Collector{src: src, prof: p, checks: checks, api: api, Sleep: sleepFor, Now: time.Now, clock: time.Now,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MaxWait: DefaultMaxWait}, nil
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MaxWait: DefaultMaxWait, Write: WritePlanOf(checks, src.ID)}, nil
 }
 
 func sleepFor(ctx context.Context, d time.Duration) error {
@@ -192,7 +197,8 @@ func (c *Collector) Yields() []record.Kind {
 	}
 	// A (ADR 0098 の 2 節・3 節) から出す種類
 	inactive, signup := c.activityKinds()
-	if inactive || c.activityMulti() || c.activityTrap() || c.resetFlowSelected() {
+	// yields: http_user_activity のソース (ADR 0154) は、形式の種類として上で足してある
+	if (inactive || c.activityMulti() || c.activityTrap() || c.resetFlowSelected() || c.writeIPSelected()) && !slices.Contains(out, record.KindHTTPUserActivity) {
 		out = append(out, record.KindHTTPUserActivity)
 	}
 	if signup {
@@ -223,7 +229,7 @@ func (c *Collector) Select(needs map[record.Kind]bool) {
 }
 
 func (c *Collector) formatSelected() bool {
-	return c.prof.Yields != "" && (c.selected == nil || c.selected[c.prof.Yields] || (c.userConfigured() && c.selected[record.KindHTTPUser]))
+	return c.prof.Yields != "" && c.prof.Yields != record.KindHTTPUserActivity && (c.selected == nil || c.selected[c.prof.Yields] || (c.userConfigured() && c.selected[record.KindHTTPUser]))
 }
 
 func (c *Collector) hygieneSelected() bool {
@@ -256,6 +262,11 @@ func (c *Collector) Queries() map[string]string {
 	}
 	if c.activityCovered() {
 		if q, err := c.activityQuery(); err == nil {
+			out[q.Name] = q.Query
+		}
+	}
+	if c.writeIPCovered() {
+		if q, err := WriteIPQuery(c.prof); err == nil {
 			out[q.Name] = q.Query
 		}
 	}
@@ -332,6 +343,10 @@ func (c *Collector) formatQueriesOf(p Profile) []MergedQuery {
 			qs[0].Query = withWAFLabels(qs[0].Query, w)
 		}
 		return qs
+	case record.KindHTTPUserActivity:
+		// 決定 (ADR 0154): 番号の無い書き込みの集計だけを出すソースは、形式のクエリ (解釈率・http_access の集計) を 1 本も流さない。
+		// 流すのは write_ip の問い合わせ 1 本だけ (writeip.go)。解釈率は測らない (限界。量の急落は source_volume_drop が見る)
+		return nil
 	case record.KindHTTPUser:
 		// 決定 (ADR 0075): http_user だけを出すソースは、解釈率のクエリ (ユーザー ID と auth の割合を 2 段目の軸で数える) の 1 本だけ。
 		// http_access の集計は入口のアクセスログの側が出すので、探索パスの印も付けない (checks を渡さない)
@@ -424,6 +439,9 @@ func (c *Collector) QueryCount() int {
 	if c.activityCovered() {
 		n++ // A (同じく時の単位で続きから読む)
 	}
+	if c.writeIPCovered() {
+		n++ // 利用者を読まないソースの書き込み (同じく時の単位で続きから読む。ADR 0154)
+	}
 	if c.resetFlowCovered() {
 		n++ // C (再設定の流れの段。同じく時の単位で続きから読む。ADR 0107 の追記)
 	}
@@ -475,6 +493,12 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 	// A も同じく時の単位で続きから読む (activity.go)
 	if c.activitySelected() {
 		if err := c.collectActivity(ctx, w, sink); err != nil {
+			return err
+		}
+	}
+	// 利用者を読まないソースの書き込み (ADR 0154 の (b)) も時の単位で続きから読む (writeip.go)
+	if c.writeIPSelected() {
+		if err := c.collectWriteIP(ctx, w, sink); err != nil {
 			return err
 		}
 	}

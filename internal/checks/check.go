@@ -161,6 +161,14 @@ func (r *Registry) SetHourlyWAFSources(ids []string) {
 	}
 }
 
+// SetVolumeSameGroup は source_volume_drop に、量を比べないソース (同じロググループを別のソースが見る。ADR 0154) を渡す。
+func (r *Registry) SetVolumeSameGroup(same map[string]string) {
+	if c, ok := r.byName["source_volume_drop"].(SourceVolumeDrop); ok {
+		c.SameGroup = same
+		r.byName[c.Name()] = c
+	}
+}
+
 // SetPathIDSources は利用者ごとのチェックに path_ids のあるソースの ID (config.Config.PathIDSources) を渡す。
 func (r *Registry) SetPathIDSources(ids []string) {
 	for _, name := range []string{userDeniedName, userIDEnumerationName, userPathBreadthName} {

@@ -648,7 +648,7 @@ func (e *Engine) Collect(ctx context.Context, w collect.Window, o CollectOptions
 		}
 		if len(needs) == 0 && len(formatKinds(src)) == 0 && src.Kind == config.KindCloudWatchLogs {
 			// 決定 (ADR 0050): 種類を絞らない収集 (collect・init) は log_hygiene を流さない。format: text のソースには他に引くものが無い
-			e.log.Debug("source is read only by log_hygiene in a run of a profile that has it; skipping", "source", src.ID)
+			e.log.Debug("source has no format aggregates (it is read only in a run of a profile whose checks read it); skipping", "source", src.ID)
 			continue
 		}
 		res.attempted[src.ID] = true
@@ -975,6 +975,11 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			// 束の拒否の送り元の数え方 (ADR 0112 の 4 節)。日の値に IP を残さないので、allowlist を収集の側で当てる
 			c.DeniedSource = deniedSourceKey(e.al)
 		}
+		if c.Write != nil && e.al != nil {
+			// 番号の無い書き込みを送り元で数える (ADR 0154)。allowlist の source_ips の送り元は数えない (平常帯の値に IP を残さないので、収集の側で外す)
+			al := e.al
+			c.Write.Counted = func(ip netip.Addr, _ time.Time) bool { return !al.SourceIPAllowed(ip.Unmap().String()) }
+		}
 		if e.cfg.Checks.DestFanout.Covers(src.ID) {
 			// 宛先の数の送り元のまとまり (ADR 0117 の 5 節)。source_ips・shared_sources・中継の出口はまとまりにしない
 			c.DestGroup = destGroupKey(e.al, e.ranges)
@@ -1273,6 +1278,12 @@ func (e *Engine) registry(profileName string) *checks.Registry {
 	r.SetUnusedRegionSources(e.cfg.UnusedRegionSources())
 	r.SetPathIDSources(e.cfg.PathIDSources())
 	r.SetHourlyWAFSources(e.cfg.HourlyWAFSources())
+	// 決定 (ADR 0154): 同じロググループを別のソースが IncomingLogEvents で見るソースは、source_volume_drop が比べない
+	same := map[string]string{}
+	for _, u := range VolumeSameGroupSources(e.cfg, e.deps.Registry) {
+		same[u.Source] = u.SameAs
+	}
+	r.SetVolumeSameGroup(same)
 	r.SetCloudRanges(e.ranges)
 	r.SetIPList(e.cfg.IPList)
 	r.SetOrgs(e.loadOrgs(profileName))
@@ -1383,7 +1394,9 @@ func formatKinds(src config.Source) []record.Kind {
 	case config.KindCloudTrailLookup, config.KindCloudTrailS3:
 		return []record.Kind{record.KindTrailEvent, record.KindPrincipalSeen}
 	case config.KindCloudWatchLogs:
-		if src.Yields == "" {
+		// 決定 (ADR 0154): yields: http_user_activity のソースは、形式の集計 (解釈率・http_access) を出さない。出すのは時の部品で
+		// 続きから読む番号の無い書き込みだけ (partKindsOf)。位置も追いつきも使わない (format: text のソースと同じ扱い)
+		if src.Yields == "" || src.Yields == config.YieldsHTTPUserActivity {
 			return nil
 		}
 		// ユーザー ID を取り出す設定のあるソースは http_user も出す (ADR 0051 の 2 節。0 件の run では collector が Unavailable で外す)。
@@ -1991,7 +2004,9 @@ func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Yields == config.YieldsHTTPAccess && cfg.Checks.EndpointDeniedSpike.Covers(src.ID) {
 		out = append(out, record.KindHTTPDenied) // 同じ B の行から作る (ADR 0112 の 2 節)
 	}
-	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) || cfg.Checks.TrapHit.Covers(src.ID) {
+	// 利用者を読まないソースの、番号の無い書き込み (write_ip。ADR 0154 の (b)) も、時の単位で続きから読む
+	writeIP := cfg.Checks.WriteIPSource(src)
+	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) || cfg.Checks.TrapHit.Covers(src.ID) || writeIP {
 		out = append(out, record.KindHTTPUserActivity)
 	}
 	if src.Format == config.FormatWAFv2 && cfg.Checks.ClientMismatch.Covers(src.ID) && len(cfg.Checks.ClientMismatch.Families) > 0 {
