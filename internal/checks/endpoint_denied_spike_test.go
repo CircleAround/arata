@@ -210,3 +210,27 @@ func FuzzDeniedWindowKey(f *testing.F) {
 		}
 	})
 }
+
+// 0 で上書きした窓 (口の設定を変えた後に、前の数え方の値を消した物。ADR 0155) は、値の無い窓と同じ。本物の急増はそのまま high。
+func TestEndpointDeniedSpikeZeroedWindows(t *testing.T) {
+	day := "2026-10-21"
+	m := spikeSeed{metricSeed{newStore(t), t}}
+	m.read(1, 21)
+	m.win(day, "login", "02:00", 50, 30, 3) // 前の番号で数えた誤った値
+	m.put(day, cwlogs.MetricDeniedDay, "login", 600)
+	m.put(day, cwlogs.MetricDeniedStatus, "login|401", 600)
+	if got, _ := spikeObs(t, deniedSpikeCheck(), m); got["web:login|"+day].Severity != High {
+		t.Fatalf("誤った値で high にならない (再現していない): %v", keysOf(got))
+	}
+	m.win(day, "login", "02:00", 0, 0, 0)
+	m.put(day, cwlogs.MetricDeniedDay, "login", 0)
+	m.put(day, cwlogs.MetricDeniedStatus, "login|401", 0)
+	m.win(day, "app_api", "02:00", 50, 30, 3)
+	m.put(day, cwlogs.MetricDeniedStatus, "app_api|401", 50)
+	m.put(day, cwlogs.MetricDeniedStatus, "app_api|422", 0)
+	got, _ := spikeObs(t, deniedSpikeCheck(), m)
+	o := got["web:app_api|"+day]
+	if keysOf(got) != "web:app_api|"+day || o.Severity != High || fmt.Sprint(o.Data["statuses"]) != "map[401:50]" {
+		t.Fatalf("%v %+v", keysOf(got), o.Data)
+	}
+}

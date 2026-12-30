@@ -134,11 +134,46 @@ func (c *Collector) fetch(ctx context.Context, q MergedQuery, from, to time.Time
 	if !c.hourly() {
 		return c.splitQuery(ctx, q, from, to, align, perDay)
 	}
+	if err := c.rereadHours(ctx, q, DayStart(from), from); err != nil {
+		return nil, err
+	}
 	if err := c.fetchHours(ctx, q, from, to); err != nil {
 		return nil, err
 	}
-	all, _, err := c.Parts.Parts(ctx, c.src.ID, q.Name, DayStart(from), to)
-	return all, err
+	if q.Def == "" {
+		all, _, err := c.Parts.Parts(ctx, c.src.ID, q.Name, DayStart(from), to)
+		return all, err
+	}
+	spans, err := c.Parts.PartSpans(ctx, c.src.ID, q.Name, DayStart(from), to)
+	if err != nil {
+		return nil, err
+	}
+	all, _ := currentParts(q.Def, spans)
+	return all, nil
+}
+
+// rereadHours は [from, to) の部品のうち、印の定義の違う物を読み直す (ADR 0155)。
+func (c *Collector) rereadHours(ctx context.Context, q MergedQuery, from, to time.Time) error {
+	if q.Def == "" || !from.Before(to) {
+		return nil
+	}
+	spans, err := c.Parts.PartSpans(ctx, c.src.ID, q.Name, from, to)
+	if err != nil {
+		return err
+	}
+	for _, s := range spans {
+		if s.Length != time.Hour || partCurrent(q.Def, s.Rows) {
+			continue
+		}
+		redo := partRedoAny
+		if q.misread != nil {
+			redo = strings.Join(append([]string{redo}, q.misread(s.Rows)...), "\n")
+		}
+		if _, err := c.rereadPart(q.Name, func() error { return c.fetchHour(ctx, q, s.Start, redo) }); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // fetchHours は q を [from, to) に 1 時間ずつ流し、時ごとに部分の行として残す。
@@ -147,20 +182,28 @@ func (c *Collector) fetchHours(ctx context.Context, q MergedQuery, from, to time
 		return c.fetchSubHours(ctx, q, from, to)
 	}
 	for h := from; h.Before(to); h = h.Add(time.Hour) {
-		r, truncated, err := c.queryHour(ctx, q, h)
-		if err != nil {
-			return err
-		}
-		var extra []map[string]string
-		if truncated {
-			extra = append(extra, truncatedMarker(60))
-		}
-		// 流した時の外の行 (時の軸が読めない・別の時) は捨てる (Insights の結果は信用できない入力。ADR 0037)
-		if err := c.putHours(ctx, q.Name, r, h, h.Add(time.Hour), extra...); err != nil {
+		if err := c.fetchHour(ctx, q, h, ""); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// fetchHour は q を 1 時間 [h, h+1h) に流し、部分の行として残す。redo は読み直した部品の印の値 (空なら付けない)。
+func (c *Collector) fetchHour(ctx context.Context, q MergedQuery, h time.Time, redo string) error {
+	r, truncated, err := c.queryHour(ctx, q, h)
+	if err != nil {
+		return err
+	}
+	var extra []map[string]string
+	if truncated {
+		extra = append(extra, truncatedMarker(60))
+	}
+	if q.Def != "" {
+		extra = append(extra, q.stampRow(h, redo))
+	}
+	// 流した時の外の行 (時の軸が読めない・別の時) は捨てる (Insights の結果は信用できない入力。ADR 0037)
+	return c.putHours(ctx, q.Name, r, h, h.Add(time.Hour), extra...)
 }
 
 // queryHour は q を 1 時間 [h, h+1h) に流す。

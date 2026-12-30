@@ -134,8 +134,11 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 			return err
 		}
 		if c.checks.CountsErrors(c.src.ID) {
-			return c.emitErrors(ctx, from, to, sink)
+			if err := c.emitErrors(ctx, from, to, sink); err != nil {
+				return err
+			}
 		}
+		return c.clearRedo(ctx, SignupPartsQuery, from, to)
 	}
 	return nil
 }
@@ -168,7 +171,7 @@ func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q Merge
 		to = lim
 	}
 	to = to.Truncate(length)
-	read := func(start time.Time, l time.Duration) error {
+	read := func(start time.Time, l time.Duration, redo string) error {
 		partTruncated := false
 		rows, err := c.partHour(ctx, q, start, l, &partTruncated)
 		if err != nil {
@@ -180,11 +183,7 @@ func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q Merge
 				return err
 			}
 		}
-		if len(q.Stamp) > 0 {
-			stamp := map[string]string{"t": start.Format(partTimeLayout)}
-			for k, v := range q.Stamp {
-				stamp[k] = v
-			}
+		if stamp := q.stampRow(start, redo); stamp != nil {
 			rows = append(rows, stamp)
 		}
 		if err := c.Parts.PutPart(ctx, c.src.ID, q.Name, start, l, rows, c.partDays(from, start)); err != nil {
@@ -205,12 +204,18 @@ func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q Merge
 		for _, s := range spans {
 			have[s.Start] = true
 			hourPart = hourPart || s.Length == time.Hour
+			// 印の定義の違う部品は、同じ長さで読み直す (ADR 0155)
+			if !partCurrent(q.Def, s.Rows) {
+				if _, err := c.rereadPart(q.Name, func() error { return read(s.Start, s.Length, partRedoAny) }); err != nil {
+					return time.Time{}, to, err
+				}
+			}
 		}
 		if hourPart {
 			continue
 		}
 		if length == time.Hour && len(spans) == 0 {
-			if err := read(h, time.Hour); err != nil {
+			if err := read(h, time.Hour, ""); err != nil {
 				return time.Time{}, to, err
 			}
 			continue
@@ -219,7 +224,7 @@ func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q Merge
 			if have[p] {
 				continue
 			}
-			if err := read(p, store.PartQuarter); err != nil {
+			if err := read(p, store.PartQuarter, ""); err != nil {
 				return time.Time{}, to, err
 			}
 		}

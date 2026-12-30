@@ -82,8 +82,9 @@ func (c spikeSpec) load(ctx context.Context, q store.Query, from, to string) (*s
 	for _, g := range c.groups {
 		groups[g.Name] = true
 	}
+	// 0 は、口の設定を変えた後に、前の数え方の値を消すために書いた値 (ADR 0155)。値の無い窓と同じに扱う
 	covered := func(m record.Metric) bool {
-		return m.From == record.KindHTTPDenied && slices.Contains(c.sources, m.Source) && finiteNonNeg(m.Value)
+		return m.From == record.KindHTTPDenied && slices.Contains(c.sources, m.Source) && m.Value > 0 && finiteNonNeg(m.Value)
 	}
 	get := func(src, g string) *spikeSeries {
 		k := src + ":" + g

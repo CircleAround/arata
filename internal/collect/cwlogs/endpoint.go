@@ -504,7 +504,8 @@ func EndpointsQuery(p Profile, srcID string, ea config.EndpointAbuse) (MergedQue
 		"\n| stats " + p.count() + " as " + endpointHits + ", min(" + seen + ") as first_seen, max(" + seen + ") as last_seen by " + p.binBy(bin, "t") + ", " +
 		strings.Join(group, ", ") +
 		"\n| sort " + endpointHits + " desc\n| limit " + strconv.Itoa(MaxRows)
-	return MergedQuery{Name: endpointAbuse, Query: q, Metrics: metrics, Bin: p.binName("t")}, true
+	return MergedQuery{Name: endpointAbuse, Query: q, Metrics: metrics, Bin: p.binName("t"), Def: endpointDef(p.StripPrefix, specs),
+		misread: func(rows []map[string]string) []string { return endpointUAKeys(specs, rows) }}, true
 }
 
 // matches は結果の行がこの画面の条件 (どれかの部分の glob の印があり、その部分の method に当たる。status は画面の全体) に当たるか。
@@ -563,6 +564,32 @@ func (c *Collector) collectEndpoints(ctx context.Context, q MergedQuery, from, t
 	if err != nil {
 		return err
 	}
+	hits := endpointHitsOf(specs, rows)
+	redo, err := c.endpointRedo(ctx, q, from, to)
+	if err != nil {
+		return err
+	}
+	out := newSeenSink(sink)
+	for _, s := range specs {
+		if err := c.emitEndpoint(ctx, out, s.ep.Name, hits[s.ep.Name]); err != nil {
+			return err
+		}
+	}
+	for _, f := range ea.FollowUps {
+		_, okFrom := hits[f.From]
+		_, okTo := hits[f.To]
+		if !okFrom || !okTo {
+			continue
+		}
+		if err := c.emitFollow(ctx, out, f, hits[f.From], hits[f.To]); err != nil {
+			return err
+		}
+	}
+	return c.zeroEndpoints(ctx, q, specs, redo, from, to, out)
+}
+
+// endpointHitsOf は結果の行を画面ごとに分ける (画面ごとの空の一覧も入れる)。
+func endpointHitsOf(specs []endpointSpec, rows []map[string]string) map[string][]endpointHit {
 	hits := map[string][]endpointHit{}
 	for _, s := range specs {
 		hits[s.ep.Name] = nil
@@ -586,22 +613,79 @@ func (c *Collector) collectEndpoints(ctx context.Context, q MergedQuery, from, t
 			}
 		}
 	}
+	return hits
+}
+
+// endpointDef は画面の印の定義 (印の番号ごとの glob と、部分のメソッド)。画面の名前は入れない。
+func endpointDef(prefix string, specs []endpointSpec) string {
+	parts := []string{"endpoint", prefix}
 	for _, s := range specs {
-		if err := c.emitEndpoint(ctx, sink, s.ep.Name, hits[s.ep.Name]); err != nil {
-			return err
+		for _, p := range s.parts {
+			parts = append(parts, strings.Join(p.flags, ","), strings.Join(p.part.Paths, "\n"), strconv.FormatBool(p.part.AnyExtension), strings.Join(p.part.Methods, ","))
+		}
+		parts = append(parts, strings.Join(intsToStrings(s.ep.Statuses), ","))
+	}
+	return defOf(parts)
+}
+
+// endpointUAKeys は rows を specs で数えたときの、同じ UA の値の key (UA のハッシュが入るので、格子からは作れない)。
+func endpointUAKeys(specs []endpointSpec, rows []map[string]string) []string {
+	var out []string
+	hits := endpointHitsOf(specs, rows)
+	for _, s := range specs {
+		bins := endpointBins(hits[s.ep.Name])
+		for _, t := range sortedTimes(bins) {
+			if top, n := bins[t].topUA(); n >= 2 {
+				_, hm := binKey(t)
+				out = append(out, s.ep.Name+"|"+hm+"|"+top)
+			}
 		}
 	}
-	for _, f := range ea.FollowUps {
-		_, okFrom := hits[f.From]
-		_, okTo := hits[f.To]
-		if !okFrom || !okTo {
-			continue
+	return out
+}
+
+// endpointRedo は読み直した部品のある日 → 印の値。
+func (c *Collector) endpointRedo(ctx context.Context, q MergedQuery, from, to time.Time) (map[string][]string, error) {
+	if !c.hourly() {
+		return nil, nil
+	}
+	spans, err := c.Parts.PartSpans(ctx, c.src.ID, q.Name, DayStart(from), to)
+	if err != nil {
+		return nil, err
+	}
+	return redoDays(spans), nil
+}
+
+// zeroEndpoints は、読み直した日の、値の無い幅に 0 を書き、読み直しの印を外す (ADR 0155)。
+func (c *Collector) zeroEndpoints(ctx context.Context, q MergedQuery, specs []endpointSpec, redo map[string][]string, from, to time.Time, out *seenSink) error {
+	if len(redo) == 0 {
+		return nil
+	}
+	ea := c.checks.EndpointAbuse
+	for _, day := range sortedKeys(redo) {
+		for _, hm := range clockGrid(ea.WindowDuration()) {
+			for _, s := range specs {
+				for _, name := range []string{MetricEndpointCount, MetricEndpointIPs} {
+					if err := out.zero(ctx, c.metric(day, name, s.ep.Name+"|"+hm, 0)); err != nil {
+						return err
+					}
+				}
+			}
+			for _, f := range ea.FollowUps {
+				if err := out.zero(ctx, c.metric(day, MetricEndpointFollow, f.From+">"+f.To+"|"+hm, 0)); err != nil {
+					return err
+				}
+			}
 		}
-		if err := c.emitFollow(ctx, sink, f, hits[f.From], hits[f.To]); err != nil {
-			return err
+		for _, v := range redo[day] {
+			for _, key := range strings.Split(v, "\n")[1:] {
+				if err := out.zero(ctx, c.metric(day, MetricEndpointUAIPs, key, 0)); err != nil {
+					return err
+				}
+			}
 		}
 	}
-	return nil
+	return c.clearRedo(ctx, q.Name, DayStart(from), to)
 }
 
 func parseTime(s string) (time.Time, bool) {
@@ -623,7 +707,8 @@ type binAgg struct {
 	ua  map[string]map[string]bool
 }
 
-func (c *Collector) emitEndpoint(ctx context.Context, sink collect.RecordSink, name string, hits []endpointHit) error {
+// endpointBins は時間幅ごとの件数・異なる IP・UA ごとの IP。
+func endpointBins(hits []endpointHit) map[time.Time]*binAgg {
 	bins := map[time.Time]*binAgg{}
 	for _, h := range hits {
 		a := bins[h.bin]
@@ -640,6 +725,21 @@ func (c *Collector) emitEndpoint(ctx context.Context, sink collect.RecordSink, n
 			a.ua[h.ua][h.ip] = true
 		}
 	}
+	return bins
+}
+
+// topUA は最も多くの IP にまたがる UA のハッシュと、その IP の数。
+func (a *binAgg) topUA() (top string, n int) {
+	for ua, ips := range a.ua {
+		if len(ips) > n || (len(ips) == n && ua < top) {
+			top, n = ua, len(ips)
+		}
+	}
+	return top, n
+}
+
+func (c *Collector) emitEndpoint(ctx context.Context, sink collect.RecordSink, name string, hits []endpointHit) error {
+	bins := endpointBins(hits)
 	for _, t := range sortedTimes(bins) {
 		a := bins[t]
 		day, hm := binKey(t)
@@ -650,12 +750,7 @@ func (c *Collector) emitEndpoint(ctx context.Context, sink collect.RecordSink, n
 		if err := sink.Emit(ctx, c.metric(day, MetricEndpointIPs, key, float64(len(a.ips)))); err != nil {
 			return err
 		}
-		top, topN := "", 0
-		for ua, ips := range a.ua {
-			if len(ips) > topN || (len(ips) == topN && ua < top) {
-				top, topN = ua, len(ips)
-			}
-		}
+		top, topN := a.topUA()
 		if topN >= 2 {
 			if err := sink.Emit(ctx, c.metric(day, MetricEndpointUAIPs, key+"|"+top, float64(topN))); err != nil {
 				return err

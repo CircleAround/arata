@@ -60,6 +60,7 @@
             "LOG_GROUP_UNVERIFIED",
             "TRAIL_FILE_INVALID",
             "AGGREGATE_TRUNCATED",
+            "PARTS_REREAD_LIMITED",
             "REQUESTS_UNTAGGED",
             "USER_ID_MISSING",
             "USER_ID_INVALID",
