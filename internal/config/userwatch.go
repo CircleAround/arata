@@ -11,7 +11,7 @@ import (
 //
 // 決定 (ADR 0144 の 1 節・2 節):
 //   - 見る利用者も、閾値も、重大度も、国も暗黙の既定を持たない (ADR 0014)。users が空なら判定せず、クエリ A の文も変わらない
-//   - users は収集の条件 (A の印と日の値の key を決める。CollectionParams) なので、overrides では変えられない。ほかの項目は判定だけ
+//   - users は収集の条件 (A の印と日の値の key を決める) なので、周期ごとには変えられない。ほかの項目は判定だけ
 //   - 材料はクエリ A の部品の行だけ (クエリを増やさない)。A を流すソースの無い設定は誤りにする
 //   - max_writes は、書かない (数えるだけ) と 0 (1 件でも知らせる) を分ける。A が書き込みを数えない設定 (after_reset が無い) に書いたら誤り (鳴らない閾値を黙って受け取らない)
 //
@@ -19,7 +19,7 @@ import (
 //   - waf_actions は名前を付けた操作の種類と、その入口 (WAF で見えるメソッドとパス)。材料はクエリ signup_waf に足す列なので、signup_waf.sources が要る。
 //     種類の名前は日の値の key と知らせに出るので、小文字と _ だけ。入口の書き方は login_waf_risk.waf_paths と同じ (user_in_path は無い)。
 //     種類の名前の空間は login_waf_risk.waf_paths と別で、同じ入口を両方に書いてもよい (login_waf_risk の判定は変えない)
-//   - waf_actions は収集の条件 (signup_waf の列と日の値の key を決める) なので、overrides では変えられない。users が空なら判定しないので、waf_actions だけを書くのは誤り
+//   - waf_actions は収集の条件 (signup_waf の列と日の値の key を決める) なので、周期ごとには変えられない。users が空なら判定しないので、waf_actions だけを書くのは誤り
 //   - max_actions は種類ごとの閾値で、書かない種類は数えるだけ。0 は 1 件でも知らせる。知らない種類の名前は誤り (鳴らない閾値を黙って受け取らない)
 type UserWatch struct {
 	Users           []UserWatchUser `yaml:"users" unset:"判定しない" maxItems:"@MaxUserWatchUsers" desc:"見張る利用者 (例 [{ user: 'admin:1001', max_requests: 2000 }])。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) が要る。空なら判定しない。集計条件"`
@@ -27,7 +27,9 @@ type UserWatch struct {
 	Countries       []string        `yaml:"countries" unset:"users を書いたら誤り (必須)" pattern:"@userWatchCountry" maxItems:"@MaxUserWatchCountries" desc:"ふだんの国 (2 文字の大文字。例 [JP])。送り元の国がこれ以外なら国外として、1 件から知らせる。国を引けない送り元は国外にせず、分からない数として出す。国は ip_orgs の表で引く"`
 	ForeignSeverity string          `yaml:"foreign_severity" unset:"users を書いたら誤り (必須)" template:"high" jsonschema:"enum=@UserWatchSeverities" desc:"国外の送り元からの要求の重大度 (medium・high)"`
 	// WAFActions は WAF のログで数える操作の種類 (ADR 0146)。
-	WAFActions []UserWatchWAFAction `yaml:"waf_actions" unset:"数えない (クエリ signup_waf の文も変わらない)" maxItems:"@MaxUserWatchWAFActions" desc:"WAF のログの入口の数で数える操作の種類 (例 [{ name: deletes, entries: [{ methods: [POST], path: '/admin/members/:id/close' }] }])。同じ時・同じ送り元の見張る利用者の数として数える。signup_waf.sources が要る。集計条件"`
+	WAFActions []UserWatchWAFAction `yaml:"-" unset:"数えない (クエリ signup_waf の文も変わらない)" maxItems:"@MaxUserWatchWAFActions" desc:"WAF のログの入口の数で数える操作の種類 (例 [{ name: deletes, entries: [{ methods: [POST], path: '/admin/members/:id/close' }] }])。同じ時・同じ送り元の見張る利用者の数として数える。signup_waf.sources が要る。集計条件"`
+	// WAFUse は WAF のログで数える操作の種類の行 (ADR 0153)。読み込みが WAFActions に開く。
+	WAFUse []WatchActionRow `yaml:"waf_actions" unset:"数えない (クエリ signup_waf の文も変わらない)" maxItems:"@MaxUserWatchWAFActions" desc:"WAF のログの口の数で数える操作の種類 (口か束の名前か、{ use: 名前, max_total }。例 [exports, { use: member_delete, max_total: 5 }])。名前 (小文字と _ の 1〜32 字) が種類の名前になり、日の値の key と知らせに出て、users[].max_actions の key になる。WAF のログで見えるメソッドで当てる"`
 }
 
 // UserWatchWAFAction は user_watch.waf_actions の 1 つ (名前を付けた操作の種類。ADR 0146 の 1 節)。

@@ -28,9 +28,9 @@ import (
 func newConfigCmd(d *Deps, g *globalFlags) *subcmd.Command {
 	cmd := &subcmd.Command{
 		Use:   "config",
-		Short: "設定の雛形を書き出す / 雛形と比べる (config init)、設定と allowlist をオフラインで検査する (config check)、読み取り専用ロールに渡す値を出す (config role-params)",
+		Short: "設定の雛形を書き出す / 雛形と比べる (config init)、設定と allowlist をオフラインで検査する (config check)、読み取り専用ロールに渡す値を出す (config role-params)、名前付きの口と検査ごとの最終の値を出す (config show endpoints)",
 	}
-	cmd.AddCommand(newConfigInitCmd(d, g), newConfigCheckCmd(d, g), newConfigRoleParamsCmd(d, g))
+	cmd.AddCommand(newConfigInitCmd(d, g), newConfigCheckCmd(d, g), newConfigRoleParamsCmd(d, g), newConfigShowCmd(d, g))
 	return cmd
 }
 
@@ -514,7 +514,7 @@ func newProfilesCmd(d *Deps, g *globalFlags) *subcmd.Command {
 	var format string
 	cmd := &subcmd.Command{
 		Use:   "profiles",
-		Short: "プロファイルごとに実際に効いているチェックとパラメータ (由来: overrides / checks: / 既定値) を表示する",
+		Short: "プロファイルごとに実際に効いているチェックとパラメータ (由来: checks: / 既定値。値はどのプロファイルでも同じ) を表示する",
 		Args:  subcmd.NoArgs,
 		Run: func(ctx context.Context, _ []string) error {
 			cfg, err := loadConfig(d, g)

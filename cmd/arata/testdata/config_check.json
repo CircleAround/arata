@@ -145,7 +145,7 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
-      "message": "login_bruteforce watches nothing (reports 0 findings without looking): no http_access source (profile daily)",
+      "message": "login_bruteforce watches nothing (reports 0 findings without looking): checks.login_bruteforce.endpoints is empty (no sign-in endpoint to count; define it under the top-level endpoints: and list its name; see `arata help ai playbook login_bruteforce`) (profile daily)",
       "code": "CHECK_IDLE",
       "check": "login_bruteforce",
       "profiles": [
@@ -156,7 +156,7 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
-      "message": "login_waf_risk watches nothing (reports 0 findings without looking): checks.login_waf_risk.login_paths, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`) (profile daily)",
+      "message": "login_waf_risk watches nothing (reports 0 findings without looking): checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`) (profile daily)",
       "code": "CHECK_IDLE",
       "check": "login_waf_risk",
       "profiles": [

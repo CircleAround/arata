@@ -80,7 +80,7 @@ func wafPathAlternation(paths []string) string {
 // SignupWAFQuery は signup_waf。作成のパスが無ければ誤り (流さない)。
 func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
 	if len(c.SignupWAF.CreationPaths) == 0 {
-		return MergedQuery{}, errors.New("signup_waf: creation_paths is empty")
+		return MergedQuery{}, errors.New("signup_waf: endpoints is empty")
 	}
 	q := signupWAFQueryText(p, c)
 	if len(q) > ListedQueryLen {

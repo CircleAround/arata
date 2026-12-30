@@ -19,7 +19,8 @@ const longActivityChecks = `  long_activity:
 func longActivityHarness(t *testing.T, checks string) *harness {
 	t.Helper()
 	profiles := strings.ReplaceAll(activityProfiles, "user_inactive_access]", "user_inactive_access, long_activity]")
-	profiles = strings.Replace(profiles, "    ignore_states: [unconfirmed]\n", "    ignore_states: [unconfirmed]\n    after_reset: { outbound: [{ method: POST, path: /messages }] }\n", 1)
+	profiles = strings.Replace(profiles, "    ignore_states: [unconfirmed]\n", "    ignore_states: [unconfirmed]\n    after_reset: { outbound: [messages] }\n", 1)
+	profiles = withEndpoints(profiles, "  messages: [{ methods: [POST], paths: [/messages] }]\n")
 	h := newHarnessWith(t, activitySource, profiles+checks)
 	h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "2", "rl_user_lines", "1", "rl_kind_user", "1000")))
 	var rows []map[string]string

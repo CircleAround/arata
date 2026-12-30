@@ -67,7 +67,7 @@ func (LoginWAFRisk) Needs() []record.Kind {
 // Disabled は、ログインのパスか印のラベルか WAF のソースが空なら理由を返す。
 func (c LoginWAFRisk) Disabled() string {
 	if !c.Config.Enabled() || len(c.WAF.Sources) == 0 {
-		return "checks." + loginWAFRiskName + ".login_paths, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook " + loginWAFRiskName + "`)"
+		return "checks." + loginWAFRiskName + ".endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook " + loginWAFRiskName + "`)"
 	}
 	return ""
 }

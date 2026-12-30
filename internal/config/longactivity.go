@@ -9,7 +9,7 @@ import "fmt"
 //   - 書き込みの数は、クエリ A が今も数えている通った書き込み (a_n_w)。A の文は変えない。A が書き込みを数えるのは after_reset を書いた
 //     user_inactive_access のソースだけなので、sources に書けるのはそのソースだけ (ほかは設定の誤り。書いたのに黙って動かない、を作らない)
 //   - sources が空なら数えない・判定しない (ADR 0014)
-//   - active_writes・exempt_users・sources は日の値の形を決める集計条件 (プロファイルの overrides では変えられない)。min_hours は判定だけ
+//   - active_writes・exempt_users・sources は日の値の形を決める集計条件 (プロファイルの 周期ごとには変えられない)。min_hours は判定だけ
 type LongActivity struct {
 	Sources      []string     `yaml:"sources" unset:"数えない (チェックは skip)" desc:"連続した書き込みを数えるソースの id。クエリ A が通った書き込みを数えるソース (user_inactive_access.sources に書き、user_inactive_access.after_reset を書いたもの) だけ。空なら数えない。集計条件"`
 	ActiveWrites int          `yaml:"active_writes" default:"@DefaultLongActivityActiveWrites" minimum:"1" desc:"稼働した時とみなす、1 利用者・1 時間 (UTC) の通った書き込み (POST・PUT・PATCH・DELETE) の数の下限。これ以上の時だけ日の値に残す。集計条件"`

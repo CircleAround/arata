@@ -2,12 +2,16 @@
 
 ## この指摘の意味
 
-アプリのログで、設定した画面 (`checks.endpoint_abuse.endpoints`。会員登録・メッセージ送信・ログイン・モバイルアプリの API など) への
+アプリのログで、設定した画面 (`checks.endpoint_abuse.endpoints` の行。会員登録・メッセージ送信・ログイン・モバイルアプリの API など) への
 リクエストが、短い時間幅 (`window`、既定 10 分) の中でふだんより多くの IP から集中した、または「A の画面に来た IP がすぐ B の画面に来た」
 連鎖 (`follow_ups`) が、ふだんより多かった (daily)。使い捨てのメールアドレスでの連続登録や、登録の直後にスパム・フィッシングのメッセージを送る流れの兆候。
 **事実 (件数・異なり IP・同じ UA の広がり・ふだんの上限) の報告であり、遮断の提案ではない。**
 
-- Key は画面の名前 (`signup` など)、連鎖は `<from>><to>` (`signup>message` など)。重大度は medium まで
+- 画面は、設定の最上位の `endpoints:` に名前を付けて定義した口 (メソッドとパス) か、口をまとめた束 (`endpoint_groups:`)。`checks.endpoint_abuse.endpoints` の行に、名前だけか
+  `{ use: 名前, min_count, min_distinct_ips, statuses }` で書く。行に書かない値は検査の値 (`checks.endpoint_abuse.min_count` など) を継ぐ。読むソースは検査に 1 つ (`sources`)
+- 1 つの要求は、上から最初に当たった 1 行にだけ数える (上の行で使った口は、下の束から除く。パスが重なる 2 行も書け、広い口は下に書く)。
+  1 行 (束) に、メソッドの違う口 (画面の表示の GET と送信の POST など) や `any_extension` の口も入れられる
+- Key は行に書いた名前 (`signup` など。束なら束の名前)、連鎖は `<from>><to>` (`signup>message` など)。重大度は medium まで
 - `endpoints` が空 (既定) なら何も見ない。黙って 0 件にせず skip し、`coverage.checks_skipped` に `cause: idle` で理由を出し、run は `CHECK_IDLE` を警告する (ADR 0118)。
   そのときの 0 件は「平常」ではない
 - 理由 (`reasons`): `distributed_burst` 異なり IP 数が下限 (`min_distinct_ips`) 以上かつ平常帯 × factor 超え (medium) /
@@ -41,7 +45,22 @@
 2. **承認**: 対象外 (主体の承認ではない)。IP ごとの判定ではないので allowlist の `source_ips` は効かない。正規の集中が繰り返すなら閾値の見直しを人に提案する
 3. **expected_denied**: 対象外
 4. **片付け**: 片付けは下の「片付け」の節。告知などで説明がつく集中は resolve
-5. **設定の修正**: 平常帯が高すぎ / 低すぎるなら `min_distinct_ips`・`min_count`・`factor` を見直す。アプリ側の登録の確認 (メールの確認・電話の確認) の強化を運営者と相談する
+5. **設定の修正**: 平常帯が高すぎ / 低すぎるなら `min_distinct_ips`・`min_count`・`factor` を見直す。1 つの画面だけ線を変えるなら、その口の行を `{ use: 名前, min_count: … }` にする
+   (パスとメソッドを直すのは最上位の `endpoints:` の定義)。直す前と後に、`arata config show endpoints` で、その口に効いている値と書いた場所 (行・束・検査の値・既定値) を見る。
+   **平常帯は行に書いた名前ごとに貯まる。名前を変える・口を束にまとめる・束から口を出すと、その名前の平常帯は 0 から始まり、貯まるまでは絶対の閾値だけで判定する** (`baseline_used: false`)。
+   例 (架空の値):
+
+   ```yaml
+   endpoints:
+     signup:        [{ methods: [POST], paths: [/users] }]
+     card_register: [{ methods: [POST], paths: [/cards] }]
+   checks:
+     endpoint_abuse:
+       sources: [web]
+       endpoints: [signup, { use: card_register, min_count: 40, statuses: [200] }]
+   ```
+
+   アプリ側の登録の確認 (メールの確認・電話の確認) の強化を運営者と相談する
 
 ## 片付け
 

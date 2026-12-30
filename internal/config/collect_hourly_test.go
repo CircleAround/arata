@@ -36,7 +36,7 @@ func TestCollectHourly(t *testing.T) {
 		"unknown value":   {"collect: hourly", "collect: daily", "collect"},
 		"not logs":        {"    kind: cloudtrail-lookup\n", "    kind: cloudtrail-lookup\n    collect: hourly\n", "only for kind cloudwatch-logs"},
 		"request_lines":   {"    format: wafv2\n", "    format: request_lines\n    yields: http_access\n    request:\n      id: '^\\[(?P<request_id>[^\\]]+)\\]'\n", "request_lines"},
-		"endpoint window": {"profiles:", "checks:\n  endpoint_abuse:\n    window: 45m\n    endpoints:\n      - { name: signup, paths: [/signup], sources: [web] }\nprofiles:", "divide an hour"},
+		"endpoint window": {"profiles:", "endpoints:\n  signup: [{ paths: [/signup] }]\nchecks:\n  endpoint_abuse:\n    window: 45m\n    sources: [web]\n    endpoints: [signup]\nprofiles:", "divide an hour"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			body := strings.Replace(hourlyLogs, tc.old, tc.new, 1)

@@ -137,7 +137,7 @@ func TestRequestUserRun(t *testing.T) {
 // 設定に書いていても、その run で ID の付いたリクエストが 0 件なら、http_user を出さなかったものとして扱い、
 // ユーザー ID の要るチェックを skip して理由を出す。段 0 は同じに動く (ADR 0051 の 2 節・4 節)。
 func TestRequestUserNoneSkips(t *testing.T) {
-	h := newHarnessWith(t, requestUserSource("debug_sql"), "")
+	h := newHarnessWith(t, requestUserSource("debug_sql"), loginEndpoint)
 	ctx := context.Background()
 	h.logs.On("as lines_total", userRows(userRow("1000")))
 	e := h.open(t)

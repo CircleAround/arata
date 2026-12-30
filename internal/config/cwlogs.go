@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -113,6 +114,9 @@ func (s *Source) validateLogs() error {
 	}
 	if err := s.CompilePathIDs(); err != nil {
 		return err
+	}
+	if s.MethodView != "" && !slices.Contains(MethodViews, s.MethodView) {
+		return fmt.Errorf("method_view %q: must be front (a log in front of the app: nginx, ALB, WAF) or app (the app's own log)", s.MethodView)
 	}
 	if s.StripPathPrefix != "" {
 		if s.Format != FormatWAFv2 {

@@ -228,7 +228,7 @@ func TestUserInactiveAccessResetSignals(t *testing.T) {
 
 // passed_exempt (ADR 0105): daily と hourly のどちらで評価しても、除外の入口だけが通った組は critical にならない (同じ日の値を読む)。
 func TestUserInactiveAccessPassedExemptAcrossProfiles(t *testing.T) {
-	profiles := activityProfiles + "    passed_exempt:\n      - { states: [locked], method: GET, path: /api/app/version }\n"
+	profiles := withEndpoints(activityProfiles, "  app_version: [{ methods: [GET], paths: [/api/app/version] }]\n") + "    passed_exempt:\n      - { use: app_version, states: [locked] }\n"
 	h := newHarnessWith(t, activitySource, profiles)
 	ctx := context.Background()
 	h.logs.On("as lines_total", userRows(userRow("1000")))
@@ -294,12 +294,13 @@ func TestUserInactiveAccessContention(t *testing.T) {
         regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?$'
       signup:
 `, 1)
-	const after = "    after_reset:\n      email_change: [{ method: PATCH, path: /account/email }]\n"
+	const after = "    after_reset:\n      email_change: [email_change]\n"
+	const afterEndpoints = "  email_change: [{ methods: [PATCH], paths: [/account/email] }]\n"
 	const contention = "    contention: { ipv4_prefix: 16, ipv6_prefix: 48, surge_baseline_days: 7, surge_min_baseline_days: 5, surge_factor: 3, surge_min: 5 }\n"
 	for _, on := range []bool{true, false} {
 		for _, profile := range []string{"hourly", "sdaily"} {
 			t.Run(fmt.Sprintf("%s/%v", profile, on), func(t *testing.T) {
-				checksYAML := activityProfiles + after
+				checksYAML := withEndpoints(activityProfiles, afterEndpoints) + after
 				if on {
 					checksYAML += contention
 				}
@@ -348,7 +349,7 @@ func TestUserInactiveAccessContentionResetIsNotAChange(t *testing.T) {
         regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?$'
       signup:
 `, 1)
-	profiles := activityProfiles + "    after_reset:\n      password_change: [{ method: PUT, path: /password/reset }, { method: PUT, path: /settings/password }]\n" +
+	profiles := withEndpoints(activityProfiles, "  password_change: [{ methods: [PUT], paths: [/password/reset, /settings/password] }]\n") + "    after_reset:\n      password_change: [password_change]\n" +
 		"    contention: { ipv4_prefix: 16, ipv6_prefix: 48, surge_baseline_days: 7, surge_min_baseline_days: 5, surge_factor: 3, surge_min: 5 }\n"
 	row := func(m int, ip string, kv ...string) map[string]string {
 		return cwlogstest.Rows(append([]string{"t", "2026-10-21 02:00:00.000", "a_t", ms(2, m), "a_t2", ms(2, m), "ip", ip, "a_n", "1"}, kv...)...)

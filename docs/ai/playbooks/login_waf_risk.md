@@ -33,9 +33,11 @@ WAF のマネージドのルールグループ (ATP) が、漏れたパスワー
 ### 設定の注意
 
 - クエリは増えない。WAF の側は `signup_waf` のクエリに列を足し、アプリの側は `user_activity` のクエリの行から作る。`signup_waf.sources` と、`user_inactive_access.sources` などのソースが要る
-- 送信とアカウントの変更の入口は `user_inactive_access.after_reset` に書いたものを使う。そこに入らない入口は `waf_paths` に書き、WAF のログで送り元ごとに数える (WAF が通した要求だけ。アプリが断ったかは分からない)
-- **`waf_paths` には WAF で見えるメソッドを書く。** WAF はブラウザーが送ったとおりのメソッドを記録する。画面のフォームを `POST` で送り、`_method` の値で `PATCH`・`PUT`・`DELETE` に読み替えるアプリでは、
-  同じ要求が WAF では `POST`、アプリの行では `PATCH` に見える。分からなければ `methods: [POST, PATCH]` のように両方を書く
+- 入口 (メソッドとパス) は、設定の最上位の `endpoints:` に名前を付けて定義した口。ログインの口は `checks.login_waf_risk.endpoints` に名前で書く (例 `[login]`。WAF のログで見えるメソッドに POST がある口だけ)
+- 送信とアカウントの変更の入口は `user_inactive_access.after_reset` に書いたものを使う。そこに入らない入口は `waf_paths` に種類ごとに口の名前で書き (名前だけか `{ use: 名前, user_in_path: true }`)、WAF のログで送り元ごとに数える (WAF が通した要求だけ。アプリが断ったかは分からない)
+- **`waf_paths` の口は、WAF で見えるメソッドで当てる。** WAF はブラウザーが送ったとおりのメソッドを記録する。画面のフォームを `POST` で送り、`_method` の値で `PATCH`・`PUT`・`DELETE` に読み替えるアプリでは、
+  同じ要求が WAF では `POST`、アプリの行では `PATCH` に見える。口の定義の `methods` にアプリのログのメソッド、`front_methods` に手前 (WAF) で見えるメソッドを書く
+  (例 `profile_update: [{ methods: [PATCH], front_methods: [POST], paths: ['/users/:id'] }]`)。WAF のログを読む検査は `methods` と `front_methods` の両方で当てる
 - メール・パスワード・名前を同じ入口で変えるアプリの入口は、`email_change` でなく `account_update` に書く
 - **ストアに残るもの**: ログインの成功 (`login_ids`。利用者の ID・送り元・分。1 日 `max_logins_per_day` まで)、その後の書き込み (`login_writes`)、パスの利用者の ID (`login_waf_path_users`)。
   `retention.user_ip_days` で消え、原本 (raw) には書かない (ADR 0131)。このチェックを書いたときだけ残す
@@ -63,6 +65,7 @@ WAF のマネージドのルールグループ (ATP) が、漏れたパスワー
 4. **expected_denied**: 対象外
 5. **片付け**: 下の「片付け」の節
 6. **設定の修正**: 項目の分からない変更で鳴りすぎるなら `account_update_severity` を下げる。結びすぎるなら `join_window` を短くする。
+   入口のパスやメソッドが実際と違うなら、最上位の `endpoints:` の口の定義を直す。どの口がどの種類に入っているかは `arata config show endpoints` で見る。
    印の付いたログインに、パスワードの変更や追加の認証を求める作りを人に提案する
 
 ## 片付け

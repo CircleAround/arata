@@ -90,7 +90,7 @@
 2. **承認**: 対象外
 3. **expected_denied**: 対象外
 4. **片付け**: 片付けは下の「片付け」の節
-5. **設定の修正**: 閾値は `checks.user_multi_source.high_wide`・`critical_wide`・`high_countries`・`high_orgs`・`high_hosting`・`origin_max_age` (判定だけ。overrides で変えられる)。`sources`・`new_within` は全体の checks: でだけ変えられる
+5. **設定の修正**: 閾値は `checks.user_multi_source.high_wide`・`critical_wide`・`high_countries`・`high_orgs`・`high_hosting`・`origin_max_age` (判定だけ)。`sources`・`new_within` は集計の条件。どれも `checks:` に書く (どのプロファイルでも同じ)
    - 自分たちだけが使う固定の出口 (会社の VPN の出口・自社のサーバー) だと確かめた IP は、allowlist の `source_ips` に **1 つずつ** (/32・/128) 書く。広い送り元にもホスティングにも数えなくなる。
      `source_ips` はほかのチェックでも数えなくなるので、事業者の範囲や /24 ごと書かない。ほかの人も借りられる IP や、共有の VPN の出口は書かない
 

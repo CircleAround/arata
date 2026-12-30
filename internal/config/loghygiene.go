@@ -34,7 +34,7 @@ const (
 // LogHygiene は log_hygiene の設定 (ADR 0050)。
 //
 // 決定 (ADR 0014): 既定は 4 つとも空。見るロググループ・種類・項目名は利用者が書いたものだけで、空なら何も読まない。
-// 4 つとも収集の条件 (スナップショットは全プロファイルで共有) なので、overrides では変えられない (CollectionParams)。
+// 4 つとも収集の条件 (スナップショットは全プロファイルで共有) なので、周期ごとには変えられない。
 type LogHygiene struct {
 	// Sources は見る cloudwatch-logs のソースの id。
 	Sources []string `yaml:"sources" unset:"何も読まない" desc:"見る cloudwatch-logs のソースの id (例 [app_prod])。空なら何も読まない。weekly の run ごとに 1 本、種類ごとの行数だけを数える。集計条件"`

@@ -5,13 +5,13 @@
 設定に書いた入口の束 (ログイン・登録・アプリの API など) で、5xx (サーバーの失敗) が、ふだんの同じ時間帯より大きく増えたか、平常に無いステータスが出た (hourly・fast・daily。ADR 0145)。
 障害か、攻撃が失敗を起こしているかの印。どちらでも、利用者がその入口を使えていない。
 
-- ソースと束は `checks.endpoint_denied_spike` の `sources`・`groups`。数えるステータスは `checks.endpoint_error_spike.error_statuses` (500〜599。既定は空で、書かなければ判定しない)
+- ソースと束は `checks.endpoint_denied_spike` の `sources`・`endpoints` (行に書いた口か束の名前。口のメソッドとパスは設定の最上位の `endpoints:` に定義する)。数えるステータスは `checks.endpoint_error_spike.error_statuses` (500〜599。既定は空で、書かなければ判定しない)
 - 材料は、クエリ B が数える束の 5xx の行から作った日の値 (`endpoint_error_window` など。From は `http_denied`)。拒否 (4xx) とは別の系列。
   alb_access はターゲットのステータスで数える。`alb_own_errors: true` なら、ターゲットに届いていない 502・503・504 (ALB 自身の応答) も数える
 - 窓・平常帯・平常帯を超えた時の扱い・日の判定は `endpoint_denied_spike` と同じ (`arata help ai playbook endpoint_denied_spike`)。平常帯に数える日は、5xx を数えて B を読んだ日だけ
 - **medium** (`volume`): 60 分の窓の件数が `min_count` (既定 30) 以上かつ平常帯 (1 で下支え) の `band_factor` (既定 3) 倍以上
 - **high** (`many_sources`): medium に加え、窓の異なる送り元の数が `min_sources` (既定 20) 以上かつ平常帯の `sources_factor` (既定 3) 倍以上。多くの利用者に及ぶ失敗
-- **束の上書き** (`group_overrides`): `severity` を書いた束は、件数の条件だけでその重大度になる (送り元の数を問わない)。
+- **束の上書き** (`checks.endpoint_error_spike.endpoints` の行 `{ use: 名前, min_count, severity }`。`use` は `endpoint_denied_spike.endpoints` の行に書いた名前): `severity` を書いた束は、件数の条件だけでその重大度になる (送り元の数を問わない)。
   `min_count` を書いた束では、平常帯の 1 の下支えを外す (平常帯が 0 なら、`min_count: 1` で 1 件から鳴る)
 - **medium** (`new_status`): 平常帯の日に 1 度も出ていないステータスが、窓に `new_status_min_count` (既定 5) 件以上出た。
   そのステータスを数えて読んだ日が `min_baseline_days` (既定 7) に満たない間は鳴らさない (後から `error_statuses` に足したステータスも、足した日から数える)
@@ -48,8 +48,10 @@
 2. **承認**: 原因が分かって直した失敗なら片付ける (下の「片付け」)
 3. **expected_denied**: 対象外
 4. **片付け**: 下の「片付け」の節
-5. **設定の修正**: ふだんの量に合わないなら `min_count`・`band_factor`・`min_sources`・`sources_factor`・`new_status_min_count`・`min_day_count`・`day_factor`・`group_overrides`・`merge_min_groups` を見直す
-   (overrides で変えられる)。1 件でも急ぐ束は、普段の件数を数えてから `group_overrides` に書く。`error_statuses`・`alb_own_errors` は集計の条件 (overrides で変えられない)
+5. **設定の修正**: ふだんの量に合わないなら `min_count`・`band_factor`・`min_sources`・`sources_factor`・`new_status_min_count`・`min_day_count`・`day_factor`・`merge_min_groups` を見直す
+   (値は `checks:` に書く。どのプロファイルでも同じ)。1 件でも急ぐ束は、普段の件数を数えてから、その束の行を `checks.endpoint_error_spike.endpoints` に書く
+   (例 `endpoints: [{ use: login, min_count: 1, severity: high }]`)。束ごとに効いている値と書いた場所は `arata config show endpoints` で見る。`error_statuses`・`alb_own_errors` は集計の条件。
+   束の分け方は `checks.endpoint_denied_spike.endpoints` と同じ。**平常帯は行に書いた名前ごとに貯まる。名前を変える・口を束にまとめる・束から口を出すと、その名前の平常帯は 0 から始まる** (貯まるまでの扱いは「この指摘の意味」)
 
 ## 片付け
 

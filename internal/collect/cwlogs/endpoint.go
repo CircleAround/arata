@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,6 +56,25 @@ const idSegment = `([0-9]+|[0-9a-fA-F-]{36})`
 // prefix (strip_path_prefix) はパターンの前に必須で付く。
 func EndpointPathRegex(prefix, glob string) string {
 	return "^" + regexLiteral(prefix) + strings.Join(globParts(glob), "") + globTrailing(glob) + endpointSuffix
+}
+
+// pathRegexExt は EndpointPathRegex に、最後の区間の後ろの拡張子 1 つ (extensionRegex) を足したもの (any_extension の口の filter の条件)。
+// 印の側 (flagBodyExt) と同じ行に当たる: `**` だけの glob には足さない (もともと拡張子にも当たる)。Go の照合は matchGlob の ext (FuzzWatchedEndpoint で固定する)。
+func pathRegexExt(prefix, glob string) string {
+	parts := globParts(glob)
+	ext := extensionRegex
+	if prefix == "" && !slices.ContainsFunc(parts, func(p string) bool { return !strings.HasPrefix(p, "(") }) {
+		ext = ""
+	}
+	return "^" + regexLiteral(prefix) + strings.Join(parts, "") + ext + globTrailing(glob) + endpointSuffix
+}
+
+// partPathRegex は、部分 (config.PathPart) のパス glob の filter 用の正規表現。
+func partPathRegex(prefix, glob string, ext bool) string {
+	if ext {
+		return pathRegexExt(prefix, glob)
+	}
+	return EndpointPathRegex(prefix, glob)
 }
 
 // endpointSuffix はクエリ文字列とフラグメントを無視する末尾。
@@ -245,10 +265,21 @@ func endpointGroupFields(p Profile) []string {
 // endpointAbuse はまとめた endpoint のクエリの名前。
 const endpointAbuse = "endpoint_abuse"
 
-// endpointSpec はソースが数える画面 1 つと、そのパスの glob ごとの印のフィールド (parse の名前付き捕獲)。
+// endpointSpec はソースが数える画面 1 つと、その部分ごとの、パスの glob の印のフィールド (parse の名前付き捕獲)。
 type endpointSpec struct {
 	ep    config.AbuseEndpoint
+	parts []endpointPart
+}
+
+// endpointPart は画面の部分 1 つ (メソッドの組と、パスの glob ごとの印。ADR 0153 の 5 節)。
+type endpointPart struct {
+	part  config.PathPart
 	flags []string
+}
+
+// usesMethods は、メソッドを書いた部分があるか。
+func (s endpointSpec) usesMethods() bool {
+	return slices.ContainsFunc(s.parts, func(p endpointPart) bool { return len(p.part.Methods) > 0 })
 }
 
 // endpointSpecs はソース srcID が数える画面 (設定順)。http_access 以外・endpoints が空なら空。
@@ -257,13 +288,31 @@ func endpointSpecs(p Profile, srcID string, ea config.EndpointAbuse) []endpointS
 		return nil
 	}
 	var out []endpointSpec
+	// 同じ glob (と同じ拡張子の扱い) の印は 1 つを使い回す: 名前だけが違う同じ正規表現の parse を 2 度当てるクエリを、Insights は断る。
+	// 同じパスをメソッド違いで持つ部分や、重なる 2 行 (上から最初の 1 行に数える) で要る。重なりの無い設定では、印の名前は前と同じ
+	seen := map[string]string{}
 	for i, ep := range ea.Endpoints {
 		if len(ep.Sources) > 0 && !containsStr(ep.Sources, srcID) {
 			continue
 		}
 		s := endpointSpec{ep: ep}
-		for j := range ep.Paths {
-			s.flags = append(s.flags, "ep"+strconv.Itoa(i)+"_"+strconv.Itoa(j))
+		j := 0
+		for _, part := range ep.PathParts() {
+			p := endpointPart{part: part}
+			for _, g := range part.Paths {
+				k := g
+				if part.AnyExtension {
+					k += "\next"
+				}
+				name, ok := seen[k]
+				if !ok {
+					name = "ep" + strconv.Itoa(i) + "_" + strconv.Itoa(j)
+					seen[k] = name
+				}
+				p.flags = append(p.flags, name)
+				j++
+			}
+			s.parts = append(s.parts, p)
 		}
 		out = append(out, s)
 	}
@@ -276,6 +325,14 @@ func endpointSpecs(p Profile, srcID string, ea config.EndpointAbuse) []endpointS
 // 先頭の "/" を捕獲に回すため、先頭の `**` (`(\/s)*\/next`) は同じ意味の `\/(s\/)*next` に書き換える (空のパスには一致しない)。
 func flagRegex(flag, prefix, glob string) string {
 	return "^(?<" + flag + `>\/)` + nameGroups(flag, flagBody(prefix, glob))
+}
+
+// flagRegexExt は flagRegex に、ext なら最後の区間の後ろの拡張子 1 つを足したもの (any_extension の口。ext が false なら flagRegex と同じ文)。
+func flagRegexExt(flag, prefix, glob string, ext bool) string {
+	if !ext {
+		return flagRegex(flag, prefix, glob)
+	}
+	return "^(?<" + flag + `>\/)` + nameGroups(flag, flagBodyExt(prefix, glob, extensionRegex))
 }
 
 // flagRegexShort は flagRegex と同じ行に一致する短い形。中のグループに名前を付けず、捕獲しないグループにする (ADR 0122。FuzzMatchGlob で同じ答えを固定する)。
@@ -302,12 +359,21 @@ func endpointFlag(flag, prefix string, e config.Endpoint, short bool) string {
 
 // flagRegexAny は globs のどれかに一致したときだけ flag に先頭の "/" を捕獲する (入口の束の印。denied.go)。
 func flagRegexAny(flag, prefix string, globs []string) string {
+	return flagRegexAnyExt(flag, prefix, globs, false)
+}
+
+// flagRegexAnyExt は flagRegexAny に、ext なら各 glob の最後の区間の後ろの拡張子 1 つを足したもの (any_extension の口の部分)。
+func flagRegexAnyExt(flag, prefix string, globs []string, ext bool) string {
 	if len(globs) == 1 {
-		return flagRegex(flag, prefix, globs[0])
+		return flagRegexExt(flag, prefix, globs[0], ext)
+	}
+	e := ""
+	if ext {
+		e = extensionRegex
 	}
 	bodies := make([]string, len(globs))
 	for i, g := range globs {
-		bodies[i] = flagBody(prefix, g)
+		bodies[i] = flagBodyExt(prefix, g, e)
 	}
 	return "^(?<" + flag + `>\/)` + nameGroups(flag, "(?:"+strings.Join(bodies, "|")+")")
 }
@@ -387,18 +453,35 @@ func EndpointsQuery(p Profile, srcID string, ea config.EndpointAbuse) (MergedQue
 	group := endpointGroupFields(p)
 	methods, statuses := false, false
 	var flags []string
+	marked := map[string]bool{}
 	for _, s := range specs {
-		var paths []string
-		for j, g := range s.ep.Paths {
-			re := EndpointPathRegex(p.StripPrefix, g)
-			paths = append(paths, "path like /"+re+"/")
-			g := g
-			marks = append(marks, mark{s.flags[j], func(name string) string { return flagRegex(name, p.StripPrefix, g) }})
+		var partConds []string
+		for _, pt := range s.parts {
+			var paths []string
+			for j, g := range pt.part.Paths {
+				paths = append(paths, "path like /"+partPathRegex(p.StripPrefix, g, pt.part.AnyExtension)+"/")
+				if f := pt.flags[j]; !marked[f] {
+					marked[f] = true
+					g, ext := g, pt.part.AnyExtension
+					marks = append(marks, mark{f, func(name string) string { return flagRegexExt(name, p.StripPrefix, g, ext) }})
+					flags = append(flags, f)
+				}
+			}
+			partConds = append(partConds, and("("+strings.Join(paths, " or ")+")", inList("method", quoteAll(pt.part.Methods))))
 		}
-		conds = append(conds, "("+and("("+strings.Join(paths, " or ")+")", inList("method", quoteAll(s.ep.Methods)), inList("status", intsToStrings(s.ep.Statuses)))+")")
-		methods = methods || len(s.ep.Methods) > 0
+		status := inList("status", intsToStrings(s.ep.Statuses))
+		if len(partConds) == 1 {
+			// 部分が 1 つの画面は、前と同じ文 (パス・メソッド・ステータスの and)
+			conds = append(conds, "("+and(partConds[0], status)+")")
+		} else {
+			// 部分ごとの条件の or。ステータスは画面の全体に掛ける
+			for i, c := range partConds {
+				partConds[i] = "(" + c + ")"
+			}
+			conds = append(conds, "("+and("("+strings.Join(partConds, " or ")+")", status)+")")
+		}
+		methods = methods || s.usesMethods()
 		statuses = statuses || len(s.ep.Statuses) > 0
-		flags = append(flags, s.flags...)
 		metrics = append(metrics, endpointTruncatedPrefix+s.ep.Name)
 	}
 	if methods {
@@ -424,13 +507,18 @@ func EndpointsQuery(p Profile, srcID string, ea config.EndpointAbuse) (MergedQue
 	return MergedQuery{Name: endpointAbuse, Query: q, Metrics: metrics, Bin: p.binName("t")}, true
 }
 
-// matches は結果の行がこの画面の条件 (glob のどれか・method・status) に当たるか。
+// matches は結果の行がこの画面の条件 (どれかの部分の glob の印があり、その部分の method に当たる。status は画面の全体) に当たるか。
 func (s endpointSpec) matches(r map[string]string) bool {
 	hit := false
-	for _, f := range s.flags {
-		hit = hit || r[f] != ""
+	for _, p := range s.parts {
+		if len(p.part.Methods) > 0 && !containsStr(p.part.Methods, r["method"]) {
+			continue
+		}
+		for _, f := range p.flags {
+			hit = hit || r[f] != ""
+		}
 	}
-	return hit && (len(s.ep.Methods) == 0 || containsStr(s.ep.Methods, r["method"])) && statusIn(r["status"], s.ep.Statuses)
+	return hit && statusIn(r["status"], s.ep.Statuses)
 }
 
 func pathAlternation(prefix string, globs []string) string {
@@ -490,9 +578,11 @@ func (c *Collector) collectEndpoints(ctx context.Context, q MergedQuery, from, t
 		if ua := r["ua"]; ua != "" && ua != "-" {
 			h.ua = UAHash(ua)
 		}
+		// 1 つの要求は、設定の順で最初に当たった 1 行だけに数える (ADR 0153 の 5 節)
 		for _, s := range specs {
 			if s.matches(r) {
 				hits[s.ep.Name] = append(hits[s.ep.Name], h)
+				break
 			}
 		}
 	}

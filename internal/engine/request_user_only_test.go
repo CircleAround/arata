@@ -37,7 +37,7 @@ func formatOf(t *testing.T, fs []report.FormatCoverage, src string) report.Forma
 }
 
 func TestRequestUserOnlyRun(t *testing.T) {
-	h := newHarnessWith(t, userOnlySourceYAML(), userRecordsProfile)
+	h := newHarnessWith(t, userOnlySourceYAML(), userRecordsProfile+loginEndpoint)
 	ctx := context.Background()
 	h.logs.On("as lines_total", userRows(userRunRows...))
 	e := h.open(t)

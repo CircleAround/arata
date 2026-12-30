@@ -20,11 +20,12 @@ const signupProfiles = `  hourly:
   sdaily:
     window: 24h
     checks: [default-daily, signup_burst]
+endpoints:
+  signup: [{ methods: [POST], paths: [/users] }]
 checks:
   signup_burst:
     path_sources: [web]
-    paths: [/users]
-    methods: [POST]
+    endpoints: [signup]
     success_statuses: [201]
 `
 

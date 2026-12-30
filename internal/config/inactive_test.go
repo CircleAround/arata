@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -51,9 +52,13 @@ func TestUserInactiveAccessInvalid(t *testing.T) {
 		{"active", src, strings.Replace(inactiveChecks, "locked]", "active]", 1), `"active"`},
 		{"形に合わない値", src, strings.Replace(inactiveChecks, "locked]", "Locked]", 1), `"Locked"`},
 		{"signup の行の無いソース", noState, "  signup_burst:\n    sources: [web]\n", "request.signup"},
-		{"path_sources と両方", src + "", "  signup_burst:\n    sources: [web]\n    path_sources: [web]\n    paths: [/users]\n    methods: [POST]\n    success_statuses: [201]\n", "both sources and path_sources"},
+		{"path_sources と両方", src + "", "  signup_burst:\n    sources: [web]\n    path_sources: [web]\n    endpoints: [signup]\n    success_statuses: [201]\n", "both sources and path_sources"},
 	} {
-		_, err := Load(write(t, logsSource(c.src)+"checks:\n"+c.checks))
+		ep := ""
+		if strings.Contains(c.checks, "endpoints: [signup]") {
+			ep = "endpoints:\n  signup: [{methods: [POST], paths: [/users]}]\n"
+		}
+		_, err := Load(write(t, logsSource(c.src)+ep+"checks:\n"+c.checks))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}
@@ -106,16 +111,6 @@ func TestUserInactiveAccessSignals(t *testing.T) {
 	if u := cfg.Checks.UserInactiveAccess; u.ResetWindowDuration() != 30*time.Minute || u.ReturnGapDays() != 2 || !u.CloudRanges || u.SuspectIPReasons[0] != "sign_in_failure" {
 		t.Fatalf("%+v", u)
 	}
-	for _, k := range []string{"reset_window", "return_gap"} {
-		if !CollectionParams[k] {
-			t.Errorf("%s は収集の条件", k)
-		}
-	}
-	for _, k := range []string{"suspect_ip_reasons", "cloud_ranges"} {
-		if CollectionParams[k] {
-			t.Errorf("%s は判定だけ", k)
-		}
-	}
 	for _, c := range []struct{ name, body, want string }{
 		{"窓が短すぎる", "    reset_window: 1m\n", "reset_window"},
 		{"窓が長すぎる", "    reset_window: 25h\n", "reset_window"},
@@ -148,11 +143,6 @@ func TestUserInactiveAccessXStrength(t *testing.T) {
 	if u := cfg.Checks.UserInactiveAccess; !u.Anonymous || strings.Join(u.StrongIPReasons, ",") != "waf_block,probe" || !u.StrongIPReason("probe") || u.StrongIPReason("sign_in_failure") {
 		t.Fatalf("%+v", u)
 	}
-	for _, k := range []string{"strong_ip_reasons", "anonymous"} {
-		if CollectionParams[k] {
-			t.Errorf("%s は判定だけ", k)
-		}
-	}
 	for _, c := range []struct{ name, body, want string }{
 		{"suspect_ip_reasons に無い理由", "    suspect_ip_reasons: [sign_in_failure]\n    strong_ip_reasons: [waf_block]\n" + list, "strong_ip_reasons"},
 		{"suspect_ip_reasons が空", "    strong_ip_reasons: [probe]\n" + list, "strong_ip_reasons"},
@@ -170,8 +160,9 @@ func TestUserInactiveAccessPassedExempt(t *testing.T) {
 		t.Fatal("passed_exempt の既定は空 (ADR 0014)")
 	}
 	src := railsRequest + actorStateBlock
-	ok := inactiveChecks + "    passed_exempt:\n      - { states: [locked], method: GET, path: /api/app/version }\n      - { states: [locked, withdrawn], method: DELETE, path: '/api/sessions/:id' }\n"
-	cfg, err := Load(write(t, logsSource(src)+"checks:\n"+ok))
+	okDefs := "  app_version: [{ methods: [GET], paths: [/api/app/version] }]\n  session_delete: [{ methods: [DELETE], paths: ['/api/sessions/:id'] }]\n"
+	ok := inactiveChecks + "    passed_exempt:\n      - { use: app_version, states: [locked] }\n      - { use: session_delete, states: [locked, withdrawn] }\n"
+	cfg, err := Load(write(t, eps(okDefs)+logsSource(src)+"checks:\n"+ok))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,35 +170,36 @@ func TestUserInactiveAccessPassedExempt(t *testing.T) {
 	if len(ex) != 2 || ex[0].Method != "GET" || ex[0].Path != "/api/app/version" || len(ex[1].States) != 2 {
 		t.Fatalf("%+v", ex)
 	}
+	// def は口 v の定義、rule は passed_exempt の行
+	def := func(s string) string { return "  v: [{ " + s + " }]\n" }
+	v := def("methods: [GET], paths: [/v]")
 	rule := func(s string) string { return inactiveChecks + "    passed_exempt:\n      - " + s + "\n" }
-	for _, c := range []struct{ name, checks, want string }{
-		{"states に無い状態", rule("{ states: [frozen], method: GET, path: /v }"), `"frozen" is not in states`},
-		{"ignore_states の状態", rule("{ states: [unconfirmed], method: GET, path: /v }"), `"unconfirmed" is not in states`},
-		{"states が空", rule("{ method: GET, path: /v }"), "states is required"},
-		{"method が空", rule("{ states: [locked], path: /v }"), "method is required"},
-		{"method の形", rule("{ states: [locked], method: get, path: /v }"), `method "get"`},
-		{"path が / で始まらない", rule("{ states: [locked], method: GET, path: v }"), "must start with /"},
-		{"path に問い合わせ", rule("{ states: [locked], method: GET, path: '/v?x=1' }"), "query"},
-		{"path に正規表現", rule("{ states: [locked], method: GET, path: '^/v$' }"), "glob"},
-		{"path に空白", rule("{ states: [locked], method: GET, path: '/a b' }"), "glob"},
-		{"同じ規則", rule("{ states: [locked], method: GET, path: /v }") + "      - { states: [locked], method: GET, path: /v }\n", "twice"},
-		{"知らない項目", rule("{ states: [locked], method: GET, path: /v, paths: [/w] }"), "paths"},
+	for _, c := range []struct{ name, defs, checks, want string }{
+		{"states に無い状態", v, rule("{ use: v, states: [frozen] }"), `"frozen" is not in states`},
+		{"ignore_states の状態", v, rule("{ use: v, states: [unconfirmed] }"), `"unconfirmed" is not in states`},
+		{"states が空", v, rule("{ use: v }"), "states is required"},
+		{"method が空", def("paths: [/v]"), rule("{ use: v, states: [locked] }"), "methods is required"},
+		{"method の形", def("methods: [get], paths: [/v]"), rule("{ use: v, states: [locked] }"), `"get" must be an upper-case`},
+		{"path が / で始まらない", def("methods: [GET], paths: [v]"), rule("{ use: v, states: [locked] }"), "must start with /"},
+		{"path に問い合わせ", def("methods: [GET], paths: ['/v?x=1']"), rule("{ use: v, states: [locked] }"), "query"},
+		{"path に正規表現", def("methods: [GET], paths: ['^/v$']"), rule("{ use: v, states: [locked] }"), "glob"},
+		{"path に空白", def("methods: [GET], paths: ['/a b']"), rule("{ use: v, states: [locked] }"), "glob"},
+		{"同じ規則", v, rule("{ use: v, states: [locked] }") + "      - { use: v, states: [locked] }\n", "already listed in row 0"},
+		{"知らない項目", v, rule("{ use: v, states: [locked], paths: [/w] }"), "paths"},
+		{"拡張子を落とす口", def("methods: [GET], paths: [/v], any_extension: true"), rule("{ use: v, states: [locked] }"), "any_extension"},
 	} {
-		_, err := Load(write(t, logsSource(src)+"checks:\n"+c.checks))
+		_, err := Load(write(t, eps(c.defs)+logsSource(src)+"checks:\n"+c.checks))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}
 	}
-	many := inactiveChecks + "    passed_exempt:\n"
+	manyDefs, many := "", inactiveChecks+"    passed_exempt:\n"
 	for i := 0; i <= MaxPassedExempt; i++ {
-		many += "      - { states: [locked], method: GET, path: /v" + strings.Repeat("x", i+1) + " }\n"
+		manyDefs += fmt.Sprintf("  v%d: [{ methods: [GET], paths: [/v%s] }]\n", i, strings.Repeat("x", i+1))
+		many += fmt.Sprintf("      - { use: v%d, states: [locked] }\n", i)
 	}
-	if _, err := Load(write(t, logsSource(src)+"checks:\n"+many)); err == nil || !strings.Contains(err.Error(), "at most") {
+	if _, err := Load(write(t, eps(manyDefs)+logsSource(src)+"checks:\n"+many)); err == nil || !strings.Contains(err.Error(), "at most") {
 		t.Fatalf("多すぎる規則: %v", err)
-	}
-	// 収集の条件なので overrides では変えられない
-	if !CollectionParams["passed_exempt"] {
-		t.Fatal("passed_exempt は収集の条件")
 	}
 }
 
@@ -218,13 +210,20 @@ func TestUserInactiveAccessFlow(t *testing.T) {
 	}
 	src := railsRequest + actorStateBlock
 	flow := "    flow:\n      sources: [web]\n" +
-		"      request: [{ method: POST, path: /password/reset }]\n" +
-		"      link: [{ method: GET, path: /password/reset/edit }]\n" +
-		"      update: [{ method: PUT, path: /password/reset }, { method: PATCH, path: /password/reset }]\n" +
+		"      request: [reset_request]\n" +
+		"      link: [reset_link]\n" +
+		"      update: [reset_update]\n" +
 		"      window: 15m\n      max_update_attempts: 5\n"
-	after := "    after_reset:\n      outbound: [{ method: POST, path: /messages }]\n      email_change: [{ method: PATCH, path: /account/email }]\n" +
-		"      link_change: [{ method: DELETE, path: '/account/connections/:id' }]\n"
-	cfg, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+flow+after))
+	const (
+		reqDef    = "  reset_request: [{ methods: [POST], paths: [/password/reset] }]\n"
+		linkDef   = "  reset_link: [{ methods: [GET], paths: [/password/reset/edit] }]\n"
+		updateDef = "  reset_update: [{ methods: [PUT], paths: [/password/reset] }, { methods: [PATCH], paths: [/password/reset] }]\n"
+		flowDefs  = reqDef + linkDef + updateDef
+	)
+	after := "    after_reset:\n      outbound: [message]\n      email_change: [email_change]\n      link_change: [link_change]\n"
+	afterDefs := "  message: [{ methods: [POST], paths: [/messages] }]\n  email_change: [{ methods: [PATCH], paths: [/account/email] }]\n" +
+		"  link_change: [{ methods: [DELETE], paths: ['/account/connections/:id'] }]\n"
+	cfg, err := Load(write(t, eps(flowDefs+afterDefs)+logsSource(src)+"checks:\n"+inactiveChecks+flow+after))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,76 +234,72 @@ func TestUserInactiveAccessFlow(t *testing.T) {
 	if k := u.AfterReset.Kinds(); strings.Join(k, ",") != "outbound,email_change,link_change" {
 		t.Fatalf("after_reset の種類 (書いたものだけ、決まった順): %v", k)
 	}
-	for _, k := range []string{"flow", "after_reset"} {
-		if !CollectionParams[k] {
-			t.Errorf("%s はクエリの形を決める (集計条件)", k)
-		}
-	}
-	step := func(s string) string {
-		return strings.Replace(flow, "      link: [{ method: GET, path: /password/reset/edit }]\n", s, 1)
-	}
-	for _, c := range []struct{ name, checks, want string }{
-		{"sources が空", strings.Replace(flow, "[web]", "[]", 1), "flow: sources is required"},
-		{"知らないソース", strings.Replace(flow, "[web]", "[nope]", 1), `source "nope" is not defined`},
-		{"段が無い", step(""), "flow: link is required"},
-		{"window の範囲", strings.Replace(flow, "15m", "2h", 1), "window"},
-		{"window が分でない", strings.Replace(flow, "15m", "90s", 1), "window"},
-		{"max_update_attempts", strings.Replace(flow, "attempts: 5", "attempts: 0", 1), "max_update_attempts"},
-		{"method の形", step("      link: [{ method: get, path: /e }]\n"), `method "get"`},
-		{"method が空", step("      link: [{ path: /e }]\n"), "method is required"},
-		{"path が / で始まらない", step("      link: [{ method: GET, path: e }]\n"), "must start with /"},
-		{"path に問い合わせ", step("      link: [{ method: GET, path: '/e?t=1' }]\n"), "query"},
-		{"path に正規表現", step("      link: [{ method: GET, path: '^/e$' }]\n"), "glob"},
-		{"同じ入口を 2 つの段に", step("      link: [{ method: POST, path: /password/reset }]\n"), "both request and link"},
-		{"after_reset の method", "    after_reset:\n      outbound: [{ method: post, path: /m }]\n", `after_reset: outbound[0]: method "post"`},
-		{"after_reset の同じ入口", "    after_reset:\n      outbound: [{ method: POST, path: /m }]\n      email_change: [{ method: POST, path: /m }]\n", "both outbound and email_change"},
-		{"after_reset の知らない種類", "    after_reset:\n      deletes: [{ method: POST, path: /m }]\n", "deletes"},
+	// link は flow の link の段を書き換える。linkAs は口 reset_link の定義を書き換える
+	link := func(s string) string { return strings.Replace(flow, "      link: [reset_link]\n", s, 1) }
+	linkAs := func(s string) string { return reqDef + "  reset_link: [{ " + s + " }]\n" + updateDef }
+	const m = "  m: [{ methods: [POST], paths: [/m] }]\n"
+	for _, c := range []struct{ name, defs, checks, want string }{
+		{"sources が空", flowDefs, strings.Replace(flow, "[web]", "[]", 1), "flow: sources is required"},
+		{"知らないソース", flowDefs, strings.Replace(flow, "[web]", "[nope]", 1), `source "nope" is not defined`},
+		{"段が無い", reqDef + updateDef, link(""), "flow: link is required"},
+		{"window の範囲", flowDefs, strings.Replace(flow, "15m", "2h", 1), "window"},
+		{"window が分でない", flowDefs, strings.Replace(flow, "15m", "90s", 1), "window"},
+		{"max_update_attempts", flowDefs, strings.Replace(flow, "attempts: 5", "attempts: 0", 1), "max_update_attempts"},
+		{"method の形", linkAs("methods: [get], paths: [/e]"), flow, `"get" must be an upper-case`},
+		{"method が空", linkAs("paths: [/e]"), flow, "methods is required"},
+		{"path が / で始まらない", linkAs("methods: [GET], paths: [e]"), flow, "must start with /"},
+		{"path に問い合わせ", linkAs("methods: [GET], paths: ['/e?t=1']"), flow, "query"},
+		{"path に正規表現", linkAs("methods: [GET], paths: ['^/e$']"), flow, "glob"},
+		{"同じ入口を 2 つの段に", reqDef + updateDef, link("      link: [reset_request]\n"), "both request and link"},
+		{"after_reset の method", "  m: [{ methods: [post], paths: [/m] }]\n", "    after_reset:\n      outbound: [m]\n", `"post" must be an upper-case`},
+		{"after_reset の同じ入口", m, "    after_reset:\n      outbound: [m]\n      email_change: [m]\n", "both outbound and email_change"},
+		{"after_reset の知らない種類", m, "    after_reset:\n      deletes: [m]\n", "deletes"},
 	} {
-		_, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+c.checks))
+		_, err := Load(write(t, eps(c.defs)+logsSource(src)+"checks:\n"+inactiveChecks+c.checks))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}
 	}
 	// 決定 (ADR 0107 の追記): flow.sources は、アプリの監査の行 (request_lines の request の行。yields: http_user) も受ける。
 	// フォームの _method=put で送る更新は、nginx の行では POST に見え、同じパスの申し込みと見分けられない。アプリの行は PUT と出る
-	if _, err := Load(write(t, logsSource("    yields: http_user\n"+src)+"checks:\n"+inactiveChecks+flow)); err != nil {
+	if _, err := Load(write(t, eps(flowDefs)+logsSource("    yields: http_user\n"+src)+"checks:\n"+inactiveChecks+flow)); err != nil {
 		t.Errorf("request_lines (yields: http_user) のソースを flow に書けない: %v", err)
 	}
 	wafSrc := "  - id: waf\n    kind: cloudwatch-logs\n    log_group: aws-waf-logs-example\n    format: wafv2\n"
-	if _, err := Load(write(t, logsSource(src+wafSrc)+"checks:\n"+inactiveChecks+strings.Replace(flow, "[web]", "[waf]", 1))); err == nil || !strings.Contains(err.Error(), "request_lines") {
+	if _, err := Load(write(t, eps(flowDefs)+logsSource(src+wafSrc)+"checks:\n"+inactiveChecks+strings.Replace(flow, "[web]", "[waf]", 1))); err == nil || !strings.Contains(err.Error(), "request_lines") {
 		t.Errorf("要求の行でないソース (wafv2) は flow に書けない: %v", err)
 	}
-	many := "    after_reset:\n      outbound: ["
-	for i := 0; i <= MaxAfterResetEndpoints; i++ {
-		many += "{ method: POST, path: /m" + strings.Repeat("x", i) + " }, "
-	}
-	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+many+"]\n")); err == nil || !strings.Contains(err.Error(), "at most") {
-		t.Errorf("入口の数の上限: %v", err)
-	}
-	row := func(method string, n int) string {
+	// def は、パスを n 個持つ口の定義 (名前 name、メソッド method)
+	def := func(name, method string, n int) string {
 		var l []string
 		for i := 0; i < n; i++ {
-			l = append(l, "{ method: "+method+", path: /m"+strings.Repeat("x", i)+" }")
+			l = append(l, "/m"+strings.Repeat("x", i))
 		}
-		return "[" + strings.Join(l, ", ") + "]\n"
+		return "  " + name + ": [{ methods: [" + method + "], paths: [" + strings.Join(l, ", ") + "] }]\n"
+	}
+	many := "    after_reset:\n      outbound: [out]\n"
+	if _, err := Load(write(t, eps(def("out", "POST", MaxAfterResetEndpoints+1))+logsSource(src)+"checks:\n"+inactiveChecks+many)); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("入口の数の上限: %v", err)
 	}
 	// 種類ごとの上限 (10) に収まっても、合計の上限 (16) を超えれば断る
-	split := "    after_reset:\n      outbound: " + row("POST", MaxResetEndpoints) + "      link_change: " + row("DELETE", MaxAfterResetEndpoints-MaxResetEndpoints+1)
-	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+split)); err == nil || !strings.Contains(err.Error(), "in all") {
+	split := "    after_reset:\n      outbound: [out]\n      link_change: [links]\n"
+	splitDefs := def("out", "POST", MaxResetEndpoints) + def("links", "DELETE", MaxAfterResetEndpoints-MaxResetEndpoints+1)
+	if _, err := Load(write(t, eps(splitDefs)+logsSource(src)+"checks:\n"+inactiveChecks+split)); err == nil || !strings.Contains(err.Error(), "in all") {
 		t.Errorf("種類をまたいだ合計の上限: %v", err)
 	}
 }
 
+// resetFlowDefs は、再設定の流れの 3 つの段の口の定義 (ADR 0153)。パスは架空。
+const resetFlowDefs = "  reset_request: [{ methods: [POST], paths: [/password/reset] }]\n  reset_link: [{ methods: [GET], paths: [/password/reset/edit] }]\n" +
+	"  reset_update: [{ methods: [PUT], paths: [/password/reset] }]\n"
+
 // flow.link_window (ADR 0113): 申し込みとリンクを遡って探す窓。update_repeat を数える窓 (window) とは別。
 func TestUserInactiveAccessFlowLinkWindow(t *testing.T) {
 	src := railsRequest + actorStateBlock
-	flow := "    flow:\n      sources: [web]\n" +
-		"      request: [{ method: POST, path: /password/reset }]\n" +
-		"      link: [{ method: GET, path: /password/reset/edit }]\n" +
-		"      update: [{ method: PUT, path: /password/reset }]\n" +
+	flow := "    flow:\n      sources: [web]\n      request: [reset_request]\n      link: [reset_link]\n      update: [reset_update]\n" +
 		"      window: 15m\n      max_update_attempts: 5\n"
 	load := func(extra string) (ResetFlow, error) {
-		cfg, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+flow+extra))
+		cfg, err := Load(write(t, eps(resetFlowDefs)+logsSource(src)+"checks:\n"+inactiveChecks+flow+extra))
 		if err != nil {
 			return ResetFlow{}, err
 		}
@@ -348,13 +343,10 @@ func TestUserInactiveAccessFlowLinkWindow(t *testing.T) {
 // 書かなければ見ない (no_link のまま。暗黙の既定を持たない)。1m〜15m の分の単位で、link_window (書かなければ window) を超えない。
 func TestUserInactiveAccessFlowLinkElsewhereWindow(t *testing.T) {
 	src := railsRequest + actorStateBlock
-	flow := "    flow:\n      sources: [web]\n" +
-		"      request: [{ method: POST, path: /password/reset }]\n" +
-		"      link: [{ method: GET, path: /password/reset/edit }]\n" +
-		"      update: [{ method: PUT, path: /password/reset }]\n" +
+	flow := "    flow:\n      sources: [web]\n      request: [reset_request]\n      link: [reset_link]\n      update: [reset_update]\n" +
 		"      window: 5m\n      max_update_attempts: 5\n"
 	load := func(extra string) (ResetFlow, error) {
-		cfg, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+flow+extra))
+		cfg, err := Load(write(t, eps(resetFlowDefs)+logsSource(src)+"checks:\n"+inactiveChecks+flow+extra))
 		if err != nil {
 			return ResetFlow{}, err
 		}
@@ -399,9 +391,9 @@ func TestUserInactiveAccessAfterResetAccountUpdate(t *testing.T) {
 		t.Fatalf("AccountChangeKinds: %s", got)
 	}
 	src := railsRequest + actorStateBlock
-	after := "    after_reset:\n      outbound: [{ method: POST, path: /messages }]\n" +
-		"      account_update: [{ methods: [PUT, PATCH], path: /account, any_extension: true }]\n"
-	cfg, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+after))
+	after := "    after_reset:\n      outbound: [message]\n      account_update: [account]\n"
+	afterDefs := "  message: [{ methods: [POST], paths: [/messages] }]\n  account: [{ methods: [PUT, PATCH], paths: [/account], any_extension: true }]\n"
+	cfg, err := Load(write(t, eps(afterDefs)+logsSource(src)+"checks:\n"+inactiveChecks+after))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,20 +411,23 @@ func TestUserInactiveAccessAfterResetAccountUpdate(t *testing.T) {
 	if k := strings.Join(DefaultChecks().UserInactiveAccess.AfterReset.Kinds(), ","); k != "" {
 		t.Fatalf("既定: %s", k)
 	}
-	for _, c := range []struct{ name, checks, want string }{
-		{"同じ入口を email_change と account_update に", "    after_reset:\n      email_change: [{ method: PUT, path: /account }]\n      account_update: [{ method: PUT, path: /account }]\n", "both email_change and account_update"},
-		{"account_update の method", "    after_reset:\n      account_update: [{ method: put, path: /account }]\n", `after_reset: account_update[0]: method "put"`},
-		{"account_update も合計の上限に数える", "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }, { method: POST, path: /e }, { method: POST, path: /f }, { method: POST, path: /g }, { method: POST, path: /h }, { method: POST, path: /i }]\n" +
-			"      account_update: [{ method: PUT, path: /a }, { method: PUT, path: /b }, { method: PUT, path: /c }, { method: PUT, path: /d }, { method: PUT, path: /e }, { method: PUT, path: /f }, { method: PUT, path: /g }, { method: PUT, path: /h }]\n", "in all"},
+	// def は、パスを paths に持つ口の定義
+	def := func(name, method, paths string) string {
+		return "  " + name + ": [{ methods: [" + method + "], paths: [" + paths + "] }]\n"
+	}
+	both := "    after_reset:\n      outbound: [out]\n      account_update: [account]\n"
+	for _, c := range []struct{ name, defs, checks, want string }{
+		{"同じ入口を email_change と account_update に", def("account", "PUT", "/account"), "    after_reset:\n      email_change: [account]\n      account_update: [account]\n", "both email_change and account_update"},
+		{"account_update の method", def("account", "put", "/account"), "    after_reset:\n      account_update: [account]\n", `"put" must be an upper-case`},
+		{"account_update も合計の上限に数える", def("out", "POST", "/a, /b, /c, /d, /e, /f, /g, /h, /i") + def("account", "PUT", "/a, /b, /c, /d, /e, /f, /g, /h"), both, "in all"},
 	} {
-		_, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+c.checks))
+		_, err := Load(write(t, eps(c.defs)+logsSource(src)+"checks:\n"+inactiveChecks+c.checks))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}
 	}
-	ok := "    after_reset:\n      outbound: [{ method: POST, path: /a }, { method: POST, path: /b }, { method: POST, path: /c }, { method: POST, path: /d }, { method: POST, path: /e }]\n" +
-		"      account_update: [{ method: PUT, path: /a }, { method: PUT, path: /b }, { method: PUT, path: /c }, { method: PUT, path: /d }, { method: PUT, path: /e }]\n"
-	if _, err := Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+ok)); err != nil {
+	okDefs := def("out", "POST", "/a, /b, /c, /d, /e") + def("account", "PUT", "/a, /b, /c, /d, /e")
+	if _, err := Load(write(t, eps(okDefs)+logsSource(src)+"checks:\n"+inactiveChecks+both)); err != nil {
 		t.Errorf("合計 10 は通る: %v", err)
 	}
 }

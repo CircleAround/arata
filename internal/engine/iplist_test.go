@@ -30,7 +30,7 @@ func TestRunBuildsIPList(t *testing.T) {
 			if on {
 				extra = ipListConfig
 			}
-			h := newHarnessWith(t, nginxSource, extra)
+			h := newHarnessWith(t, nginxSource, extra+loginEndpoint)
 			ctx := context.Background()
 			h.logs.On("as lines_total", linesRows("2026-10-21", 1000, 950))
 			h.logs.On("as http_hits", cwlogstest.Response{Rows: []map[string]string{

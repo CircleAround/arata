@@ -9,7 +9,7 @@ import (
 //
 // 決定 (ADR 0099 の 4 節・11 節):
 //   - sources は既定で空 (A を流さない。ADR 0014)。閾値は実データ (1 つのアプリの 4〜7 日) から決めた値を既定にし、雛形が書き出す (`--diff` で見える)
-//   - sources と new_within は収集の条件 (日の値の形を決める。CollectionParams)。high_wide・critical_wide は判定だけで、overrides で変えられる
+//   - sources と new_within は収集の条件 (日の値の形を決める)。high_wide・critical_wide は判定だけで
 //   - critical_wide は 3 以上 (収集は 1 時間の広い送り元が 3 以上の利用者だけを日の値に残す。2 は Wi-Fi とモバイルの回線の切り替えで普通にある)
 type UserMultiSource struct {
 	// Sources はクエリ A (user_activity) を流す request_lines のソース (request.user_id に user_state を書いたもの)。空なら流さない。

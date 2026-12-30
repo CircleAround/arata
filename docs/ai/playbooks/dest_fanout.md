@@ -53,7 +53,7 @@
 3. **expected_denied**: 対象外
 4. **片付け**: 片付けは下の「片付け」の節
 5. **設定の修正**: 再設定の申し込み・確認メールの再送・ログインへの回数の制限 (送り元ごと・宛先ごと)、CAPTCHA、応答をアドレスの有無で変えないことを、アプリの運用者に提案する。
-   arata の下限は `checks.dest_fanout.min_dests`・`high_dests`・`group_min_dests`・`shared_min_dests` (overrides で変えられる)。数える条件 (`sources`・`ops`) は overrides で変えられない
+   arata の下限は `checks.dest_fanout.min_dests`・`high_dests`・`group_min_dests`・`shared_min_dests` (判定だけ)。数える条件 (`sources`・`ops`) は集計の条件。どれも `checks:` に書く (どのプロファイルでも同じ)
 
 ## 片付け
 

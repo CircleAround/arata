@@ -14,7 +14,7 @@
 - data: `user`・`date`・`kind`・`hours` (知らせた時)・`by_hour` (時ごとの `requests`・`writes`・`sources` (異なる送り元の数)・`unknown_sources` (そのうち国を引けない数)・`countries` (国ごとの送り元の数)・
   `lower_bound` (クエリが行の上限で切れ、数が下限))・`foreign_countries`・`attribution` (国の表の出典)・`max_requests`・`max_writes`。**送り元の IP は残さない** (国に変えてから捨てる)
 - 代わりの操作 (アプリの行に `by=` の付いた要求) は、その利用者の要求に数えない
-- **操作 (`action:<種類>`)**: `waf_actions` (任意) に書いた入口 (退会・削除・書き出しなど) の、WAF が通した要求の数を、同じ時・同じ送り元で見張る利用者と結んで数え、
+- **操作 (`action:<種類>`)**: `waf_actions` (任意) の行に書いた入口 (退会・削除・書き出しなど。行は、設定の最上位の `endpoints:` に定義した口か、口をまとめた束 `endpoint_groups:` の名前で、行の名前が種類の名前) の、WAF が通した要求の数を、同じ時・同じ送り元で見張る利用者と結んで数え、
   その利用者の `max_actions` の種類の閾値を超えた (0 なら 1 件から。書かない種類は数えるだけ)。重大度は `severity`。ADR 0146
 - **操作の全体 (`total:<種類>`)**: 見張る利用者と結ばずに、1 時間のその種類の全体の数が `max_total` を超えた。見張る人以外の運営のアカウントの乗っ取りも拾うため。Key は `*|<日>|total:<種類>`
 - 操作の材料は、クエリ `signup_waf` に足す列から作る日の値 `user_watch_waf` (key は `<送り元>|<分>|<種類>`)・`user_watch_waf_hours_read` と、A から作る `user_watch_ips`
@@ -64,7 +64,7 @@
 3. **承認**: 正規だった場合。このチェックに既知リストの項目は無い。続けて国外から使うなら `countries` に国を足す (見張る利用者の全員に効く)
 4. **expected_denied**: 対象外
 5. **片付け**: 下の「片付け」の節
-6. **設定の修正**: ふだんの量に合わないなら `max_requests`・`max_writes`・`max_actions`・`max_total` を直す (日の値 `user_watch_hour`・`user_watch_waf` で、ふだんの時の数を見て決める)。人が替わったら `users` を直す
+6. **設定の修正**: ふだんの量に合わないなら `max_requests`・`max_writes`・`max_actions`・`max_total` を直す (日の値 `user_watch_hour`・`user_watch_waf` で、ふだんの時の数を見て決める)。人が替わったら `users` を直す。入口のパスやメソッドは最上位の `endpoints:` の口の定義、種類の分け方は `waf_actions` の行と束 (`endpoint_groups:`) を直す
 
 ### 設定の書き方
 
@@ -79,16 +79,17 @@ checks:
     severity: high
     countries: [JP]
     foreign_severity: high
-    waf_actions:                     # 任意。signup_waf.sources が要る。例のパスは架空
-      - name: deletes
-        entries: [{ methods: [POST, DELETE], path: "/admin/members/:id/close", any_extension: true }]  # メソッドは WAF で見えるもの
-      - name: bulk_deletes           # まとめて処理する入口は別の種類にして 1 件から
-        entries: [{ method: POST, path: /admin/members/bulk_close }]
-        max_total: 0                 # 見張る利用者と結ばずに、全体で 1 件から
-      - name: exports
-        entries: [{ method: GET, path: /admin/members/export }]
+    # 任意。signup_waf.sources が要る。行の名前 (口か束の名前) が種類の名前で、max_actions の key と同じ。まとめて処理する入口は別の種類にして、全体で 1 件から (max_total: 0)
+    waf_actions: [deletes, { use: bulk_deletes, max_total: 0 }, exports]
+endpoints:                           # 口の定義 (メソッドとパス)。設定の最上位に、名前を付けて 1 回だけ書く。例のパスは架空
+  member_close:  [{ methods: [DELETE], front_methods: [POST], paths: ['/admin/members/:id/close'], any_extension: true }]  # front_methods は WAF で見えるメソッド
+  member_delete: [{ methods: [DELETE], paths: ['/admin/members/:id'] }]
+  bulk_deletes:  [{ methods: [POST], paths: [/admin/members/bulk_close] }]
+  exports:       [{ methods: [GET], paths: [/admin/members/export] }]
+endpoint_groups: { deletes: [member_close, member_delete] }  # 束: 口の名前の一覧。行に書くと、束の口をまとめて 1 つの種類として数える
 ```
 
+- WAF はブラウザーが送ったとおりのメソッドを記録する。`_method` で PUT・PATCH・DELETE に読み替えるフォームの入口は、口の `front_methods` に WAF で見えるメソッド (POST) を書く。種類の名前 (行の名前) は英小文字と `_` で 32 文字まで。種類に入っている口と、効いている `max_total` は `arata config show endpoints` で見る
 - 利用者の ID は、監査を回すリポジトリの設定にだけ書く
 - `users` の書き間違い (種類や ID の違い) は検査で分からない。書いた次の日に、日の値 `user_watch_hour` にその利用者の行があるかを確かめる
 - 見張る利用者の ID はクエリ A の文に入る (行の上限で落ちにくくする印)。文の長さが上限を超えれば `arata config check` が止める

@@ -57,12 +57,14 @@ var schemaValues = func() map[string]any {
 	m := map[string]any{
 		"duration": durationPattern, "delay": delayPattern, "storeURL": storePattern, "sourceID": safeNamePattern, "auditAccount": auditAccountPattern,
 		"sourceKinds": kinds, "formats": Formats(), "yields": slices.Compact(yields), "collectModes": []string{CollectHourlyMode}, "partLengths": []string{PartsQuarter, PartsHour},
+		"methodViews": MethodViews, "MaxAbuseRows": MaxAbuseRows, "MaxSimpleRows": MaxSimpleRows, "MaxEndpointDefs": MaxEndpointDefs, "MaxEndpointDefMethods": MaxEndpointDefMethods,
+		"MaxEndpointDefPaths": MaxEndpointDefPaths, "MaxEndpointGroupNames": MaxEndpointGroupNames,
 		"userIDFrom": []string{UserIDFromNone, UserIDFromAppLine, UserIDFromDebugSQL}, "familyKinds": []string{FamilyApp, FamilyBrowser}, "hygieneKinds": hygieneKinds,
 		"ipListReasons": ipListReasonNames, "MinSeverities": MinSeverities, "ProfileRecords": ProfileRecords, "ReloginVia": ReloginVia,
 		"DefaultComputeAPIs": DefaultComputeAPIs, "DefaultDeniedErrorCodes": DefaultDeniedErrorCodes, "DefaultExpectedCompleteRate": DefaultExpectedCompleteRate, "DefaultExpectedMatchRate": DefaultExpectedMatchRate,
 		"DefaultIgnoreEventSources": DefaultIgnoreEventSources, "DefaultProbePathPrefix": DefaultProbePathPrefix, "DefaultProbeStatuses": DefaultProbeStatuses, "DefaultRateLimitedStatuses": DefaultRateLimitedStatuses,
 		"DefaultRatePathGroups": DefaultRatePathGroups, "DefaultRegion": DefaultRegion, "DefaultSensitivePorts": DefaultSensitivePorts, "DefaultSignInFailures": DefaultSignInFailures,
-		"DefaultSignInMethods": DefaultSignInMethods, "DefaultSignInPaths": DefaultSignInPaths, "MaxAfterResetEndpoints": MaxAfterResetEndpoints, "MinContentionIPv4": MinContentionIPv4, "MaxContentionIPv4": MaxContentionIPv4, "MinContentionIPv6": MinContentionIPv6, "MaxContentionIPv6": MaxContentionIPv6,
+		"MaxAfterResetEndpoints": MaxAfterResetEndpoints, "MinContentionIPv4": MinContentionIPv4, "MaxContentionIPv4": MaxContentionIPv4, "MinContentionIPv6": MinContentionIPv6, "MaxContentionIPv6": MaxContentionIPv6,
 		"MaxSurgeBaselineDays": MaxSurgeBaselineDays, "MaxSurgeFactor": MaxSurgeFactor, "MaxSurgeMin": MaxSurgeMin, "MaxClientExcludes": MaxClientExcludes,
 		"MaxClientFamilies": MaxClientFamilies, "MaxClientIPLookups": MaxClientIPLookups, "MaxDeniedBaselineDays": MaxDeniedBaselineDays, "MaxDeniedGroupPaths": MaxDeniedGroupPaths,
 		"MaxDeniedGroups": MaxDeniedGroups, "MaxDestOps": MaxDestOps, "MaxDormantDays": MaxDormantDays, "MaxEndpointMethods": MaxEndpointMethods,
@@ -105,7 +107,7 @@ var schemaValues = func() map[string]any {
 // 設定のスキーマの名前と版 (schemas/config.schema.json。ADR 0137)。
 const (
 	ConfigSchema            = "config"
-	ConfigSchemaVersion     = 1
+	ConfigSchemaVersion     = 2 // 版 2 (ADR 0153): アプリの口を名前付き (endpoints・endpoint_groups) にし、検査の古い鍵と profiles.<名前>.overrides を消した
 	ConfigSchemaDescription = "arata の設定ファイル (arata.yaml) の書き方。エディタの補完と、書き間違いの早い発見に使う。" +
 		"ここに合っても、項目どうしの規則 (どちらかが必須、重なりなど) は arata config check だけが確かめる。" +
 		"default は書かないときに効く値、x-arata-unset は default で表せない、書かないときの動き、x-arata-template は arata config init が書く勧める値 (既定ではない)"
@@ -118,6 +120,12 @@ func SchemaOptions() jsonschema.Options {
 		reflect.TypeOf(VolumeSources{}): json.RawMessage(`{"anyOf": [{"type": "string", "enum": ["` + VolumeSourcesAll + `"]}, {"type": ["array", "null"], "items": {"type": ["string", "number", "boolean"]}}]}`),
 		// min_severity は yaml.Node のまま受け取り、文字列の語だけを通す (空や null は誤り)。語彙はタグの enum
 		reflect.TypeOf(yaml.Node{}): json.RawMessage(`{"type": "string"}`),
+		// 行の use: 口か束の名前 1 つか、その並び (Names.UnmarshalYAML。ADR 0153)
+		reflect.TypeOf(Names{}): json.RawMessage(`{"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}`),
+	}, TextOr: map[reflect.Type]bool{
+		// 検査の行: 名前だけ (文字列) か、{use: …, 上書き…} (unmarshalRow)
+		reflect.TypeOf(UseRow{}): true, reflect.TypeOf(AbuseRow{}): true, reflect.TypeOf(ErrorRow{}): true, reflect.TypeOf(WriteRow{}): true,
+		reflect.TypeOf(LoginWAFRow{}): true, reflect.TypeOf(WatchActionRow{}): true, reflect.TypeOf(CollateralRow{}): true, reflect.TypeOf(ExemptRow{}): true,
 	}}
 }
 

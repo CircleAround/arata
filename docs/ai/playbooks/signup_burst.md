@@ -9,7 +9,7 @@
 - 数え方は 2 つ (ADR 0098 の 3 節)。どれも既定は空で、書かなければ読まない。同じソースを両方に書くことはできない
   - **signup の行で数える** (`checks.signup_burst.sources`): アプリの `signup result=success` の行 (request.signup) を、作った ID の異なりで数える。
     `by` の付いた登録 (担当が作った) は数えない。同じ ID の行が 2 つの要求に出ても 1 件
-  - **パスで数える** (`path_sources`): http_access のソースの、`paths` (glob。`:id` は数字の 1 区間) に当たり、`methods` のメソッドで、ステータスが `success_statuses` のもの
+  - **パスで数える** (`path_sources`): http_access のソースの、`checks.signup_burst.endpoints` に名前を書いた登録の口 (メソッドとパスは設定の最上位の `endpoints:` に定義する。パスは glob で、`:id` は数字の 1 区間) に当たり、ステータスが `success_statuses` のもの
 - 窓は滑る窓 (1 分の箱をずらして数える)。窓は始まりの分の日 (UTC) に数える。日をまたぐ集中は、窓の始まりの日の finding になる
 - Key は `<IP>|<日>`。別の日の集中は別の finding。allowlist の `source_ips` の IP は対象外
 - 複数のソースが同じ登録を数えうる (ALB と nginx) ので、ソースの値は足さずに大きい方を取る
@@ -71,7 +71,9 @@
 3. **expected_denied**: 対象外
 4. **片付け**: 片付けは下の「片付け」の節
 5. **設定の修正**: 登録の画面への回数の制限・CAPTCHA・メールの確認の見直しをアプリの運用者に提案する。WAF の登録のパスのレートベースのルールも候補。
-   arata の下限は `checks.signup_burst.min_count`・`shared_min_count` (overrides で変えられる)。数える条件 (`paths`・`methods`・`success_statuses`・`window`) は overrides で変えられない
+   arata の下限は `checks.signup_burst.min_count`・`shared_min_count` (判定だけ)。数える条件 (`endpoints`・`success_statuses`・`window`) は集計の条件。どれも `checks:` に書く (どのプロファイルでも同じ)。
+   登録のパスやメソッドが実際と違うなら、最上位の `endpoints:` の口の定義を直す (例 `endpoints: { signup: [{ methods: [POST], paths: [/users] }] }` と `checks.signup_burst.endpoints: [signup]`。
+   メソッドの組は 1 つ)。どの口を数えているかは `arata config show endpoints` で見る
 
 ## 片付け
 

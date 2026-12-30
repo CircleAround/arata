@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:arata:schema:config:1",
+  "$id": "urn:arata:schema:config:2",
   "title": "config",
   "description": "arata の設定ファイル (arata.yaml) の書き方。エディタの補完と、書き間違いの早い発見に使う。ここに合っても、項目どうしの規則 (どちらかが必須、重なりなど) は arata config check だけが確かめる。default は書かないときに効く値、x-arata-unset は default で表せない、書かないときの動き、x-arata-template は arata config init が書く勧める値 (既定ではない)",
   "type": "object",
@@ -87,6 +87,40 @@
       "x-arata-unset": "引かない (user_multi_source は high を絞らない。user_watch は国外を判定できない)",
       "$ref": "#/$defs/text"
     },
+    "endpoints": {
+      "description": "名前付きの口。key は口の名前 (英数字・_・- の 64 文字まで。検査によっては小文字と _ だけ)、値は [{ methods, front_methods, paths, any_extension }] (例 { login: [{ methods: [POST], paths: [/sign_in] }] })。口は、扱いを変えうる一番細かい単位で分ける (Web とアプリの口は分ける)。線・単位・除外・重大度・ソースは書けない (検査の行に書く)。同じメソッドとパスを 2 回定義すると誤り。どの検査からも使われない口も誤り",
+      "x-arata-unset": "口を定義しない (口を引く検査は書けない)",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "$ref": "#/$defs/EndpointDef"
+        }
+      }
+    },
+    "endpoint_groups": {
+      "description": "束。key は束の名前、値は口の名前の一覧 (例 { password_reset: [password_reset_web, password_reset_app] })。束の中に束は書けない。口と同じ名前は付けられない。1 つの口を 2 つ以上の束に入れてよい",
+      "x-arata-unset": "束を定義しない",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
     "checks": {
       "description": "チェックの条件と閾値。すべてのプロファイルに効く。ここに書いてもチェックは実行されない (実行するものは profiles に書く)",
       "$ref": "#/$defs/Checks"
@@ -119,42 +153,46 @@
       },
       "additionalProperties": false
     },
-    "AbuseEndpoint": {
+    "AbuseRow": {
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "name": {
-          "description": "画面の名前 (英数字・_・-)。報告に出し、follow_ups から指す",
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "min_count": {
+          "description": "この行の、時間幅ごとの件数の下限",
+          "x-arata-unset": "endpoint_abuse.min_count",
           "type": [
-            "string",
             "number",
-            "boolean"
-          ],
-          "pattern": "^[A-Za-z0-9_-]+$"
-        },
-        "paths": {
-          "description": "対象のパスの glob (* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)。クエリは落として比べる",
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^/"
-          }
-        },
-        "methods": {
-          "description": "数える HTTP メソッド",
-          "x-arata-unset": "すべてのメソッド",
-          "type": [
-            "array",
             "null"
           ],
-          "items": {
-            "$ref": "#/$defs/text"
-          }
+          "minimum": 1
+        },
+        "min_distinct_ips": {
+          "description": "この行の、時間幅ごとの異なり IP 数の下限",
+          "x-arata-unset": "endpoint_abuse.min_distinct_ips",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1
         },
         "statuses": {
-          "description": "数えるステータス",
+          "description": "この行で数えるステータス。集計条件",
           "x-arata-unset": "すべてのステータス",
           "type": [
             "array",
@@ -163,22 +201,10 @@
           "items": {
             "type": "integer"
           }
-        },
-        "sources": {
-          "description": "数えるソースの id。複数のソースが同じ画面を数えると件数が重なる",
-          "x-arata-unset": "http_access を出すソース全部",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/text"
-          }
         }
       },
       "required": [
-        "name",
-        "paths"
+        "use"
       ],
       "additionalProperties": false
     },
@@ -189,7 +215,7 @@
       ],
       "properties": {
         "error_codes": {
-          "description": "拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる",
+          "description": "拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので 周期ごとには変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる",
           "default": [
             "AccessDenied",
             "AccessDeniedException",
@@ -378,88 +404,137 @@
       ],
       "properties": {
         "outbound": {
-          "description": "他人に届く書き込み (メッセージの送信など) の入口",
+          "description": "他人に届く書き込み (メッセージの送信など) の口",
           "x-arata-unset": "この種類を数えない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/Endpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
-          "maxItems": 10
+          "maxItems": 20
         },
         "email_change": {
-          "description": "メールアドレスの変更の入口",
+          "description": "メールアドレスの変更の口",
           "x-arata-unset": "この種類を数えない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/Endpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
-          "maxItems": 10
+          "maxItems": 20
         },
         "password_change": {
-          "description": "パスワードの変更の入口",
+          "description": "パスワードの変更の口",
           "x-arata-unset": "この種類を数えない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/Endpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
-          "maxItems": 10
+          "maxItems": 20
         },
         "link_change": {
-          "description": "外部の ID の連携の付け外しの入口",
+          "description": "外部の ID の連携の付け外しの口",
           "x-arata-unset": "この種類を数えない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/Endpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
-          "maxItems": 10
+          "maxItems": 20
         },
         "account_update": {
-          "description": "名前・メール・パスワードなどを 1 つの入口で更新するアプリの、アカウントの更新の入口 (項目を問わない)",
+          "description": "名前・メール・パスワードなどを 1 つの口で更新するアプリの、アカウントの情報の更新の口 (項目を問わない)",
           "x-arata-unset": "この種類を数えない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/Endpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
-          "maxItems": 10
+          "maxItems": 20
         },
         "payout_change": {
-          "description": "お金の受け取り先 (振込先の口座など) の変更の入口。アカウントの変更として扱う (ADR 0150)",
+          "description": "お金の受け取り先 (振込先の口座など) の変更の口。アカウントの変更として扱う",
           "x-arata-unset": "この種類を数えない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/Endpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
-          "maxItems": 10
+          "maxItems": 20
         },
         "account_close": {
-          "description": "退会 (アカウントを閉じる手続き) の入口。アカウントの変更とは別に扱う (ADR 0150)",
+          "description": "退会 (アカウントを閉じる手続き) の口。アカウントの変更とは別に扱う (ADR 0150)",
           "x-arata-unset": "この種類を数えない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/Endpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
-          "maxItems": 10
+          "maxItems": 20
         }
       },
       "additionalProperties": false
@@ -813,6 +888,41 @@
       },
       "additionalProperties": false
     },
+    "CollateralRow": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "use": {
+          "description": "口 (endpoints:) の名前。パス 1 つ・メソッドの組 1 つの口だけ",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "severity": {
+          "description": "報告の重大度 (medium・high)。上げも下げもしない",
+          "type": "string",
+          "enum": [
+            "medium",
+            "high"
+          ]
+        }
+      },
+      "required": [
+        "use",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
     "CostAnomaly": {
       "type": [
         "object",
@@ -942,52 +1052,6 @@
       },
       "additionalProperties": false
     },
-    "DeniedGroup": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "name": {
-          "description": "束の名前 (小文字・数字・_ の 32 文字まで)",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ],
-          "pattern": "^[a-z0-9_]{1,32}$"
-        },
-        "paths": {
-          "description": "束のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)",
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^/[A-Za-z0-9/_.~%:@*-]{0,200}$"
-          },
-          "maxItems": 10
-        },
-        "methods": {
-          "description": "束のメソッド (大文字。例 [POST])",
-          "x-arata-unset": "メソッドを問わない",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": [
-              "string",
-              "boolean"
-            ],
-            "pattern": "^[A-Z]{1,16}$"
-          }
-        }
-      },
-      "required": [
-        "name",
-        "paths"
-      ],
-      "additionalProperties": false
-    },
     "DestFanout": {
       "type": [
         "object",
@@ -1106,60 +1170,6 @@
       },
       "additionalProperties": false
     },
-    "Endpoint": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "method": {
-          "description": "HTTP メソッド 1 つ (大文字。例 POST)",
-          "x-arata-unset": "methods に書く (どちらかが必須)",
-          "anyOf": [
-            {
-              "type": [
-                "string",
-                "boolean"
-              ],
-              "pattern": "^[A-Z]{1,16}$"
-            },
-            {
-              "$ref": "#/$defs/unset_text"
-            }
-          ]
-        },
-        "methods": {
-          "description": "複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124)",
-          "x-arata-unset": "method に書く (どちらかが必須)",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": [
-              "string",
-              "boolean"
-            ],
-            "pattern": "^[A-Z]{1,16}$"
-          },
-          "maxItems": 5
-        },
-        "path": {
-          "description": "入口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない",
-          "type": "string",
-          "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
-        },
-        "any_extension": {
-          "description": "最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124)",
-          "x-arata-unset": "書いたパスだけに当てる",
-          "$ref": "#/$defs/flag"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    },
     "EndpointAbuse": {
       "type": [
         "object",
@@ -1167,14 +1177,33 @@
       ],
       "properties": {
         "endpoints": {
-          "description": "見る画面 (例 [{ name: signup, paths: [/signup], methods: [POST] }])。空なら何もしない。paths は glob (* は 1 区間、** は 0 区間以上、:id は数字か UUID)。sources: [\u003cソース ID\u003e] で数えるソースを選ぶ (http_access のみ)。集計条件",
+          "description": "見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は、上から最初に当たった 1 行だけに数える (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。行に出した名前の平常帯は 0 から貯まる。集計条件",
           "x-arata-unset": "何もしない (Logs Insights も流さない)",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/AbuseEndpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/AbuseRow"
+              }
+            ]
+          },
+          "maxItems": 30
+        },
+        "sources": {
+          "description": "数えるソースの id。複数のソースが同じ口を数えると件数が重なる。集計条件",
+          "x-arata-unset": "http_access を出すソース全部",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
           }
         },
         "window": {
@@ -1281,6 +1310,64 @@
       },
       "additionalProperties": false
     },
+    "EndpointDef": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "methods": {
+          "description": "アプリのログに出る HTTP メソッド (大文字。例 [PUT, PATCH])。Rails のフォームの更新・削除は、アプリのログでは PUT・PATCH・DELETE、手前のログ (nginx・ALB・WAF) では POST に見える。手前で見えるメソッドは front_methods に書く",
+          "x-arata-unset": "メソッドを問わない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "pattern": "^[A-Z]{1,16}$"
+          },
+          "maxItems": 8
+        },
+        "front_methods": {
+          "description": "アプリの手前のログ (nginx・ALB・WAF) で見えるメソッド (例 [POST]。_method 付きのフォームの送信)。手前のソースを読む検査が methods に足して当てる。アプリのログを読む検査は使わない。同じパスの別の口の methods と重なると誤り",
+          "x-arata-unset": "手前のログでも methods だけに当てる",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "pattern": "^[A-Z]{1,16}$"
+          },
+          "maxItems": 8
+        },
+        "paths": {
+          "description": "パスの glob (全体一致。* は 1 区間か区間の一部、** は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
+          },
+          "maxItems": 20
+        },
+        "any_extension": {
+          "description": "最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。広げると見逃す側 (flow.request・flow.link・passed_exempt) と、パスだけを読む検査では使えない",
+          "x-arata-unset": "書いたパスだけに当てる",
+          "$ref": "#/$defs/flag"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "additionalProperties": false
+    },
     "EndpointDeniedSpike": {
       "type": [
         "object",
@@ -1317,15 +1404,22 @@
             "maximum": 499
           }
         },
-        "groups": {
-          "description": "入口の束 (name・paths (glob の全体一致)・methods)。8 つまで、パスは束ごとに 10 個まで。重なるパスは先に書いた束に入れる。空なら読まない。集計条件",
+        "endpoints": {
+          "description": "拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件",
           "x-arata-unset": "読まない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/DeniedGroup"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
           "maxItems": 8
         },
@@ -1571,15 +1665,22 @@
             }
           ]
         },
-        "group_overrides": {
-          "description": "束ごとの上書き (例 [{ group: signup, min_count: 1, severity: high }])。group は endpoint_denied_spike.groups の名前。min_count と severity の少なくとも 1 つ。普段の件数を数えて決める",
+        "endpoints": {
+          "description": "口ごとの上書き (例 [{ use: signup, min_count: 1, severity: high }])。use は endpoint_denied_spike.endpoints の行に書いた名前。min_count と severity の少なくとも 1 つ。普段の件数を数えてから書く",
           "x-arata-unset": "上書きしない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/ErrorGroupOverride"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/ErrorRow"
+              }
+            ]
           },
           "maxItems": 8
         },
@@ -1599,23 +1700,28 @@
       },
       "additionalProperties": false
     },
-    "ErrorGroupOverride": {
+    "ErrorRow": {
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "group": {
-          "description": "束の名前 (endpoint_denied_spike.groups の name)",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ],
-          "pattern": "^[a-z0-9_]{1,32}$"
+        "use": {
+          "description": "endpoint_denied_spike.endpoints の行に書いた名前 (口か束)",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
         },
         "min_count": {
-          "description": "この束の 60 分の窓の件数の下限。書いた束では平常帯の 1 の下支えを外す (平常帯が 0 なら、この件数だけで鳴る)",
+          "description": "この行の 60 分の窓の件数の下限。書いた行では平常帯の 1 の下支えを外す (平常帯が 0 なら、この件数だけで鳴る)",
           "x-arata-unset": "全体の min_count",
           "anyOf": [
             {
@@ -1628,7 +1734,7 @@
           ]
         },
         "severity": {
-          "description": "この束の窓の件数が条件を満たしたときの重大度 (medium・high)。送り元の数を問わない",
+          "description": "この行の窓の件数が条件を満たしたときの重大度 (medium・high)。送り元の数を問わない",
           "x-arata-unset": "件数だけなら medium、送り元の数も超えれば high",
           "anyOf": [
             {
@@ -1645,7 +1751,45 @@
         }
       },
       "required": [
-        "group"
+        "use"
+      ],
+      "additionalProperties": false
+    },
+    "ExemptRow": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "states": {
+          "description": "この入口を通してよい状態。user_inactive_access.states に書いたもの",
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "pattern": "^[a-z_]{1,32}$"
+          }
+        }
+      },
+      "required": [
+        "use",
+        "states"
       ],
       "additionalProperties": false
     },
@@ -2092,34 +2236,24 @@
         "null"
       ],
       "properties": {
-        "paths": {
-          "description": "sign-in の送信先。前方一致ではなく完全一致 (クエリ文字列は除いて比べる)。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件なので overrides では変えられない",
-          "default": [
-            "/users/sign_in",
-            "/login",
-            "/signin"
-          ],
+        "endpoints": {
+          "description": "sign-in の送信先の口 (endpoints: の名前。例 [login])。パスは glob でなく決まった文字で書いた口だけ (完全一致。クエリ文字列は除いて比べる)。メソッドの組は 1 つ。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件",
+          "x-arata-unset": "http_access を出すソースがあれば誤り (必須。既定のパスは持たない)",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "type": "string",
-            "pattern": "^/"
-          }
-        },
-        "methods": {
-          "description": "sign-in 試行とみなす HTTP メソッド",
-          "default": [
-            "POST"
-          ],
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/text"
-          }
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
+          },
+          "maxItems": 20
         },
         "failure_statuses": {
           "description": "失敗とみなすステータス (Devise の再表示は、生成された initializer の既定なら 422、古い initializer のままなら 200。arata help ai logs の「よく詰まる点」。成功は 302 / 303)",
@@ -2190,128 +2324,12 @@
         },
         "shared_min_count": {
           "description": "allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない",
-          "x-arata-unset": "checks: の min_count の 5 倍 (overrides の min_count には従わない)",
+          "x-arata-unset": "checks: の min_count の 5 倍",
           "type": [
             "number",
             "null"
           ],
           "minimum": 0
-        }
-      },
-      "additionalProperties": false
-    },
-    "LoginWAFEntry": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "method": {
-          "description": "HTTP メソッド 1 つ (大文字。例 POST)",
-          "x-arata-unset": "methods に書く (どちらかが必須)",
-          "anyOf": [
-            {
-              "type": [
-                "string",
-                "boolean"
-              ],
-              "pattern": "^[A-Z]{1,16}$"
-            },
-            {
-              "$ref": "#/$defs/unset_text"
-            }
-          ]
-        },
-        "methods": {
-          "description": "複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124)",
-          "x-arata-unset": "method に書く (どちらかが必須)",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": [
-              "string",
-              "boolean"
-            ],
-            "pattern": "^[A-Z]{1,16}$"
-          },
-          "maxItems": 5
-        },
-        "path": {
-          "description": "入口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない",
-          "type": "string",
-          "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
-        },
-        "any_extension": {
-          "description": "最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124)",
-          "x-arata-unset": "書いたパスだけに当てる",
-          "$ref": "#/$defs/flag"
-        },
-        "user_in_path": {
-          "description": "パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない)",
-          "x-arata-unset": "比べない",
-          "$ref": "#/$defs/flag"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    },
-    "LoginWAFPaths": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "account_update": {
-          "description": "メール・パスワード・名前などを同じ入口で変えるアカウントの更新の入口",
-          "x-arata-unset": "数えない",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/LoginWAFEntry"
-          },
-          "maxItems": 10
-        },
-        "account_change": {
-          "description": "振込の口座などの変更の入口 (high)",
-          "x-arata-unset": "数えない",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/LoginWAFEntry"
-          },
-          "maxItems": 10
-        },
-        "withdraw": {
-          "description": "退会の入口",
-          "x-arata-unset": "数えない",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/LoginWAFEntry"
-          },
-          "maxItems": 10
-        },
-        "email_confirm": {
-          "description": "メールの確かめのリンクの入口。アカウントの変更の後に来たときだけ印にする",
-          "x-arata-unset": "数えない",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/LoginWAFEntry"
-          },
-          "maxItems": 10
         }
       },
       "additionalProperties": false
@@ -2322,16 +2340,22 @@
         "null"
       ],
       "properties": {
-        "login_paths": {
-          "description": "ログインのパス (glob の全体一致・大小文字を問わない。例 [/login, /api/v1/sessions])。POST だけを数える",
+        "endpoints": {
+          "description": "ログインの口 (endpoints: の名前。例 [login])。WAF のログで見えるメソッドに POST がある口だけ。パスは大小文字を問わずに当て、POST だけを数える",
           "x-arata-unset": "判定しない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "type": "string",
-            "pattern": "^/[A-Za-z0-9/_.~%:@*-]{0,200}$"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
           "maxItems": 20
         },
@@ -2401,9 +2425,9 @@
           ]
         },
         "waf_paths": {
-          "description": "WAF のログで送り元ごとに数える入口 (種類ごとに [{ method か methods, path, any_extension, user_in_path }])。メソッドは WAF で見えるものを書く (画面のフォームを POST で送り _method で読み替えるアプリの更新は、アプリの行では PATCH でも WAF では POST)",
+          "description": "WAF のログで送り元ごとに数える口 (種類ごとに、口の名前か { use: 名前, user_in_path })。WAF のログで見えるメソッド (methods と front_methods) で当てる",
           "x-arata-unset": "数えない",
-          "$ref": "#/$defs/LoginWAFPaths"
+          "$ref": "#/$defs/LoginWAFUse"
         },
         "withdraw_min": {
           "description": "同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる)",
@@ -2420,7 +2444,7 @@
         },
         "account_update_severity": {
           "description": "アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)",
-          "x-arata-unset": "labels と login_paths を書いたら誤り (必須)",
+          "x-arata-unset": "labels と endpoints を書いたら誤り (必須)",
           "x-arata-template": "medium",
           "anyOf": [
             {
@@ -2449,6 +2473,122 @@
               "$ref": "#/$defs/unset_number"
             }
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LoginWAFRow": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "user_in_path": {
+          "description": "パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない)",
+          "x-arata-unset": "比べない",
+          "$ref": "#/$defs/flag"
+        }
+      },
+      "required": [
+        "use"
+      ],
+      "additionalProperties": false
+    },
+    "LoginWAFUse": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "account_update": {
+          "description": "メール・パスワード・名前などを同じ入口で変えるアカウントの更新の口",
+          "x-arata-unset": "数えない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/LoginWAFRow"
+              }
+            ]
+          },
+          "maxItems": 20
+        },
+        "account_change": {
+          "description": "振込の口座などの変更の口 (high)",
+          "x-arata-unset": "数えない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/LoginWAFRow"
+              }
+            ]
+          },
+          "maxItems": 20
+        },
+        "withdraw": {
+          "description": "退会の口",
+          "x-arata-unset": "数えない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/LoginWAFRow"
+              }
+            ]
+          },
+          "maxItems": 20
+        },
+        "email_confirm": {
+          "description": "メールの確かめのリンクの口。アカウントの変更の後に来たときだけ印にする",
+          "x-arata-unset": "数えない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/LoginWAFRow"
+              }
+            ]
+          },
+          "maxItems": 20
         }
       },
       "additionalProperties": false
@@ -2623,44 +2763,6 @@
       },
       "additionalProperties": false
     },
-    "PassedExempt": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "states": {
-          "description": "この入口を通してよい状態。user_inactive_access.states に書いたもの",
-          "type": "array",
-          "items": {
-            "type": [
-              "string",
-              "boolean"
-            ],
-            "pattern": "^[a-z_]{1,32}$"
-          }
-        },
-        "method": {
-          "description": "HTTP メソッド 1 つ (大文字。例 GET)",
-          "type": [
-            "string",
-            "boolean"
-          ],
-          "pattern": "^[A-Z]{1,16}$"
-        },
-        "path": {
-          "description": "入口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない",
-          "type": "string",
-          "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
-        }
-      },
-      "required": [
-        "states",
-        "method",
-        "path"
-      ],
-      "additionalProperties": false
-    },
     "PathIDs": {
       "type": [
         "object",
@@ -2794,7 +2896,7 @@
       ],
       "properties": {
         "paths": {
-          "description": "機密パスの接頭辞。集計条件なので overrides では変えられない",
+          "description": "機密パスの接頭辞。集計条件なので 周期ごとには変えられない",
           "default": [
             "/.env",
             "/.git/",
@@ -2961,10 +3063,6 @@
             "medium",
             "low"
           ]
-        },
-        "overrides": {
-          "description": "このプロファイルでだけ変える、チェックの判定のパラメータ。書いた項目だけが checks: の値に代わる (書かない項目は既定値でなく checks: の値)。集計条件 (sources・paths・statuses など) は変えられない",
-          "$ref": "#/$defs/Checks"
         }
       },
       "required": [
@@ -3546,40 +3644,61 @@
           }
         },
         "request": {
-          "description": "再設定の申し込みの入口。画面と API の両方を書く。methods と any_extension は書けない",
+          "description": "再設定の申し込みの口 (口か束の名前)。画面と API の両方を書く。any_extension の口は使えない",
           "x-arata-unset": "flow のほかの項目を書いたら誤り (必須)",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/Endpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
-          "maxItems": 10
+          "maxItems": 20
         },
         "link": {
-          "description": "メールのリンクを開く入口。methods と any_extension は書けない",
+          "description": "メールのリンクを開く口。any_extension の口は使えない",
           "x-arata-unset": "flow のほかの項目を書いたら誤り (必須)",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/Endpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
-          "maxItems": 10
+          "maxItems": 20
         },
         "update": {
-          "description": "新しいパスワードを送る入口",
+          "description": "新しいパスワードを送る口",
           "x-arata-unset": "flow のほかの項目を書いたら誤り (必須)",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/Endpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
-          "maxItems": 10
+          "maxItems": 20
         },
         "window": {
           "description": "再設定の成功の前に update を数える窓 (分の単位で 1m〜1h。例 15m)",
@@ -3959,28 +4078,24 @@
             "$ref": "#/$defs/text"
           }
         },
-        "paths": {
-          "description": "登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件",
+        "endpoints": {
+          "description": "登録の口 (endpoints: の名前。例 [signup])。メソッドの組は 1 つ。path_sources を書いたら必須。集計条件",
           "x-arata-unset": "path_sources を書いたら誤り (必須)",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "type": "string",
-            "pattern": "^/"
-          }
-        },
-        "methods": {
-          "description": "登録のメソッド。path_sources を書いたら必須。集計条件",
-          "x-arata-unset": "path_sources を書いたら誤り (必須)",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/text"
-          }
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
+          },
+          "maxItems": 20
         },
         "success_statuses": {
           "description": "登録の成功のステータス (アプリが登録の成功に返すもの)。path_sources を書いたら必須。集計条件",
@@ -4173,16 +4288,22 @@
             "$ref": "#/$defs/text"
           }
         },
-        "creation_paths": {
-          "description": "作成のパス (glob の全体一致・大小文字を問わない。* と ** と :id が使える。問い合わせは見ない)。POST だけを数える",
+        "endpoints": {
+          "description": "作成の口 (endpoints: の名前。例 [signup])。WAF のログで見えるメソッド (methods と front_methods) に POST がある口だけ。パスは大小文字を問わずに当て、POST だけを数える",
           "x-arata-unset": "sources を書いたら誤り (必須)",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "type": "string",
-            "pattern": "^/[A-Za-z0-9/_.~%:@*-]{0,200}$"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
           },
           "maxItems": 20
         }
@@ -4371,6 +4492,22 @@
             {
               "type": "string",
               "pattern": "^/[\\s\\S]*[^/]$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "method_view": {
+          "description": "ログに出るメソッドの見え方。front はアプリの手前のログ (_method 付きのフォームの送信が POST に見える)、app はアプリのログ (PUT・PATCH・DELETE に読み替えた後)。format が json・regex のソース用",
+          "x-arata-unset": "形式から決める (nginx_access・alb_access・wafv2 は front、request_lines は app)。json・regex は、front_methods を書いた口を当てる検査があれば誤り",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "front",
+                "app"
+              ]
             },
             {
               "$ref": "#/$defs/unset_text"
@@ -4818,6 +4955,32 @@
           }
         }
       },
+      "additionalProperties": false
+    },
+    "UseRow": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "use"
+      ],
       "additionalProperties": false
     },
     "UserDenied": {
@@ -5386,14 +5549,21 @@
           "$ref": "#/$defs/flag"
         },
         "passed_exempt": {
-          "description": "その状態の利用者にもアプリが通す入口 (サインアウト・版の確認など)。当たって通った要求は passed に数えない (例 [{ states: [suspended], method: GET, path: /api/app/version }])。path は glob (全体一致、問い合わせは見ない)。method は必須。10 まで。空なら除外しない。集計条件 (ADR 0105)",
+          "description": "その状態の利用者にもアプリが通す口 (サインアウト・版の確認など。例 [{ use: sign_out, states: [suspended] }])。当たって通った要求は passed に数えない。states は必須。any_extension の口と、メソッドを書かない口は使えない (広げると見逃す)。集計条件",
           "x-arata-unset": "どの入口も除外しない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/PassedExempt"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/ExemptRow"
+              }
+            ]
           },
           "maxItems": 10
         },
@@ -5714,14 +5884,21 @@
           ]
         },
         "waf_actions": {
-          "description": "WAF のログの入口の数で数える操作の種類 (例 [{ name: deletes, entries: [{ methods: [POST], path: '/admin/members/:id/close' }] }])。同じ時・同じ送り元の見張る利用者の数として数える。signup_waf.sources が要る。集計条件",
+          "description": "WAF のログの口の数で数える操作の種類 (口か束の名前か、{ use: 名前, max_total }。例 [exports, { use: member_delete, max_total: 5 }])。名前 (小文字と _ の 1〜32 字) が種類の名前になり、日の値の key と知らせに出て、users[].max_actions の key になる。WAF のログで見えるメソッドで当てる",
           "x-arata-unset": "数えない (クエリ signup_waf の文も変わらない)",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/UserWatchWAFAction"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/WatchActionRow"
+              }
+            ]
           },
           "maxItems": 10
         }
@@ -5769,44 +5946,6 @@
       "required": [
         "user",
         "max_requests"
-      ],
-      "additionalProperties": false
-    },
-    "UserWatchWAFAction": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "name": {
-          "description": "種類の名前 (小文字と _ の 1〜32 字。例 deletes)。日の値の key と知らせに出る。users[].max_actions の key",
-          "type": [
-            "string",
-            "boolean"
-          ],
-          "pattern": "^[a-z_]{1,32}$"
-        },
-        "entries": {
-          "description": "入口 ([{ method か methods, path, any_extension }]。login_waf_risk.waf_paths と同じ書き方)。メソッドは WAF で見えるものを書く (画面のフォームを POST で送り _method で読み替えるアプリの削除は、WAF では POST)",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Endpoint"
-          },
-          "maxItems": 10
-        },
-        "max_total": {
-          "description": "見張る利用者と結ばずに、1 時間のこの種類の全体の数 (WAF が通した要求) がこれを超えたら知らせる (0 なら 1 件でも)。見張る人以外のアカウントの乗っ取りも拾うため",
-          "x-arata-unset": "全体の数では知らせない",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0
-        }
-      },
-      "required": [
-        "name",
-        "entries"
       ],
       "additionalProperties": false
     },
@@ -5876,14 +6015,21 @@
       ],
       "properties": {
         "endpoints": {
-          "description": "止めてはいけない入口 (例 [{ name: payment-notify, method: POST, path: /webhooks/payment, severity: high }])。method か methods (同じパスへの別のメソッドは数えない)、path は glob の全体一致 (* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)、severity は medium・high (必ず書く)。集計条件",
+          "description": "止めてはいけない口の行 (例 [{ use: payment_notify, severity: high }])。severity (medium・high) は必須で、上げも下げもしない。名前が報告の Key と時の値の key に出る。WAF のログで見えるメソッドで当てる",
           "x-arata-unset": "入口を見ない",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/WAFCollateralEndpoint"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/CollateralRow"
+              }
+            ]
           },
           "maxItems": 30
         },
@@ -5918,75 +6064,6 @@
           "$ref": "#/$defs/WAFCollateralSession"
         }
       },
-      "additionalProperties": false
-    },
-    "WAFCollateralEndpoint": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "name": {
-          "description": "入口の名前 (報告の Key と時の値の key に出る。1〜64 文字の英数字・_・-)",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ],
-          "pattern": "^[0-9A-Za-z_-]{1,64}$"
-        },
-        "method": {
-          "description": "HTTP メソッド 1 つ (大文字。例 POST)",
-          "x-arata-unset": "methods に書く (どちらかが必須)",
-          "anyOf": [
-            {
-              "type": [
-                "string",
-                "boolean"
-              ],
-              "pattern": "^[A-Z]{1,16}$"
-            },
-            {
-              "$ref": "#/$defs/unset_text"
-            }
-          ]
-        },
-        "methods": {
-          "description": "複数の HTTP メソッド (例 [GET, HEAD])。method と一緒には書けない",
-          "x-arata-unset": "method に書く (どちらかが必須)",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": [
-              "string",
-              "boolean"
-            ],
-            "pattern": "^[A-Z]{1,16}$"
-          },
-          "maxItems": 5
-        },
-        "path": {
-          "description": "入口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)。問い合わせ (? から後ろ) は見ない",
-          "type": "string",
-          "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
-        },
-        "severity": {
-          "description": "報告の重大度 (medium・high)。上げも下げもしない",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ],
-          "minLength": 1
-        }
-      },
-      "required": [
-        "name",
-        "path",
-        "severity"
-      ],
       "additionalProperties": false
     },
     "WAFCollateralLabel": {
@@ -6319,7 +6396,7 @@
       ],
       "properties": {
         "top_paths": {
-          "description": "wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので overrides では変えられない",
+          "description": "wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので 周期ごとには変えられない",
           "default": 50,
           "anyOf": [
             {
@@ -6716,6 +6793,41 @@
       ],
       "additionalProperties": false
     },
+    "WatchActionRow": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前。種類の名前になる (小文字と _ の 1〜32 字)",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "max_total": {
+          "description": "見張る利用者と結ばずに、1 時間のこの種類の全体の数 (WAF が通した要求) がこれを超えたら知らせる (0 なら 1 件でも)",
+          "x-arata-unset": "全体の数では知らせない",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "use"
+      ],
+      "additionalProperties": false
+    },
     "WriteRepeat": {
       "type": [
         "object",
@@ -6786,7 +6898,7 @@
           ]
         },
         "min_baseline_days": {
-          "description": "平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は overrides に min_subjects を書いた口だけ判定する",
+          "description": "平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は endpoints の行に min_subjects を書いた口だけ判定する",
           "default": 7,
           "type": [
             "integer",
@@ -6864,48 +6976,47 @@
             }
           ]
         },
-        "overrides": {
-          "description": "口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う",
+        "endpoints": {
+          "description": "既定と違う扱いの口の行 (例 [{ use: payment_notify, exclude: true }, { use: card_register, min_count: 30, high_count: 100 }])。上から最初に当たった 1 行を使う (全部に当たる口は最後に書く)。どの行にも当たらない口は、検査の既定の線で見る。パスは finding の endpoint の形 (ID は :id) に当てる。アプリのログのメソッド (methods) で当て、front_methods は使わない",
           "x-arata-unset": "どの口も同じ線で見る",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/WriteRepeatOverride"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/WriteRow"
+              }
+            ]
           },
           "maxItems": 50
         }
       },
       "additionalProperties": false
     },
-    "WriteRepeatOverride": {
+    "WriteRow": {
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "path": {
-          "description": "口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい)。どの口にも当たりえない区間 (数字だけ、口では :id や :x になる値) は誤り",
-          "type": "string",
-          "pattern": "^/[A-Za-z0-9/_.~%:@*-]{0,200}$"
-        },
-        "methods": {
-          "description": "口のメソッド (POST・PUT・PATCH・DELETE)",
-          "x-arata-unset": "メソッドを問わない",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string",
-            "enum": [
-              "POST",
-              "PUT",
-              "PATCH",
-              "DELETE"
-            ]
-          }
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前。並びでも束でも、当たる口に同じ扱いをする (日の値の鍵は、ログから作った口のまま)",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
         },
         "exclude": {
           "description": "この口を判定しない (日の値には残る)。線の上書きと一緒には書けない",
@@ -6941,7 +7052,7 @@
         }
       },
       "required": [
-        "path"
+        "use"
       ],
       "additionalProperties": false
     },

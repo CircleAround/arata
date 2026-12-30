@@ -15,7 +15,7 @@ import (
 
 const wafSignupProfiles = signupProfiles + `  signup_waf:
     sources: [waf]
-    creation_paths: [/users]
+    endpoints: [signup]
 `
 
 func signupWAFQueryCount(h *harness) int {

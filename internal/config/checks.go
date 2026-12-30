@@ -120,23 +120,25 @@ type OIDCAssumeRole struct {
 // LoginBruteforce は login_bruteforce の設定。
 type LoginBruteforce struct {
 	// Paths は sign-in の送信先パス (完全一致。クエリ文字列は除いて比較する)。
-	Paths []string `yaml:"paths" default:"@DefaultSignInPaths" pattern:"^/" desc:"sign-in の送信先。前方一致ではなく完全一致 (クエリ文字列は除いて比べる)。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件なので overrides では変えられない"`
+	Paths []string `yaml:"-"`
+	// Use は sign-in の口 (ADR 0153)。読み込みが Paths と Methods に開く。
+	Use []UseRow `yaml:"endpoints" unset:"http_access を出すソースがあれば誤り (必須。既定のパスは持たない)" maxItems:"@MaxSimpleRows" desc:"sign-in の送信先の口 (endpoints: の名前。例 [login])。パスは glob でなく決まった文字で書いた口だけ (完全一致。クエリ文字列は除いて比べる)。メソッドの組は 1 つ。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件"`
 	// Methods は sign-in 試行とみなす HTTP メソッド。
-	Methods []string `yaml:"methods" default:"@DefaultSignInMethods" desc:"sign-in 試行とみなす HTTP メソッド"`
+	Methods []string `yaml:"-"`
 	// FailureStatuses は失敗とみなすステータス (Devise の再表示は、生成された initializer の既定なら 422、古い initializer のままなら 200。arata help ai logs の「よく詰まる点」。成功は 302 / 303)。
 	FailureStatuses []int    `yaml:"failure_statuses" default:"@DefaultSignInFailures" desc:"失敗とみなすステータス (Devise の再表示は、生成された initializer の既定なら 422、古い initializer のままなら 200。arata help ai logs の「よく詰まる点」。成功は 302 / 303)"`
 	Baseline        Baseline `yaml:",inline" desc.baseline_days:"平常帯 = その IP 自身の直近 baseline_days 日の中央値 × factor" desc.factor:"平常帯の倍率" default.min_count:"20" desc.min_count:"平常帯の下限 (中央値 0 の IP もこの件数までは鳴らさない)" desc.min_baseline_days:"「初出」判定に要る、データのある過去日数 (導入直後に全部が初出になるのを防ぐ)"`
 	// TopIPMinCount は「その日の Top IP が過去に無い」を報告する件数の下限。
 	TopIPMinCount float64 `yaml:"top_ip_min_count" default:"5" desc:"その日の最多 IP が初出なら、この件数以上で報告"`
 	// SharedMinCount は、allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。ADR 0094 の 1 節)。
-	// 決定: 書かなければ min_count の 5 倍 (全体の checks: の値で決める。overrides の min_count には追従しない。arata profiles と config init --diff に出る)。
-	SharedMinCount float64 `yaml:"shared_min_count" unset:"checks: の min_count の 5 倍 (overrides の min_count には従わない)" minimum:"0" desc:"allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない"`
+	// 決定: 書かなければ min_count の 5 倍 (checks: の値で決める。arata profiles と config init --diff に出る)。
+	SharedMinCount float64 `yaml:"shared_min_count" unset:"checks: の min_count の 5 倍" minimum:"0" desc:"allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない"`
 }
 
 // ProbePaths は probe_paths の設定。
 type ProbePaths struct {
 	// Paths は機密パスの接頭辞 (/.env, /.git/ など)。
-	Paths []string `yaml:"paths" default:"@DefaultProbePathPrefix" pattern:"^/" desc:"機密パスの接頭辞。集計条件なので overrides では変えられない"`
+	Paths []string `yaml:"paths" default:"@DefaultProbePathPrefix" pattern:"^/" desc:"機密パスの接頭辞。集計条件なので 周期ごとには変えられない"`
 	// ExcludePaths は対象から外す接頭辞 (正規の管理画面など)。
 	ExcludePaths  []string `yaml:"exclude_paths" unset:"何も外さない" pattern:"^/" desc:"対象から外す接頭辞 (正規の管理画面など)"`
 	Statuses      []int    `yaml:"statuses" default:"@DefaultProbeStatuses" desc:"探索とみなすステータス"`
@@ -156,12 +158,12 @@ type WAFBlockTrend struct {
 	MinBaselineDays int     `yaml:"min_baseline_days" default:"7" desc:"「初出」判定に要る過去日数"`
 }
 
-// WAFReview は waf_review の設定 (ADR 0023)。前半は wafv2 の日次集計の条件 (集計条件なので overrides では変えられない)、後半は判定の閾値。
+// WAFReview は waf_review の設定 (ADR 0023)。前半は wafv2 の日次集計の条件 (集計条件なので 周期ごとには変えられない)、後半は判定の閾値。
 //
 // 決定: 候補は「人が本番の WAF を変える」判断材料になるので、閾値は「迷ったら提案しない」側に置く。
 type WAFReview struct {
 	// TopPaths は waf_block_path / waf_allow_probe を日ごとに残す正規化パスの数 (件数の多い順)。集計条件。
-	TopPaths int `yaml:"top_paths" default:"50" minimum:"1" desc:"wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので overrides では変えられない"`
+	TopPaths int `yaml:"top_paths" default:"50" minimum:"1" desc:"wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので 周期ごとには変えられない"`
 	// RatePathGroups は 1 IP あたりの件数 (waf_ip_rate) を分けて測るパスの接頭辞。どれにも当たらなければ「その他」(*)。集計条件。
 	RatePathGroups []string `yaml:"rate_path_groups" default:"@DefaultRatePathGroups" pattern:"^/" desc:"1 IP あたりの件数を分けて測るパスの接頭辞 (どれにも当たらなければ「その他」)。集計条件"`
 	// TrustedCIDRs は監視・開発会社などの正規の送信元。wafv2 の新しい集計 (パス・カウント・レート) と候補から外す。集計条件。
@@ -208,8 +210,8 @@ var DefaultRatePathGroups = []string{"/login", "/api/"}
 // 平常帯は Baseline と同じ形 (主体自身の直近 baseline_days 日の日次値の中央値 × factor)。min_count は量の条件の下限。
 // min_baseline_days は平常帯を使うのに要る、データのある過去日数 (それ未満なら平常帯を 0 とみなし絶対の閾値だけで判定する)。
 type AccessDenied struct {
-	// ErrorCodes は拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。
-	ErrorCodes []string `yaml:"error_codes" default:"@DefaultDeniedErrorCodes" desc:"拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる"`
+	// ErrorCodes は拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので 周期ごとには変えられない。
+	ErrorCodes []string `yaml:"error_codes" default:"@DefaultDeniedErrorCodes" desc:"拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので 周期ごとには変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる"`
 	// MinDistinctAPIs は拒否された API (eventSource:eventName) の種類がこれ以上で報告する (medium)。
 	MinDistinctAPIs int `yaml:"min_distinct_apis" default:"5" minimum:"1" desc:"拒否された API の種類がこれ以上 (かつ平常帯超え) で報告 (medium)"`
 	// HighDistinctAPIs は種類がこれ以上で high。
@@ -329,7 +331,7 @@ type UnusedRegionActivity struct {
 }
 
 // CostAnomaly は cost_anomaly (AWS Cost Anomaly Detection の異常) の設定 (ADR 0032)。
-// lookback_days と min_impact_usd は GetAnomalies の問い合わせの条件 (overrides では変えられない)。
+// lookback_days と min_impact_usd は GetAnomalies の問い合わせの条件 (周期ごとには変えられない)。
 // 決定: 重大度は固定の金額ではなく予想に対する増加の割合で決める (同じ 100 USD でも月 50 USD の環境と月 5 万 USD の環境では意味が違う)。
 // 金額は小さすぎる異常 (1 USD → 5 USD で +400%) を除く下限にだけ使う。
 type CostAnomaly struct {
@@ -393,10 +395,14 @@ func (c CostAnomaly) validate() error {
 }
 
 // EndpointAbuse は endpoint_abuse の設定 (ADR 0030)。endpoints / window / follow_ups / exclude_paths は日次集計の条件
-// (overrides では変えられない)。既定は endpoints が空 = 何もしない (Logs Insights も流さない)。
+// (周期ごとには変えられない)。既定は endpoints が空 = 何もしない (Logs Insights も流さない)。
 type EndpointAbuse struct {
 	// Endpoints は見る画面。名前ごとに集計する。
-	Endpoints []AbuseEndpoint `yaml:"endpoints" unset:"何もしない (Logs Insights も流さない)" desc:"見る画面 (例 [{ name: signup, paths: [/signup], methods: [POST] }])。空なら何もしない。paths は glob (* は 1 区間、** は 0 区間以上、:id は数字か UUID)。sources: [<ソース ID>] で数えるソースを選ぶ (http_access のみ)。集計条件"`
+	Endpoints []AbuseEndpoint `yaml:"-" unset:"何もしない (Logs Insights も流さない)" desc:"見る画面 (例 [{ name: signup, paths: [/signup], methods: [POST] }])。空なら何もしない。paths は glob (* は 1 区間、** は 0 区間以上、:id は数字か UUID)。sources: [<ソース ID>] で数えるソースを選ぶ (http_access のみ)。集計条件"`
+	// Use は見る口の行 (ADR 0153)。読み込みが Endpoints に開く。
+	Use []AbuseRow `yaml:"endpoints" unset:"何もしない (Logs Insights も流さない)" maxItems:"@MaxAbuseRows" desc:"見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は、上から最初に当たった 1 行だけに数える (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。行に出した名前の平常帯は 0 から貯まる。集計条件"`
+	// Sources は数える cloudwatch-logs のソース (検査に 1 つ。ADR 0153)。
+	Sources []string `yaml:"sources" unset:"http_access を出すソース全部" desc:"数えるソースの id。複数のソースが同じ口を数えると件数が重なる。集計条件"`
 	// Window は集計の時間幅 (1m 以上 1h 以下、1 日を割り切る分単位。例 10m)。
 	Window string `yaml:"window" default:"10m" pattern:"@duration" desc:"集計の時間幅 (1 日を割り切る 1m〜1h)。集計条件"`
 	// BaselineDays は平常帯 (過去の時間幅ごとの値の p99) に使う過去の日数。
@@ -430,7 +436,15 @@ type AbuseEndpoint struct {
 	Statuses []int `yaml:"statuses" unset:"すべてのステータス" desc:"数えるステータス"`
 	// Sources は数える cloudwatch-logs のソース ID (空なら http_access を出す全部)。複数のソースが同じ画面を数えると件数が重なる。
 	Sources []string `yaml:"sources" unset:"http_access を出すソース全部" desc:"数えるソースの id。複数のソースが同じ画面を数えると件数が重なる"`
+	// MinCount・MinDistinctIPs は、この画面の線 (書かなければ検査の値。ADR 0153)。
+	MinCount       *float64 `yaml:"min_count" unset:"endpoint_abuse.min_count" desc:"この画面の件数の下限"`
+	MinDistinctIPs *float64 `yaml:"min_distinct_ips" unset:"endpoint_abuse.min_distinct_ips" desc:"この画面の異なり IP 数の下限"`
+	// Parts は、メソッドの組の違う口や any_extension の口を入れた行の、部分の並び (ADR 0153 の 5 節)。あるときは Paths・Methods を使わない。
+	Parts []PathPart `yaml:"-"`
 }
+
+// PathParts は画面の部分の並び (メソッドの組・拡張子の扱いごとのパスの一覧)。
+func (ep AbuseEndpoint) PathParts() []PathPart { return pathParts(ep.Paths, ep.Methods, ep.Parts) }
 
 // UAConcentration は同じ User-Agent の広がりの条件。
 type UAConcentration struct {
@@ -446,6 +460,23 @@ type FollowUp struct {
 	Within string `yaml:"within" default:"30m" pattern:"@duration" desc:"from の後 to に来るまでの長さの上限 (1m〜24h)"`
 	// MinIPs は連鎖した異なり IP 数の下限 (既定 5)。
 	MinIPs float64 `yaml:"min_ips" default:"5" minimum:"1" desc:"連鎖した異なり IP 数の下限"`
+}
+
+// LinesOf は、画面 name の行に書いた線 (min_count・min_distinct_ips) を重ねた設定 (ADR 0153)。書いていない線は検査の値のまま。
+func (e EndpointAbuse) LinesOf(name string) EndpointAbuse {
+	for _, ep := range e.Endpoints {
+		if ep.Name != name {
+			continue
+		}
+		if ep.MinCount != nil {
+			e.MinCount = *ep.MinCount
+		}
+		if ep.MinDistinctIPs != nil {
+			e.MinDistinctIPs = *ep.MinDistinctIPs
+		}
+		break
+	}
+	return e
 }
 
 // WindowDuration は Window の期間 (検証済みの前提。解釈できなければ 0)。
@@ -503,17 +534,19 @@ func (e EndpointAbuse) validate() error {
 			return fmt.Errorf("endpoints: duplicate name %q", ep.Name)
 		}
 		names[ep.Name] = true
-		if len(ep.Paths) == 0 {
-			return fmt.Errorf("endpoints: %s: paths is required", ep.Name)
-		}
-		for _, p := range ep.Paths {
-			if len(p) == 0 || p[0] != '/' {
-				return fmt.Errorf("endpoints: %s: path %q must start with /", ep.Name, p)
+		for _, part := range ep.PathParts() {
+			if len(part.Paths) == 0 {
+				return fmt.Errorf("endpoints: %s: paths is required", ep.Name)
 			}
-		}
-		for _, m := range ep.Methods {
-			if m == "" {
-				return fmt.Errorf("endpoints: %s: methods must not contain an empty string", ep.Name)
+			for _, p := range part.Paths {
+				if len(p) == 0 || p[0] != '/' {
+					return fmt.Errorf("endpoints: %s: path %q must start with /", ep.Name, p)
+				}
+			}
+			for _, m := range part.Methods {
+				if m == "" {
+					return fmt.Errorf("endpoints: %s: methods must not contain an empty string", ep.Name)
+				}
 			}
 		}
 	}
@@ -545,8 +578,6 @@ var DefaultDeniedErrorCodes = []string{"AccessDenied", "AccessDeniedException", 
 
 // 既定値。
 var (
-	DefaultSignInPaths     = []string{"/users/sign_in", "/login", "/signin"}
-	DefaultSignInMethods   = []string{"POST"}
 	DefaultSignInFailures  = []int{401, 403, 422}
 	DefaultProbePathPrefix = []string{"/.env", "/.git/", "/.aws/", "/.ssh/", "/wp-login.php", "/wp-admin", "/xmlrpc.php", "/phpmyadmin", "/pma", "/server-status", "/actuator", "/config.json", "/backup", "/.DS_Store"}
 	DefaultProbeStatuses   = []int{403, 404}
@@ -588,12 +619,7 @@ func (c *Checks) applyDefaults() {
 	c.WAFCollateral.applyDefaults()
 	c.AccountSuspension.applyDefaults()
 	lb := &c.LoginBruteforce
-	if len(lb.Paths) == 0 {
-		lb.Paths = DefaultSignInPaths
-	}
-	if len(lb.Methods) == 0 {
-		lb.Methods = DefaultSignInMethods
-	}
+	// 決定 (ADR 0153): sign-in のパスとメソッドに既定は無い (ADR 0014)。書かなければ sign-in を数えず、login_bruteforce は判定しない
 	if len(lb.FailureStatuses) == 0 {
 		lb.FailureStatuses = DefaultSignInFailures
 	}

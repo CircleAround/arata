@@ -229,7 +229,7 @@ func TestDryRunLock(t *testing.T) {
 
 // レポートの coverage に、見た範囲が定時の実行より狭いことと、日次集計を使うチェックが評価しなかった日を注記する。
 func TestDryRunCoverageNotes(t *testing.T) {
-	h := newHarnessWith(t, nginxSource, "")
+	h := newHarnessWith(t, nginxSource, loginEndpoint)
 	h.logs.On("as lines_total", linesRows("2026-10-22", 1000, 950))
 	h.now = day0
 	h.scheduled(t, "daily")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -136,6 +137,9 @@ func TestConfigCheckHelpSecretsAccess(t *testing.T) {
 func TestConfigCheckIdleChecks(t *testing.T) {
 	c := newCLI(t)
 	c.offline()
+	// sign-in の口は書く (書かなければ、理由は口が無いことになる。ADR 0153)。ここで見るのは、口はあるが読むソースが無いときの理由
+	b, _ := os.ReadFile(c.cfg)
+	c.writeConfig(string(b) + "endpoints:\n  login: [{ methods: [POST], paths: [/users/sign_in] }]\nchecks:\n  login_bruteforce:\n    endpoints: [login]\n")
 	out := c.checkJSON(0)
 	got := map[string]configCheckRow{}
 	for _, r := range out.Rows {
@@ -240,7 +244,11 @@ profiles:
   weekly:
     window: 7d
     checks: [log_hygiene]
+endpoints:
+  login: [{ methods: [POST], paths: [/users/sign_in] }]
 checks:
+  login_bruteforce:
+    endpoints: [login]
   log_hygiene:
     sources: [app]
     kinds: [secret_aws_access_key]

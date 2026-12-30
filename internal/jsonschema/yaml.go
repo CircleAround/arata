@@ -425,6 +425,9 @@ func (g *generator) yamlType(t reflect.Type, l limits) (*schema, error) {
 		} else if seen != t {
 			return nil, fmt.Errorf("two types are named %s (%s and %s)", name, seen, t)
 		}
+		if g.o.TextOr[t] {
+			return &schema{AnyOf: []*schema{{Type: "string"}, {Ref: "#/$defs/" + name}}}, nil
+		}
 		return &schema{Ref: "#/$defs/" + name}, nil
 	}
 	return nil, fmt.Errorf("%s (%s) is not supported", t, t.Kind())

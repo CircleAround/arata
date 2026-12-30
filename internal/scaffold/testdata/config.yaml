@@ -270,8 +270,6 @@ profiles:
       - account_suspension_open  # 解除されないまま open_days を過ぎた凍結が、種類ごとの max_open を超えた (state 型。low、罠の凍結 system は medium)。設定は account_suspension を読む (ADR 0106)
       - source_volume_drop       # cloudwatch-logs のソースの日の行の数が、同じ曜日と直近の中央値の小さいほうから大きく減った日 (ログの停止・形の変更・権限の外れ)。止まったは high、大きな減りは medium。rise_ratio を書けば急増も medium (ADR 0138)。sources が要る。ログを引かず、ほかのチェックの収集が残した日の値を読む (ADR 0109)
     # records: [http_user]                       # チェックが要らなくてもこの run で引く記録の種類。yields: http_user のソースの日次の集計を貯める (ADR 0075)
-    # overrides:                                 # このプロファイルでだけ判定のパラメータを変える (書かなければ checks: の値)
-    #   login_bruteforce: { min_count: 50 }      # 集計条件 (paths / methods / statuses など) は変えられない
   weekly:                                        # 設定不備・衛生状態の差分
     window: 7d
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
@@ -284,11 +282,23 @@ profiles:
       - waf_review               # WAF の修正提案の候補を report.json の proposals に (正規の画面での大量 BLOCK は low の finding にも)
       - log_hygiene              # アプリのログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。sources と kinds が空なら何も読まない (high / medium / low)
 
+# 名前付きの口 (ADR 0153)。アプリの口 (メソッドとパス) は、ここに名前を付けて 1 回だけ書き、checks: の検査は名前で引く。
+# 口は、扱いを変えうる一番細かい単位で分ける (Web とアプリの口は分ける)。線・重大度・除外は、検査の行 ({ use: 名前, … }) に書く。
+# どの検査からも使われない口は誤りになる。効いている値は arata config show endpoints で見られる。
+endpoints:
+  login: [{ methods: [POST], paths: [/users/sign_in, /login, /signin] }] # sign-in の送信先 (login_bruteforce が数える)。完全一致なので、実際のパスに合わせる
+  # signup: [{ methods: [POST], paths: [/users] }] # methods はアプリのログに出るメソッド。書かなければメソッドを問わない
+  # profile_update: [{ methods: [PUT, PATCH], front_methods: [POST], paths: ['/users/:id'], any_extension: true }] # Rails のフォームの更新・削除は、手前のログ (nginx・ALB・WAF) では POST に見える。手前で見えるメソッドは front_methods に書く
+  # password_reset_web: [{ methods: [POST], paths: [/password] }] # paths は glob の全体一致 (* は 1 区間か区間の一部、** は 0 区間以上、:id は数字か UUID)
+  # password_reset_app: [{ methods: [POST], paths: [/api/app/password] }]
+# 束: 口の名前の一覧。検査の行に束の名前を書くと、束の口をまとめて 1 つとして数える。
+# endpoint_groups:
+#   password_reset: [password_reset_web, password_reset_app]
+
 # チェックのパラメータ (すべてのプロファイルに効く)。下の値はこの版の既定値。
 checks:
   login_bruteforce:
-    paths: [/users/sign_in, /login, /signin]     # sign-in の送信先。前方一致ではなく完全一致 (クエリ文字列は除いて比べる)。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件なので overrides では変えられない
-    methods: [POST]                              # sign-in 試行とみなす HTTP メソッド
+    endpoints: [login]                           # sign-in の送信先の口 (endpoints: の名前。例 [login])。パスは glob でなく決まった文字で書いた口だけ (完全一致。クエリ文字列は除いて比べる)。メソッドの組は 1 つ。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件
     failure_statuses: [401, 403, 422]            # 失敗とみなすステータス (Devise の再表示は、生成された initializer の既定なら 422、古い initializer のままなら 200。arata help ai logs の「よく詰まる点」。成功は 302 / 303)
     baseline_days: 14                            # 平常帯 = その IP 自身の直近 baseline_days 日の中央値 × factor
     factor: 3                                    # 平常帯の倍率
@@ -297,7 +307,7 @@ checks:
     top_ip_min_count: 5                          # その日の最多 IP が初出なら、この件数以上で報告
     shared_min_count: 100                        # allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない
   probe_paths:
-    paths: [/.env, /.git/, /.aws/, /.ssh/, /wp-login.php, /wp-admin, /xmlrpc.php, /phpmyadmin, /pma, /server-status, /actuator, /config.json, /backup, /.DS_Store] # 機密パスの接頭辞。集計条件なので overrides では変えられない
+    paths: [/.env, /.git/, /.aws/, /.ssh/, /wp-login.php, /wp-admin, /xmlrpc.php, /phpmyadmin, /pma, /server-status, /actuator, /config.json, /backup, /.DS_Store] # 機密パスの接頭辞。集計条件なので 周期ごとには変えられない
     exclude_paths: []                            # 対象から外す接頭辞 (正規の管理画面など)
     statuses: [403, 404]                         # 探索とみなすステータス
     baseline_days: 14                            # 平常帯の日数
@@ -312,7 +322,7 @@ checks:
     baseline_days: 14                            # 過去と比べる日数
     min_baseline_days: 7                         # 「初出」判定に要る過去日数
   waf_review:
-    top_paths: 50                                # wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので overrides では変えられない
+    top_paths: 50                                # wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので 周期ごとには変えられない
     rate_path_groups: [/login, /api/]            # 1 IP あたりの件数を分けて測るパスの接頭辞 (どれにも当たらなければ「その他」)。集計条件
     trusted_cidrs: []                            # 監視・開発会社などの正規の送信元 (例 [203.0.113.0/24])。wafv2 の新しい集計と候補から外す。集計条件
     expected_high_rate_paths: []                 # リクエストが多いのが仕様のパスの接頭辞 (決済など)。レート制限の候補から外す (observation には残る)
@@ -332,7 +342,7 @@ checks:
     challenge_solve_ratio: 0.5                   # 同じ提案に要る、解かれた割合 (解いた IP / 出した IP) の下限。高い = 人が解いている
     challenge_top_rules: 10                      # Challenge / CAPTCHA の状況 (challenge_impact) を毎回載せるルールの数
   access_denied:
-    error_codes: [AccessDenied, AccessDeniedException, UnauthorizedOperation, Client.UnauthorizedOperation] # 拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる
+    error_codes: [AccessDenied, AccessDeniedException, UnauthorizedOperation, Client.UnauthorizedOperation] # 拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので 周期ごとには変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる
     min_distinct_apis: 5                         # 拒否された API の種類がこれ以上 (かつ平常帯超え) で報告 (medium)
     high_distinct_apis: 20                       # 種類がこれ以上なら high (列挙ツールは数十種類を叩く)
     baseline_days: 14                            # 平常帯 = その主体自身の直近 baseline_days 日の中央値 × factor (件数・種類それぞれ)
@@ -369,7 +379,8 @@ checks:
     min_baseline_days: 7                         # 回数の判定に要る、CloudTrail を収集し終えた過去日数 (導入直後は回数を判定しない。既知リストとの比較は導入直後からする)
     medium_ratio: 3                              # 回数が平常帯のしきい値のこの倍を超えたら medium (超えただけなら low)
   endpoint_abuse:
-    endpoints: []                                # 見る画面 (例 [{ name: signup, paths: [/signup], methods: [POST] }])。空なら何もしない。paths は glob (* は 1 区間、** は 0 区間以上、:id は数字か UUID)。sources: [<ソース ID>] で数えるソースを選ぶ (http_access のみ)。集計条件
+    endpoints: []                                # 見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は、上から最初に当たった 1 行だけに数える (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。行に出した名前の平常帯は 0 から貯まる。集計条件
+    sources: []                                  # 数えるソースの id。複数のソースが同じ口を数えると件数が重なる。集計条件
     window: 10m                                  # 集計の時間幅 (1 日を割り切る 1m〜1h)。集計条件
     baseline_days: 14                            # 平常帯 = 過去 baseline_days 日の全部の時間幅の p99
     min_baseline_days: 7                         # 平常帯を使うのに要る、ログを収集した過去日数 (足りない間は min_* の絶対の閾値だけで判定)
@@ -438,8 +449,7 @@ checks:
   signup_burst:
     sources: []                                  # 登録の成功を signup の行 (request.signup) で数えるソースの id (作った ID の異なりで数える。path_sources と同じソースは書けない)。集計条件
     path_sources: []                             # 登録の成功をパス・メソッド・ステータスで数えるソースの id (http_access で ip・path・method・status を取り出すもの)。空なら読まない。集計条件
-    paths: []                                    # 登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件
-    methods: []                                  # 登録のメソッド。path_sources を書いたら必須。集計条件
+    endpoints: []                                # 登録の口 (endpoints: の名前。例 [signup])。メソッドの組は 1 つ。path_sources を書いたら必須。集計条件
     success_statuses: []                         # 登録の成功のステータス (アプリが登録の成功に返すもの)。path_sources を書いたら必須。集計条件
     window: 10m                                  # 数える窓 (分の単位、1m〜1h。1 分の箱をずらして数える)。集計条件
     min_count: 3                                 # 窓の中の登録の成功の下限 (仮の値。平常帯は持たない)
@@ -457,7 +467,7 @@ checks:
   endpoint_denied_spike:
     sources: []                                  # 入口の束ごとの拒否を数えるソースの id (http_access で ip・path・method・status を取り出すもの。束ごとに 1 つのソースを勧める)。空なら読まない。集計条件
     statuses: [400, 401, 403, 422]               # 数える拒否のステータス (400〜499。404 と 429 は書けない。alb_access はターゲットのステータスで数える)。集計条件
-    groups: []                                   # 入口の束 (name・paths (glob の全体一致)・methods)。8 つまで、パスは束ごとに 10 個まで。重なるパスは先に書いた束に入れる。空なら読まない。集計条件
+    endpoints: []                                # 拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件
     baseline_days: 14                            # 平常帯 (同じ UTC の時の最大) に使う過去の日数。超えた印を作り直すのに 2 倍の日を読む (retention.metrics は 2 × baseline_days + 2 日以上)
     min_baseline_days: 7                         # 判定に要る、クエリ B を読んだ過去の日数
     min_count: 30                                # 60 分の窓の件数の下限 (これと平常帯の band_factor 倍の両方以上で medium)
@@ -478,7 +488,7 @@ checks:
     min_day_count: 100                           # 日の件数の下限 (これ以上かつ平常の日の中央値の day_factor 倍を超えたら medium)
     day_factor: 2                                # 平常の日の件数の中央値に掛ける倍率
     new_status_min_count: 5                      # 新しい種類 (平常帯の日に 1 度も出ていない 5xx のステータス) の、60 分の窓の件数の下限 (medium)
-    group_overrides: []                          # 束ごとの上書き (例 [{ group: signup, min_count: 1, severity: high }])。group は endpoint_denied_spike.groups の名前。min_count と severity の少なくとも 1 つ。普段の件数を数えて決める
+    endpoints: []                                # 口ごとの上書き (例 [{ use: signup, min_count: 1, severity: high }])。use は endpoint_denied_spike.endpoints の行に書いた名前。min_count と severity の少なくとも 1 つ。普段の件数を数えてから書く
     merge_min_groups: 3                          # 同じソースの同じ 60 分の窓で、これ以上の束が超えたら 1 つの finding にまとめる
   user_inactive_access:
     sources: []                                  # 有効でない利用者の要求を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件
@@ -492,7 +502,7 @@ checks:
     relay_ranges: true                           # 中継の出口 (ip_ranges の icloud_relay) を、怪しい送り元 (印 X) の ip_list・cloud の理由にしない (共有の出口。外した理由は data の relay に残す)。中継の一覧が無ければ何もしない
     strong_ip_reasons: [waf_block, probe]        # suspect_ip_reasons のうち強い X にする理由 (攻撃の一覧の送り元。中継・共有の送り元なら弱い)。ほかの理由は弱い X。R と強い印 1 つ、または弱い印 2 つで high、弱い印 1 つは medium (ADR 0107)
     anonymous: true                              # 匿名のネットワークの出口 (ip_ranges の tor_exit) を強い X にする。false なら弱い X。一覧が無ければ使わない (coverage に出す)
-    passed_exempt: []                            # その状態の利用者にもアプリが通す入口 (サインアウト・版の確認など)。当たって通った要求は passed に数えない (例 [{ states: [suspended], method: GET, path: /api/app/version }])。path は glob (全体一致、問い合わせは見ない)。method は必須。10 まで。空なら除外しない。集計条件 (ADR 0105)
+    passed_exempt: []                            # その状態の利用者にもアプリが通す口 (サインアウト・版の確認など。例 [{ use: sign_out, states: [suspended] }])。当たって通った要求は passed に数えない。states は必須。any_extension の口と、メソッドを書かない口は使えない (広げると見逃す)。集計条件
     flow: {}                                     # 再設定の流れの入口 (sources と、request・link・update の段ごとの [{ method, path }]、window、link_window、max_update_attempts)。書けば本人の形 (同じ送り元のまとまりから申し込み → リンク → 更新が窓の中に順に) で弱い X を 1 段下げ、no_link・update_repeat を強い印にする。画面と API の両方の経路を書く。update の行は after_reset と同じく methods と any_extension も書ける。link_window (申し込みとリンクを遡る窓。書かなければ window と同じ) は再設定トークンの有効時間に合わせる。書かなければ見ない。集計条件 (ADR 0107・0113・0124)
     after_reset: {}                              # 再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change・account_update・payout_change・account_close ごとの [{ method, path }])。account_update は名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (アカウントの変更として扱う)。通った要求は印 sensitive_after (強い。本人の形の再設定なら弱い、ただし別のまとまりからのアカウントの変更は強いまま。ADR 0115)。件数と種類だけを data に出す。書いた種類だけ数える。PUT と PATCH の両方を受ける入口は methods: [PUT, PATCH]、/account.json も同じ処理に届くアプリ (Rails など) は any_extension: true を行に足す (例 { methods: [PUT, PATCH], path: /account, any_extension: true })。集計条件 (ADR 0107・0124)
     relogin: {}                                  # 自動でロックされた本人が、ロック中に外部の ID の連携で入り直した後の通った要求を、critical から medium に下げる条件 (例 { states: [locked], via: [oauth], window: 1h })。同じ利用者・同じ IP の auth の成功の後 window の中だけ。via は oauth だけ。前の 24h に after_reset.link_change の要求があれば下げないので、link_change も書く。空なら下げない。集計条件 (ADR 0123)
@@ -558,25 +568,25 @@ checks:
     drop_ratio: 0.2                              # 減り: 時の数が、平常の中央値のこの割合以下なら報告
     drop_min_median: 20                          # 減りを見る、平常の中央値の下限 (ふだんからこれより少ない時は、減りを判定しない)
   waf_collateral:
-    endpoints: []                                # 止めてはいけない入口 (例 [{ name: payment-notify, method: POST, path: /webhooks/payment, severity: high }])。method か methods (同じパスへの別のメソッドは数えない)、path は glob の全体一致 (* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)、severity は medium・high (必ず書く)。集計条件
+    endpoints: []                                # 止めてはいけない口の行 (例 [{ use: payment_notify, severity: high }])。severity (medium・high) は必須で、上げも下げもしない。名前が報告の Key と時の値の key に出る。WAF のログで見えるメソッドで当てる
     labels: []                                   # 止めてはいけない要求に付くラベル (例 [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium }])。waf_managed_labels.labels にあるものだけ。CAPTCHA・Challenge は出した数で数える (解いたかを結べない)
     min_count: 1                                 # endpoints と labels の時の数 (BLOCK は止めた要求の数、CAPTCHA・Challenge は入口では解けなかった送り元の数、ラベルでは出した数) がこれ以上で報告
     session: {}                                  # ログイン中らしい要求 (セッションの Cookie を持つ要求) が止まった・解けなかったのを数える (推定。例 { match: cookie_name, cookie: _example_session, countries: [JP], lines: [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }] })。match と lines を書く。クエリ waf_blocks・waf_challenges に印の列を 1 つ足す (Cookie の値は結果に出さない)。集計条件
   signup_waf:
     sources: []                                  # WAF のログとの突き合わせのクエリ signup_waf を流す wafv2 のソースの id (1 日に WAF のログ 1 日分を多く読む。時の単位で続きから読む。ADR 0106)
-    creation_paths: []                           # 作成のパス (glob の全体一致・大小文字を問わない。* と ** と :id が使える。問い合わせは見ない)。POST だけを数える
+    endpoints: []                                # 作成の口 (endpoints: の名前。例 [signup])。WAF のログで見えるメソッド (methods と front_methods) に POST がある口だけ。パスは大小文字を問わずに当て、POST だけを数える
   signup_waf_risk:
     labels: []                                   # 危険のラベルの完全な名前 (awswaf: から。signup_waf の列になる。例 ACFP の risk_score:high・signal:automated_browser)
     join_window: 2m                              # 危険な作成の要求と登録の成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m)
     follow_days: 3                               # 後の動き (trap_hit・user_multi_source・user_inactive_access) を見る、登録の日からの日数 (1〜14)
   login_waf_risk:
-    login_paths: []                              # ログインのパス (glob の全体一致・大小文字を問わない。例 [/login, /api/v1/sessions])。POST だけを数える
+    endpoints: []                                # ログインの口 (endpoints: の名前。例 [login])。WAF のログで見えるメソッドに POST がある口だけ。パスは大小文字を問わずに当て、POST だけを数える
     labels: []                                   # 漏れたパスワードなどの印のラベルの完全な名前 (awswaf: から。例 ATP の signal:credential_compromised)。signup_waf の列になる
     join_window: 1m                              # 印の付いたログインの要求とログインの成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m)
     follow_window: 60m                           # ログインの後の動き (アカウント・口座の変更、退会) を見る窓 (分の単位で 1m〜24h)。確かめのリンク (email_confirm) は、ログインの後 follow_window の中で、アカウントの変更より後のものを数える
     outbound_window: 30m                         # ログインの後の送信 (after_reset の outbound) を数える窓 (分の単位で 1m〜follow_window)
     outbound_min: 5                              # outbound_window の中の送信がこの数以上なら high
-    waf_paths: {}                                # WAF のログで送り元ごとに数える入口 (種類ごとに [{ method か methods, path, any_extension, user_in_path }])。メソッドは WAF で見えるものを書く (画面のフォームを POST で送り _method で読み替えるアプリの更新は、アプリの行では PATCH でも WAF では POST)
+    waf_paths: {}                                # WAF のログで送り元ごとに数える口 (種類ごとに、口の名前か { use: 名前, user_in_path })。WAF のログで見えるメソッド (methods と front_methods) で当てる
     withdraw_min: 4                              # 同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる)
     account_update_severity: medium              # アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)
     max_logins_per_day: 5000                     # 1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す
@@ -585,21 +595,21 @@ checks:
     severity: high                               # max_requests・max_writes・max_actions・waf_actions の max_total を超えたときの重大度 (medium・high)。上げも下げもしない (同じ送り元にほかの利用者がいても下げない)
     countries: []                                # ふだんの国 (2 文字の大文字。例 [JP])。送り元の国がこれ以外なら国外として、1 件から知らせる。国を引けない送り元は国外にせず、分からない数として出す。国は ip_orgs の表で引く
     foreign_severity: high                       # 国外の送り元からの要求の重大度 (medium・high)
-    waf_actions: []                              # WAF のログの入口の数で数える操作の種類 (例 [{ name: deletes, entries: [{ methods: [POST], path: '/admin/members/:id/close' }] }])。同じ時・同じ送り元の見張る利用者の数として数える。signup_waf.sources が要る。集計条件
+    waf_actions: []                              # WAF のログの口の数で数える操作の種類 (口か束の名前か、{ use: 名前, max_total }。例 [exports, { use: member_delete, max_total: 5 }])。名前 (小文字と _ の 1〜32 字) が種類の名前になり、日の値の key と知らせに出て、users[].max_actions の key になる。WAF のログで見えるメソッドで当てる
   write_repeat:
     sources: []                                  # 口ごとのくり返しを数えるソースの id。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) だけ。空なら数えない。集計条件
     subject_min: 20                              # many_subjects で「くり返した利用者」に数える、1 利用者・1 時間・1 つの口の件数の下限。変えると、口ごとの利用者の数の平常帯は貯め直しになる。集計条件
     store_min: 10                                # 日の値に残す口の下限 (1 利用者・1 時間の件数の最大がこれ以上の口だけ残す)。残っていない日の口は、0 でなくこの値とみなす。subject_min と min_count 以下。集計条件
     exempt_users: []                             # 数えない利用者 (連携のアカウント・代行など。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値にも平常帯にも入れない。集計条件
     baseline_days: 14                            # 口ごとの平常帯 (1 利用者・1 時間の件数の最大) に使う過去の日数。線を超えた日を外すのに 2 倍の日を読む
-    min_baseline_days: 7                         # 平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は overrides に min_subjects を書いた口だけ判定する
+    min_baseline_days: 7                         # 平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は endpoints の行に min_subjects を書いた口だけ判定する
     min_count: 100                               # one_subject の件数の下限 (1 利用者・1 時間・1 つの口。これ以上かつ平常帯の factor 倍を超えたら medium)
     high_count: 300                              # one_subject を high にする件数 (これ以上かつ平常帯の factor 倍を超えたら high)。min_count 以上
     factor: 3                                    # 平常帯 (件数にも、利用者の数にも) に掛ける倍率。これを超えたら、ふだんと違うとみなす
     high_factor: 10                              # one_subject を、件数が high_count に届かなくても high にする倍率 (min_count 以上かつ平常帯のこの倍以上)。0 なら使わない。factor より大きい値
     scatter_ratio: 2                             # 対象が散った一括作業とみなす線。件数 ÷ 異なる実パスの数がこれ未満なら one_subject を low にする (many_subjects は下げない)。0 なら下げない。1 以上
     min_subjects: 3                              # many_subjects の利用者の数の下限 (同じ時・同じ口で subject_min 以上くり返した利用者がこれ以上、かつ、その口のふだんの数の factor 倍を超えたら high)
-    overrides: []                                # 口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う
+    endpoints: []                                # 既定と違う扱いの口の行 (例 [{ use: payment_notify, exclude: true }, { use: card_register, min_count: 30, high_count: 100 }])。上から最初に当たった 1 行を使う (全部に当たる口は最後に書く)。どの行にも当たらない口は、検査の既定の線で見る。パスは finding の endpoint の形 (ID は :id) に当てる。アプリのログのメソッド (methods) で当て、front_methods は使わない
   long_activity:
     sources: []                                  # 連続した書き込みを数えるソースの id。クエリ A が通った書き込みを数えるソース (user_inactive_access.sources に書き、user_inactive_access.after_reset を書いたもの) だけ。空なら数えない。集計条件
     active_writes: 20                            # 稼働した時とみなす、1 利用者・1 時間 (UTC) の通った書き込み (POST・PUT・PATCH・DELETE) の数の下限。これ以上の時だけ日の値に残す。集計条件

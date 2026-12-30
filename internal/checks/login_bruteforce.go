@@ -30,6 +30,14 @@ func (LoginBruteforce) Cadence() Cadence     { return Daily }
 func (LoginBruteforce) Mode() Mode           { return ModeEvent }
 func (LoginBruteforce) Needs() []record.Kind { return []record.Kind{record.KindHTTPAccess} }
 
+// Disabled は判定しない理由 (sign-in の口を書いていない。既定のパスは持たない。ADR 0153)。
+func (c LoginBruteforce) Disabled() string {
+	if len(c.Config.Paths) == 0 {
+		return "checks.login_bruteforce.endpoints is empty (no sign-in endpoint to count; define it under the top-level endpoints: and list its name; see `arata help ai playbook login_bruteforce`)"
+	}
+	return ""
+}
+
 func (c LoginBruteforce) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
 	shared := func(ip, date string) bool { _, ok := sharedSourceOn(al, ip, date); return ok }
 	sps, err := detectSpikes(ctx, q, cwlogs.MetricSignInFailures, w, c.Config.Baseline, c.Config.TopIPMinCount, al.SourceIPAllowed, shared, c.Config.SharedMinCount)

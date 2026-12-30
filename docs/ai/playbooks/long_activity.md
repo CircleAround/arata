@@ -57,12 +57,14 @@
 ### 設定の書き方
 
 ```yaml
+endpoints:                           # 口の定義 (メソッドとパス)。設定の最上位に、名前を付けて書く
+  message: [{ methods: [POST], paths: [/messages] }]
 checks:
   user_inactive_access:
     sources: [app]
     states: [withdrawn]
     after_reset:                     # これを書いたソースだけ、クエリ A が通った書き込みを数える (例は架空)
-      outbound: [{ method: POST, path: /messages }]
+      outbound: [message]            # 口の名前
   long_activity:
     sources: [app]                   # user_inactive_access.sources にあり、after_reset を書いたソースだけ
     active_writes: 20                # 稼働した時とみなす、1 時間の通った書き込みの数

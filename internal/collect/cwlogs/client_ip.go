@@ -28,7 +28,7 @@ import (
 //   - 絞るのは JA4 と名乗りの組 (止める規則の案と同じ)。同じ JA4 の正直な道具 (系統を名乗らない) の IP を混ぜない
 //   - 引くのは、1 日・1 ソースに max_ip_lookups 組まで。A (high) を先に、同じ印なら件数の多い時の多い組から。上限を超えた組は引かず、印 (client_ip_skipped) を残す
 //   - 判定の下限 (min_count) と allowlist の client_fingerprints は収集の側でも見る (届かない組・外す JA4 には費用をかけない)。
-//     min_count は全体の checks: の値で見る (overrides で上げたプロファイルの分も引くことがある)
+//     min_count は全体の checks: の値で見る
 //   - 結果は部分の行 (client_ip) に、引いた時に置く。次の run は引いた組を引き直さない (日の値は部分の行から作り直す)
 //   - kind: browser の束は、client_mix と同じく exclude_waf_labels・exclude_waf_rules に当たる要求を除く (検証済みのボットの IP を止める案に入れない。ADR 0100 の追記)
 //   - JA4 はストアの部分の行から読んだ値を、形 (ja4.Valid) を確かめ直してから文に入れる。IP は netip の正規の形だけを残す

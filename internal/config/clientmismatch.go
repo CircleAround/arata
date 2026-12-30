@@ -16,7 +16,7 @@ import (
 //     `/` は書ける (UA の名乗りに `/` が入るため。ADR 0100 の例も `ExampleApp/...`)。クエリに入れるときに `\/` に直す (collect/cwlogs の client.go)。
 //     そのため `\/` は書けない (直すと `\\/` になる)。名前付きの捕捉も書けない (クエリの項目になり、系統の印と重なる)
 //   - kind: app は claim・shape・ja4 が必須。kind: browser は claim だけ (ブラウザの UA の形と JA4 は版・OS で広い)
-//   - sources と families は収集の条件 (クエリの形を決める。CollectionParams)。min_count は判定だけで、overrides で変えられる
+//   - sources と families は収集の条件 (クエリの形を決める)。min_count は判定だけで
 type ClientMismatch struct {
 	// Sources はクエリ client_mix を流す wafv2 のソース。空なら流さない。
 	Sources []string `yaml:"sources" unset:"読まない" desc:"JA4 と UA の名乗りを数える wafv2 のソースの id。空なら読まない。集計条件"`

@@ -48,7 +48,7 @@ WAF のマネージドのルールグループ (ACFP) が危険のラベル (例
 2. **承認**: 正規の登録なら、片付けて終わる (下の「片付け」)
 3. **expected_denied**: 対象外
 4. **片付け**: 下の「片付け」の節
-5. **設定の修正**: 結びすぎるなら `join_window` を短くする。見るラベルの選び直しは `labels` (クエリの形を決めるので overrides で変えられない)
+5. **設定の修正**: 結びすぎるなら `join_window` を短くする。見るラベルの選び直しは `labels` (クエリの形を決める)。作成の口は `checks.signup_waf.endpoints` に口の名前で書く (口のパスとメソッドは最上位の `endpoints:` に定義する。WAF のログで見えるメソッドに POST が要る。効いている値は `arata config show endpoints`)
 
 ## 片付け
 

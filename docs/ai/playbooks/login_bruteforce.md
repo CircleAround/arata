@@ -3,7 +3,7 @@
 ## この指摘の意味
 
 アプリのログで、ある IP からの sign-in の失敗が、その IP 自身の平常帯を超えた、またはその日の最多 IP が初めて見る IP だった (daily、medium)。
-パスワードの総当たりや、漏れたパスワードの一覧を試すクレデンシャルスタッフィングの兆候。どのパス・メソッド・ステータスを失敗と数えるかは設定 `checks.login_bruteforce`。
+パスワードの総当たりや、漏れたパスワードの一覧を試すクレデンシャルスタッフィングの兆候。どのパス・メソッド・ステータスを失敗と数えるかは設定 `checks.login_bruteforce` (口は `endpoints`。既定は無い)。
 
 - Key は IP。allowlist の `source_ips` の IP は対象外
 - allowlist の `shared_sources` (人の多い送信元。学校・会場・社内の回線) の IP は、その日に期限内なら、平常帯の下限が `checks.login_bruteforce.shared_min_count`

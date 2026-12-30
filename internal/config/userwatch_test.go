@@ -10,8 +10,10 @@ import (
 
 const (
 	watchBase  = "  user_inactive_access: { sources: [app], states: [withdrawn] }\n"
-	watchAfter = "  user_inactive_access: { sources: [app], states: [withdrawn], after_reset: { outbound: [{ method: POST, path: /messages }] } }\n"
-	watchRest  = "    severity: high\n    countries: [JP]\n    foreign_severity: medium\n"
+	watchAfter = "  user_inactive_access: { sources: [app], states: [withdrawn], after_reset: { outbound: [message] } }\n"
+	// watchDefs は watchAfter が引く口の定義 (ADR 0153)
+	watchDefs = "  message: [{ methods: [POST], paths: [/messages] }]\n"
+	watchRest = "    severity: high\n    countries: [JP]\n    foreign_severity: medium\n"
 )
 
 func TestUserWatch(t *testing.T) {
@@ -20,7 +22,7 @@ func TestUserWatch(t *testing.T) {
 		t.Fatalf("既定: %+v", d)
 	}
 	src := loginSources(loginUserRegex)
-	cfg, err := Load(write(t, src+watchAfter+"  user_watch:\n    users:\n      - { user: 'admin:1001', max_requests: 2000, max_writes: 0 }\n      - { user: 'staff:1001', max_requests: 1 }\n      - { user: 'admin:a-B_2', max_requests: 5, max_writes: 30 }\n"+watchRest))
+	cfg, err := Load(write(t, eps(watchDefs)+src+watchAfter+"  user_watch:\n    users:\n      - { user: 'admin:1001', max_requests: 2000, max_writes: 0 }\n      - { user: 'staff:1001', max_requests: 1 }\n      - { user: 'admin:a-B_2', max_requests: 5, max_writes: 30 }\n"+watchRest))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,37 +75,28 @@ func TestUserWatch(t *testing.T) {
 		{"signup の行だけで A を流す設定", src, "  signup_burst: { sources: [] }\n" + good + watchRest, "user_inactive_access.sources"},
 		{"state を取り出さないソース", noState, "  trap_hit: { sources: [app] }\n" + good + watchRest, ""},
 	} {
-		_, err := Load(write(t, x.src+x.checks))
+		defs := ""
+		if strings.Contains(x.checks, watchAfter) {
+			defs = watchDefs
+		}
+		_, err := Load(write(t, eps(defs)+x.src+x.checks))
 		if err == nil || !strings.Contains(err.Error(), x.want) || x.want != "" && !strings.Contains(err.Error(), "user_watch") {
 			t.Errorf("%s: got %v, want error containing %q", x.name, err, x.want)
 		}
 	}
 
-	// users は集計条件なので overrides では変えられない。重大度と国は変えられ、同じ検査を通す
-	over := func(s string) string {
-		return strings.Replace(src, "checks: [", "overrides: { user_watch: "+s+" }\n    checks: [", 1) + watchBase + good + watchRest
-	}
-	if _, err := Load(write(t, over("{ users: [{ user: 'admin:2', max_requests: 1 }] }"))); err == nil || !strings.Contains(err.Error(), "user_watch.users") {
-		t.Fatalf("overrides の users: %v", err)
-	}
-	if _, err := Load(write(t, over("{ severity: low }"))); err == nil || !strings.Contains(err.Error(), "severity") {
-		t.Fatalf("overrides の severity: %v", err)
-	}
-	if _, err := Load(write(t, over("{ severity: medium, countries: [JP, US] }"))); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // 見張る利用者の操作を WAF のログの入口の数と結ぶ (user_watch.waf_actions。ADR 0146)。値とパスはすべて架空。
-const watchWAF = "  signup_waf: { sources: [waf], creation_paths: [/users] }\n"
+const watchWAF = "  signup_waf: { sources: [waf], endpoints: [signup] }\n"
 
 func TestUserWatchWAFActions(t *testing.T) {
 	src := loginSources(loginUserRegex)
-	actions := "    waf_actions:\n" +
-		"      - { name: deletes, entries: [{ methods: [POST, DELETE], path: '/admin/members/:id/close', any_extension: true }], max_total: 0 }\n" +
-		"      - { name: exports, entries: [{ method: GET, path: /admin/members/export }] }\n"
+	actions := "    waf_actions: [{ use: deletes, max_total: 0 }, exports]\n"
+	actionDefs := signupDef + "  deletes: [{ methods: [POST, DELETE], paths: ['/admin/members/:id/close'], any_extension: true }]\n" +
+		"  exports: [{ methods: [GET], paths: [/admin/members/export] }]\n"
 	user := func(s string) string { return "    users: [{ user: 'admin:1001', max_requests: 10" + s + " }]\n" }
-	cfg, err := Load(write(t, src+watchWAF+watchBase+"  user_watch:\n"+user(", max_actions: { deletes: 3, exports: 0 }")+actions+watchRest))
+	cfg, err := Load(write(t, eps(actionDefs)+src+watchWAF+watchBase+"  user_watch:\n"+user(", max_actions: { deletes: 3, exports: 0 }")+actions+watchRest))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,43 +109,49 @@ func TestUserWatchWAFActions(t *testing.T) {
 		t.Fatal("既定で数える")
 	}
 	// max_actions を書かない種類は数えるだけ
-	if _, err := Load(write(t, src+watchWAF+watchBase+"  user_watch:\n"+user("")+actions+watchRest)); err != nil {
+	if _, err := Load(write(t, eps(actionDefs)+src+watchWAF+watchBase+"  user_watch:\n"+user("")+actions+watchRest)); err != nil {
 		t.Fatal(err)
 	}
 
-	var many []string
+	// 口の定義: def は口 1 つ、ok は種類 deletes の口 (POST /a)
+	def := func(name, s string) string { return "  " + name + ": [{ " + s + " }]\n" }
+	ok := def("deletes", "methods: [POST], paths: [/a]")
+	var manyDefs, many []string
 	for i := 0; i <= MaxUserWatchWAFActions; i++ {
-		many = append(many, fmt.Sprintf("{ name: a%c, entries: [{ method: POST, path: /a/%d }] }", 'a'+i, i))
+		manyDefs = append(manyDefs, def(fmt.Sprintf("a%c", 'a'+i), fmt.Sprintf("methods: [POST], paths: [/a/%d]", i)))
+		many = append(many, fmt.Sprintf("a%c", 'a'+i))
 	}
 	one := func(s string) string { return "    waf_actions: [" + s + "]\n" }
-	ok := "{ name: deletes, entries: [{ method: POST, path: /a }] }"
-	for _, x := range []struct{ name, checks, want string }{
-		{"signup_waf が無い", watchBase + "  user_watch:\n" + user("") + one(ok) + watchRest, "signup_waf.sources"},
-		{"利用者が無い", watchWAF + watchBase + "  user_watch:\n" + one(ok) + watchRest, "users"},
-		{"名前が無い", watchWAF + watchBase + "  user_watch:\n" + user("") + one("{ entries: [{ method: POST, path: /a }] }") + watchRest, "name"},
-		{"名前の大文字", watchWAF + watchBase + "  user_watch:\n" + user("") + one("{ name: Deletes, entries: [{ method: POST, path: /a }] }") + watchRest, "name"},
-		{"名前に key の区切り", watchWAF + watchBase + "  user_watch:\n" + user("") + one("{ name: 'a|b', entries: [{ method: POST, path: /a }] }") + watchRest, "name"},
-		{"名前の長さ", watchWAF + watchBase + "  user_watch:\n" + user("") + one("{ name: "+strings.Repeat("a", 33)+", entries: [{ method: POST, path: /a }] }") + watchRest, "name"},
-		{"名前の重なり", watchWAF + watchBase + "  user_watch:\n" + user("") + one(ok+", { name: deletes, entries: [{ method: POST, path: /b }] }") + watchRest, "deletes"},
-		{"入口が無い", watchWAF + watchBase + "  user_watch:\n" + user("") + one("{ name: deletes }") + watchRest, "entries"},
-		{"入口の重なり", watchWAF + watchBase + "  user_watch:\n" + user("") + one(ok+", { name: other, entries: [{ methods: [GET, POST], path: /a }] }") + watchRest, "/a"},
-		{"入口の形", watchWAF + watchBase + "  user_watch:\n" + user("") + one("{ name: deletes, entries: [{ method: post, path: /a }] }") + watchRest, "method"},
-		{"user_in_path は書けない", watchWAF + watchBase + "  user_watch:\n" + user("") + one("{ name: deletes, entries: [{ method: POST, path: '/a/:id', user_in_path: true }] }") + watchRest, "user_in_path"},
-		{"全体の閾値が負", watchWAF + watchBase + "  user_watch:\n" + user("") + one("{ name: deletes, entries: [{ method: POST, path: /a }], max_total: -1 }") + watchRest, "max_total"},
-		{"種類の数の上限", watchWAF + watchBase + "  user_watch:\n" + user("") + one(strings.Join(many, ", ")) + watchRest, "waf_actions"},
-		{"知らない種類の閾値", watchWAF + watchBase + "  user_watch:\n" + user(", max_actions: { delete: 1 }") + one(ok) + watchRest, "delete"},
-		{"種類が無いのに閾値", watchWAF + watchBase + "  user_watch:\n" + user(", max_actions: { deletes: 1 }") + watchRest, "deletes"},
-		{"操作の閾値が空", watchWAF + watchBase + "  user_watch:\n" + user(", max_actions: { deletes: null }") + one(ok) + watchRest, "max_actions"},
-		{"操作の閾値が負", watchWAF + watchBase + "  user_watch:\n" + user(", max_actions: { deletes: -1 }") + one(ok) + watchRest, "max_actions"},
+	head := watchWAF + watchBase + "  user_watch:\n"
+	// in は誤りの文に出る場所 (空なら user_watch)。口の定義の誤りは endpoints:、行の書き方の誤りは行の番号だけが出る
+	for _, x := range []struct{ name, defs, checks, want, in string }{
+		{"signup_waf が無い", ok, watchBase + "  user_watch:\n" + user("") + one("deletes") + watchRest, "signup_waf.sources", ""},
+		{"利用者が無い", signupDef + ok, head + one("deletes") + watchRest, "users", ""},
+		{"名前が無い", signupDef + ok, head + user("") + one("{ max_total: 1 }") + watchRest, "use is required", "line "},
+		{"名前の大文字", signupDef + def("Deletes", "methods: [POST], paths: [/a]"), head + user("") + one("Deletes") + watchRest, "name", ""},
+		{"名前に使えない文字 (-)", signupDef + def("a-b", "methods: [POST], paths: [/a]"), head + user("") + one("a-b") + watchRest, "name", ""},
+		{"名前に key の区切り", signupDef + def("'a|b'", "methods: [POST], paths: [/a]"), head + user("") + one("'a|b'") + watchRest, "name", "endpoints:"},
+		{"名前の長さ", signupDef + def(strings.Repeat("a", 33), "methods: [POST], paths: [/a]"), head + user("") + one(strings.Repeat("a", 33)) + watchRest, "name", ""},
+		{"名前の重なり", signupDef + ok, head + user("") + one("deletes, deletes") + watchRest, `"deletes" is already listed`, ""},
+		{"入口が無い", signupDef + def("deletes", "methods: [POST]"), head + user("") + one("deletes") + watchRest, "paths is required", "endpoints:"},
+		{"入口の重なり", signupDef + ok + def("other", "methods: [GET, POST], paths: [/a]"), head + user("") + one("deletes, other") + watchRest, "both define POST /a", "endpoints:"},
+		{"入口の形", signupDef + def("deletes", "methods: [post], paths: [/a]"), head + user("") + one("deletes") + watchRest, "upper-case", "endpoints:"},
+		{"メソッドを書かない口", signupDef + def("deletes", "paths: [/a]"), head + user("") + one("deletes") + watchRest, "methods is required", ""},
+		{"user_in_path は書けない", signupDef + def("deletes", "methods: [POST], paths: ['/a/:id']"), head + user("") + one("{ use: deletes, user_in_path: true }") + watchRest, "user_in_path", "line "},
+		{"全体の閾値が負", signupDef + ok, head + user("") + one("{ use: deletes, max_total: -1 }") + watchRest, "max_total", ""},
+		{"種類の数の上限", signupDef + strings.Join(manyDefs, ""), head + user("") + one(strings.Join(many, ", ")) + watchRest, "waf_actions", ""},
+		{"知らない種類の閾値", signupDef + ok, head + user(", max_actions: { delete: 1 }") + one("deletes") + watchRest, "delete", ""},
+		{"種類が無いのに閾値", signupDef, head + user(", max_actions: { deletes: 1 }") + watchRest, "deletes", ""},
+		{"操作の閾値が空", signupDef + ok, head + user(", max_actions: { deletes: null }") + one("deletes") + watchRest, "max_actions", ""},
+		{"操作の閾値が負", signupDef + ok, head + user(", max_actions: { deletes: -1 }") + one("deletes") + watchRest, "max_actions", ""},
 	} {
-		_, err := Load(write(t, src+x.checks))
-		if err == nil || !strings.Contains(err.Error(), x.want) || x.want != "user_in_path" && !strings.Contains(err.Error(), "user_watch") {
-			t.Errorf("%s: got %v, want error containing %q", x.name, err, x.want)
+		in := x.in
+		if in == "" {
+			in = "user_watch"
 		}
-	}
-	// waf_actions はクエリ signup_waf の形と日の値の key を決めるので、overrides では変えられない
-	over := strings.Replace(src, "checks: [", "overrides: { user_watch: { waf_actions: [] } }\n    checks: [", 1) + watchWAF + watchBase + "  user_watch:\n" + user("") + actions + watchRest
-	if _, err := Load(write(t, over)); err == nil || !strings.Contains(err.Error(), "user_watch.waf_actions") {
-		t.Fatalf("overrides の waf_actions: %v", err)
+		_, err := Load(write(t, eps(x.defs)+src+x.checks))
+		if err == nil || !strings.Contains(err.Error(), x.want) || !strings.Contains(err.Error(), in) {
+			t.Errorf("%s: got %v, want error containing %q (%s)", x.name, err, x.want, in)
+		}
 	}
 }

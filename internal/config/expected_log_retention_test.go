@@ -76,24 +76,6 @@ func TestExpectedLogRetentionValidate(t *testing.T) {
 	}
 }
 
-// 判定のパラメータなので overrides でも書ける。min_log_retention_days だけを上書きしたときも、合わせた値で確かめる。
-func TestExpectedLogRetentionOverride(t *testing.T) {
-	with := func(v string) string {
-		s := strings.Replace(minimal, "    checks: [default-daily, root_usage]\n", "    checks: [default-daily, root_usage]\n    overrides:\n      defense_evasion: "+v+"\n", 1)
-		if s == minimal {
-			t.Fatal("minimal の形が変わった")
-		}
-		return s
-	}
-	item := "expected_log_retention: [{ log_group: /example-app/staging/*, principal: \"" + expRole + "\", min_days: 30 }]"
-	if _, err := Load(write(t, with("{ "+item+" }"))); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(write(t, with("{ min_log_retention_days: 30 }")+"checks:\n  defense_evasion:\n    "+item+"\n")); err == nil || !strings.Contains(err.Error(), "min_log_retention_days") {
-		t.Fatalf("got %v", err)
-	}
-}
-
 // 検証を通った項目の規則 (ファズ): 群は固定の部分 (英数字) を持つ 512 バイト以内の glob、主体は 12 桁のアカウントを書いた ARN で名前に固定の部分を持つ。
 // 日数は 1 以上で下限より小さい。
 func FuzzExpectedLogRetentionValidate(f *testing.F) {

@@ -39,15 +39,18 @@ const logsGuideSources = `
 `
 
 // logsGuideChecks は log_hygiene が読むソース (設定に書いたものだけが log_hygiene の記録を出す。ADR 0050)。
-const logsGuideChecks = `checks:
+const logsGuideChecks = `endpoints:
+  signup: [{ methods: [POST], paths: [/users] }]
+  login: [{ paths: [/users/sign_in] }]
+checks:
   log_hygiene: { sources: [app_text], kinds: [debug_sql] }
   user_denied: { sources: [app_user] }
-  signup_burst: { path_sources: [nginx, alb], sources: [app_state], paths: [/users], methods: [POST], success_statuses: [201] }
+  signup_burst: { path_sources: [nginx, alb], sources: [app_state], endpoints: [signup], success_statuses: [201] }
   user_inactive_access: { sources: [app_state], states: [withdrawn] }
   client_mismatch: { sources: [waf], families: [{ name: browser, kind: browser, claim: 'Mozilla' }] }
-  signup_waf: { sources: [waf], creation_paths: [/users] }
+  signup_waf: { sources: [waf], endpoints: [signup] }
   signup_waf_risk: { labels: [awswaf:managed:aws:acfp:risk_score:high] }
-  endpoint_denied_spike: { sources: [nginx, alb], statuses: [401], groups: [{ name: login, paths: [/users/sign_in] }] }
+  endpoint_denied_spike: { sources: [nginx, alb], statuses: [401], endpoints: [login] }
   endpoint_error_spike: { error_statuses: [500] }
   dest_fanout: { sources: [app_dest], ops: [reset_request] }
 `

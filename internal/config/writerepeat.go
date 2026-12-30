@@ -12,7 +12,7 @@ import (
 // 決定 (ADR 0151):
 //   - sources を書かなければ動かない (ADR 0014・0118)。クエリ A (user_activity) の文も、ほかのチェックの結果も 1 文字も変わらない
 //   - 材料はクエリ A の行に足す口の軸と列だけ (クエリを増やさない)。A を流していないソース、user_state を読まないソースを書いたら誤りにする
-//   - sources・subject_min・store_min・exempt_users は集計の条件 (日の値の中身を決める。CollectionParams)。ほかは判定だけで、overrides で変えられる
+//   - sources・subject_min・store_min・exempt_users は集計の条件 (日の値の中身を決める)。ほかは判定だけで
 //   - 線の既定値は、実データで確かめた値。変える所は下の Default… の定数だけ
 //   - 利用者の除外は理由と期限が必須 (期限の無い除外は、乗っ取られた後も見えないまま残る)
 type WriteRepeat struct {
@@ -22,7 +22,7 @@ type WriteRepeat struct {
 	ExemptUsers []UserExempt `yaml:"exempt_users" unset:"除外しない" maxItems:"@MaxWriteRepeatExempt" desc:"数えない利用者 (連携のアカウント・代行など。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値にも平常帯にも入れない。集計条件"`
 
 	BaselineDays    int `yaml:"baseline_days" default:"@DefaultWriteRepeatBaselineDays" minimum:"1" maximum:"@MaxWriteRepeatBaselineDays" desc:"口ごとの平常帯 (1 利用者・1 時間の件数の最大) に使う過去の日数。線を超えた日を外すのに 2 倍の日を読む"`
-	MinBaselineDays int `yaml:"min_baseline_days" default:"@DefaultWriteRepeatMinBaselineDays" minimum:"0" desc:"平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は overrides に min_subjects を書いた口だけ判定する"`
+	MinBaselineDays int `yaml:"min_baseline_days" default:"@DefaultWriteRepeatMinBaselineDays" minimum:"0" desc:"平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は endpoints の行に min_subjects を書いた口だけ判定する"`
 	// MinCount・HighCount・Factor・HighFactor は one_subject (1 人が 1 つの口を 1 時間にくり返した) の線。
 	MinCount     float64  `yaml:"min_count" default:"@DefaultWriteRepeatMinCount" minimum:"1" desc:"one_subject の件数の下限 (1 利用者・1 時間・1 つの口。これ以上かつ平常帯の factor 倍を超えたら medium)"`
 	HighCount    float64  `yaml:"high_count" default:"@DefaultWriteRepeatHighCount" minimum:"1" desc:"one_subject を high にする件数 (これ以上かつ平常帯の factor 倍を超えたら high)。min_count 以上"`
@@ -32,7 +32,9 @@ type WriteRepeat struct {
 	// MinSubjects は many_subjects (同じ口で多くの利用者がそれぞれくり返した) の線。
 	MinSubjects int `yaml:"min_subjects" default:"@DefaultWriteRepeatMinSubjects" minimum:"2" desc:"many_subjects の利用者の数の下限 (同じ時・同じ口で subject_min 以上くり返した利用者がこれ以上、かつ、その口のふだんの数の factor 倍を超えたら high)"`
 	// Overrides は口ごとの除外と線の上書き。
-	Overrides []WriteRepeatOverride `yaml:"overrides" unset:"どの口も同じ線で見る" maxItems:"@MaxWriteRepeatOverrides" desc:"口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う"`
+	Overrides []WriteRepeatOverride `yaml:"-" unset:"どの口も同じ線で見る" maxItems:"@MaxWriteRepeatOverrides" desc:"口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う"`
+	// Use は口ごとの除外と線の上書きの行 (ADR 0153)。読み込みが Overrides に開く。
+	Use []WriteRow `yaml:"endpoints" unset:"どの口も同じ線で見る" maxItems:"@MaxWriteRepeatOverrides" desc:"既定と違う扱いの口の行 (例 [{ use: payment_notify, exclude: true }, { use: card_register, min_count: 30, high_count: 100 }])。上から最初に当たった 1 行を使う (全部に当たる口は最後に書く)。どの行にも当たらない口は、検査の既定の線で見る。パスは finding の endpoint の形 (ID は :id) に当てる。アプリのログのメソッド (methods) で当て、front_methods は使わない"`
 }
 
 // 既定値 (実データで確かめた。ADR 0151)。変えるのはここだけ。
@@ -60,7 +62,7 @@ const (
 // WriteRepeatMethods は口に数えるメソッド (クエリ A の文に並べるもの。ADR 0151)。
 var WriteRepeatMethods = []string{"POST", "PUT", "PATCH", "DELETE"}
 
-// WriteRepeatOverride は write_repeat.overrides の 1 つ。
+// WriteRepeatOverride は、write_repeat.endpoints の行を開いた内部の形の 1 つ (パス 1 つ。ADR 0153)。
 type WriteRepeatOverride struct {
 	Path        string   `yaml:"path" jsonschema:"required" pattern:"@wafPathPattern" desc:"口のパスの glob (全体一致。* は 1 区間、** は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい)。どの口にも当たりえない区間 (数字だけ、口では :id や :x になる値) は誤り"`
 	Methods     []string `yaml:"methods,omitempty" unset:"メソッドを問わない" jsonschema:"enum=@WriteRepeatMethods" desc:"口のメソッド (POST・PUT・PATCH・DELETE)"`
@@ -209,7 +211,7 @@ func (w WriteRepeat) CandidateMin() float64 {
 }
 
 // dropDigits は s から数字を落とす (クエリ A が口の軸を作るのと同じ)。
-// 口の区間の形 (ADR 0151)。収集 (cwlogs.WriteEndpoint) と、overrides の検査が同じ関数を使う。
+// 口の区間の形 (ADR 0151)。収集 (cwlogs.WriteEndpoint) と、行のパスの検査が同じ関数を使う。
 const (
 	WriteRepeatID = ":id" // ID の区間 (空・数字だけ・UUID・長い 16 進)
 	WriteRepeatX  = ":x"  // 伏せた区間 (パスに使わない文字、長い値)
@@ -233,7 +235,7 @@ var (
 //  5. ほかは、数字を落とした文字のまま
 //
 // 決定 (ADR 0151 の追記): 長い名前を残すのは _ つなぎの英小文字だけ。大文字の混ざる値・- つなぎの slug・長い 1 語は、利用者の入れた値やトークンと
-// 見分けられないので伏せる。伏せると、同じ階層の別々の口が 1 つに混ざって件数と平常帯が足され、overrides も当たらない。
+// 見分けられないので伏せる。伏せると、同じ階層の別々の口が 1 つに混ざって件数と平常帯が足され、行のパスも当たらない。
 func WriteRepeatSegment(s string) string {
 	if s == "" || writeRepeatUUID.MatchString(s) {
 		return WriteRepeatID
@@ -293,7 +295,7 @@ func matchWriteGlob(glob, path string) bool {
 		switch {
 		case g[i] == "**":
 			out = match(i+1, j) || j < len(p) && match(i, j+1)
-		case j < len(p) && (g[i] == "*" && p[j] != "" || g[i] == p[j]):
+		case j < len(p) && (g[i] == "*" && p[j] != "" || g[i] == p[j] || partStar(g[i], p[j])):
 			out = match(i+1, j+1)
 		}
 		memo[k] = out
@@ -302,10 +304,31 @@ func matchWriteGlob(glob, path string) bool {
 	return match(0, 0)
 }
 
+// partStar は、区間の一部に * のある glob の区間 g (例 cards*) が、口の区間 seg に当たるか。* は 0 文字以上。
+// 伏せた区間 (:id・:x) には当てない (元の文字が分からない。そういう口は、区間を * か :id で書く)。
+func partStar(g, seg string) bool {
+	if !strings.Contains(g, "*") || g == "*" || seg == "" || seg == WriteRepeatID || seg == WriteRepeatX {
+		return false
+	}
+	parts := strings.Split(g, "*")
+	if !strings.HasPrefix(seg, parts[0]) {
+		return false
+	}
+	rest := seg[len(parts[0]):]
+	for _, p := range parts[1 : len(parts)-1] {
+		i := strings.Index(rest, p)
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+len(p):]
+	}
+	return strings.HasSuffix(rest, parts[len(parts)-1])
+}
+
 // WriteRepeatMaxSegments は口に残す区間の数 (これより深い所は … にまとめる)。
 const WriteRepeatMaxSegments = 12
 
-// writeGlobUnmatchable は、overrides の path がどの口にも当たりえない理由 (当たりうるなら空)。
+// writeGlobUnmatchable は、行のパス path がどの口にも当たりえない理由 (当たりうるなら空)。
 // 区間 (*・**・:id・:x のほか) が、口の形にしたときに別の文字になる (伏せられる、:id になる) なら、黙って当たらない上書きになる。
 // 数字は口と同じに落として比べる (/api/v1 は書いてよい)。
 func writeGlobUnmatchable(path string) string {
@@ -321,6 +344,9 @@ func writeGlobUnmatchable(path string) string {
 			continue
 		case "*", WriteRepeatID, WriteRepeatX:
 			continue
+		}
+		if strings.Contains(seg, "*") {
+			continue // 区間の一部の * (cards* など): 決まった文字の部分だけでは、口の形を言い切れない
 		}
 		if got := WriteRepeatSegment(seg); got != dropDigits(seg) {
 			return fmt.Sprintf("segment %q becomes %s in an endpoint (write %s, * or **; see the endpoint of a finding for the exact form)", seg, got, got)
@@ -361,32 +387,31 @@ func (w WriteRepeat) validate() error {
 		return fmt.Errorf("min_subjects >= 2")
 	}
 	if len(w.Overrides) > MaxWriteRepeatOverrides {
-		return fmt.Errorf("overrides: up to %d (got %d)", MaxWriteRepeatOverrides, len(w.Overrides))
+		return fmt.Errorf("endpoints: up to %d paths in all the rows (got %d)", MaxWriteRepeatOverrides, len(w.Overrides))
 	}
-	for i, o := range w.Overrides {
+	for _, o := range w.Overrides {
 		if !ValidWAFPath(o.Path) {
-			return fmt.Errorf("overrides[%d]: path %q must start with / and use only letters, digits and /_.~%%:@*- (up to 200)", i, o.Path)
+			return fmt.Errorf("endpoints: path %q must start with / and use only letters, digits and /_.~%%:@*- (up to 200)", o.Path)
 		}
 		if why := writeGlobUnmatchable(o.Path); why != "" {
-			return fmt.Errorf("overrides[%d]: path %q can never match an endpoint: %s", i, o.Path, why)
+			return fmt.Errorf("endpoints: path %q can never match an endpoint: %s", o.Path, why)
 		}
 		for _, m := range o.Methods {
 			if !containsString(WriteRepeatMethods, m) {
-				return fmt.Errorf("overrides[%d]: methods: %q must be one of %s", i, m, strings.Join(WriteRepeatMethods, ", "))
+				return fmt.Errorf("endpoints: %s %s: methods: %q must be one of %s", strings.Join(o.Methods, ","), o.Path, m, strings.Join(WriteRepeatMethods, ", "))
 			}
 		}
 		change := o.MinCount != nil || o.HighCount != nil || o.MinSubjects != nil
 		switch {
 		case o.Exclude && change:
-			return fmt.Errorf("overrides[%d]: exclude cannot be written with min_count, high_count or min_subjects", i)
-		case !o.Exclude && !change:
-			return fmt.Errorf("overrides[%d]: nothing to change (write exclude, min_count, high_count or min_subjects)", i)
+			return fmt.Errorf("endpoints: %s %s: exclude cannot be written with min_count, high_count or min_subjects", strings.Join(o.Methods, ","), o.Path)
+		// 決定 (ADR 0153): 何も変えない行も書ける。1 つの要求は上から最初の 1 行だけなので、検査の値のままにしたい口を、下の広い行 (全部に当たる口など) より上に置く使い方がある
 		case o.MinCount != nil && *o.MinCount < 1, o.HighCount != nil && *o.HighCount < 1:
-			return fmt.Errorf("overrides[%d]: min_count and high_count must be 1 or more", i)
+			return fmt.Errorf("endpoints: %s %s: min_count and high_count must be 1 or more", strings.Join(o.Methods, ","), o.Path)
 		case w.HighCountOf(o) < w.MinCountOf(o):
-			return fmt.Errorf("overrides[%d]: high_count (%v) must be min_count (%v) or more", i, w.HighCountOf(o), w.MinCountOf(o))
+			return fmt.Errorf("endpoints: %s %s: high_count (%v) must be min_count (%v) or more", strings.Join(o.Methods, ","), o.Path, w.HighCountOf(o), w.MinCountOf(o))
 		case o.MinSubjects != nil && *o.MinSubjects < 2:
-			return fmt.Errorf("overrides[%d]: min_subjects >= 2", i)
+			return fmt.Errorf("endpoints: %s %s: min_subjects >= 2", strings.Join(o.Methods, ","), o.Path)
 		}
 	}
 	if w.StoreMin < 1 || float64(w.StoreMin) > w.CandidateMin() {

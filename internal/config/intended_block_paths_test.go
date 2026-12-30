@@ -77,22 +77,6 @@ func TestIntendedBlockPathsValidate(t *testing.T) {
 	}
 }
 
-// 判定のパラメータ (日の値の形を変えない)。intended_block_rules と同じく overrides でも書ける。
-func TestIntendedBlockPathsOverride(t *testing.T) {
-	ov := strings.Replace(minimal, "    checks: [default-daily, root_usage]\n",
-		"    checks: [default-daily, root_usage]\n    overrides:\n      waf_review: { intended_block_paths: [{ rule: block-unused-paths, path: /old-admin }] }\n", 1)
-	if ov == minimal {
-		t.Fatal("minimal の形が変わった")
-	}
-	if _, err := Load(write(t, ov)); err != nil {
-		t.Fatal(err)
-	}
-	bad := strings.Replace(ov, "path: /old-admin", "path: old-admin", 1)
-	if _, err := Load(write(t, bad)); err == nil || !strings.Contains(err.Error(), "must start with /") {
-		t.Fatalf("overrides の値も確かめる: %v", err)
-	}
-}
-
 // Validate を通った項目のパスは、/ で始まり、上限の長さに収まり、glob・クエリ・空白・制御文字を含まない (ファズ)。
 // 候補のパスと同じ形 (正規化で変わらない) であることは、internal/checks の FuzzIntendedBlockPath が確かめる。
 func FuzzIntendedBlockPathValidate(f *testing.F) {

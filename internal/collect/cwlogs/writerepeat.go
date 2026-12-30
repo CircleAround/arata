@@ -145,7 +145,7 @@ func ValidWriteEndpoint(s string) bool {
 //  2. 数字を落とした残りが、16 進の英字と - だけで - が 4 つ (数字を落とした UUID)、または 16 進の英字だけで 8 文字以上 → :id
 //  3. パスに使わない文字 (英字と . _ ~ - の外。@・%・: など) を含む → :x
 //  4. config.WriteRepeatMaxLiteral (24 文字) より長い → :x。ただし、英小文字の語を _ でつないだ名前 (各語 20 文字以下、全体 64 文字以下) は残す
-//     (画面や操作の名前。伏せると、同じ階層の別々の口が 1 つに混ざり、overrides も当たらない)
+//     (画面や操作の名前。伏せると、同じ階層の別々の口が 1 つに混ざり、行のパスも当たらない)
 //  5. ほかは、数字を落とした文字のまま (ふつうの語は残す)
 //
 // 決定: 伏せるのは形で決まる区間だけ。短い英字だけのトークンや名前の区間は語と見分けられないので残る (playbook に書く)。
@@ -177,7 +177,7 @@ func WriteEndpoint(raw string) (string, bool) {
 	return b.String(), true
 }
 
-// writeSegment は 1 つの区間の形 (規則は config.WriteRepeatSegment。設定の overrides の検査と同じ関数)。
+// writeSegment は 1 つの区間の形 (規則は config.WriteRepeatSegment。設定の行のパスの検査と同じ関数)。
 func writeSegment(s string) string { return config.WriteRepeatSegment(s) }
 
 // writeHash は、形を整える前の口の短いハッシュ (秘密を守るものではない。同じ形の行を見分ける印)。

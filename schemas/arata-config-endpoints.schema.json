@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:arata:schema:arata-config-endpoints:1",
+  "title": "arata-config-endpoints",
+  "description": "arata config show endpoints --format json の出力。名前付きの口 (endpoints・endpoint_groups) と、検査ごとの行・最終の値・値を書いた場所。AWS にもストアにも繋がずに出す",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "arata-config-endpoints"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "endpoints": {
+      "description": "口 (設定の endpoints:)。名前の順",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EndpointInfo"
+      }
+    },
+    "groups": {
+      "description": "束 (設定の endpoint_groups:)。名前の順",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/GroupInfo"
+      }
+    },
+    "checks": {
+      "description": "口の行を書いた場所 (検査の項目) ごとの、行と最終の値。設定を読む順",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CheckRows"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "schema_version",
+    "endpoints",
+    "groups",
+    "checks"
+  ],
+  "$defs": {
+    "CheckRows": {
+      "type": "object",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "where": {
+          "description": "行を書いた設定の場所 (例 checks.write_repeat.endpoints)",
+          "type": "string"
+        },
+        "rows": {
+          "description": "行 (設定に書いた順。1 つの要求は、上から最初に当たった 1 行だけ)。use に名前を並べた行は、名前ごとに 1 つ",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RowView"
+          }
+        },
+        "unlisted": {
+          "description": "どの行にも当たらない要求の扱い。check_values = 検査の値 (checks: か既定) で数える、not_counted = この検査は数えない",
+          "type": "string",
+          "enum": [
+            "check_values",
+            "not_counted"
+          ]
+        },
+        "unlisted_endpoints": {
+          "description": "どの行にも書いていず、行の口に丸ごと入るとも言い切れない口 (名前の順)。扱いは unlisted。パスの一部が広い行に当たることはある (行はパスで当てる)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "check",
+        "where",
+        "rows",
+        "unlisted",
+        "unlisted_endpoints"
+      ]
+    },
+    "EndpointDefView": {
+      "type": "object",
+      "properties": {
+        "methods": {
+          "description": "アプリのログに出るメソッド。空ならメソッドを問わない",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "front_methods": {
+          "description": "アプリの手前のログ (nginx・ALB・WAF) で見えるメソッド (methods に足して当てる)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "any_extension": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "methods",
+        "paths"
+      ]
+    },
+    "EndpointInfo": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "defs": {
+          "description": "口の定義 (設定に書いたまま)",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EndpointDefView"
+          }
+        },
+        "groups": {
+          "description": "この口が入っている束",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uses": {
+          "description": "この口が当たる行 (場所ごとに 1 つ。上から最初に当たる行)。どの行にも当たらない場所は checks[].unlisted_endpoints に出る",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EndpointUse"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "defs",
+        "groups",
+        "uses"
+      ]
+    },
+    "EndpointUse": {
+      "type": "object",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "where": {
+          "description": "行を書いた設定の場所 (例 checks.write_repeat.endpoints)",
+          "type": "string"
+        },
+        "row": {
+          "description": "行に書いた名前 (この口か、この口の入った束)",
+          "type": "string"
+        },
+        "values": {
+          "description": "この口に効く値",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RowValue"
+          }
+        },
+        "by_path": {
+          "description": "行に名前は書いていないが、この口のパスとメソッドが、行の口 (広い口) に丸ごと入る (rows[].covers)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "check",
+        "where",
+        "row",
+        "values"
+      ]
+    },
+    "GroupInfo": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "members": {
+          "description": "束の口 (設定に書いた順)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "members"
+      ]
+    },
+    "RowValue": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {},
+        "origin": {
+          "description": "値を書いた場所。endpoint = 口の名前を書いた行、group = 束の名前を書いた行、checks = 検査の値 (checks: に書いた値)、default = 検査の既定値",
+          "type": "string",
+          "enum": [
+            "endpoint",
+            "group",
+            "checks",
+            "default"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "origin"
+      ]
+    },
+    "RowView": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "行に書いた名前 (口か束)。貯めた値の鍵と表示に使う",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "endpoint",
+            "group"
+          ]
+        },
+        "members": {
+          "description": "この行で当てる口 (束なら、上の行で使った口を除いた残り)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "values": {
+          "description": "この行に効く値 (行に書ける項目だけ)",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RowValue"
+          }
+        },
+        "covers": {
+          "description": "行に名前は書いていないが、パスとメソッドがこの行の口に丸ごと入る口 (全部に当たる口を最後の行に置いたときなど)。言い切れる形 (同じ書き方、\u003c決まった文字\u003e/** の下) だけを出す。一部だけ重なる口は出ない",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "members",
+        "values",
+        "covers"
+      ]
+    }
+  }
+}

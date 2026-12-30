@@ -30,7 +30,7 @@ type ProfileView struct {
 	// MinSeverity は重大度の下限 (ADR 0082)。書いたプロファイルにだけ付く。
 	MinSeverity string         `json:"min_severity,omitempty" jsonschema:"enum=critical|high|medium|low"`
 	Checks      []ProfileCheck `json:"checks"`
-	// Params はこの profile のチェックのパラメータ (overrides を重ねた値) と由来 (overrides / checks / default)。
+	// Params はこの profile のチェックのパラメータと由来 (checks / default)。周期ごとの上書きは無いので、どの profile でも同じ値 (ADR 0153)。
 	Params []config.Param `json:"params"`
 }
 
@@ -38,15 +38,17 @@ type ProfileView struct {
 type ProfilesView struct {
 	// Schema と SchemaVersion はスキーマの名前と版 (ADR 0054)。
 	Schema        string        `json:"schema" jsonschema:"const=profiles"`
-	SchemaVersion int           `json:"schema_version" jsonschema:"const=1"`
+	SchemaVersion int           `json:"schema_version" jsonschema:"const=2"`
 	Profiles      []ProfileView `json:"profiles"`
 	Unused        []string      `json:"unused_checks"`
 }
 
 // profiles --format json のスキーマの名前と版 (ADR 0054)。
 const (
-	ProfilesSchema        = "profiles"
-	ProfilesSchemaVersion = 1
+	ProfilesSchema = "profiles"
+	// 版 2 (ADR 0153): params の origin から overrides が無くなった (周期ごとの上書きを無くした。値は checks か default)。
+	// 口を引く検査の params の値は、行の並び (名前か { use, 上書き }) になった
+	ProfilesSchemaVersion = 2
 )
 
 // Profiles は設定で実際に効いているプロファイルの中身を返す。省略記法 (default-*) は展開済み。
@@ -88,7 +90,7 @@ func Profiles(cfg *config.Config, reg *checks.Registry) ProfilesView {
 }
 
 // originLabel は人向けの由来の表記。
-var originLabel = map[string]string{config.OriginOverride: "overrides", config.OriginConfig: "checks:", config.OriginDefault: "既定値"}
+var originLabel = map[string]string{config.OriginConfig: "checks:", config.OriginDefault: "既定値"}
 
 // WriteTable は人向けの表を書く。
 func (v ProfilesView) WriteTable(w io.Writer) error {

@@ -89,7 +89,13 @@ var paramComments = config.ParamDescs()
 // 決定 (ADR 0138): source_volume_drop.rise_ratio (急増) も既定を持たない。雛形には 5 を書く。
 // 決定 (ADR 0149): unused_region_activity.service_linked_read_prefixes も既定を持たない。雛形には [List, Describe, Get] を書く。
 // 値の本体は設定の型のタグの template (ADR 0137)。
-var noDefaultParams = config.TemplateParams()
+// 決定 (ADR 0153): login_bruteforce の sign-in の口も既定を持たない。雛形には、よくある sign-in の送信先の口 (TemplateLoginName) を書く。
+// 型のタグには書けない (口の定義と行の 2 か所に分かれる) ので、ここで足す。
+var noDefaultParams = func() map[string]any {
+	m := config.TemplateParams()
+	m["login_bruteforce.endpoints"] = []config.UseRow{{Use: config.Names{TemplateLoginName}}}
+	return m
+}()
 
 // RecommendedWAFLabels は雛形が書く、ATP と ACFP の推奨のラベル (本体は config。スキーマの x-arata-template にも出る)。
 var RecommendedWAFLabels = config.RecommendedWAFLabels
@@ -100,6 +106,12 @@ var noDefaultOptional = map[string]bool{"signin_session.near_prefix": true, "use
 	"user_inactive_access.strong_ip_reasons": true, "user_inactive_access.anonymous": true,
 	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true, "source_volume_drop.rise_ratio": true, "unused_region_activity.service_linked_read_prefixes": true}
 
+// 雛形が書く sign-in の口 (ADR 0153)。既定ではない: 設定に書いてあるから数える (ADR 0014)。パスは、よくある sign-in の送信先。
+const TemplateLoginName = "login"
+
+// TemplateLoginPaths は雛形が書く sign-in の口のパス。
+var TemplateLoginPaths = []string{"/users/sign_in", "/login", "/signin"}
+
 // templateParams は雛形に書くパラメータ (この版の既定値。既定を持たないものは noDefaultParams の値)。
 func templateParams() []config.Param {
 	params := config.DefaultChecks().Params()
@@ -107,6 +119,7 @@ func templateParams() []config.Param {
 		if v, ok := noDefaultParams[p.Check+"."+p.Key]; ok {
 			params[i].Value = v
 		}
+
 	}
 	return params
 }
@@ -367,10 +380,22 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 		}
 		if p.Name == "daily" {
 			cm("    # records: ["+config.YieldsHTTPUser+"]", "チェックが要らなくてもこの run で引く記録の種類。yields: http_user のソースの日次の集計を貯める (ADR 0075)")
-			cm("    # overrides:", "このプロファイルでだけ判定のパラメータを変える (書かなければ checks: の値)")
-			cm("    #   login_bruteforce: { min_count: 50 }", "集計条件 (paths / methods / statuses など) は変えられない")
 		}
 	}
+
+	// 名前付きの口 (ADR 0153)。sign-in の口だけは書いておく (既定のパスは持たない。書かなければ login_bruteforce は判定しない)
+	w("\n# 名前付きの口 (ADR 0153)。アプリの口 (メソッドとパス) は、ここに名前を付けて 1 回だけ書き、checks: の検査は名前で引く。\n")
+	w("# 口は、扱いを変えうる一番細かい単位で分ける (Web とアプリの口は分ける)。線・重大度・除外は、検査の行 ({ use: 名前, … }) に書く。\n")
+	w("# どの検査からも使われない口は誤りになる。効いている値は arata config show endpoints で見られる。\n")
+	w("endpoints:\n")
+	cm("  "+TemplateLoginName+": [{ methods: [POST], paths: ["+strings.Join(TemplateLoginPaths, ", ")+"] }]", "sign-in の送信先 (login_bruteforce が数える)。完全一致なので、実際のパスに合わせる")
+	cm("  # signup: [{ methods: [POST], paths: [/users] }]", "methods はアプリのログに出るメソッド。書かなければメソッドを問わない")
+	cm("  # profile_update: [{ methods: [PUT, PATCH], front_methods: [POST], paths: ['/users/:id'], any_extension: true }]", "Rails のフォームの更新・削除は、手前のログ (nginx・ALB・WAF) では POST に見える。手前で見えるメソッドは front_methods に書く")
+	cm("  # password_reset_web: [{ methods: [POST], paths: [/password] }]", "paths は glob の全体一致 (* は 1 区間か区間の一部、** は 0 区間以上、:id は数字か UUID)")
+	w("  # password_reset_app: [{ methods: [POST], paths: [/api/app/password] }]\n")
+	w("# 束: 口の名前の一覧。検査の行に束の名前を書くと、束の口をまとめて 1 つとして数える。\n")
+	w("# endpoint_groups:\n")
+	w("#   password_reset: [password_reset_web, password_reset_app]\n")
 
 	w("\n# チェックのパラメータ (すべてのプロファイルに効く)。下の値はこの版の既定値。\n")
 	w("checks:\n")

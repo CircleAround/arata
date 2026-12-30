@@ -61,11 +61,13 @@ const deniedProfiles = `  fast:
   sdaily:
     window: 24h
     checks: [default-daily]
+endpoints:
+  login: [{ methods: [POST], paths: [/users/sign_in] }]
 checks:
   endpoint_denied_spike:
     sources: [web]
     statuses: [401, 422]
-    groups: [{ name: login, paths: [/users/sign_in], methods: [POST] }]
+    endpoints: [login]
 `
 
 // doctor: endpoint_denied_spike だけのソースは B を新しく読む (endpoint_denied_cost に読むプロファイルと 1 日分を出す)。
@@ -96,7 +98,7 @@ func TestDoctorEndpointDeniedCost(t *testing.T) {
 		t.Fatal("signup_burst を使わないソースに signup_cost は出さない")
 	}
 
-	rows = doctorRows(deniedProfiles + "  signup_burst: { path_sources: [web], paths: [/users], methods: [POST], success_statuses: [201] }\n")
+	rows = doctorRows(withEndpoints(deniedProfiles, "  signup: [{ methods: [POST], paths: [/users] }]\n") + "  signup_burst: { path_sources: [web], endpoints: [signup], success_statuses: [201] }\n")
 	r = rows["web/endpoint_denied_cost"]
 	if r.Status != DoctorOK || !strings.Contains(r.Detail, "signup_burst と同じクエリ") || !strings.Contains(r.Detail, "増えない") {
 		t.Fatalf("endpoint_denied_cost with signup_burst: %+v", r)

@@ -234,7 +234,8 @@ arata init --window 7d            # ベースライン収集 (findings は出さ
 arata run --profile daily --out /tmp/arata-out   # 最初の run は通知をつながずに流し、arata review で 1 件ずつ片付ける (流れは arata help ai onboarding)
 arata run --profile daily --dry-run --window 1h --out /tmp/arata-try   # 試しの実行: ストアに何も書かず、いま流したら何が出るかを見る (下の「試しの実行」)
 
-arata profiles                    # プロファイルごとに実際に走るチェックとパラメータ、その由来 (overrides / checks: / 既定値)
+arata profiles                    # プロファイルごとに実際に走るチェックとパラメータ、その由来 (checks: / 既定値)
+arata config show endpoints       # 名前付きの口 (endpoints:) ごと・検査ごとに、効いている値と、その値を書いた場所 (機械で読むなら --format json)
 arata config init --diff          # 版を上げたら: 入っていないチェック・既定値と違う値・未知のキー・選んでいない audit_account・古い版のスキーマの URL
 arata config check                # 設定と allowlist.yaml の形だけを検査 (AWS・ストアに繋がない。PR の CI 向け。問題があれば終了コード 2)
 ```
@@ -272,8 +273,11 @@ arata config check                # 設定と allowlist.yaml の形だけを検�
 定期実行では `-c /path/to/target/arata.yaml` か `ARATA_CONFIG` で明示するとよい。以下の例は `-c` を省略している。
 
 - どのプロファイルにも入っていないチェックがあると、`run` / `evaluate` / `doctor` が `CHECK_UNUSED` を警告する
-- `profiles.<name>.overrides.<check>` でそのプロファイルだけ判定の閾値を変えられる (`min_count` など)。集計条件 (`paths` / `statuses` など) は
-  全プロファイルで共有する日次集計に効くので `checks:` でだけ変える
+- チェックの値は `checks:` に 1 つだけ書く (どのプロファイルでも同じ。プロファイルごとの上書きは無い。ADR 0153)。プロファイルで変えられるのは、
+  回すチェック (`checks`)・窓 (`window`)・報告する重大度の下限 (`min_severity`) など。周期で絞りたいときは `min_severity` で絞る
+- アプリの口 (メソッドとパス) は、設定の最上位の `endpoints:` に名前を付けて 1 回だけ書き、チェックは名前で引く
+  (`checks.<チェック>.endpoints: [login, { use: card_register, min_count: 40 }]`。束は `endpoint_groups:`)。値を継ぐのは「チェックの値 → その行」の 2 層だけ。
+  効いている値と書いた場所は `arata config show endpoints` で見る
 - `default-daily` のような省略記法も書けるが、版が上がって増えたチェックが黙って入るので雛形では使わない
 
 ### サンプル設定で動かす

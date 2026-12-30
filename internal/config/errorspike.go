@@ -7,7 +7,7 @@ import (
 
 // EndpointErrorSpike は endpoint_error_spike (入口の束ごとの 5xx の急増。ADR 0145) の設定。
 // ソースと束は endpoint_denied_spike の sources・groups を使う (同じ入口を 2 か所に書かない)。
-// error_statuses・alb_own_errors は集計の条件 (クエリ B の形と日の値を決める) なので、overrides では変えられない。
+// error_statuses・alb_own_errors は集計の条件 (クエリ B の形と日の値を決める) なので、周期ごとには変えられない。
 type EndpointErrorSpike struct {
 	// ErrorStatuses は数える 5xx。既定を持たない (ADR 0014)。
 	ErrorStatuses []int `yaml:"error_statuses" unset:"読まない・判定しない" minimum:"500" maximum:"599" desc:"数える失敗のステータス (500〜599。例 [500, 502, 503, 504])。ソースと束は endpoint_denied_spike の sources・groups を使う (無ければ誤り)。空なら読まない。集計条件"`
@@ -25,7 +25,9 @@ type EndpointErrorSpike struct {
 	// NewStatusMinCount は新しい種類 (平常帯の日に 1 度も出ていないステータス) の件数の下限 (ADR 0145 の 3 節)。
 	NewStatusMinCount float64 `yaml:"new_status_min_count" default:"5" minimum:"1" desc:"新しい種類 (平常帯の日に 1 度も出ていない 5xx のステータス) の、60 分の窓の件数の下限 (medium)"`
 	// GroupOverrides は束ごとの上書き。雛形にも既定にも書かない。
-	GroupOverrides []ErrorGroupOverride `yaml:"group_overrides" unset:"上書きしない" maxItems:"@MaxDeniedGroups" desc:"束ごとの上書き (例 [{ group: signup, min_count: 1, severity: high }])。group は endpoint_denied_spike.groups の名前。min_count と severity の少なくとも 1 つ。普段の件数を数えて決める"`
+	GroupOverrides []ErrorGroupOverride `yaml:"-" unset:"上書きしない" maxItems:"@MaxDeniedGroups" desc:"束ごとの上書き (例 [{ group: signup, min_count: 1, severity: high }])。group は endpoint_denied_spike.groups の名前。min_count と severity の少なくとも 1 つ。普段の件数を数えて決める"`
+	// Use は口ごとの上書きの行 (ADR 0153)。読み込みが GroupOverrides に開く。
+	Use []ErrorRow `yaml:"endpoints" unset:"上書きしない" maxItems:"@MaxDeniedGroups" desc:"口ごとの上書き (例 [{ use: signup, min_count: 1, severity: high }])。use は endpoint_denied_spike.endpoints の行に書いた名前。min_count と severity の少なくとも 1 つ。普段の件数を数えてから書く"`
 	// MergeMinGroups 以上の束が同じ窓で超えたら 1 つにまとめる (ADR 0145 の 4 節)。
 	MergeMinGroups int `yaml:"merge_min_groups" default:"3" minimum:"2" desc:"同じソースの同じ 60 分の窓で、これ以上の束が超えたら 1 つの finding にまとめる"`
 }
@@ -37,7 +39,7 @@ type ErrorGroupOverride struct {
 	Severity string  `yaml:"severity,omitempty" jsonschema:"enum=@ErrorSpikeSeverities" unset:"件数だけなら medium、送り元の数も超えれば high" desc:"この束の窓の件数が条件を満たしたときの重大度 (medium・high)。送り元の数を問わない"`
 }
 
-// ErrorSpikeSeverities は group_overrides の severity に書ける値。
+// ErrorSpikeSeverities は endpoint_error_spike.endpoints の行の severity に書ける値。
 var ErrorSpikeSeverities = []string{"medium", "high"}
 
 // ALBOwnErrorStatuses は alb_own_errors で数える、ALB 自身の応答のステータス。
@@ -115,15 +117,15 @@ func (d EndpointErrorSpike) validate(denied EndpointDeniedSpike) error {
 	for _, o := range d.GroupOverrides {
 		switch {
 		case !names[o.Group]:
-			return fmt.Errorf("group_overrides: %q is not in endpoint_denied_spike.groups", o.Group)
+			return fmt.Errorf("endpoints: %q is not a name listed in endpoint_denied_spike.endpoints", o.Group)
 		case seen[o.Group]:
-			return fmt.Errorf("group_overrides: %q is listed twice", o.Group)
+			return fmt.Errorf("endpoints: %q is listed twice", o.Group)
 		case o.MinCount == 0 && o.Severity == "":
-			return fmt.Errorf("group_overrides: %s: write min_count or severity", o.Group)
+			return fmt.Errorf("endpoints: %s: write min_count or severity", o.Group)
 		case o.MinCount != 0 && o.MinCount < 1:
-			return fmt.Errorf("group_overrides: %s: min_count >= 1", o.Group)
+			return fmt.Errorf("endpoints: %s: min_count >= 1", o.Group)
 		case o.Severity != "" && !contains(ErrorSpikeSeverities, o.Severity):
-			return fmt.Errorf("group_overrides: %s: severity %q must be medium or high", o.Group, o.Severity)
+			return fmt.Errorf("endpoints: %s: severity %q must be medium or high", o.Group, o.Severity)
 		}
 		seen[o.Group] = true
 	}

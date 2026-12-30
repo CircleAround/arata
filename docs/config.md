@@ -35,6 +35,8 @@
 | `ip_list` | 節 | 怪しい IP の一覧を作らない | 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ。報告と通知には IP を出さない |
 | `ip_ranges` | 文字列 | 引かない (data に cloud を添えず、クラウド・中継・Tor の出口を見分けない) | クラウドの事業者などの IP の範囲のファイル (arata ipranges build の出力。ADR 0095)。相対パスはこの設定ファイルから |
 | `ip_orgs` | 文字列 | 引かない (user_multi_source は high を絞らない。user_watch は国外を判定できない) | IP の組織 (会社名) と国の表 (arata iporgs build の出力。ADR 0129)。相対パスはこの設定ファイルから |
+| `endpoints` | 対応表 (名前 → 節の並び) | 口を定義しない (口を引く検査は書けない) | 名前付きの口。key は口の名前 (英数字・\_・- の 64 文字まで。検査によっては小文字と \_ だけ)、値は [{ methods, front_methods, paths, any_extension }] (例 { login: [{ methods: [POST], paths: [/sign_in] }] })。口は、扱いを変えうる一番細かい単位で分ける (Web とアプリの口は分ける)。線・単位・除外・重大度・ソースは書けない (検査の行に書く)。同じメソッドとパスを 2 回定義すると誤り。どの検査からも使われない口も誤り |
+| `endpoint_groups` | 対応表 (名前 → 文字列の並び) | 束を定義しない | 束。key は束の名前、値は口の名前の一覧 (例 { password_reset: [password_reset_web, password_reset_app] })。束の中に束は書けない。口と同じ名前は付けられない。1 つの口を 2 つ以上の束に入れてよい |
 | `checks` | 節 (チェックごと) | 中の項目による | チェックの条件と閾値。すべてのプロファイルに効く。ここに書いてもチェックは実行されない (実行するものは profiles に書く) |
 
 ## 節の一覧
@@ -48,6 +50,7 @@
 | [profiles](#profiles) | `profiles` | 周期ごとの窓と、実行するチェック。key はプロファイルの名前 (arata run --profile で選ぶ。/ と \\ は使えない)。実行されるのはここに書いたチェックだけ (ADR 0014) |
 | [retention](#retention) | `retention` | ストアの保持の期間 |
 | [ip_list](#ip_list) | `ip_list` | 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ。報告と通知には IP を出さない |
+| [endpoints](#endpoints) | `endpoints` | 名前付きの口。key は口の名前 (英数字・\_・- の 64 文字まで。検査によっては小文字と \_ だけ)、値は [{ methods, front_methods, paths, any_extension }] (例 { login: [{ methods: [POST], paths: [/sign_in] }] })。口は、扱いを変えうる一番細かい単位で分ける (Web とアプリの口は分ける)。線・単位・除外・重大度・ソースは書けない (検査の行に書く)。同じメソッドとパスを 2 回定義すると誤り。どの検査からも使われない口も誤り |
 | [login_bruteforce](#login_bruteforce) | `checks.login_bruteforce` | login_bruteforce (sign-in の失敗の急増) の条件と閾値 |
 | [probe_paths](#probe_paths) | `checks.probe_paths` | probe_paths (機密パスの探索) の条件と閾値 |
 | [waf_block_trend](#waf_block_trend) | `checks.waf_block_trend` | waf_block_trend (WAF の BLOCK の変化) の閾値 |
@@ -122,6 +125,7 @@
 | `sources[].expected_match_rate` | 数 (0 より大きく、1 以下) | 既定 `0.8` | 解釈できた行の割合の閾値。下回ると FORMAT_MISMATCH。別の行が混ざるロググループでは下げる。cloudwatch-logs 用 |
 | `sources[].sample_lines` | 真偽値 | 既定 `true` | FORMAT_MISMATCH のログに、解釈できなかった行の例 (伏せたもの) を添えるか。個人情報を含み得るログでは false。cloudwatch-logs 用 |
 | `sources[].strip_path_prefix` | 文字列 (形 `^/[\s\S]*[^/]$`) | 何も外さない | パスの判定の前に外す接頭辞 (例 /prod。API Gateway の REST API のステージの名前)。/ で始まり / で終わらない。集計条件。format: wafv2 用 |
+| `sources[].method_view` | `front` / `app` | 形式から決める (nginx_access・alb_access・wafv2 は front、request_lines は app)。json・regex は、front_methods を書いた口を当てる検査があれば誤り | ログに出るメソッドの見え方。front はアプリの手前のログ (\_method 付きのフォームの送信が POST に見える)、app はアプリのログ (PUT・PATCH・DELETE に読み替えた後)。format が json・regex のソース用 |
 | `sources[].resources` | 文字列 (形 `^[A-Za-z0-9\-_.:/#@*?]+$`) の並び | すべての資源を集計する | 集計する資源 (ログの httpSourceId。glob 可。例 ["app/app-alb/\*"])。WebACL を本番と staging で共有するときに絞る。読む量と費用は減らない。集計条件。format: wafv2 用 |
 | `sources[].max_scan_gb` | 数 (0 以上) | 上限なし | 1 回の収集で Logs Insights に読ませてよい量 (GB)。超えたら QUERY_LIMIT。cloudwatch-logs 用 |
 | `sources[].request` | 節 | format: request_lines では誤り (必須) | format: request_lines の、複数行のログを 1 リクエストにまとめる書き方 (ADR 0051) |
@@ -175,7 +179,6 @@
 | `profiles.<名前>.records` | `http_user` の並び | チェックが必要とする種類だけを引く | チェックが必要としなくても、この run で引く記録の種類 (ADR 0075) |
 | `profiles.<名前>.silenced` | 真偽値 | 節を出さない | 報告に「黙らせているもの」(ack・snooze 中の finding、期日の近い snooze、期限の近い allowlist の項目) の節を出すか (ADR 0068) |
 | `profiles.<名前>.min_severity` | `critical` / `high` / `medium` / `low` | 下限なし | 重大度の下限。これより下の観測は、この run では記録も報告もしない (ADR 0082)。event 型のチェックだけのプロファイルに書ける。空の値は誤り |
-| `profiles.<名前>.overrides` | 節 (`checks` と同じ形) | 中の項目による | このプロファイルでだけ変える、チェックの判定のパラメータ。書いた項目だけが checks: の値に代わる (書かない項目は既定値でなく checks: の値)。集計条件 (sources・paths・statuses など) は変えられない |
 
 ## retention
 
@@ -223,33 +226,46 @@
 | `ip_list.count_suspect.max_queries` | 整数 (1〜10) | 既定 `2` | 1 日に流す問い合わせの本数の上限 |
 | `ip_list.count_suspect.min_block_share` | 数 (0〜1) | 既定 `0.5` | 渡した IP が占める BLOCK の割合がこれより低い日は、下限の意味が弱いと報告に書く |
 
+## endpoints
+
+名前付きの口。key は口の名前 (英数字・\_・- の 64 文字まで。検査によっては小文字と \_ だけ)、値は [{ methods, front_methods, paths, any_extension }] (例 { login: [{ methods: [POST], paths: [/sign_in] }] })。口は、扱いを変えうる一番細かい単位で分ける (Web とアプリの口は分ける)。線・単位・除外・重大度・ソースは書けない (検査の行に書く)。同じメソッドとパスを 2 回定義すると誤り。どの検査からも使われない口も誤り。
+
+設定ファイルの最上位の `endpoints:`。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `endpoints.<名前>[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (8 個まで) | メソッドを問わない | アプリのログに出る HTTP メソッド (大文字。例 [PUT, PATCH])。Rails のフォームの更新・削除は、アプリのログでは PUT・PATCH・DELETE、手前のログ (nginx・ALB・WAF) では POST に見える。手前で見えるメソッドは front_methods に書く |
+| `endpoints.<名前>[].front_methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (8 個まで) | 手前のログでも methods だけに当てる | アプリの手前のログ (nginx・ALB・WAF) で見えるメソッド (例 [POST]。\_method 付きのフォームの送信)。手前のソースを読む検査が methods に足して当てる。アプリのログを読む検査は使わない。同じパスの別の口の methods と重なると誤り |
+| `endpoints.<名前>[].paths` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) の並び (20 個まで) | **必須** | パスの glob (全体一致。\* は 1 区間か区間の一部、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
+| `endpoints.<名前>[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。広げると見逃す側 (flow.request・flow.link・passed_exempt) と、パスだけを読む検査では使えない |
+
 ## login_bruteforce
 
 login_bruteforce (sign-in の失敗の急増) の条件と閾値。
 
-`checks.login_bruteforce:` の下。判定のパラメータは `profiles.<名前>.overrides.login_bruteforce` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.login_bruteforce:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `paths` | 文字列 (形 `^/`) の並び | 既定 `[/users/sign_in, /login, /signin]` | sign-in の送信先。前方一致ではなく完全一致 (クエリ文字列は除いて比べる)。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件なので overrides では変えられない |
-| `methods` | 文字列の並び | 既定 `[POST]` | sign-in 試行とみなす HTTP メソッド |
+| `endpoints` | 文字列、または節の並び (20 個まで) | http_access を出すソースがあれば誤り (必須。既定のパスは持たない) | sign-in の送信先の口 (endpoints: の名前。例 [login])。パスは glob でなく決まった文字で書いた口だけ (完全一致。クエリ文字列は除いて比べる)。メソッドの組は 1 つ。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件 |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
 | `failure_statuses` | 整数の並び | 既定 `[401, 403, 422]` | 失敗とみなすステータス (Devise の再表示は、生成された initializer の既定なら 422、古い initializer のままなら 200。arata help ai logs の「よく詰まる点」。成功は 302 / 303) |
 | `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = その IP 自身の直近 baseline_days 日の中央値 × factor |
 | `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯の倍率 |
 | `min_count` | 数 (0 以上) | 既定 `20` | 平常帯の下限 (中央値 0 の IP もこの件数までは鳴らさない) |
 | `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 「初出」判定に要る、データのある過去日数 (導入直後に全部が初出になるのを防ぐ) |
 | `top_ip_min_count` | 数 | 既定 `5` | その日の最多 IP が初出なら、この件数以上で報告 |
-| `shared_min_count` | 数 (0 以上) | checks: の min_count の 5 倍 (overrides の min_count には従わない) | allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない |
+| `shared_min_count` | 数 (0 以上) | checks: の min_count の 5 倍 | allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない |
 
 ## probe_paths
 
 probe_paths (機密パスの探索) の条件と閾値。
 
-`checks.probe_paths:` の下。判定のパラメータは `profiles.<名前>.overrides.probe_paths` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.probe_paths:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `paths` | 文字列 (形 `^/`) の並び | 既定 `[/.env, /.git/, /.aws/, /.ssh/, /wp-login.php, /wp-admin, /xmlrpc.php, /phpmyadmin, /pma, /server-status, /actuator, /config.json, /backup, /.DS_Store]` | 機密パスの接頭辞。集計条件なので overrides では変えられない |
+| `paths` | 文字列 (形 `^/`) の並び | 既定 `[/.env, /.git/, /.aws/, /.ssh/, /wp-login.php, /wp-admin, /xmlrpc.php, /phpmyadmin, /pma, /server-status, /actuator, /config.json, /backup, /.DS_Store]` | 機密パスの接頭辞。集計条件なので 周期ごとには変えられない |
 | `exclude_paths` | 文字列 (形 `^/`) の並び | 何も外さない | 対象から外す接頭辞 (正規の管理画面など) |
 | `statuses` | 整数の並び | 既定 `[403, 404]` | 探索とみなすステータス |
 | `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯の日数 |
@@ -262,7 +278,7 @@ probe_paths (機密パスの探索) の条件と閾値。
 
 waf_block_trend (WAF の BLOCK の変化) の閾値。
 
-`checks.waf_block_trend:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_block_trend` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.waf_block_trend:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -276,11 +292,11 @@ waf_block_trend (WAF の BLOCK の変化) の閾値。
 
 wafv2 の日次集計の条件と、waf_review (WAF の改善の提案) の閾値 (ADR 0023)。
 
-`checks.waf_review:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_review` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.waf_review:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `top_paths` | 整数 (1 以上) | 既定 `50` | wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので overrides では変えられない |
+| `top_paths` | 整数 (1 以上) | 既定 `50` | wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので 周期ごとには変えられない |
 | `rate_path_groups` | 文字列 (形 `^/`) の並び | 既定 `[/login, /api/]` | 1 IP あたりの件数を分けて測るパスの接頭辞 (どれにも当たらなければ「その他」)。集計条件 |
 | `trusted_cidrs` | 文字列の並び | 何も外さない | 監視・開発会社などの正規の送信元 (例 [203.0.113.0/24])。wafv2 の新しい集計と候補から外す。集計条件 |
 | `expected_high_rate_paths` | 文字列 (形 `^/`) の並び | 何も外さない | リクエストが多いのが仕様のパスの接頭辞 (決済など)。レート制限の候補から外す (observation には残る) |
@@ -307,11 +323,11 @@ wafv2 の日次集計の条件と、waf_review (WAF の改善の提案) の閾�
 
 access_denied (拒否された API 呼び出しの急増) の条件と閾値 (ADR 0021)。
 
-`checks.access_denied:` の下。判定のパラメータは `profiles.<名前>.overrides.access_denied` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.access_denied:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `error_codes` | 文字列の並び | 既定 `[AccessDenied, AccessDeniedException, UnauthorizedOperation, Client.UnauthorizedOperation]` | 拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる |
+| `error_codes` | 文字列の並び | 既定 `[AccessDenied, AccessDeniedException, UnauthorizedOperation, Client.UnauthorizedOperation]` | 拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので 周期ごとには変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる |
 | `min_distinct_apis` | 整数 (1 以上) | 既定 `5` | 拒否された API の種類がこれ以上 (かつ平常帯超え) で報告 (medium) |
 | `high_distinct_apis` | 整数 (1 以上) | 既定 `20` | 種類がこれ以上なら high (列挙ツールは数十種類を叩く) |
 | `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = その主体自身の直近 baseline_days 日の中央値 × factor (件数・種類それぞれ) |
@@ -323,7 +339,7 @@ access_denied (拒否された API 呼び出しの急増) の条件と閾値 (AD
 
 defense_evasion (監査・検知の仕組みを止める操作) の条件 (ADR 0026)。
 
-`checks.defense_evasion:` の下。判定のパラメータは `profiles.<名前>.overrides.defense_evasion` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.defense_evasion:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -338,7 +354,7 @@ defense_evasion (監査・検知の仕組みを止める操作) の条件 (ADR 0
 
 public_exposure (外部に開く設定の変更) の条件 (ADR 0026)。
 
-`checks.public_exposure:` の下。判定のパラメータは `profiles.<名前>.overrides.public_exposure` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.public_exposure:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -348,7 +364,7 @@ public_exposure (外部に開く設定の変更) の条件 (ADR 0026)。
 
 principal_new_source (既知の主体の初めての送信元) の閾値 (ADR 0027)。
 
-`checks.principal_new_source:` の下。判定のパラメータは `profiles.<名前>.overrides.principal_new_source` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.principal_new_source:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -360,7 +376,7 @@ principal_new_source (既知の主体の初めての送信元) の閾値 (ADR 00
 
 secret_access (秘匿値の読み取りの異常) の閾値 (ADR 0027)。
 
-`checks.secret_access:` の下。判定のパラメータは `profiles.<名前>.overrides.secret_access` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.secret_access:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -374,7 +390,7 @@ secret_access (秘匿値の読み取りの異常) の閾値 (ADR 0027)。
 
 signin_session (aws login のセッションの出し直し) の条件と閾値 (ADR 0092)。
 
-`checks.signin_session:` の下。判定のパラメータは `profiles.<名前>.overrides.signin_session` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.signin_session:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -389,7 +405,7 @@ signin_session (aws login のセッションの出し直し) の条件と閾値 
 
 oidc_assume_role (OIDC でのロールの引き受け) の、既知の入り口の回数の平常帯 (ADR 0055)。
 
-`checks.oidc_assume_role:` の下。判定のパラメータは `profiles.<名前>.overrides.oidc_assume_role` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.oidc_assume_role:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -403,16 +419,16 @@ oidc_assume_role (OIDC でのロールの引き受け) の、既知の入り口�
 
 endpoint_abuse (画面への短時間の集中と連鎖) の条件と閾値 (ADR 0030)。
 
-`checks.endpoint_abuse:` の下。判定のパラメータは `profiles.<名前>.overrides.endpoint_abuse` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.endpoint_abuse:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `endpoints` | 節の並び | 何もしない (Logs Insights も流さない) | 見る画面 (例 [{ name: signup, paths: [/signup], methods: [POST] }])。空なら何もしない。paths は glob (\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID)。sources: [&lt;ソース ID&gt;] で数えるソースを選ぶ (http_access のみ)。集計条件 |
-| `endpoints[].name` | 文字列 (形 `^[A-Za-z0-9_-]+$`) | **必須** | 画面の名前 (英数字・\_・-)。報告に出し、follow_ups から指す |
-| `endpoints[].paths` | 文字列 (形 `^/`) の並び | **必須** | 対象のパスの glob (\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは落として比べる |
-| `endpoints[].methods` | 文字列の並び | すべてのメソッド | 数える HTTP メソッド |
-| `endpoints[].statuses` | 整数の並び | すべてのステータス | 数えるステータス |
-| `endpoints[].sources` | 文字列の並び | http_access を出すソース全部 | 数えるソースの id。複数のソースが同じ画面を数えると件数が重なる |
+| `endpoints` | 文字列、または節の並び (30 個まで) | 何もしない (Logs Insights も流さない) | 見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は、上から最初に当たった 1 行だけに数える (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。行に出した名前の平常帯は 0 から貯まる。集計条件 |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
+| `endpoints[].min_count` | 数 (1 以上) | endpoint_abuse.min_count | この行の、時間幅ごとの件数の下限 |
+| `endpoints[].min_distinct_ips` | 数 (1 以上) | endpoint_abuse.min_distinct_ips | この行の、時間幅ごとの異なり IP 数の下限 |
+| `endpoints[].statuses` | 整数の並び | すべてのステータス | この行で数えるステータス。集計条件 |
+| `sources` | 文字列の並び | http_access を出すソース全部 | 数えるソースの id。複数のソースが同じ口を数えると件数が重なる。集計条件 |
 | `window` | 期間 | 既定 `10m` | 集計の時間幅 (1 日を割り切る 1m〜1h)。集計条件 |
 | `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = 過去 baseline_days 日の全部の時間幅の p99 |
 | `min_baseline_days` | 整数 (0 以上) | baseline_days の半分 (切り上げ) | 平常帯を使うのに要る、ログを収集した過去日数 (足りない間は min\_\* の絶対の閾値だけで判定) |
@@ -432,7 +448,7 @@ endpoint_abuse (画面への短時間の集中と連鎖) の条件と閾値 (ADR
 
 unused_region_activity (ふだん使わないリージョンでの書き込み) の条件 (ADR 0032)。
 
-`checks.unused_region_activity:` の下。判定のパラメータは `profiles.<名前>.overrides.unused_region_activity` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.unused_region_activity:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -444,7 +460,7 @@ unused_region_activity (ふだん使わないリージョンでの書き込み) 
 
 cost_anomaly (AWS Cost Anomaly Detection の異常) の条件と閾値 (ADR 0032)。
 
-`checks.cost_anomaly:` の下。判定のパラメータは `profiles.<名前>.overrides.cost_anomaly` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.cost_anomaly:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -457,7 +473,7 @@ cost_anomaly (AWS Cost Anomaly Detection の異常) の条件と閾値 (ADR 0032
 
 user_denied (利用者ごとの拒否の多さ) の条件と閾値 (ADR 0071)。
 
-`checks.user_denied:` の下。判定のパラメータは `profiles.<名前>.overrides.user_denied` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.user_denied:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -478,7 +494,7 @@ user_denied (利用者ごとの拒否の多さ) の条件と閾値 (ADR 0071)。
 
 user_id_enumeration (利用者ごとの ID の総当たり) の条件と閾値 (ADR 0071)。
 
-`checks.user_id_enumeration:` の下。判定のパラメータは `profiles.<名前>.overrides.user_id_enumeration` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.user_id_enumeration:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -502,7 +518,7 @@ user_id_enumeration (利用者ごとの ID の総当たり) の条件と閾値 (
 
 user_path_breadth (利用者ごとの触ったパスの型の多さ) の条件と閾値 (ADR 0071)。
 
-`checks.user_path_breadth:` の下。判定のパラメータは `profiles.<名前>.overrides.user_path_breadth` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.user_path_breadth:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -519,7 +535,7 @@ user_path_breadth (利用者ごとの触ったパスの型の多さ) の条件�
 
 rate_limited_ip (429 の集まった IP) の条件と閾値 (ADR 0094)。
 
-`checks.rate_limited_ip:` の下。判定のパラメータは `profiles.<名前>.overrides.rate_limited_ip` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.rate_limited_ip:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -536,14 +552,14 @@ rate_limited_ip (429 の集まった IP) の条件と閾値 (ADR 0094)。
 
 signup_burst (短い時間の登録の集中) の条件と閾値 (ADR 0098)。
 
-`checks.signup_burst:` の下。判定のパラメータは `profiles.<名前>.overrides.signup_burst` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.signup_burst:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
 | `sources` | 文字列の並び | signup の行では数えない | 登録の成功を signup の行 (request.signup) で数えるソースの id (作った ID の異なりで数える。path_sources と同じソースは書けない)。集計条件 |
 | `path_sources` | 文字列の並び | パスでは数えない | 登録の成功をパス・メソッド・ステータスで数えるソースの id (http_access で ip・path・method・status を取り出すもの)。空なら読まない。集計条件 |
-| `paths` | 文字列 (形 `^/`) の並び | path_sources を書いたら誤り (必須) | 登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件 |
-| `methods` | 文字列の並び | path_sources を書いたら誤り (必須) | 登録のメソッド。path_sources を書いたら必須。集計条件 |
+| `endpoints` | 文字列、または節の並び (20 個まで) | path_sources を書いたら誤り (必須) | 登録の口 (endpoints: の名前。例 [signup])。メソッドの組は 1 つ。path_sources を書いたら必須。集計条件 |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
 | `success_statuses` | 整数 (100〜599) の並び | path_sources を書いたら誤り (必須) | 登録の成功のステータス (アプリが登録の成功に返すもの)。path_sources を書いたら必須。集計条件 |
 | `window` | 期間 | 既定 `10m` | 数える窓 (分の単位、1m〜1h。1 分の箱をずらして数える)。集計条件 |
 | `min_count` | 数 (2 以上) | 既定 `3` | 窓の中の登録の成功の下限 (仮の値。平常帯は持たない) |
@@ -563,16 +579,14 @@ signup_burst (短い時間の登録の集中) の条件と閾値 (ADR 0098)。
 
 endpoint_denied_spike (入口の束ごとの拒否の急増) の条件と閾値 (ADR 0112)。
 
-`checks.endpoint_denied_spike:` の下。判定のパラメータは `profiles.<名前>.overrides.endpoint_denied_spike` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.endpoint_denied_spike:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
 | `sources` | 文字列の並び | 読まない | 入口の束ごとの拒否を数えるソースの id (http_access で ip・path・method・status を取り出すもの。束ごとに 1 つのソースを勧める)。空なら読まない。集計条件 |
 | `statuses` | 整数 (400〜499) の並び | sources と groups を書いたら誤り (必須) | 数える拒否のステータス (400〜499。404 と 429 は書けない。alb_access はターゲットのステータスで数える)。集計条件。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `[400, 401, 403, 422]` |
-| `groups` | 節の並び (8 個まで) | 読まない | 入口の束 (name・paths (glob の全体一致)・methods)。8 つまで、パスは束ごとに 10 個まで。重なるパスは先に書いた束に入れる。空なら読まない。集計条件 |
-| `groups[].name` | 文字列 (形 `^[a-z0-9_]{1,32}$`) | **必須** | 束の名前 (小文字・数字・\_ の 32 文字まで) |
-| `groups[].paths` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) の並び (10 個まで) | **必須** | 束のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間) |
-| `groups[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び | メソッドを問わない | 束のメソッド (大文字。例 [POST]) |
+| `endpoints` | 文字列、または節の並び (8 個まで) | 読まない | 拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。1 行に、メソッドの違う口や any_extension の口も入れられる。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件 |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
 | `baseline_days` | 整数 (1〜60) | 既定 `14` | 平常帯 (同じ UTC の時の最大) に使う過去の日数。超えた印を作り直すのに 2 倍の日を読む (retention.metrics は 2 × baseline_days + 2 日以上) |
 | `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 判定に要る、クエリ B を読んだ過去の日数 |
 | `min_count` | 数 (1 以上) | 既定 `30` | 60 分の窓の件数の下限 (これと平常帯の band_factor 倍の両方以上で medium) |
@@ -586,7 +600,7 @@ endpoint_denied_spike (入口の束ごとの拒否の急増) の条件と閾値 
 
 endpoint_error_spike (入口の束ごとの 5xx の急増) の条件と閾値 (ADR 0145)。
 
-`checks.endpoint_error_spike:` の下。判定のパラメータは `profiles.<名前>.overrides.endpoint_error_spike` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.endpoint_error_spike:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -601,17 +615,17 @@ endpoint_error_spike (入口の束ごとの 5xx の急増) の条件と閾値 (A
 | `min_day_count` | 数 (1 以上) | 既定 `100` | 日の件数の下限 (これ以上かつ平常の日の中央値の day_factor 倍を超えたら medium) |
 | `day_factor` | 数 (0 より大きい) | 既定 `2` | 平常の日の件数の中央値に掛ける倍率 |
 | `new_status_min_count` | 数 (1 以上) | 既定 `5` | 新しい種類 (平常帯の日に 1 度も出ていない 5xx のステータス) の、60 分の窓の件数の下限 (medium) |
-| `group_overrides` | 節の並び (8 個まで) | 上書きしない | 束ごとの上書き (例 [{ group: signup, min_count: 1, severity: high }])。group は endpoint_denied_spike.groups の名前。min_count と severity の少なくとも 1 つ。普段の件数を数えて決める |
-| `group_overrides[].group` | 文字列 (形 `^[a-z0-9_]{1,32}$`) | **必須** | 束の名前 (endpoint_denied_spike.groups の name) |
-| `group_overrides[].min_count` | 数 (1 以上) | 全体の min_count | この束の 60 分の窓の件数の下限。書いた束では平常帯の 1 の下支えを外す (平常帯が 0 なら、この件数だけで鳴る) |
-| `group_overrides[].severity` | `medium` / `high` | 件数だけなら medium、送り元の数も超えれば high | この束の窓の件数が条件を満たしたときの重大度 (medium・high)。送り元の数を問わない |
+| `endpoints` | 文字列、または節の並び (8 個まで) | 上書きしない | 口ごとの上書き (例 [{ use: signup, min_count: 1, severity: high }])。use は endpoint_denied_spike.endpoints の行に書いた名前。min_count と severity の少なくとも 1 つ。普段の件数を数えてから書く |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | endpoint_denied_spike.endpoints の行に書いた名前 (口か束) |
+| `endpoints[].min_count` | 数 (1 以上) | 全体の min_count | この行の 60 分の窓の件数の下限。書いた行では平常帯の 1 の下支えを外す (平常帯が 0 なら、この件数だけで鳴る) |
+| `endpoints[].severity` | `medium` / `high` | 件数だけなら medium、送り元の数も超えれば high | この行の窓の件数が条件を満たしたときの重大度 (medium・high)。送り元の数を問わない |
 | `merge_min_groups` | 整数 (2 以上) | 既定 `3` | 同じソースの同じ 60 分の窓で、これ以上の束が超えたら 1 つの finding にまとめる |
 
 ## user_inactive_access
 
 user_inactive_access (有効でない利用者の身元で来た要求) の条件 (ADR 0098)。
 
-`checks.user_inactive_access:` の下。判定のパラメータは `profiles.<名前>.overrides.user_inactive_access` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.user_inactive_access:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -626,67 +640,36 @@ user_inactive_access (有効でない利用者の身元で来た要求) の条�
 | `relay_ranges` | 真偽値 | 中継の出口も、ほかの IP と同じに扱う | 中継の出口 (ip_ranges の icloud_relay) を、怪しい送り元 (印 X) の ip_list・cloud の理由にしない (共有の出口。外した理由は data の relay に残す)。中継の一覧が無ければ何もしない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `true` |
 | `strong_ip_reasons` | `waf_block` / `probe` / `sign_in_failure` の並び | 一覧の理由はすべて弱い X にする | suspect_ip_reasons のうち強い X にする理由 (攻撃の一覧の送り元。中継・共有の送り元なら弱い)。ほかの理由は弱い X。R と強い印 1 つ、または弱い印 2 つで high、弱い印 1 つは medium (ADR 0107)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `[waf_block, probe]` |
 | `anonymous` | 真偽値 | 匿名のネットワークの出口は弱い X にする | 匿名のネットワークの出口 (ip_ranges の tor_exit) を強い X にする。false なら弱い X。一覧が無ければ使わない (coverage に出す)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `true` |
-| `passed_exempt` | 節の並び (10 個まで) | どの入口も除外しない | その状態の利用者にもアプリが通す入口 (サインアウト・版の確認など)。当たって通った要求は passed に数えない (例 [{ states: [suspended], method: GET, path: /api/app/version }])。path は glob (全体一致、問い合わせは見ない)。method は必須。10 まで。空なら除外しない。集計条件 (ADR 0105) |
+| `passed_exempt` | 文字列、または節の並び (10 個まで) | どの入口も除外しない | その状態の利用者にもアプリが通す口 (サインアウト・版の確認など。例 [{ use: sign_out, states: [suspended] }])。当たって通った要求は passed に数えない。states は必須。any_extension の口と、メソッドを書かない口は使えない (広げると見逃す)。集計条件 |
+| `passed_exempt[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前 |
 | `passed_exempt[].states` | 文字列 (形 `^[a-z_]{1,32}$`) の並び | **必須** | この入口を通してよい状態。user_inactive_access.states に書いたもの |
-| `passed_exempt[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | **必須** | HTTP メソッド 1 つ (大文字。例 GET) |
-| `passed_exempt[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
 | `flow` | 節 | 再設定の流れを見ない (本人の形・no_link・update_repeat を決めない) | 再設定の流れの入口 (sources と、request・link・update の段ごとの [{ method, path }]、window、link_window、max_update_attempts)。書けば本人の形 (同じ送り元のまとまりから申し込み → リンク → 更新が窓の中に順に) で弱い X を 1 段下げ、no_link・update_repeat を強い印にする。画面と API の両方の経路を書く。update の行は after_reset と同じく methods と any_extension も書ける。link_window (申し込みとリンクを遡る窓。書かなければ window と同じ) は再設定トークンの有効時間に合わせる。書かなければ見ない。集計条件 (ADR 0107・0113・0124) |
 | `flow.sources` | 文字列の並び | flow のほかの項目を書いたら誤り (必須) | 段の数を数えるソースの id (ip・path・method・status を取り出すもの) |
-| `flow.request` | 節の並び (10 個まで) | flow のほかの項目を書いたら誤り (必須) | 再設定の申し込みの入口。画面と API の両方を書く。methods と any_extension は書けない |
-| `flow.request[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `flow.request[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `flow.request[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `flow.request[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `flow.link` | 節の並び (10 個まで) | flow のほかの項目を書いたら誤り (必須) | メールのリンクを開く入口。methods と any_extension は書けない |
-| `flow.link[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `flow.link[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `flow.link[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `flow.link[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `flow.update` | 節の並び (10 個まで) | flow のほかの項目を書いたら誤り (必須) | 新しいパスワードを送る入口 |
-| `flow.update[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `flow.update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `flow.update[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `flow.update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
+| `flow.request` | 文字列、または節の並び (20 個まで) | flow のほかの項目を書いたら誤り (必須) | 再設定の申し込みの口 (口か束の名前)。画面と API の両方を書く。any_extension の口は使えない |
+| `flow.request[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
+| `flow.link` | 文字列、または節の並び (20 個まで) | flow のほかの項目を書いたら誤り (必須) | メールのリンクを開く口。any_extension の口は使えない |
+| `flow.link[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
+| `flow.update` | 文字列、または節の並び (20 個まで) | flow のほかの項目を書いたら誤り (必須) | 新しいパスワードを送る口 |
+| `flow.update[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
 | `flow.window` | 期間 | flow のほかの項目を書いたら誤り (必須) | 再設定の成功の前に update を数える窓 (分の単位で 1m〜1h。例 15m) |
 | `flow.link_window` | 期間 | window と同じ | 再設定の成功の前に request と link を遡って探す窓 (分の単位で window〜24h)。再設定トークンの有効時間に合わせる (ADR 0113) |
 | `flow.link_elsewhere_window` | 期間 | 見ない (no_link のまま) | 同じまとまりにリンクが無いとき、別のまとまりの申し込みとリンクの対を探す窓 (分の単位で 1m〜15m、link_window 以下)。見つかれば no_link の代わりに弱い link_elsewhere (ADR 0134) |
 | `flow.max_update_attempts` | 整数 (1〜100) | flow のほかの項目を書いたら誤り (必須) | 窓の中の update がこの数以上なら update_repeat (強い印) |
 | `after_reset` | 節 | 再設定の後の書き込みを数えない | 再設定の後 reset_window の中に数える書き込みの入口 (outbound・email_change・password_change・link_change・account_update・payout_change・account_close ごとの [{ method, path }])。account_update は名前・メール・パスワードなどを 1 つの入口で更新するアプリ用で、項目を問わない (アカウントの変更として扱う)。通った要求は印 sensitive_after (強い。本人の形の再設定なら弱い、ただし別のまとまりからのアカウントの変更は強いまま。ADR 0115)。件数と種類だけを data に出す。書いた種類だけ数える。PUT と PATCH の両方を受ける入口は methods: [PUT, PATCH]、/account.json も同じ処理に届くアプリ (Rails など) は any_extension: true を行に足す (例 { methods: [PUT, PATCH], path: /account, any_extension: true })。集計条件 (ADR 0107・0124) |
-| `after_reset.outbound` | 節の並び (10 個まで) | この種類を数えない | 他人に届く書き込み (メッセージの送信など) の入口 |
-| `after_reset.outbound[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.outbound[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.outbound[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.outbound[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.email_change` | 節の並び (10 個まで) | この種類を数えない | メールアドレスの変更の入口 |
-| `after_reset.email_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.email_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.email_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.email_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.password_change` | 節の並び (10 個まで) | この種類を数えない | パスワードの変更の入口 |
-| `after_reset.password_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.password_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.password_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.password_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.link_change` | 節の並び (10 個まで) | この種類を数えない | 外部の ID の連携の付け外しの入口 |
-| `after_reset.link_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.link_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.link_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.link_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.account_update` | 節の並び (10 個まで) | この種類を数えない | 名前・メール・パスワードなどを 1 つの入口で更新するアプリの、アカウントの更新の入口 (項目を問わない) |
-| `after_reset.account_update[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.account_update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.account_update[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.account_update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.payout_change` | 節の並び (10 個まで) | この種類を数えない | お金の受け取り先 (振込先の口座など) の変更の入口。アカウントの変更として扱う (ADR 0150) |
-| `after_reset.payout_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.payout_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.payout_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.payout_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.account_close` | 節の並び (10 個まで) | この種類を数えない | 退会 (アカウントを閉じる手続き) の入口。アカウントの変更とは別に扱う (ADR 0150) |
-| `after_reset.account_close[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `after_reset.account_close[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `after_reset.account_close[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `after_reset.account_close[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
+| `after_reset.outbound` | 文字列、または節の並び (20 個まで) | この種類を数えない | 他人に届く書き込み (メッセージの送信など) の口 |
+| `after_reset.outbound[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
+| `after_reset.email_change` | 文字列、または節の並び (20 個まで) | この種類を数えない | メールアドレスの変更の口 |
+| `after_reset.email_change[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
+| `after_reset.password_change` | 文字列、または節の並び (20 個まで) | この種類を数えない | パスワードの変更の口 |
+| `after_reset.password_change[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
+| `after_reset.link_change` | 文字列、または節の並び (20 個まで) | この種類を数えない | 外部の ID の連携の付け外しの口 |
+| `after_reset.link_change[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
+| `after_reset.account_update` | 文字列、または節の並び (20 個まで) | この種類を数えない | 名前・メール・パスワードなどを 1 つの口で更新するアプリの、アカウントの情報の更新の口 (項目を問わない) |
+| `after_reset.account_update[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
+| `after_reset.payout_change` | 文字列、または節の並び (20 個まで) | この種類を数えない | お金の受け取り先 (振込先の口座など) の変更の口。アカウントの変更として扱う |
+| `after_reset.payout_change[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
+| `after_reset.account_close` | 文字列、または節の並び (20 個まで) | この種類を数えない | 退会 (アカウントを閉じる手続き) の口。アカウントの変更とは別に扱う (ADR 0150) |
+| `after_reset.account_close[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
 | `relogin` | 節 | 入り直しの後も下げない (critical のまま) | 自動でロックされた本人が、ロック中に外部の ID の連携で入り直した後の通った要求を、critical から medium に下げる条件 (例 { states: [locked], via: [oauth], window: 1h })。同じ利用者・同じ IP の auth の成功の後 window の中だけ。via は oauth だけ。前の 24h に after_reset.link_change の要求があれば下げないので、link_change も書く。空なら下げない。集計条件 (ADR 0123) |
 | `relogin.states` | 文字列 (形 `^[a-z_]{1,32}$`) の並び | relogin のほかの項目を書いたら誤り (必須) | 下げてよい状態 (例 [locked])。user_inactive_access.states に書いたもの |
 | `relogin.via` | `oauth` の並び | relogin のほかの項目を書いたら誤り (必須) | 入り直しと認めるログインの手段。oauth だけ |
@@ -703,7 +686,7 @@ user_inactive_access (有効でない利用者の身元で来た要求) の条�
 
 user_multi_source (同じ利用者が 1 時間に多数の送り元から使われた) の条件と閾値 (ADR 0099)。
 
-`checks.user_multi_source:` の下。判定のパラメータは `profiles.<名前>.overrides.user_multi_source` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.user_multi_source:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -721,7 +704,7 @@ user_multi_source (同じ利用者が 1 時間に多数の送り元から使わ�
 
 trap_hit (アプリの罠に当たった送り元) の条件 (ADR 0106)。
 
-`checks.trap_hit:` の下。判定のパラメータは `profiles.<名前>.overrides.trap_hit` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.trap_hit:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -733,7 +716,7 @@ trap_hit (アプリの罠に当たった送り元) の条件 (ADR 0106)。
 
 dest_fanout (送り元ごとの宛先の数) の条件と閾値 (ADR 0117)。
 
-`checks.dest_fanout:` の下。判定のパラメータは `profiles.<名前>.overrides.dest_fanout` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.dest_fanout:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -750,7 +733,7 @@ dest_fanout (送り元ごとの宛先の数) の条件と閾値 (ADR 0117)。
 
 account_suspension (凍結の急増) と account_suspension_open (解除されないまま残る凍結) の条件と閾値 (ADR 0106)。
 
-`checks.account_suspension:` の下。判定のパラメータは `profiles.<名前>.overrides.account_suspension` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.account_suspension:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -771,7 +754,7 @@ account_suspension (凍結の急増) と account_suspension_open (解除され�
 
 client_mismatch (TLS の指紋と User-Agent の名乗りの食い違い) の条件と閾値 (ADR 0100)。
 
-`checks.client_mismatch:` の下。判定のパラメータは `profiles.<名前>.overrides.client_mismatch` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.client_mismatch:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -793,7 +776,7 @@ client_mismatch (TLS の指紋と User-Agent の名乗りの食い違い) の条
 
 WAF のマネージドのルールグループのラベルの件数を記録する条件 (ADR 0106)。チェックではない。
 
-`checks.waf_managed_labels:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_managed_labels` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.waf_managed_labels:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -806,7 +789,7 @@ WAF のマネージドのルールグループのラベルの件数を記録す�
 
 waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 0106)。
 
-`checks.waf_label_spike:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_label_spike` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.waf_label_spike:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -820,7 +803,7 @@ waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 
 
 waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の条件と閾値 (ADR 0141)。
 
-`checks.waf_rule_shift:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_rule_shift` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.waf_rule_shift:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -840,16 +823,13 @@ waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の�
 
 waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や Challenge を出して解けなかった) の条件 (ADR 0142)。
 
-`checks.waf_collateral:` の下。判定のパラメータは `profiles.<名前>.overrides.waf_collateral` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.waf_collateral:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `endpoints` | 節の並び (30 個まで) | 入口を見ない | 止めてはいけない入口 (例 [{ name: payment-notify, method: POST, path: /webhooks/payment, severity: high }])。method か methods (同じパスへの別のメソッドは数えない)、path は glob の全体一致 (\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)、severity は medium・high (必ず書く)。集計条件 |
-| `endpoints[].name` | 文字列 (形 `^[0-9A-Za-z_-]{1,64}$`) | **必須** | 入口の名前 (報告の Key と時の値の key に出る。1〜64 文字の英数字・\_・-) |
-| `endpoints[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `endpoints[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [GET, HEAD])。method と一緒には書けない |
-| `endpoints[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。問い合わせ (? から後ろ) は見ない |
-| `endpoints[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
+| `endpoints` | 文字列、または節の並び (30 個まで) | 入口を見ない | 止めてはいけない口の行 (例 [{ use: payment_notify, severity: high }])。severity (medium・high) は必須で、上げも下げもしない。名前が報告の Key と時の値の key に出る。WAF のログで見えるメソッドで当てる |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) の名前。パス 1 つ・メソッドの組 1 つの口だけ |
+| `endpoints[].severity` | `medium` / `high` | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
 | `labels` | 節の並び (60 個まで) | ラベルを見ない | 止めてはいけない要求に付くラベル (例 [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium }])。waf_managed_labels.labels にあるものだけ。CAPTCHA・Challenge は出した数で数える (解いたかを結べない) |
 | `labels[].label` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) | **必須** | ラベルの完全な名前 (awswaf: から)。waf_managed_labels.labels にあるもの |
 | `labels[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
@@ -870,18 +850,19 @@ waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や 
 
 WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない。
 
-`checks.signup_waf:` の下。判定のパラメータは `profiles.<名前>.overrides.signup_waf` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.signup_waf:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
 | `sources` | 文字列の並び | クエリを流さない | WAF のログとの突き合わせのクエリ signup_waf を流す wafv2 のソースの id (1 日に WAF のログ 1 日分を多く読む。時の単位で続きから読む。ADR 0106) |
-| `creation_paths` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) の並び (20 個まで) | sources を書いたら誤り (必須) | 作成のパス (glob の全体一致・大小文字を問わない。\* と \*\* と :id が使える。問い合わせは見ない)。POST だけを数える |
+| `endpoints` | 文字列、または節の並び (20 個まで) | sources を書いたら誤り (必須) | 作成の口 (endpoints: の名前。例 [signup])。WAF のログで見えるメソッド (methods と front_methods) に POST がある口だけ。パスは大小文字を問わずに当て、POST だけを数える |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
 
 ## signup_waf_risk
 
 signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106)。
 
-`checks.signup_waf_risk:` の下。判定のパラメータは `profiles.<名前>.overrides.signup_waf_risk` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.signup_waf_risk:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -893,50 +874,39 @@ signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成
 
 login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140)。
 
-`checks.login_waf_risk:` の下。判定のパラメータは `profiles.<名前>.overrides.login_waf_risk` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.login_waf_risk:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `login_paths` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) の並び (20 個まで) | 判定しない | ログインのパス (glob の全体一致・大小文字を問わない。例 [/login, /api/v1/sessions])。POST だけを数える |
+| `endpoints` | 文字列、または節の並び (20 個まで) | 判定しない | ログインの口 (endpoints: の名前。例 [login])。WAF のログで見えるメソッドに POST がある口だけ。パスは大小文字を問わずに当て、POST だけを数える |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
 | `labels` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) の並び (20 個まで) | 判定しない | 漏れたパスワードなどの印のラベルの完全な名前 (awswaf: から。例 ATP の signal:credential_compromised)。signup_waf の列になる |
 | `join_window` | 期間 | 既定 `1m` | 印の付いたログインの要求とログインの成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m) |
 | `follow_window` | 期間 | 既定 `60m` | ログインの後の動き (アカウント・口座の変更、退会) を見る窓 (分の単位で 1m〜24h)。確かめのリンク (email_confirm) は、ログインの後 follow_window の中で、アカウントの変更より後のものを数える |
 | `outbound_window` | 期間 | 既定 `30m` | ログインの後の送信 (after_reset の outbound) を数える窓 (分の単位で 1m〜follow_window) |
 | `outbound_min` | 整数 (1 以上) | 既定 `5` | outbound_window の中の送信がこの数以上なら high |
-| `waf_paths` | 節 | 数えない | WAF のログで送り元ごとに数える入口 (種類ごとに [{ method か methods, path, any_extension, user_in_path }])。メソッドは WAF で見えるものを書く (画面のフォームを POST で送り \_method で読み替えるアプリの更新は、アプリの行では PATCH でも WAF では POST) |
-| `waf_paths.account_update` | 節の並び (10 個まで) | 数えない | メール・パスワード・名前などを同じ入口で変えるアカウントの更新の入口 |
-| `waf_paths.account_update[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `waf_paths.account_update[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `waf_paths.account_update[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `waf_paths.account_update[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
+| `waf_paths` | 節 | 数えない | WAF のログで送り元ごとに数える口 (種類ごとに、口の名前か { use: 名前, user_in_path })。WAF のログで見えるメソッド (methods と front_methods) で当てる |
+| `waf_paths.account_update` | 文字列、または節の並び (20 個まで) | 数えない | メール・パスワード・名前などを同じ入口で変えるアカウントの更新の口 |
+| `waf_paths.account_update[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前 |
 | `waf_paths.account_update[].user_in_path` | 真偽値 | 比べない | パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない) |
-| `waf_paths.account_change` | 節の並び (10 個まで) | 数えない | 振込の口座などの変更の入口 (high) |
-| `waf_paths.account_change[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `waf_paths.account_change[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `waf_paths.account_change[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `waf_paths.account_change[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
+| `waf_paths.account_change` | 文字列、または節の並び (20 個まで) | 数えない | 振込の口座などの変更の口 (high) |
+| `waf_paths.account_change[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前 |
 | `waf_paths.account_change[].user_in_path` | 真偽値 | 比べない | パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない) |
-| `waf_paths.withdraw` | 節の並び (10 個まで) | 数えない | 退会の入口 |
-| `waf_paths.withdraw[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `waf_paths.withdraw[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `waf_paths.withdraw[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `waf_paths.withdraw[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
+| `waf_paths.withdraw` | 文字列、または節の並び (20 個まで) | 数えない | 退会の口 |
+| `waf_paths.withdraw[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前 |
 | `waf_paths.withdraw[].user_in_path` | 真偽値 | 比べない | パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない) |
-| `waf_paths.email_confirm` | 節の並び (10 個まで) | 数えない | メールの確かめのリンクの入口。アカウントの変更の後に来たときだけ印にする |
-| `waf_paths.email_confirm[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `waf_paths.email_confirm[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `waf_paths.email_confirm[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `waf_paths.email_confirm[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
+| `waf_paths.email_confirm` | 文字列、または節の並び (20 個まで) | 数えない | メールの確かめのリンクの口。アカウントの変更の後に来たときだけ印にする |
+| `waf_paths.email_confirm[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前 |
 | `waf_paths.email_confirm[].user_in_path` | 真偽値 | 比べない | パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない) |
 | `withdraw_min` | 整数 (1 以上) | 既定 `4` | 同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる) |
-| `account_update_severity` | `low` / `medium` / `high` | labels と login_paths を書いたら誤り (必須) | アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `medium` |
+| `account_update_severity` | `low` / `medium` / `high` | labels と endpoints を書いたら誤り (必須) | アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `medium` |
 | `max_logins_per_day` | 整数 (1〜100000) | 既定 `5000` | 1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す |
 
 ## user_watch
 
 user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144)。
 
-`checks.user_watch:` の下。判定のパラメータは `profiles.<名前>.overrides.user_watch` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.user_watch:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -948,20 +918,15 @@ user_watch (決めた利用者の、国外の送り元・要求の数・通っ�
 | `severity` | `medium` / `high` | users を書いたら誤り (必須) | max_requests・max_writes・max_actions・waf_actions の max_total を超えたときの重大度 (medium・high)。上げも下げもしない (同じ送り元にほかの利用者がいても下げない)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `high` |
 | `countries` | 文字列 (形 `^[A-Z]{2}$`) の並び (50 個まで) | users を書いたら誤り (必須) | ふだんの国 (2 文字の大文字。例 [JP])。送り元の国がこれ以外なら国外として、1 件から知らせる。国を引けない送り元は国外にせず、分からない数として出す。国は ip_orgs の表で引く |
 | `foreign_severity` | `medium` / `high` | users を書いたら誤り (必須) | 国外の送り元からの要求の重大度 (medium・high)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `high` |
-| `waf_actions` | 節の並び (10 個まで) | 数えない (クエリ signup_waf の文も変わらない) | WAF のログの入口の数で数える操作の種類 (例 [{ name: deletes, entries: [{ methods: [POST], path: '/admin/members/:id/close' }] }])。同じ時・同じ送り元の見張る利用者の数として数える。signup_waf.sources が要る。集計条件 |
-| `waf_actions[].name` | 文字列 (形 `^[a-z_]{1,32}$`) | **必須** | 種類の名前 (小文字と \_ の 1〜32 字。例 deletes)。日の値の key と知らせに出る。users[].max_actions の key |
-| `waf_actions[].entries` | 節の並び (10 個まで) | **必須** | 入口 ([{ method か methods, path, any_extension }]。login_waf_risk.waf_paths と同じ書き方)。メソッドは WAF で見えるものを書く (画面のフォームを POST で送り \_method で読み替えるアプリの削除は、WAF では POST) |
-| `waf_actions[].entries[].method` | 文字列 (形 `^[A-Z]{1,16}$`) | methods に書く (どちらかが必須) | HTTP メソッド 1 つ (大文字。例 POST) |
-| `waf_actions[].entries[].methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (5 個まで) | method に書く (どちらかが必須) | 複数の HTTP メソッド (例 [PUT, PATCH])。method と一緒には書けない。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `waf_actions[].entries[].path` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) | **必須** | 入口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない |
-| `waf_actions[].entries[].any_extension` | 真偽値 | 書いたパスだけに当てる | 最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。after_reset・flow.update・login_waf_risk.waf_paths・user_watch.waf_actions だけ (ADR 0124) |
-| `waf_actions[].max_total` | 整数 (0 以上) | 全体の数では知らせない | 見張る利用者と結ばずに、1 時間のこの種類の全体の数 (WAF が通した要求) がこれを超えたら知らせる (0 なら 1 件でも)。見張る人以外のアカウントの乗っ取りも拾うため |
+| `waf_actions` | 文字列、または節の並び (10 個まで) | 数えない (クエリ signup_waf の文も変わらない) | WAF のログの口の数で数える操作の種類 (口か束の名前か、{ use: 名前, max_total }。例 [exports, { use: member_delete, max_total: 5 }])。名前 (小文字と \_ の 1〜32 字) が種類の名前になり、日の値の key と知らせに出て、users[].max_actions の key になる。WAF のログで見えるメソッドで当てる |
+| `waf_actions[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。種類の名前になる (小文字と \_ の 1〜32 字) |
+| `waf_actions[].max_total` | 整数 (0 以上) | 全体の数では知らせない | 見張る利用者と結ばずに、1 時間のこの種類の全体の数 (WAF が通した要求) がこれを超えたら知らせる (0 なら 1 件でも) |
 
 ## write_repeat
 
 write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151)。
 
-`checks.write_repeat:` の下。判定のパラメータは `profiles.<名前>.overrides.write_repeat` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.write_repeat:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -973,26 +938,25 @@ write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・�
 | `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |
 | `exempt_users[].expires` | 文字列 | **必須** | 除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える |
 | `baseline_days` | 整数 (1〜60) | 既定 `14` | 口ごとの平常帯 (1 利用者・1 時間の件数の最大) に使う過去の日数。線を超えた日を外すのに 2 倍の日を読む |
-| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は overrides に min_subjects を書いた口だけ判定する |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は endpoints の行に min_subjects を書いた口だけ判定する |
 | `min_count` | 数 (1 以上) | 既定 `100` | one_subject の件数の下限 (1 利用者・1 時間・1 つの口。これ以上かつ平常帯の factor 倍を超えたら medium) |
 | `high_count` | 数 (1 以上) | 既定 `300` | one_subject を high にする件数 (これ以上かつ平常帯の factor 倍を超えたら high)。min_count 以上 |
 | `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯 (件数にも、利用者の数にも) に掛ける倍率。これを超えたら、ふだんと違うとみなす |
 | `high_factor` | 数 (0 以上) | 既定 `10` | one_subject を、件数が high_count に届かなくても high にする倍率 (min_count 以上かつ平常帯のこの倍以上)。0 なら使わない。factor より大きい値 |
 | `scatter_ratio` | 数 (0 以上) | 既定 `2` | 対象が散った一括作業とみなす線。件数 ÷ 異なる実パスの数がこれ未満なら one_subject を low にする (many_subjects は下げない)。0 なら下げない。1 以上 |
 | `min_subjects` | 整数 (2 以上) | 既定 `3` | many_subjects の利用者の数の下限 (同じ時・同じ口で subject_min 以上くり返した利用者がこれ以上、かつ、その口のふだんの数の factor 倍を超えたら high) |
-| `overrides` | 節の並び (50 個まで) | どの口も同じ線で見る | 口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う |
-| `overrides[].path` | 文字列 (形 `^/[A-Za-z0-9/_.~%:@*-]{0,200}$`) | **必須** | 口のパスの glob (全体一致。\* は 1 区間、\*\* は 0 区間以上、:id は ID の区間)。finding の endpoint のパスの形で書く。数字は口と同じに落として比べる (/api/v1 と書いてよい)。どの口にも当たりえない区間 (数字だけ、口では :id や :x になる値) は誤り |
-| `overrides[].methods` | `POST` / `PUT` / `PATCH` / `DELETE` の並び | メソッドを問わない | 口のメソッド (POST・PUT・PATCH・DELETE) |
-| `overrides[].exclude` | 真偽値 | 除外しない | この口を判定しない (日の値には残る)。線の上書きと一緒には書けない |
-| `overrides[].min_count` | 数 (1 以上) | write_repeat.min_count | この口の one_subject の件数の下限 |
-| `overrides[].high_count` | 数 (1 以上) | write_repeat.high_count | この口の one_subject を high にする件数 |
-| `overrides[].min_subjects` | 整数 (2 以上) | write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない) | この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する |
+| `endpoints` | 文字列、または節の並び (50 個まで) | どの口も同じ線で見る | 既定と違う扱いの口の行 (例 [{ use: payment_notify, exclude: true }, { use: card_register, min_count: 30, high_count: 100 }])。上から最初に当たった 1 行を使う (全部に当たる口は最後に書く)。どの行にも当たらない口は、検査の既定の線で見る。パスは finding の endpoint の形 (ID は :id) に当てる。アプリのログのメソッド (methods) で当て、front_methods は使わない |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びでも束でも、当たる口に同じ扱いをする (日の値の鍵は、ログから作った口のまま) |
+| `endpoints[].exclude` | 真偽値 | 除外しない | この口を判定しない (日の値には残る)。線の上書きと一緒には書けない |
+| `endpoints[].min_count` | 数 (1 以上) | write_repeat.min_count | この口の one_subject の件数の下限 |
+| `endpoints[].high_count` | 数 (1 以上) | write_repeat.high_count | この口の one_subject を high にする件数 |
+| `endpoints[].min_subjects` | 整数 (2 以上) | write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない) | この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する |
 
 ## long_activity
 
 long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152)。
 
-`checks.long_activity:` の下。判定のパラメータは `profiles.<名前>.overrides.long_activity` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.long_activity:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -1008,7 +972,7 @@ long_activity (1 人の利用者の書き込みが、休みなく何時間も続
 
 credential_hygiene (認証情報の衛生) の閾値。
 
-`checks.credential_hygiene:` の下。判定のパラメータは `profiles.<名前>.overrides.credential_hygiene` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.credential_hygiene:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -1018,7 +982,7 @@ credential_hygiene (認証情報の衛生) の閾値。
 
 posture (アカウントの設定の不備) の閾値。
 
-`checks.posture:` の下。判定のパラメータは `profiles.<名前>.overrides.posture` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.posture:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -1028,7 +992,7 @@ posture (アカウントの設定の不備) の閾値。
 
 log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050)。
 
-`checks.log_hygiene:` の下。判定のパラメータは `profiles.<名前>.overrides.log_hygiene` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.log_hygiene:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
@@ -1041,7 +1005,7 @@ log_hygiene (アプリのログに残った、載せるべきでない値) の�
 
 source_volume_drop (ログの量の急落) の条件と閾値 (ADR 0109)。
 
-`checks.source_volume_drop:` の下。判定のパラメータは `profiles.<名前>.overrides.source_volume_drop` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+`checks.source_volume_drop:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|

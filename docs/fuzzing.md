@@ -84,16 +84,16 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzActivityMulti` | A の行から作る (時, 利用者) の送り元の数と、IP ごとの利用者 (ip_user_days の材料) (ADR 0099) | ip_user_days の材料の IP は netip の正規の形、利用者は形に合う key だけ。利用者の key は形に合う。広い送り元 ≦ 狭い送り元 ≦ IP の数 ≦ 上限 (256)、IPv4 と IPv6 の広い送り元の和は広い送り元の数。送り元は netip の正規の形 (IPv4 を写した IPv6・zone を残さない)。通った数は要求の数を超えず、要求の数は 1 以上で上限で丸める |
 | | `FuzzActivitySignals` | A の auth の列 (成功の auth の相手・手段・最後の分) と、R・N・D の組み立て (ADR 0098 の 2 節) | 最後の分は最初の分より前にならず同じ時の中。auth の相手は形に合い `none` でないときだけ、手段は相手のあるときだけ。印の組の key は R・N・D の決まった並びだけ (X は付けない)。候補は R のある組か N+D だけ。送り元は netip の正規の形。再設定の多い送り元の数は 2 以上。値は有限で負でない |
 | | `FuzzWAFManagedLabel` | 数える WAF のラベルの名前 (`checks.waf_managed_labels.labels`。ADR 0106 の 3 節) | 通った名前は `awswaf:` で始まり 200 文字の後ろまでで、引用符・逆斜線・空白・`\|`・`,` を含まない (クエリの文字列 `'…'` から抜け出せない) |
-| | `FuzzWAFPath` | 作成のパス・罠の入口のパス (`checks.signup_waf.creation_paths`・`trap_hit.waf_paths`。ADR 0106 の 4 節) | 通ったパスは `/` で始まり 201 文字までで、英数字と `/_.~%:@*-` だけ (クエリの `/…/` と `'…'` から抜け出せない) |
+| | `FuzzWAFPath` | 作成のパス・罠の入口のパス (`checks.signup_waf.endpoints` が引く口のパス・`trap_hit.waf_paths`。ADR 0106 の 4 節) | 通ったパスは `/` で始まり 201 文字までで、英数字と `/_.~%:@*-` だけ (クエリの `/…/` と `'…'` から抜け出せない) |
 | | `FuzzIntendedBlockPathValidate` | 意図した BLOCK のルールとパスの組 (`checks.waf_review.intended_block_paths`。ADR 0084 の追記) | 通った項目は、ルール名の形で、パスは `/` で始まり 512 バイト以内、glob (`*`)・クエリ・空白・制御文字・`\|`・ASCII でない文字を含まない。メソッドは空か大文字の英字 |
 | | `FuzzExpectedLogRetentionValidate` | 想定済みの保持期間の項目 (`checks.defense_evasion.expected_log_retention`。ADR 0026 の追記) | 通った項目は、群が固定の部分 (英数字) を持つ 512 バイト以内の glob、主体が 12 桁のアカウントと名前の固定の部分を持つ ARN (セッションの ARN でない)、日数が 1 以上で下限より小さい。同じ項目 2 つは通らない |
 | | `FuzzWAFLabelColumn` | 同じ名前を入れた waf_lines の列 (Sim で流す) | 文を Sim が読め、名前の項目 `"name":"<名前>"` のある要求だけを数え、要求の側の値 (JSON の中で `\"` になった同じ文字列) は数えない。件数は行の数を超えない |
-| | `FuzzSignupWAFPathRegex` | 作成のパス (`checks.signup_waf.creation_paths`。ADR 0106 の追記) | クエリの正規表現は Go でも読める。`*` と `:id` の無いパスはそれ自身と問い合わせ付きに当たり、`**` の無いパスは後ろに区間を足したもの (`<パス>/zz`) に当たらない (前方一致にしない) |
+| | `FuzzSignupWAFPathRegex` | 作成のパス (`checks.signup_waf.endpoints` が引く口のパス。ADR 0106 の追記) | クエリの正規表現は Go でも読める。`*` と `:id` の無いパスはそれ自身と問い合わせ付きに当たり、`**` の無いパスは後ろに区間を足したもの (`<パス>/zz`) に当たらない (前方一致にしない) |
 | | `FuzzMatchGlob` | 設定の glob とログの要求のパス (endpoint_abuse・signup_burst・signup_waf・trap_hit・passed_exempt など。ADR 0112 の追記 2 節) | Go の照合 (`MatchGlob`) と、クエリに入れる 4 つの正規表現 (`EndpointPathRegex`・印の `flagRegex` と短い形の `flagRegexShort`・signup_waf の選択) が同じ答え。末尾の `**` を除いた最後の区間が空になれない glob では、`/` で始まるパスとその末尾に `/` を 1 つ足したものは同じ答えで、`/` を 2 つ足したものには当たらない |
 | | `FuzzRejectedPassed` | 弾いたパス (`request.rejected_paths`) と要求のメソッド・ステータス・パス (ADR 0122) | 弾いたパスの正規表現は `MatchGlob` と同じ答え。当たった 3xx だけが通った印と書き込みの印から外れ、2xx とほかのパスの答えは変わらない |
 | | `FuzzRelogin` | クエリ A の auth・有効でない利用者・連携の変更の行 (ADR 0123) | 入り直しの後と数えるのは、書いた状態で、同じ IP の `oauth` の成功が行の最初の分以前・最後の分から窓の中にあり、前の 24h に連携の変更が無い (無いと言える) ときだけ。数は通った数から除外の数を引いた残りを超えない |
 | | `FuzzWatchedEndpoint` | 見張る入口 (`any_extension`) の glob と要求のパス (ADR 0124) | 印の 2 つの形の正規表現と Go の照合は同じ答え。落とさない入口が当たるパスには必ず当たり、増えるのは拡張子 1 つ (と末尾の `/`) の付いた形だけ。弾いたパスとの重なりの検査は、当たるパスを見落とさない |
-| | `FuzzDeniedGroup` | 入口の束の名前とパス (`checks.endpoint_denied_spike.groups`。ADR 0112 の 7 節) | 通った名前は `[a-z0-9_]{1,32}` だけ (key と印の名前に入る)。通ったパスは `/` で始まり、クエリの `/…/` と `'…'` から抜け出せない |
+| | `FuzzDeniedGroup` | 入口の束の名前とパス (`checks.endpoint_denied_spike.endpoints` の行の名前と、その口のパス。ADR 0112 の 7 節) | 通った名前は `[a-z0-9_]{1,32}` だけ (key と印の名前に入る)。通ったパスは `/` で始まり、クエリの `/…/` と `'…'` から抜け出せない |
 | | `FuzzDeniedMarks` | クエリ B の束の印と登録の印の正規表現 (ADR 0112 の 2 節) | 束の印は、束のパスの glob のどれかに `MatchGlob` で当たるときだけ `/` を捕獲する。登録の印は、メソッド・ステータス・パスが登録の条件に合うときだけ捕獲する |
 | | `FuzzDeniedRows` | クエリ B の束の拒否の行 (ADR 0112 の 5 節) | 束の値の key は設定した束の名前 (と数えるステータス・`HH:MM` の窓) だけで、IP や任意の文字列を含まない。値は有限で負でなく、送り元の数 ≤ 件数、窓の 1 つの送り元の最大 ≤ 窓の件数 |
 | | `FuzzErrorRows` | クエリ B の束の 5xx の行 (ADR 0145 の 2 節) | 数えるのは `error_statuses` と、`alb_own_errors` のときのターゲットに届いていない 502・503・504 だけ。同じ行を拒否と 5xx の両方に数えない。窓のステータスごとの和は窓の件数、送り元の数 ≤ 件数 |
@@ -148,7 +148,9 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzLogHygieneSnapshot` | log_hygiene のスナップショットの項目 (ストアから戻した値) | key は設定のソース id と種類、重大度は種類で決まる。行数は 1 以上の整数、`retention` は決まった 3 つ、`fields` は設定の項目名だけ (`unfiltered_param` は `param_fields`、`url_param` は `url_param_fields`)。項目の中の文字列が finding に残らない |
 | `schemas` | `FuzzEditorRef` | 設定の 1 行目の、エディタ用のスキーマの URL (`config init --diff` が読む) | 返す版は英数字と `._-` だけで 100 字以内。書いた行は、どの版の文字列でも 1 行のコメントで、読み戻せる |
 | `internal/config` | `FuzzLogHygieneParamField` | `checks.log_hygiene.param_fields`・`url_param_fields` の項目名 | 検査を通った名前は 1〜64 字の英数字・`_`・`-` だけ。2 つの設定で受け入れが同じ |
-| `internal/config` | `FuzzWriteRepeatOverride` | `checks.write_repeat.overrides` の口の glob とメソッド、当てる口 (ADR 0151) | 検査を通った glob は、口の形でない値 (メソッドとパスに分かれない、`/` で始まらない) に当たらない。どんな glob・口でも落ちない |
+| `internal/config` | `FuzzWriteRepeatOverride` | `checks.write_repeat.endpoints` が引く口の glob とメソッド、当てる口 (ADR 0151) | 検査を通った glob は、口の形でない値 (メソッドとパスに分かれない、`/` で始まらない) に当たらない。どんな glob・口でも落ちない |
+| `internal/config` | `FuzzEndpointRows` | 設定の口の定義 (`endpoints`)・束 (`endpoint_groups`)・検査の行 (ADR 0153) | 読めた設定では、行が指す口はどれも定義があり、1 つの口は 1 つの場所で 1 行にしか入らず (上の行で使った口は下の束から除く)、どの行にも当てる口があり、定義した口と束はどれかの行が使っていて、内部の形は行の順のまま |
+| `internal/config` | `FuzzPartStar` | 区間の一部に `*` のある glob の区間と、ログ由来の口の区間の照合 (ADR 0153) | 伏せた区間 (`:id`・`:x`) と空の区間には当たらない。当たるなら `*` の前後の文字で始まり終わる。`*` を埋めて作った区間には必ず当たる (見落とさない) |
 | `internal/config` | `FuzzUserExempt` | `exempt_users` (write_repeat・long_activity) の利用者・理由・期限 (ADR 0151・0152) | 検査を通った除外は、形に合う利用者 (日の値の key の区切りを含まない)・空でない理由・日付の期限を持つ。期限の後の日には効かない |
 | `internal/engine` | `FuzzBuildRoleParams` | 設定の `log_group` の並び | 出す `AllowedLogGroupNames` は読み取り専用ロールの AllowedPattern に合い (空・`*` にならない)、4,096 バイト以内。カンマで分けると重複を除いた設定の順に戻る。受け付けない名前があれば値を出さない (ADR 0062) |
 | `internal/engine` | `FuzzValidateTriageInput` | 片付けの `--by` と `--reason` (ワークフローの入力・実行した人を含む) | 受け付けた `--by` は空でなく 64 バイト以内の ASCII で、`@`・空白・改行を含まない。受け付けた `--reason` は正しい UTF-8・300 文字以内で、制御文字 (Cc)・書式の文字 (Cf)・行と段落の区切りを含まない (ADR 0068) |
