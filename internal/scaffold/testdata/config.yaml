@@ -168,6 +168,7 @@ sources:
 #   login_waf_risk           hourly  event  waf_signup,http_user_activity  漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
 #   user_watch               hourly  event  http_user_activity  決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
 #   write_repeat             hourly  event  http_user_activity  ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
+#   long_activity            hourly  event  http_user_activity  1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
 profiles:
   hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension・endpoint_denied_spike・endpoint_error_spike・dest_fanout は時の単位で続きから読む)
@@ -195,6 +196,7 @@ profiles:
       - login_waf_risk           # 漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
       - user_watch               # 決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
       - write_repeat             # ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
+      - long_activity            # 1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
   fast:                                          # 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
     window: 1h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
@@ -220,6 +222,7 @@ profiles:
       - login_waf_risk           # 漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
       - user_watch               # 決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
       - write_repeat             # ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
+      - long_activity            # 1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
   daily:                                         # 前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる
     window: 24h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
@@ -244,6 +247,7 @@ profiles:
       - login_waf_risk           # 漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)
       - user_watch               # 決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
       - write_repeat             # ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
+      - long_activity            # 1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
       - new_principal            # allowlist にもベースラインにも無い主体 (medium)
       - iam_changes              # IAM の変更。deploy タグの主体なら info。アクセスキーの作成と、外の主体を信頼する信頼ポリシーは deploy タグでも下げない。誰でも (*) を信頼する形は high (medium / high)
       - access_denied            # 拒否された API 呼び出しの急増。種類が多ければ権限の列挙の兆候 (medium / high)
@@ -596,6 +600,11 @@ checks:
     scatter_ratio: 2                             # 対象が散った一括作業とみなす線。件数 ÷ 異なる実パスの数がこれ未満なら one_subject を low にする (many_subjects は下げない)。0 なら下げない。1 以上
     min_subjects: 3                              # many_subjects の利用者の数の下限 (同じ時・同じ口で subject_min 以上くり返した利用者がこれ以上、かつ、その口のふだんの数の factor 倍を超えたら high)
     overrides: []                                # 口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う
+  long_activity:
+    sources: []                                  # 連続した書き込みを数えるソースの id。クエリ A が通った書き込みを数えるソース (user_inactive_access.sources に書き、user_inactive_access.after_reset を書いたもの) だけ。空なら数えない。集計条件
+    active_writes: 20                            # 稼働した時とみなす、1 利用者・1 時間 (UTC) の通った書き込み (POST・PUT・PATCH・DELETE) の数の下限。これ以上の時だけ日の値に残す。集計条件
+    min_hours: 6                                 # 稼働した時がこれ以上続いたら high (日をまたいでも 1 つの連続に数える)
+    exempt_users: []                             # 数えない利用者 (連携のアカウントなど。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値に入れない。集計条件
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:

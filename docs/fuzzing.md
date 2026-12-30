@@ -59,6 +59,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (user_watch) | `FuzzUserWatchActions` | 操作の数 (`user_watch_waf`)・見張る利用者の送り元 (`user_watch_ips`)・読んだ時の印の key と値 (ストアの値。ADR 0146) | Key は `<設定の利用者>\|<窓の日>\|action:<設定の種類>` か `*\|<窓の日>\|total:<max_total を書いた種類>` だけ。重大度は設定に書いた値のまま (共有の送り元でも下げない)。観測と注記に送り元の値を出さない。数は有限の 1 以上で、data は JSON に書ける |
 | `internal/checks` (user_watch) | `FuzzUserWatch` | 見張る利用者の時の値と、読んだ時の印の key と値 (ストアの値。ADR 0144) | Key は `<設定に書いた利用者>\|<窓の日>\|<requests・writes・foreign>`。重大度は設定に書いた値だけ。閾値を超えた時・`countries` に無い国のある時だけを出し、国を引けない数だけでは出さない。国は 2 文字の英大文字だけで、ほかの文字列は写さない。data は JSON に書ける |
 | `internal/checks` (write_repeat) | `FuzzWriteRepeatEvaluate` | 口のくり返しの時の値・口ごとの最大・残っていない口の値の key と値 (ストアの値。ADR 0151) | 重大度は low・medium・high だけ。Key は `one_subject\|<ソース>\|` か `many_subjects\|<ソース>\|` で始まる。件数が線に届かない組は知らせない。data は JSON にできる |
+| `internal/checks` (long_activity) | `FuzzLongActivityEvaluate` | 稼働した時の値と、読んだ時の印の key と値 (ストアの値。ADR 0152) | 重大度は high だけ。Key は `<ソース>\|<種類>:<ID>\|<日T時>`。長さは `min_hours` 以上。時ごとの書き込みの数は線以上の有限の数。data は JSON にできる |
 | `internal/checks` (signup_burst) | `FuzzSignupBurstJA4` | JA4 の日の値の key と値 (ログ由来) | JA4 の finding の Key は `ja4=<JA4 の形>\|<日>` で日は窓の日、medium。data の送り元はどれも IP の形で 2 つ以上、窓の最大は ja4_min_count 以上、平常の割合は ja4_common_share 未満 |
 | `internal/checks` (signup_burst) | `FuzzSignupBurstPrefix` | 束と方法の日の値の key と値 (ログ由来。ADR 0106 の 4 節) | Key は `prefix\|<正規の束>\|<日>` か `via=<方法>\|<日>` で日は窓の日。束の finding は窓の送り元が 2 つ以上で窓の最大が下限以上、data の送り元はどれも束の中。方法の finding の時は 00〜23 の 2 桁だけ |
 | `internal/checks` (account_suspension) | `FuzzAccountSuspension` | 凍結の日の値の key と値 (時・操作者。ログ由来。ADR 0106 の 2 節) | Key は `spike\|<admin・api_key・system>\|<日>` か `api_key\|<ID の形>\|<日>` で日は窓の日。急増は medium、API の鍵は high。data の時は 00〜23 の 2 桁だけ。証拠の段 `count` は 1 以上 |
@@ -106,6 +107,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzUserWatchRows` | クエリ A の行 (user_watch の材料。ADR 0144) | key は `<見張る利用者>\|<時>\|<requests・writes・2 文字の国・unknown>` だけで、送り元の値はどこにも出ない。書き込みは要求の数を超えない |
 | | `FuzzWriteEndpoint` | アクセスログのメソッドとパス (口の値。ADR 0151) | 作る口は形に合う: 数字・空白・日の値の区切り・パスに使わない文字を含まず、長さに上限がある。数字をクエリが落とした後の値からも、落とす前の値からも、同じ口になる |
 | | `FuzzWriteRepeatRows` | クエリ A の行 (write_repeat の材料。ADR 0151) | 足し戻しは件数の和を変えず、口の列を残さない。日の値は形に合う key だけで、値は 0 以上の有限の数。異なる実パスの数・4xx・5xx は件数を超えない。IP を残さない |
+| | `FuzzLongActivityRows` | クエリ A の行 (long_activity の材料。ADR 0152) | 日の値は形に合う key だけ (`<種類>:<ID>\|<時>` か `<時>`)。値は有限の数で、線に届かない時を残さない。IP を残さない |
 | | `FuzzUserWatchWAFRows` | signup_waf の行 (user_watch.waf_actions の材料。ADR 0146) | key は `<正規の形の送り元>\|<分の頭の UNIX 秒>\|<設定の種類>` か `<時>` だけ。ALLOW でない行は数えない。値は有限の 0 以上で、行の数を超えない |
 | | `FuzzSignupPrefixWindows` | 登録の行 (B と A。時刻・送り元・数・方法。ADR 0106 の 4 節) | 束の key は IPv4 の /24 か IPv6 の /48 の正規の形で、その日の送り元はどれも束の中にあり 2 つ以上。窓の最大は 1 以上で窓の始まりはその日、窓の送り元は 1 以上。方法の key は方法の形だけ |
 | | `FuzzSuspensionRow` | 解釈率のクエリの結果の凍結の列 (行の数・時刻・ID の列の有無。ADR 0106 の 2 節) | 時ごと・操作者ごとの key は区切りを余計に含まず、時は 00〜23、操作者は種類 (知っている値か other) と ID の形。時ごとの数の和は凍結の数を、操作者の数は lock の数を超えない。表の材料の ID は ID の形、種類は知っている値か other で、最初の lock は最後の lock より後にならない |
@@ -147,6 +149,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `schemas` | `FuzzEditorRef` | 設定の 1 行目の、エディタ用のスキーマの URL (`config init --diff` が読む) | 返す版は英数字と `._-` だけで 100 字以内。書いた行は、どの版の文字列でも 1 行のコメントで、読み戻せる |
 | `internal/config` | `FuzzLogHygieneParamField` | `checks.log_hygiene.param_fields`・`url_param_fields` の項目名 | 検査を通った名前は 1〜64 字の英数字・`_`・`-` だけ。2 つの設定で受け入れが同じ |
 | `internal/config` | `FuzzWriteRepeatOverride` | `checks.write_repeat.overrides` の口の glob とメソッド、当てる口 (ADR 0151) | 検査を通った glob は、口の形でない値 (メソッドとパスに分かれない、`/` で始まらない) に当たらない。どんな glob・口でも落ちない |
+| `internal/config` | `FuzzUserExempt` | `exempt_users` (write_repeat・long_activity) の利用者・理由・期限 (ADR 0151・0152) | 検査を通った除外は、形に合う利用者 (日の値の key の区切りを含まない)・空でない理由・日付の期限を持つ。期限の後の日には効かない |
 | `internal/engine` | `FuzzBuildRoleParams` | 設定の `log_group` の並び | 出す `AllowedLogGroupNames` は読み取り専用ロールの AllowedPattern に合い (空・`*` にならない)、4,096 バイト以内。カンマで分けると重複を除いた設定の順に戻る。受け付けない名前があれば値を出さない (ADR 0062) |
 | `internal/engine` | `FuzzValidateTriageInput` | 片付けの `--by` と `--reason` (ワークフローの入力・実行した人を含む) | 受け付けた `--by` は空でなく 64 バイト以内の ASCII で、`@`・空白・改行を含まない。受け付けた `--reason` は正しい UTF-8・300 文字以内で、制御文字 (Cc)・書式の文字 (Cf)・行と段落の区切りを含まない (ADR 0068) |
 | `internal/engine` | `FuzzParseFindingIDs` | ack / snooze / resolve の ID の並び (ワークフローの入力をそのまま渡すこともある) | 受け付けた並びは 1〜100 件で、どれも 12 桁の小文字の 16 進・重複なし・入力に現れた順。書き直して読み直しても同じ。止めたときの文は 1 行で、上限の長さ以内 (ADR 0080) |

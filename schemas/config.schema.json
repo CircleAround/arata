@@ -614,6 +614,10 @@
           "description": "write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151)",
           "$ref": "#/$defs/WriteRepeat"
         },
+        "long_activity": {
+          "description": "long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152)",
+          "$ref": "#/$defs/LongActivity"
+        },
         "credential_hygiene": {
           "description": "credential_hygiene (認証情報の衛生) の閾値",
           "$ref": "#/$defs/CredentialHygiene"
@@ -2445,6 +2449,65 @@
               "$ref": "#/$defs/unset_number"
             }
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LongActivity": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sources": {
+          "description": "連続した書き込みを数えるソースの id。クエリ A が通った書き込みを数えるソース (user_inactive_access.sources に書き、user_inactive_access.after_reset を書いたもの) だけ。空なら数えない。集計条件",
+          "x-arata-unset": "数えない (チェックは skip)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "active_writes": {
+          "description": "稼働した時とみなす、1 利用者・1 時間 (UTC) の通った書き込み (POST・PUT・PATCH・DELETE) の数の下限。これ以上の時だけ日の値に残す。集計条件",
+          "default": 20,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "min_hours": {
+          "description": "稼働した時がこれ以上続いたら high (日をまたいでも 1 つの連続に数える)",
+          "default": 6,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 72
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "exempt_users": {
+          "description": "数えない利用者 (連携のアカウントなど。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値に入れない。集計条件",
+          "x-arata-unset": "除外しない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/UserExempt"
+          },
+          "maxItems": 50
         }
       },
       "additionalProperties": false
@@ -4925,6 +4988,43 @@
       },
       "additionalProperties": false
     },
+    "UserExempt": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "user": {
+          "description": "利用者 (\u003c種類\u003e:\u003cID\u003e。例 user:42)。アプリの actor の行の kind と id",
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$"
+        },
+        "reason": {
+          "description": "除外する理由 (200 文字まで。個人を特定できる値を書かない)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "expires": {
+          "description": "除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        }
+      },
+      "required": [
+        "user",
+        "reason",
+        "expires"
+      ],
+      "additionalProperties": false
+    },
     "UserIDEnumeration": {
       "type": [
         "object",
@@ -6667,7 +6767,7 @@
             "null"
           ],
           "items": {
-            "$ref": "#/$defs/WriteRepeatExempt"
+            "$ref": "#/$defs/UserExempt"
           },
           "maxItems": 50
         },
@@ -6777,43 +6877,6 @@
           "maxItems": 50
         }
       },
-      "additionalProperties": false
-    },
-    "WriteRepeatExempt": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "user": {
-          "description": "利用者 (\u003c種類\u003e:\u003cID\u003e。例 user:42)。アプリの actor の行の kind と id",
-          "type": "string",
-          "pattern": "^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$"
-        },
-        "reason": {
-          "description": "除外する理由 (200 文字まで。個人を特定できる値を書かない)",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ],
-          "minLength": 1
-        },
-        "expires": {
-          "description": "除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ],
-          "minLength": 1
-        }
-      },
-      "required": [
-        "user",
-        "reason",
-        "expires"
-      ],
       "additionalProperties": false
     },
     "WriteRepeatOverride": {

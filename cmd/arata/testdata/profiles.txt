@@ -15,6 +15,7 @@ profile daily (window 24h, max_catchup 7d)
   iam_changes              daily    event  default-daily
   login_bruteforce         daily    event  default-daily
   login_waf_risk           hourly   event  explicit
+  long_activity            hourly   event  explicit
   new_principal            daily    state  default-daily
   oidc_assume_role         hourly   event  explicit
   principal_new_source     daily    event  default-daily
@@ -295,6 +296,10 @@ profile daily (window 24h, max_catchup 7d)
   write_repeat.scatter_ratio                           既定値     2
   write_repeat.min_subjects                            既定値     3
   write_repeat.overrides                               既定値     []
+  long_activity.sources                                既定値     []
+  long_activity.active_writes                          既定値     20
+  long_activity.min_hours                              既定値     6
+  long_activity.exempt_users                           既定値     []
   source_volume_drop.sources                           既定値     []
   source_volume_drop.baseline_days                     既定値     14
   source_volume_drop.weekday_weeks                     既定値     4

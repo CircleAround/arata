@@ -262,6 +262,8 @@ var evidenceSpecs = map[string]evidenceSpec{
 		addSet(e, "hours", evStrings(d["hours"])...)
 		addSet(e, "reasons", evStr(d, "reason"))
 	}},
+	// 長い連続は、連続の終わり (through。data の last_time) だけ (ADR 0152)。利用者と始まりは Key に入る。伸びた連続は新しい証拠になる
+	"long_activity": {},
 	// 入口の拒否の急増は平常帯を超えた窓の始まりと理由 (ADR 0112 の 4 節)。件数と送り元の数は data にだけ置く
 	"endpoint_denied_spike": {names: []string{"hours", "reasons"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)
