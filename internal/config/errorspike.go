@@ -7,7 +7,7 @@ import (
 
 // EndpointErrorSpike は endpoint_error_spike (入口の束ごとの 5xx の急増。ADR 0145) の設定。
 // ソースと束は endpoint_denied_spike の sources・groups を使う (同じ入口を 2 か所に書かない)。
-// error_statuses・alb_own_errors は集計の条件 (クエリ B の形と日の値を決める) なので、overrides では変えられない。
+// error_statuses・alb_own_errors は集計の条件 (クエリ B の形と日の値を決める) なので、周期ごとには変えられない。
 type EndpointErrorSpike struct {
 	// ErrorStatuses は数える 5xx。既定を持たない (ADR 0014)。
 	ErrorStatuses []int `yaml:"error_statuses" unset:"読まない・判定しない" minimum:"500" maximum:"599" desc:"数える失敗のステータス (500〜599。例 [500, 502, 503, 504])。ソースと束は endpoint_denied_spike の sources・groups を使う (無ければ誤り)。空なら読まない。集計条件"`
@@ -39,7 +39,7 @@ type ErrorGroupOverride struct {
 	Severity string  `yaml:"severity,omitempty" jsonschema:"enum=@ErrorSpikeSeverities" unset:"件数だけなら medium、送り元の数も超えれば high" desc:"この束の窓の件数が条件を満たしたときの重大度 (medium・high)。送り元の数を問わない"`
 }
 
-// ErrorSpikeSeverities は group_overrides の severity に書ける値。
+// ErrorSpikeSeverities は endpoint_error_spike.endpoints の行の severity に書ける値。
 var ErrorSpikeSeverities = []string{"medium", "high"}
 
 // ALBOwnErrorStatuses は alb_own_errors で数える、ALB 自身の応答のステータス。

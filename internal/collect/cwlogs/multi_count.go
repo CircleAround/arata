@@ -97,7 +97,7 @@ type MultiDay struct {
 	// NewID は作ったばかり (new_id) に当たる窓のうち、一番先に選ぶもの (無ければ nil)。
 	//
 	// 決定: 印のうち new_id だけが窓に依る (state と R・N・D はその日の印)。Best が当たらない窓でも印を落とさないよう、別に残す。
-	// critical_wide は overrides で変えられるので、ここでは閾値と比べず、数を残してチェックが比べる
+	// critical_wide は判定の値なので、ここでは閾値と比べず、数を残してチェックが比べる
 	NewID *MultiPick
 }
 

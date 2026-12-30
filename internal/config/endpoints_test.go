@@ -318,3 +318,29 @@ func TestGlobCovers(t *testing.T) {
 		}
 	}
 }
+
+// write_repeat の何も変えない行: 検査の値のままにしたい口を、下の広い行より上に置ける (名前だけの行でも { use } でも)。
+func TestWriteRepeatPlainRow(t *testing.T) {
+	body := strings.Replace(epBase, "      - {use: password_reset, min_count: 60}\n", "      - password_reset\n", 1)
+	if body == epBase {
+		t.Fatal("the base config has changed")
+	}
+	c, err := loadEP(t, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plain *WriteRepeatOverride
+	for i, o := range c.Checks.WriteRepeat.Overrides {
+		if o.Path == "/password" {
+			plain = &c.Checks.WriteRepeat.Overrides[i]
+		}
+	}
+	// 下の all_writes (min_subjects: 4) より上にあり、線は検査の値のまま
+	if plain == nil || plain.Exclude || plain.MinCount != nil || plain.MinSubjects != nil {
+		t.Fatalf("%+v\n%+v", plain, c.Checks.WriteRepeat.Overrides)
+	}
+	last := c.Checks.WriteRepeat.Overrides[len(c.Checks.WriteRepeat.Overrides)-1]
+	if last.Path != "/**" || last.MinSubjects == nil || *last.MinSubjects != 4 {
+		t.Fatalf("%+v", last)
+	}
+}

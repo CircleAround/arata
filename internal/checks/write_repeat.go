@@ -29,7 +29,7 @@ import (
 //   - 線を超えた日は平常帯から外す (攻撃が帯を上げない)。ただし外す日が平常帯の日の半分以上なら入れる (新しいふだん。毎日大量に使う正規の口が鳴り続けない)。
 //     印は finding・片付けに依らず、日の値から日の順に作り直す (baseline_days の 2 倍の日を読む。ADR 0112 の追記と同じ)
 //   - 読んだ日が min_baseline_days に満たない間: one_subject は件数の線だけで判定し、根拠に平常帯なしと出す。many_subjects は、平常帯が無いと正規の口でも
-//     成り立つので、overrides に min_subjects を書いた口だけ判定し、残りの日数を coverage.notes に出す
+//     成り立つので、endpoints の行に min_subjects を書いた口だけ判定し、残りの日数を coverage.notes に出す
 //   - Key は one_subject|<ソース>|<利用者>|<日>|<口> と many_subjects|<ソース>|<日>|<口>。同じ日の時は 1 つにまとめる。IP は読まない・書かない (日の値に無い)
 type WriteRepeat struct {
 	Config config.WriteRepeat
@@ -304,7 +304,7 @@ func (c WriteRepeat) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 			days := c.band(nil, s.floorPeak, date, math.Inf(1)).days
 			ready := days >= cfg.MinBaselineDays
 			if !ready && own[date] {
-				note("%s の %s は平常帯の蓄積待ち (読んだ日 %d / %d。あと %d 日)。one_subject は件数の線だけで判定し、many_subjects は overrides に min_subjects を書いた口だけ判定している",
+				note("%s の %s は平常帯の蓄積待ち (読んだ日 %d / %d。あと %d 日)。one_subject は件数の線だけで判定し、many_subjects は endpoints の行に min_subjects を書いた口だけ判定している",
 					date, src, days, cfg.MinBaselineDays, cfg.MinBaselineDays-days)
 			}
 			type oneKey struct{ user, endpoint string }

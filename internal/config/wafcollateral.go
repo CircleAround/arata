@@ -12,7 +12,7 @@ import (
 // 決定 (ADR 0142 の 1 節):
 //   - 種類は 3 つ (止めてはいけない入口 endpoints、止めてはいけない要求に付くラベル labels、ログイン中らしい要求 session)。どれも暗黙の既定を持たない (ADR 0014)。
 //     重大度は行ごとに medium・high を必ず書き、上げも下げもしない
-//   - endpoints と session は収集の条件 (時の値の key に名前が入り、session はクエリ waf_blocks・waf_challenges に印の列を 1 つ足す)。overrides では変えられない。
+//   - endpoints と session は収集の条件 (時の値の key に名前が入り、session はクエリ waf_blocks・waf_challenges に印の列を 1 つ足す)。周期ごとには変えられない。
 //     labels と min_count は判定だけ (時の値 waf_label_action_hour は waf_managed_labels.labels の全部を残す)
 //   - 材料は collect: hourly の wafv2 のソースの部品の行だけにある。書いたのにそのソースが無い設定は誤り
 type WAFCollateral struct {

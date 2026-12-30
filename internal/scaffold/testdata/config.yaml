@@ -307,7 +307,7 @@ checks:
     top_ip_min_count: 5                          # その日の最多 IP が初出なら、この件数以上で報告
     shared_min_count: 100                        # allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない
   probe_paths:
-    paths: [/.env, /.git/, /.aws/, /.ssh/, /wp-login.php, /wp-admin, /xmlrpc.php, /phpmyadmin, /pma, /server-status, /actuator, /config.json, /backup, /.DS_Store] # 機密パスの接頭辞。集計条件なので overrides では変えられない
+    paths: [/.env, /.git/, /.aws/, /.ssh/, /wp-login.php, /wp-admin, /xmlrpc.php, /phpmyadmin, /pma, /server-status, /actuator, /config.json, /backup, /.DS_Store] # 機密パスの接頭辞。集計条件なので 周期ごとには変えられない
     exclude_paths: []                            # 対象から外す接頭辞 (正規の管理画面など)
     statuses: [403, 404]                         # 探索とみなすステータス
     baseline_days: 14                            # 平常帯の日数
@@ -322,7 +322,7 @@ checks:
     baseline_days: 14                            # 過去と比べる日数
     min_baseline_days: 7                         # 「初出」判定に要る過去日数
   waf_review:
-    top_paths: 50                                # wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので overrides では変えられない
+    top_paths: 50                                # wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので 周期ごとには変えられない
     rate_path_groups: [/login, /api/]            # 1 IP あたりの件数を分けて測るパスの接頭辞 (どれにも当たらなければ「その他」)。集計条件
     trusted_cidrs: []                            # 監視・開発会社などの正規の送信元 (例 [203.0.113.0/24])。wafv2 の新しい集計と候補から外す。集計条件
     expected_high_rate_paths: []                 # リクエストが多いのが仕様のパスの接頭辞 (決済など)。レート制限の候補から外す (observation には残る)
@@ -342,7 +342,7 @@ checks:
     challenge_solve_ratio: 0.5                   # 同じ提案に要る、解かれた割合 (解いた IP / 出した IP) の下限。高い = 人が解いている
     challenge_top_rules: 10                      # Challenge / CAPTCHA の状況 (challenge_impact) を毎回載せるルールの数
   access_denied:
-    error_codes: [AccessDenied, AccessDeniedException, UnauthorizedOperation, Client.UnauthorizedOperation] # 拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる
+    error_codes: [AccessDenied, AccessDeniedException, UnauthorizedOperation, Client.UnauthorizedOperation] # 拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので 周期ごとには変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる
     min_distinct_apis: 5                         # 拒否された API の種類がこれ以上 (かつ平常帯超え) で報告 (medium)
     high_distinct_apis: 20                       # 種類がこれ以上なら high (列挙ツールは数十種類を叩く)
     baseline_days: 14                            # 平常帯 = その主体自身の直近 baseline_days 日の中央値 × factor (件数・種類それぞれ)
@@ -602,7 +602,7 @@ checks:
     store_min: 10                                # 日の値に残す口の下限 (1 利用者・1 時間の件数の最大がこれ以上の口だけ残す)。残っていない日の口は、0 でなくこの値とみなす。subject_min と min_count 以下。集計条件
     exempt_users: []                             # 数えない利用者 (連携のアカウント・代行など。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値にも平常帯にも入れない。集計条件
     baseline_days: 14                            # 口ごとの平常帯 (1 利用者・1 時間の件数の最大) に使う過去の日数。線を超えた日を外すのに 2 倍の日を読む
-    min_baseline_days: 7                         # 平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は overrides に min_subjects を書いた口だけ判定する
+    min_baseline_days: 7                         # 平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は endpoints の行に min_subjects を書いた口だけ判定する
     min_count: 100                               # one_subject の件数の下限 (1 利用者・1 時間・1 つの口。これ以上かつ平常帯の factor 倍を超えたら medium)
     high_count: 300                              # one_subject を high にする件数 (これ以上かつ平常帯の factor 倍を超えたら high)。min_count 以上
     factor: 3                                    # 平常帯 (件数にも、利用者の数にも) に掛ける倍率。これを超えたら、ふだんと違うとみなす

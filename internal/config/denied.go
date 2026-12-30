@@ -7,7 +7,7 @@ import (
 )
 
 // EndpointDeniedSpike は endpoint_denied_spike (入口の束ごとの拒否の急増。ADR 0112) の設定。
-// sources・statuses・groups は集計の条件 (クエリ B の形と日の値・時の値の key を決め、全プロファイルで共有する) なので、overrides では変えられない (CollectionParams)。
+// sources・statuses・groups は集計の条件 (クエリ B の形と日の値・時の値の key を決め、全プロファイルで共有する) なので、周期ごとには変えられない。
 //
 // 決定 (ADR 0112 の 2 節・7 節):
 //   - sources・statuses・groups には既定を持たない (ADR 0014)。groups が空なら何もしない (B も足さない)
@@ -24,7 +24,7 @@ type EndpointDeniedSpike struct {
 	// Use は入口の束の行 (ADR 0153)。読み込みが Groups に開く。
 	Use []UseRow `yaml:"endpoints" unset:"読まない" maxItems:"@MaxDeniedGroups" desc:"拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件"`
 
-	// 以下は判定の閾値 (overrides で変えられる。既定は ADR 0112 の追記 1 節で実データから決めた値)。
+	// 以下は判定の閾値 (既定は ADR 0112 の追記 1 節で実データから決めた値)。
 	// BaselineDays は平常帯 (同じ UTC の時の最大) に使う過去の日数。MinBaselineDays は判定に要る、B を読んだ過去の日数。
 	BaselineDays    int `yaml:"baseline_days" default:"14" minimum:"1" maximum:"@MaxDeniedBaselineDays" desc:"平常帯 (同じ UTC の時の最大) に使う過去の日数。超えた印を作り直すのに 2 倍の日を読む (retention.metrics は 2 × baseline_days + 2 日以上)"`
 	MinBaselineDays int `yaml:"min_baseline_days" default:"7" minimum:"0" desc:"判定に要る、クエリ B を読んだ過去の日数"`

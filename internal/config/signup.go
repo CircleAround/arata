@@ -8,7 +8,7 @@ import (
 
 // SignupBurst は signup_burst (同じ送り元からの短い時間の登録の集中。ADR 0098 の 3 節) の設定。
 // path_sources・paths・methods・success_statuses・window は集計の条件 (時の部品と日の値の形を決め、全プロファイルで共有する) なので、
-// overrides では変えられない (CollectionParams)。min_count・shared_min_count は判定の閾値 (仮の値。実データで見直す) で、overrides で変えられる。
+// 周期ごとには変えられない。min_count・shared_min_count は判定の閾値 (仮の値。実データで見直す) で。
 //
 // 決定 (ADR 0098 の実装の 1 段目):
 //   - 数えるのはパスとステータスで数える形 (path_sources) だけ。signup の行で数える形 (sources) は 2 段目で足す

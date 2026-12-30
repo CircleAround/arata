@@ -15,7 +15,7 @@ import (
 //     3 段目の後半で R・N・X の設定 (reset_window・return_gap・suspect_ip_reasons・cloud_ranges) を足した
 //   - 暗黙の既定を持たない (ADR 0014)。sources も states も既定は空で、雛形 (config init) が states: [withdrawn, suspended, deleted] を書き出す。
 //     sources を書いたら states は必須 (空だと、どの状態も unknown_state になる)
-//   - sources・states・ignore_states は収集の条件 (日の値の形を決める。CollectionParams)。overrides では変えられない
+//   - sources・states・ignore_states は収集の条件 (日の値の形を決める)。周期ごとには変えられない
 type UserInactiveAccess struct {
 	// Sources はクエリ A (user_activity) を流す request_lines のソース (request.user_id に user_state を書いたもの)。空なら流さない。
 	Sources []string `yaml:"sources" unset:"読まない" desc:"有効でない利用者の要求を数えるソースの id (request_lines で request.user_id に user_state を書いたもの)。空なら読まない。集計条件"`
@@ -24,7 +24,7 @@ type UserInactiveAccess struct {
 	// IgnoreStates は数えるだけの状態 (アプリが通す作りの状態。例 unconfirmed)。
 	IgnoreStates []string `yaml:"ignore_states" unset:"states に無い状態はすべて unknown_state になる" pattern:"@stateValue" desc:"数えるだけの状態 (アプリが通す作りの状態。例 [unconfirmed])。states にもここにも無い値は unknown_state (medium)。集計条件"`
 	// DormantDays は印 D (休眠) の日数。前回の活動の日がこれより前か、記録が無い利用者 (ADR 0098 の 2 節・4 節)。
-	// 決定: D の判定は収集の側で行い、日の値 (inactive_signals) の形を決めるので、収集の条件 (overrides では変えられない)。
+	// 決定: D の判定は収集の側で行い、日の値 (inactive_signals) の形を決めるので、収集の条件 (周期ごとには変えられない)。
 	DormantDays int `yaml:"dormant_days" default:"90" minimum:"1" maximum:"@MaxDormantDays" desc:"休眠 (印 D) の日数。前回の活動の日がこれより前か、記録が無い利用者。D だけでは報告せず、数を coverage に出す。user_last_seen の始まりから、この日数が過ぎるまでは分からない。集計条件"`
 	// ResetWindow は印 R (再設定の後の利用) と N (認証の行なしの復帰) の窓 (分の単位で 5m〜24h)。収集の条件。
 	ResetWindow string `yaml:"reset_window" default:"1h" pattern:"@duration" desc:"再設定の後の利用 (印 R) と、認証の行なしの復帰 (印 N) の窓 (5m〜24h)。R と強い印 1 つか弱い印 2 つで high・弱い印 1 つで medium、N と D と強い X で high (ADR 0107)。集計条件"`
@@ -32,7 +32,7 @@ type UserInactiveAccess struct {
 	// 決定 (3 段目の後半): 前の活動は user_last_seen の日でしか分からないので、日の単位にする。前の活動の日 ≦ その日 − 1 日 − return_gap のとき (間が return_gap 以上と言える)。
 	ReturnGap string `yaml:"return_gap" default:"24h" pattern:"@duration" desc:"印 N の「間を空けて」(日の単位。1d〜dormant_days)。前の活動の日がその日 − 1 日 − この日数より前で、戻った最初の要求の前の reset_window に auth の成功が無い。集計条件"`
 	// SuspectIPReasons は印 X に使う怪しい IP の一覧 (ADR 0069) の理由 (ip_list.reasons に書いたもの)。空なら使わない。判定だけ。
-	// 決定 (3 段目の後半): ADR 0098 の 7 節の案の suspect_ip_list.reasons を 1 段の項目にした (パラメータの表と overrides が葉の項目を 1 つずつ扱うため)。
+	// 決定 (3 段目の後半): ADR 0098 の 7 節の案の suspect_ip_list.reasons を 1 段の項目にした (パラメータの表が葉の項目を 1 つずつ扱うため)。
 	SuspectIPReasons []string `yaml:"suspect_ip_reasons" jsonschema:"enum=@ipListReasons" unset:"怪しい IP の一覧を印 X に使わない" template:"waf_block|probe|sign_in_failure" desc:"怪しい送り元 (印 X) に使う、怪しい IP の一覧 (ip_list) の理由。ip_list.reasons に書いたものだけ。空なら使わない"`
 	// CloudRanges は印 X にクラウドの事業者の範囲 (ADR 0095。ip_ranges) を使うか。ip_ranges が無ければ使わない。判定だけ。
 	CloudRanges bool `yaml:"cloud_ranges" unset:"クラウドの範囲を印 X に使わない" template:"true" desc:"怪しい送り元 (印 X) にクラウドの事業者の範囲 (ip_ranges) を使う。ip_ranges が無ければ使わない (coverage に出す)"`

@@ -215,7 +215,7 @@
       ],
       "properties": {
         "error_codes": {
-          "description": "拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる",
+          "description": "拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので 周期ごとには変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる",
           "default": [
             "AccessDenied",
             "AccessDeniedException",
@@ -2324,7 +2324,7 @@
         },
         "shared_min_count": {
           "description": "allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない",
-          "x-arata-unset": "checks: の min_count の 5 倍 (overrides の min_count には従わない)",
+          "x-arata-unset": "checks: の min_count の 5 倍",
           "type": [
             "number",
             "null"
@@ -2896,7 +2896,7 @@
       ],
       "properties": {
         "paths": {
-          "description": "機密パスの接頭辞。集計条件なので overrides では変えられない",
+          "description": "機密パスの接頭辞。集計条件なので 周期ごとには変えられない",
           "default": [
             "/.env",
             "/.git/",
@@ -6396,7 +6396,7 @@
       ],
       "properties": {
         "top_paths": {
-          "description": "wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので overrides では変えられない",
+          "description": "wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので 周期ごとには変えられない",
           "default": 50,
           "anyOf": [
             {
@@ -6898,7 +6898,7 @@
           ]
         },
         "min_baseline_days": {
-          "description": "平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は overrides に min_subjects を書いた口だけ判定する",
+          "description": "平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は endpoints の行に min_subjects を書いた口だけ判定する",
           "default": 7,
           "type": [
             "integer",

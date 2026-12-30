@@ -64,7 +64,7 @@ func TestWriteRepeatValidate(t *testing.T) {
 			w.Overrides = []WriteRepeatOverride{{Path: "/orders/:id/cancel", Methods: []string{"POST"}, MinCount: f64(500), HighCount: f64(900)}}
 		}, ""},
 		"override exclude": {func(w *WriteRepeat) { w.Overrides = []WriteRepeatOverride{{Path: "/api/**", Exclude: true}} }, ""},
-		"override empty":   {func(w *WriteRepeat) { w.Overrides = []WriteRepeatOverride{{Path: "/orders"}} }, "nothing to change"},
+		"override empty":   {func(w *WriteRepeat) { w.Overrides = []WriteRepeatOverride{{Path: "/orders"}} }, ""}, // 何も変えない行も書ける (下の広い行より上に置いて、検査の値のままにする。ADR 0153),
 		"override both": {func(w *WriteRepeat) {
 			w.Overrides = []WriteRepeatOverride{{Path: "/orders", Exclude: true, MinCount: f64(5)}}
 		}, "exclude"},
@@ -273,7 +273,7 @@ func TestWriteRepeatOverrideUnmatchable(t *testing.T) {
 		"/a/b/c/d/e/f/g/h/i/j/k/l/m":                   "12",  // 12 区間より深い所は … にまとまる
 	} {
 		err := check(path)
-		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "overrides[0]") || !strings.Contains(err.Error(), "never match") {
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "endpoints: path") || !strings.Contains(err.Error(), "never match") {
 			t.Errorf("%q: got %v, want error containing %s", path, err, want)
 		}
 	}

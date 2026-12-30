@@ -22,8 +22,8 @@ import (
 // ソースと束は endpoint_denied_spike のもの。窓・平常帯・超えた印・日の判定・Key の部品も同じ (endpoint_spike.go)。
 //
 // 決定 (ADR 0145):
-//   - 件数の条件 → medium、送り元の数も超えれば high。group_overrides に severity を書いた束は、件数の条件だけでその重大度 (送り元の数を問わない)
-//   - group_overrides に min_count を書いた束だけ、平常帯の 1 の下支えを外す (平常帯が 0 なら min_count の件数で鳴る)
+//   - 件数の条件 → medium、送り元の数も超えれば high。endpoint_error_spike.endpoints の行に severity を書いた束は、件数の条件だけでその重大度 (送り元の数を問わない)
+//   - endpoint_error_spike.endpoints の行に min_count を書いた束だけ、平常帯の 1 の下支えを外す (平常帯が 0 なら min_count の件数で鳴る)
 //   - 新しい種類: 平常帯の日に 1 度も出ていないステータスが窓に new_status_min_count 件以上 → medium。そのステータスを数えて読んだ日が
 //     min_baseline_days に満たない間は鳴らさない (後から error_statuses に足したステータスも、足した日から数え直す)
 //   - 同じソースの同じ窓で merge_min_groups 以上の束が超えたら、Key <ソース>:*|<日> の 1 つにまとめる。まとめた窓に入った束の、

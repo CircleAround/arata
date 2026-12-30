@@ -11,7 +11,7 @@ import (
 //
 // 決定 (ADR 0144 の 1 節・2 節):
 //   - 見る利用者も、閾値も、重大度も、国も暗黙の既定を持たない (ADR 0014)。users が空なら判定せず、クエリ A の文も変わらない
-//   - users は収集の条件 (A の印と日の値の key を決める。CollectionParams) なので、overrides では変えられない。ほかの項目は判定だけ
+//   - users は収集の条件 (A の印と日の値の key を決める) なので、周期ごとには変えられない。ほかの項目は判定だけ
 //   - 材料はクエリ A の部品の行だけ (クエリを増やさない)。A を流すソースの無い設定は誤りにする
 //   - max_writes は、書かない (数えるだけ) と 0 (1 件でも知らせる) を分ける。A が書き込みを数えない設定 (after_reset が無い) に書いたら誤り (鳴らない閾値を黙って受け取らない)
 //
@@ -19,7 +19,7 @@ import (
 //   - waf_actions は名前を付けた操作の種類と、その入口 (WAF で見えるメソッドとパス)。材料はクエリ signup_waf に足す列なので、signup_waf.sources が要る。
 //     種類の名前は日の値の key と知らせに出るので、小文字と _ だけ。入口の書き方は login_waf_risk.waf_paths と同じ (user_in_path は無い)。
 //     種類の名前の空間は login_waf_risk.waf_paths と別で、同じ入口を両方に書いてもよい (login_waf_risk の判定は変えない)
-//   - waf_actions は収集の条件 (signup_waf の列と日の値の key を決める) なので、overrides では変えられない。users が空なら判定しないので、waf_actions だけを書くのは誤り
+//   - waf_actions は収集の条件 (signup_waf の列と日の値の key を決める) なので、周期ごとには変えられない。users が空なら判定しないので、waf_actions だけを書くのは誤り
 //   - max_actions は種類ごとの閾値で、書かない種類は数えるだけ。0 は 1 件でも知らせる。知らない種類の名前は誤り (鳴らない閾値を黙って受け取らない)
 type UserWatch struct {
 	Users           []UserWatchUser `yaml:"users" unset:"判定しない" maxItems:"@MaxUserWatchUsers" desc:"見張る利用者 (例 [{ user: 'admin:1001', max_requests: 2000 }])。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) が要る。空なら判定しない。集計条件"`

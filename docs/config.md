@@ -255,7 +255,7 @@ login_bruteforce (sign-in の失敗の急増) の条件と閾値。
 | `min_count` | 数 (0 以上) | 既定 `20` | 平常帯の下限 (中央値 0 の IP もこの件数までは鳴らさない) |
 | `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 「初出」判定に要る、データのある過去日数 (導入直後に全部が初出になるのを防ぐ) |
 | `top_ip_min_count` | 数 | 既定 `5` | その日の最多 IP が初出なら、この件数以上で報告 |
-| `shared_min_count` | 数 (0 以上) | checks: の min_count の 5 倍 (overrides の min_count には従わない) | allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない |
+| `shared_min_count` | 数 (0 以上) | checks: の min_count の 5 倍 | allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない |
 
 ## probe_paths
 
@@ -265,7 +265,7 @@ probe_paths (機密パスの探索) の条件と閾値。
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `paths` | 文字列 (形 `^/`) の並び | 既定 `[/.env, /.git/, /.aws/, /.ssh/, /wp-login.php, /wp-admin, /xmlrpc.php, /phpmyadmin, /pma, /server-status, /actuator, /config.json, /backup, /.DS_Store]` | 機密パスの接頭辞。集計条件なので overrides では変えられない |
+| `paths` | 文字列 (形 `^/`) の並び | 既定 `[/.env, /.git/, /.aws/, /.ssh/, /wp-login.php, /wp-admin, /xmlrpc.php, /phpmyadmin, /pma, /server-status, /actuator, /config.json, /backup, /.DS_Store]` | 機密パスの接頭辞。集計条件なので 周期ごとには変えられない |
 | `exclude_paths` | 文字列 (形 `^/`) の並び | 何も外さない | 対象から外す接頭辞 (正規の管理画面など) |
 | `statuses` | 整数の並び | 既定 `[403, 404]` | 探索とみなすステータス |
 | `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯の日数 |
@@ -296,7 +296,7 @@ wafv2 の日次集計の条件と、waf_review (WAF の改善の提案) の閾�
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `top_paths` | 整数 (1 以上) | 既定 `50` | wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので overrides では変えられない |
+| `top_paths` | 整数 (1 以上) | 既定 `50` | wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので 周期ごとには変えられない |
 | `rate_path_groups` | 文字列 (形 `^/`) の並び | 既定 `[/login, /api/]` | 1 IP あたりの件数を分けて測るパスの接頭辞 (どれにも当たらなければ「その他」)。集計条件 |
 | `trusted_cidrs` | 文字列の並び | 何も外さない | 監視・開発会社などの正規の送信元 (例 [203.0.113.0/24])。wafv2 の新しい集計と候補から外す。集計条件 |
 | `expected_high_rate_paths` | 文字列 (形 `^/`) の並び | 何も外さない | リクエストが多いのが仕様のパスの接頭辞 (決済など)。レート制限の候補から外す (observation には残る) |
@@ -327,7 +327,7 @@ access_denied (拒否された API 呼び出しの急増) の条件と閾値 (AD
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `error_codes` | 文字列の並び | 既定 `[AccessDenied, AccessDeniedException, UnauthorizedOperation, Client.UnauthorizedOperation]` | 拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる |
+| `error_codes` | 文字列の並び | 既定 `[AccessDenied, AccessDeniedException, UnauthorizedOperation, Client.UnauthorizedOperation]` | 拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので 周期ごとには変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる |
 | `min_distinct_apis` | 整数 (1 以上) | 既定 `5` | 拒否された API の種類がこれ以上 (かつ平常帯超え) で報告 (medium) |
 | `high_distinct_apis` | 整数 (1 以上) | 既定 `20` | 種類がこれ以上なら high (列挙ツールは数十種類を叩く) |
 | `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = その主体自身の直近 baseline_days 日の中央値 × factor (件数・種類それぞれ) |
@@ -938,7 +938,7 @@ write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・�
 | `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |
 | `exempt_users[].expires` | 文字列 | **必須** | 除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える |
 | `baseline_days` | 整数 (1〜60) | 既定 `14` | 口ごとの平常帯 (1 利用者・1 時間の件数の最大) に使う過去の日数。線を超えた日を外すのに 2 倍の日を読む |
-| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は overrides に min_subjects を書いた口だけ判定する |
+| `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は endpoints の行に min_subjects を書いた口だけ判定する |
 | `min_count` | 数 (1 以上) | 既定 `100` | one_subject の件数の下限 (1 利用者・1 時間・1 つの口。これ以上かつ平常帯の factor 倍を超えたら medium) |
 | `high_count` | 数 (1 以上) | 既定 `300` | one_subject を high にする件数 (これ以上かつ平常帯の factor 倍を超えたら high)。min_count 以上 |
 | `factor` | 数 (0 より大きい) | 既定 `3` | 平常帯 (件数にも、利用者の数にも) に掛ける倍率。これを超えたら、ふだんと違うとみなす |

@@ -131,14 +131,14 @@ type LoginBruteforce struct {
 	// TopIPMinCount は「その日の Top IP が過去に無い」を報告する件数の下限。
 	TopIPMinCount float64 `yaml:"top_ip_min_count" default:"5" desc:"その日の最多 IP が初出なら、この件数以上で報告"`
 	// SharedMinCount は、allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。ADR 0094 の 1 節)。
-	// 決定: 書かなければ min_count の 5 倍 (全体の checks: の値で決める。overrides の min_count には追従しない。arata profiles と config init --diff に出る)。
-	SharedMinCount float64 `yaml:"shared_min_count" unset:"checks: の min_count の 5 倍 (overrides の min_count には従わない)" minimum:"0" desc:"allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない"`
+	// 決定: 書かなければ min_count の 5 倍 (checks: の値で決める。arata profiles と config init --diff に出る)。
+	SharedMinCount float64 `yaml:"shared_min_count" unset:"checks: の min_count の 5 倍" minimum:"0" desc:"allowlist の shared_sources (人の多い送信元) の IP の平常帯の下限 (min_count の代わり。書かなければ min_count の 5 倍)。その IP の初出は報告しない"`
 }
 
 // ProbePaths は probe_paths の設定。
 type ProbePaths struct {
 	// Paths は機密パスの接頭辞 (/.env, /.git/ など)。
-	Paths []string `yaml:"paths" default:"@DefaultProbePathPrefix" pattern:"^/" desc:"機密パスの接頭辞。集計条件なので overrides では変えられない"`
+	Paths []string `yaml:"paths" default:"@DefaultProbePathPrefix" pattern:"^/" desc:"機密パスの接頭辞。集計条件なので 周期ごとには変えられない"`
 	// ExcludePaths は対象から外す接頭辞 (正規の管理画面など)。
 	ExcludePaths  []string `yaml:"exclude_paths" unset:"何も外さない" pattern:"^/" desc:"対象から外す接頭辞 (正規の管理画面など)"`
 	Statuses      []int    `yaml:"statuses" default:"@DefaultProbeStatuses" desc:"探索とみなすステータス"`
@@ -158,12 +158,12 @@ type WAFBlockTrend struct {
 	MinBaselineDays int     `yaml:"min_baseline_days" default:"7" desc:"「初出」判定に要る過去日数"`
 }
 
-// WAFReview は waf_review の設定 (ADR 0023)。前半は wafv2 の日次集計の条件 (集計条件なので overrides では変えられない)、後半は判定の閾値。
+// WAFReview は waf_review の設定 (ADR 0023)。前半は wafv2 の日次集計の条件 (集計条件なので 周期ごとには変えられない)、後半は判定の閾値。
 //
 // 決定: 候補は「人が本番の WAF を変える」判断材料になるので、閾値は「迷ったら提案しない」側に置く。
 type WAFReview struct {
 	// TopPaths は waf_block_path / waf_allow_probe を日ごとに残す正規化パスの数 (件数の多い順)。集計条件。
-	TopPaths int `yaml:"top_paths" default:"50" minimum:"1" desc:"wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので overrides では変えられない"`
+	TopPaths int `yaml:"top_paths" default:"50" minimum:"1" desc:"wafv2 の BLOCK / 許可された探索のパスを日ごとに残す数 (件数の多い順)。集計条件なので 周期ごとには変えられない"`
 	// RatePathGroups は 1 IP あたりの件数 (waf_ip_rate) を分けて測るパスの接頭辞。どれにも当たらなければ「その他」(*)。集計条件。
 	RatePathGroups []string `yaml:"rate_path_groups" default:"@DefaultRatePathGroups" pattern:"^/" desc:"1 IP あたりの件数を分けて測るパスの接頭辞 (どれにも当たらなければ「その他」)。集計条件"`
 	// TrustedCIDRs は監視・開発会社などの正規の送信元。wafv2 の新しい集計 (パス・カウント・レート) と候補から外す。集計条件。
@@ -210,8 +210,8 @@ var DefaultRatePathGroups = []string{"/login", "/api/"}
 // 平常帯は Baseline と同じ形 (主体自身の直近 baseline_days 日の日次値の中央値 × factor)。min_count は量の条件の下限。
 // min_baseline_days は平常帯を使うのに要る、データのある過去日数 (それ未満なら平常帯を 0 とみなし絶対の閾値だけで判定する)。
 type AccessDenied struct {
-	// ErrorCodes は拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。
-	ErrorCodes []string `yaml:"error_codes" default:"@DefaultDeniedErrorCodes" desc:"拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので overrides では変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる"`
+	// ErrorCodes は拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので 周期ごとには変えられない。
+	ErrorCodes []string `yaml:"error_codes" default:"@DefaultDeniedErrorCodes" desc:"拒否とみなす CloudTrail の errorCode (完全一致)。events に残す条件なので 周期ごとには変えられない。後から足したコードは過去分が無いので平常帯 0 から始まる"`
 	// MinDistinctAPIs は拒否された API (eventSource:eventName) の種類がこれ以上で報告する (medium)。
 	MinDistinctAPIs int `yaml:"min_distinct_apis" default:"5" minimum:"1" desc:"拒否された API の種類がこれ以上 (かつ平常帯超え) で報告 (medium)"`
 	// HighDistinctAPIs は種類がこれ以上で high。
@@ -331,7 +331,7 @@ type UnusedRegionActivity struct {
 }
 
 // CostAnomaly は cost_anomaly (AWS Cost Anomaly Detection の異常) の設定 (ADR 0032)。
-// lookback_days と min_impact_usd は GetAnomalies の問い合わせの条件 (overrides では変えられない)。
+// lookback_days と min_impact_usd は GetAnomalies の問い合わせの条件 (周期ごとには変えられない)。
 // 決定: 重大度は固定の金額ではなく予想に対する増加の割合で決める (同じ 100 USD でも月 50 USD の環境と月 5 万 USD の環境では意味が違う)。
 // 金額は小さすぎる異常 (1 USD → 5 USD で +400%) を除く下限にだけ使う。
 type CostAnomaly struct {
@@ -395,7 +395,7 @@ func (c CostAnomaly) validate() error {
 }
 
 // EndpointAbuse は endpoint_abuse の設定 (ADR 0030)。endpoints / window / follow_ups / exclude_paths は日次集計の条件
-// (overrides では変えられない)。既定は endpoints が空 = 何もしない (Logs Insights も流さない)。
+// (周期ごとには変えられない)。既定は endpoints が空 = 何もしない (Logs Insights も流さない)。
 type EndpointAbuse struct {
 	// Endpoints は見る画面。名前ごとに集計する。
 	Endpoints []AbuseEndpoint `yaml:"-" unset:"何もしない (Logs Insights も流さない)" desc:"見る画面 (例 [{ name: signup, paths: [/signup], methods: [POST] }])。空なら何もしない。paths は glob (* は 1 区間、** は 0 区間以上、:id は数字か UUID)。sources: [<ソース ID>] で数えるソースを選ぶ (http_access のみ)。集計条件"`
