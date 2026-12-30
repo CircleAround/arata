@@ -231,3 +231,6 @@ write_repeat_floor
 write_repeat_hour
 write_repeat_hours_read
 write_repeat_dropped
+long_activity_hour
+long_activity_hours_read
+long_activity_dropped

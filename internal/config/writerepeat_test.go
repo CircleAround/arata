@@ -78,18 +78,18 @@ func TestWriteRepeatValidate(t *testing.T) {
 			w.Overrides = []WriteRepeatOverride{{Path: "/orders", MinCount: f64(5), HighCount: f64(50)}}
 		}, "store_min"},
 		"exempt ok": {func(w *WriteRepeat) {
-			w.ExemptUsers = []WriteRepeatExempt{{User: "user:42", Reason: "連携のアカウント", Expires: "2027-03-31"}}
+			w.ExemptUsers = []UserExempt{{User: "user:42", Reason: "連携のアカウント", Expires: "2027-03-31"}}
 		}, ""},
-		"exempt no reason":  {func(w *WriteRepeat) { w.ExemptUsers = []WriteRepeatExempt{{User: "user:42", Expires: "2027-03-31"}} }, "reason"},
-		"exempt no expires": {func(w *WriteRepeat) { w.ExemptUsers = []WriteRepeatExempt{{User: "user:42", Reason: "x"}} }, "expires"},
+		"exempt no reason":  {func(w *WriteRepeat) { w.ExemptUsers = []UserExempt{{User: "user:42", Expires: "2027-03-31"}} }, "reason"},
+		"exempt no expires": {func(w *WriteRepeat) { w.ExemptUsers = []UserExempt{{User: "user:42", Reason: "x"}} }, "expires"},
 		"exempt bad expires": {func(w *WriteRepeat) {
-			w.ExemptUsers = []WriteRepeatExempt{{User: "user:42", Reason: "x", Expires: "2027/03/31"}}
+			w.ExemptUsers = []UserExempt{{User: "user:42", Reason: "x", Expires: "2027/03/31"}}
 		}, "expires"},
 		"exempt bad user": {func(w *WriteRepeat) {
-			w.ExemptUsers = []WriteRepeatExempt{{User: "42", Reason: "x", Expires: "2027-03-31"}}
+			w.ExemptUsers = []UserExempt{{User: "42", Reason: "x", Expires: "2027-03-31"}}
 		}, "user"},
 		"exempt twice": {func(w *WriteRepeat) {
-			w.ExemptUsers = []WriteRepeatExempt{{User: "user:42", Reason: "x", Expires: "2027-03-31"}, {User: "user:42", Reason: "y", Expires: "2027-03-31"}}
+			w.ExemptUsers = []UserExempt{{User: "user:42", Reason: "x", Expires: "2027-03-31"}, {User: "user:42", Reason: "y", Expires: "2027-03-31"}}
 		}, "already"},
 	} {
 		w := writeRepeatOK()
@@ -104,7 +104,7 @@ func TestWriteRepeatValidate(t *testing.T) {
 // 利用者の除外は、期限の日の終わり (UTC) まで効く。過ぎたら、また数える。
 func TestWriteRepeatExempt(t *testing.T) {
 	w := writeRepeatOK()
-	w.ExemptUsers = []WriteRepeatExempt{{User: "user:42", Reason: "連携", Expires: "2027-03-31"}}
+	w.ExemptUsers = []UserExempt{{User: "user:42", Reason: "連携", Expires: "2027-03-31"}}
 	for date, want := range map[string]bool{"2027-03-30": true, "2027-03-31": true, "2027-04-01": false} {
 		if got := w.Exempt("user:42", date); got != want {
 			t.Errorf("%s: %v, want %v", date, got, want)

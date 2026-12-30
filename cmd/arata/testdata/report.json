@@ -250,6 +250,11 @@
         "cause": "idle"
       },
       {
+        "check": "long_activity",
+        "reason": "checks.long_activity.sources is empty (nothing to count; see `arata help ai playbook long_activity`)",
+        "cause": "idle"
+      },
+      {
         "check": "probe_paths",
         "reason": "no http_access source",
         "cause": "idle"

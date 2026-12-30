@@ -84,6 +84,7 @@
 | [login_waf_risk](#login_waf_risk) | `checks.login_waf_risk` | login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140) |
 | [user_watch](#user_watch) | `checks.user_watch` | user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144) |
 | [write_repeat](#write_repeat) | `checks.write_repeat` | write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151) |
+| [long_activity](#long_activity) | `checks.long_activity` | long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152) |
 | [credential_hygiene](#credential_hygiene) | `checks.credential_hygiene` | credential_hygiene (認証情報の衛生) の閾値 |
 | [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
 | [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
@@ -986,6 +987,22 @@ write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・�
 | `overrides[].min_count` | 数 (1 以上) | write_repeat.min_count | この口の one_subject の件数の下限 |
 | `overrides[].high_count` | 数 (1 以上) | write_repeat.high_count | この口の one_subject を high にする件数 |
 | `overrides[].min_subjects` | 整数 (2 以上) | write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない) | この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する |
+
+## long_activity
+
+long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152)。
+
+`checks.long_activity:` の下。判定のパラメータは `profiles.<名前>.overrides.long_activity` で、そのプロファイルだけ変えられる (集計条件は変えられない)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 数えない (チェックは skip) | 連続した書き込みを数えるソースの id。クエリ A が通った書き込みを数えるソース (user_inactive_access.sources に書き、user_inactive_access.after_reset を書いたもの) だけ。空なら数えない。集計条件 |
+| `active_writes` | 整数 (1 以上) | 既定 `20` | 稼働した時とみなす、1 利用者・1 時間 (UTC) の通った書き込み (POST・PUT・PATCH・DELETE) の数の下限。これ以上の時だけ日の値に残す。集計条件 |
+| `min_hours` | 整数 (2〜72) | 既定 `6` | 稼働した時がこれ以上続いたら high (日をまたいでも 1 つの連続に数える) |
+| `exempt_users` | 節の並び (50 個まで) | 除外しない | 数えない利用者 (連携のアカウントなど。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値に入れない。集計条件 |
+| `exempt_users[].user` | 文字列 (形 `^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$`) | **必須** | 利用者 (&lt;種類&gt;:&lt;ID&gt;。例 user:42)。アプリの actor の行の kind と id |
+| `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |
+| `exempt_users[].expires` | 文字列 | **必須** | 除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える |
 
 ## credential_hygiene
 

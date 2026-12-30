@@ -67,6 +67,7 @@
 | log_hygiene | 対応する公開の事例はまだ無い |
 | login_bruteforce | 対応する公開の事例はまだ無い |
 | login_waf_risk | 対応する公開の事例はまだ無い |
+| long_activity | 対応する公開の事例はまだ無い |
 | new_principal | wfx-loot-2026-11, env-extortion-2024-08, lucr-3-2023-09 |
 | oidc_assume_role | wfx-loot-2026-11 |
 | posture | 対応する公開の事例はまだ無い |

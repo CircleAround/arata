@@ -235,7 +235,7 @@ func writeMetrics(s *sinkRecorder) map[string]float64 {
 
 func TestCollectWriteRepeat(t *testing.T) {
 	c := writeChecks()
-	c.WriteRepeat.ExemptUsers = []config.WriteRepeatExempt{{User: "user:310", Reason: "連携", Expires: "2026-10-21"}}
+	c.WriteRepeat.ExemptUsers = []config.UserExempt{{User: "user:310", Reason: "連携", Expires: "2026-10-21"}}
 	sink := collectWrite(t, c, writeEvents(), time.Hour)
 	got := writeMetrics(sink)
 	want := map[string]float64{

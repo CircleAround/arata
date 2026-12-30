@@ -16,10 +16,10 @@ import (
 //   - 線の既定値は、実データで確かめた値。変える所は下の Default… の定数だけ
 //   - 利用者の除外は理由と期限が必須 (期限の無い除外は、乗っ取られた後も見えないまま残る)
 type WriteRepeat struct {
-	Sources     []string            `yaml:"sources" unset:"数えない (クエリ A の文も変わらない)" desc:"口ごとのくり返しを数えるソースの id。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) だけ。空なら数えない。集計条件"`
-	SubjectMin  int                 `yaml:"subject_min" default:"@DefaultWriteRepeatSubjectMin" minimum:"1" desc:"many_subjects で「くり返した利用者」に数える、1 利用者・1 時間・1 つの口の件数の下限。変えると、口ごとの利用者の数の平常帯は貯め直しになる。集計条件"`
-	StoreMin    int                 `yaml:"store_min" default:"@DefaultWriteRepeatStoreMin" minimum:"1" desc:"日の値に残す口の下限 (1 利用者・1 時間の件数の最大がこれ以上の口だけ残す)。残っていない日の口は、0 でなくこの値とみなす。subject_min と min_count 以下。集計条件"`
-	ExemptUsers []WriteRepeatExempt `yaml:"exempt_users" unset:"除外しない" maxItems:"@MaxWriteRepeatExempt" desc:"数えない利用者 (連携のアカウント・代行など。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値にも平常帯にも入れない。集計条件"`
+	Sources     []string     `yaml:"sources" unset:"数えない (クエリ A の文も変わらない)" desc:"口ごとのくり返しを数えるソースの id。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) だけ。空なら数えない。集計条件"`
+	SubjectMin  int          `yaml:"subject_min" default:"@DefaultWriteRepeatSubjectMin" minimum:"1" desc:"many_subjects で「くり返した利用者」に数える、1 利用者・1 時間・1 つの口の件数の下限。変えると、口ごとの利用者の数の平常帯は貯め直しになる。集計条件"`
+	StoreMin    int          `yaml:"store_min" default:"@DefaultWriteRepeatStoreMin" minimum:"1" desc:"日の値に残す口の下限 (1 利用者・1 時間の件数の最大がこれ以上の口だけ残す)。残っていない日の口は、0 でなくこの値とみなす。subject_min と min_count 以下。集計条件"`
+	ExemptUsers []UserExempt `yaml:"exempt_users" unset:"除外しない" maxItems:"@MaxWriteRepeatExempt" desc:"数えない利用者 (連携のアカウント・代行など。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値にも平常帯にも入れない。集計条件"`
 
 	BaselineDays    int `yaml:"baseline_days" default:"@DefaultWriteRepeatBaselineDays" minimum:"1" maximum:"@MaxWriteRepeatBaselineDays" desc:"口ごとの平常帯 (1 利用者・1 時間の件数の最大) に使う過去の日数。線を超えた日を外すのに 2 倍の日を読む"`
 	MinBaselineDays int `yaml:"min_baseline_days" default:"@DefaultWriteRepeatMinBaselineDays" minimum:"0" desc:"平常帯を使うのに要る、過去の読んだ日数。満たない間は、one_subject は件数の線だけで判定し (根拠に平常帯なしと出す)、many_subjects は overrides に min_subjects を書いた口だけ判定する"`
@@ -70,8 +70,8 @@ type WriteRepeatOverride struct {
 	MinSubjects *int     `yaml:"min_subjects,omitempty" unset:"write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない)" minimum:"2" desc:"この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する"`
 }
 
-// WriteRepeatExempt は write_repeat.exempt_users の 1 つ。
-type WriteRepeatExempt struct {
+// UserExempt は exempt_users (write_repeat・long_activity) の 1 つ。理由と期限が必須。
+type UserExempt struct {
 	User    string `yaml:"user" jsonschema:"required" pattern:"@userWatchUser" desc:"利用者 (<種類>:<ID>。例 user:42)。アプリの actor の行の kind と id"`
 	Reason  string `yaml:"reason" jsonschema:"required" desc:"除外する理由 (200 文字まで。個人を特定できる値を書かない)"`
 	Expires string `yaml:"expires" jsonschema:"required" desc:"除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える"`
@@ -123,13 +123,40 @@ func (w WriteRepeat) Scatter() float64 {
 func (w WriteRepeat) RebuildDays() int { return 2 * w.BaselineDays }
 
 // Exempt は利用者 user (<種類>:<ID>) を、日 date (YYYY-MM-DD) に数えないか (期限の日まで)。
-func (w WriteRepeat) Exempt(user, date string) bool {
-	for _, e := range w.ExemptUsers {
+func (w WriteRepeat) Exempt(user, date string) bool { return userExempt(w.ExemptUsers, user, date) }
+
+// userExempt は、利用者 user を日 date (YYYY-MM-DD、UTC) に数えないか (期限の日まで)。
+func userExempt(list []UserExempt, user, date string) bool {
+	for _, e := range list {
 		if e.User == user && date <= e.Expires {
 			return true
 		}
 	}
 	return false
+}
+
+// validateUserExempts は exempt_users の検査 (数、利用者の形、重なり、理由、期限)。
+func validateUserExempts(list []UserExempt) error {
+	if len(list) > MaxWriteRepeatExempt {
+		return fmt.Errorf("exempt_users: up to %d (got %d)", MaxWriteRepeatExempt, len(list))
+	}
+	users := map[string]int{}
+	for i, e := range list {
+		if !userWatchUser.MatchString(e.User) {
+			return fmt.Errorf("exempt_users[%d]: user %q must be <kind>:<id> (e.g. user:42)", i, e.User)
+		}
+		if j, ok := users[e.User]; ok {
+			return fmt.Errorf("exempt_users[%d]: %s is already in exempt_users[%d]", i, e.User, j)
+		}
+		users[e.User] = i
+		if r := strings.TrimSpace(e.Reason); r == "" || len(e.Reason) > maxWriteRepeatReason {
+			return fmt.Errorf("exempt_users[%d]: reason is required (up to %d characters)", i, maxWriteRepeatReason)
+		}
+		if t, err := time.Parse("2006-01-02", e.Expires); err != nil || t.Year() < 2000 {
+			return fmt.Errorf("exempt_users[%d]: expires %q must be a date (YYYY-MM-DD; required, an exemption without an end hides a taken-over account for good)", i, e.Expires)
+		}
+	}
+	return nil
 }
 
 // Override は口 endpoint ("<メソッド> <パス>") に当たる最初の上書き (無ければ ok = false)。口の形でない値には当てない。
@@ -365,24 +392,8 @@ func (w WriteRepeat) validate() error {
 	if w.StoreMin < 1 || float64(w.StoreMin) > w.CandidateMin() {
 		return fmt.Errorf("store_min must be between 1 and the smallest of subject_min and min_count (%v)", w.CandidateMin())
 	}
-	if len(w.ExemptUsers) > MaxWriteRepeatExempt {
-		return fmt.Errorf("exempt_users: up to %d (got %d)", MaxWriteRepeatExempt, len(w.ExemptUsers))
-	}
-	users := map[string]int{}
-	for i, e := range w.ExemptUsers {
-		if !userWatchUser.MatchString(e.User) {
-			return fmt.Errorf("exempt_users[%d]: user %q must be <kind>:<id> (e.g. user:42)", i, e.User)
-		}
-		if j, ok := users[e.User]; ok {
-			return fmt.Errorf("exempt_users[%d]: %s is already in exempt_users[%d]", i, e.User, j)
-		}
-		users[e.User] = i
-		if r := strings.TrimSpace(e.Reason); r == "" || len(e.Reason) > maxWriteRepeatReason {
-			return fmt.Errorf("exempt_users[%d]: reason is required (up to %d characters)", i, maxWriteRepeatReason)
-		}
-		if t, err := time.Parse("2006-01-02", e.Expires); err != nil || t.Year() < 2000 {
-			return fmt.Errorf("exempt_users[%d]: expires %q must be a date (YYYY-MM-DD; required, an exemption without an end hides a taken-over account for good)", i, e.Expires)
-		}
+	if err := validateUserExempts(w.ExemptUsers); err != nil {
+		return err
 	}
 	return nil
 }

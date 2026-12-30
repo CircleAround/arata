@@ -167,6 +167,17 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
+      "message": "long_activity watches nothing (reports 0 findings without looking): checks.long_activity.sources is empty (nothing to count; see `arata help ai playbook long_activity`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "long_activity",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
       "message": "posture watches nothing (reports 0 findings without looking): no posture_item source (profile weekly)",
       "code": "CHECK_IDLE",
       "check": "posture",

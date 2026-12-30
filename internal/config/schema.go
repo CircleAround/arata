@@ -83,7 +83,8 @@ var schemaValues = func() map[string]any {
 		"DefaultWriteRepeatMinBaselineDays": DefaultWriteRepeatMinBaselineDays, "DefaultWriteRepeatMinCount": DefaultWriteRepeatMinCount, "DefaultWriteRepeatHighCount": DefaultWriteRepeatHighCount,
 		"DefaultWriteRepeatFactor": DefaultWriteRepeatFactor, "DefaultWriteRepeatHighFactor": DefaultWriteRepeatHighFactor, "DefaultWriteRepeatScatterRatio": DefaultWriteRepeatScatterRatio,
 		"DefaultWriteRepeatMinSubjects": DefaultWriteRepeatMinSubjects, "MaxWriteRepeatBaselineDays": MaxWriteRepeatBaselineDays, "MaxWriteRepeatOverrides": MaxWriteRepeatOverrides,
-		"MaxWriteRepeatExempt": MaxWriteRepeatExempt, "WriteRepeatMethods": WriteRepeatMethods,
+		"MaxWriteRepeatExempt": MaxWriteRepeatExempt, "DefaultLongActivityActiveWrites": DefaultLongActivityActiveWrites,
+		"DefaultLongActivityMinHours": DefaultLongActivityMinHours, "MaxLongActivityMinHours": MaxLongActivityMinHours, "WriteRepeatMethods": WriteRepeatMethods,
 	}
 	for name, re := range map[string]*regexp.Regexp{
 		"accountID": accountID, "bucketName": bucketName, "computeAPI": computeAPI, "apiNamePrefix": apiNamePrefix, "deniedGroupName": deniedGroupName,

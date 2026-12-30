@@ -74,6 +74,8 @@ type Checks struct {
 	UserWatch UserWatch `yaml:"user_watch" desc:"user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144)"`
 	// WriteRepeat は、ログインした利用者が同じ書き込みの口をくり返す動きを時ごとに見る hourly のチェック (ADR 0151。writerepeat.go)。
 	WriteRepeat WriteRepeat `yaml:"write_repeat" desc:"write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151)"`
+	// LongActivity は、1 人の利用者の書き込みが人には続けられない長さで続く動きを見る hourly のチェック (ADR 0152。longactivity.go)。
+	LongActivity LongActivity `yaml:"long_activity" desc:"long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152)"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene" desc:"credential_hygiene (認証情報の衛生) の閾値"`
 	Posture           Posture           `yaml:"posture" desc:"posture (アカウントの設定の不備) の閾値"`
@@ -643,6 +645,7 @@ func (c *Checks) applyDefaults() {
 	c.SignupBurst.applyDefaults()
 	c.EndpointDeniedSpike.applyDefaults()
 	c.WriteRepeat.applyDefaults()
+	c.LongActivity.applyDefaults()
 	c.EndpointErrorSpike.applyDefaults()
 	c.DestFanout.applyDefaults()
 	c.SignupWAFRisk.applyDefaults()
@@ -834,6 +837,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.WriteRepeat.validate(); err != nil {
 		return fmt.Errorf("write_repeat: %w", err)
+	}
+	if err := c.LongActivity.validate(); err != nil {
+		return fmt.Errorf("long_activity: %w", err)
 	}
 	if err := c.ClientMismatch.validate(); err != nil {
 		return fmt.Errorf("client_mismatch: %w", err)
