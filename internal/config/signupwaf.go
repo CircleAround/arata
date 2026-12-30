@@ -13,7 +13,9 @@ type SignupWAF struct {
 	// Sources はクエリを流す wafv2 のソースの id。
 	Sources []string `yaml:"sources" unset:"クエリを流さない" desc:"WAF のログとの突き合わせのクエリ signup_waf を流す wafv2 のソースの id (1 日に WAF のログ 1 日分を多く読む。時の単位で続きから読む。ADR 0106)"`
 	// CreationPaths は作成のパス (glob の全体一致・大小文字を問わない。ほかのクエリの paths と同じ書き方)。POST だけを数える。
-	CreationPaths []string `yaml:"creation_paths" unset:"sources を書いたら誤り (必須)" pattern:"@wafPathPattern" maxItems:"@MaxWAFPaths" desc:"作成のパス (glob の全体一致・大小文字を問わない。* と ** と :id が使える。問い合わせは見ない)。POST だけを数える"`
+	CreationPaths []string `yaml:"-" unset:"sources を書いたら誤り (必須)" pattern:"@wafPathPattern" maxItems:"@MaxWAFPaths" desc:"作成のパス (glob の全体一致・大小文字を問わない。* と ** と :id が使える。問い合わせは見ない)。POST だけを数える"`
+	// Use は作成の口 (ADR 0153)。読み込みが CreationPaths に開く。
+	Use []UseRow `yaml:"endpoints" unset:"sources を書いたら誤り (必須)" maxItems:"@MaxSimpleRows" desc:"作成の口 (endpoints: の名前。例 [signup])。WAF のログで見えるメソッド (methods と front_methods) に POST がある口だけ。パスは大小文字を問わずに当て、POST だけを数える"`
 }
 
 // SignupWAFRisk は signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ。ADR 0106 の 3 節の 3 段目) の設定。

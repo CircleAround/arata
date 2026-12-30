@@ -48,6 +48,9 @@ type Options struct {
 	Values map[string]any
 	// Types は、独自の読み方を持つ型 (UnmarshalYAML) の、手で書いたスキーマ。
 	Types map[reflect.Type]json.RawMessage
+	// TextOr は、項目の並び (struct) のほかに、文字列 1 つでも書ける型 (独自の読み方で、文字列を struct の 1 項目として読む型)。
+	// スキーマは「文字列か、その struct」になる。struct の中身は型のタグから作る (手で書かない)。
+	TextOr map[reflect.Type]bool
 }
 
 // Vocabulary は開いた語彙。Values は今の既知の値、Pattern は値の形 (これから足される値も合う正規表現)。

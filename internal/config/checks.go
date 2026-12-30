@@ -120,9 +120,11 @@ type OIDCAssumeRole struct {
 // LoginBruteforce は login_bruteforce の設定。
 type LoginBruteforce struct {
 	// Paths は sign-in の送信先パス (完全一致。クエリ文字列は除いて比較する)。
-	Paths []string `yaml:"paths" default:"@DefaultSignInPaths" pattern:"^/" desc:"sign-in の送信先。前方一致ではなく完全一致 (クエリ文字列は除いて比べる)。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件なので overrides では変えられない"`
+	Paths []string `yaml:"-"`
+	// Use は sign-in の口 (ADR 0153)。読み込みが Paths と Methods に開く。
+	Use []UseRow `yaml:"endpoints" unset:"http_access を出すソースがあれば誤り (必須。既定のパスは持たない)" maxItems:"@MaxSimpleRows" desc:"sign-in の送信先の口 (endpoints: の名前。例 [login])。パスは glob でなく決まった文字で書いた口だけ (完全一致。クエリ文字列は除いて比べる)。メソッドの組は 1 つ。Devise のスコープ付きパス (/admin/users/sign_in など) は実際のパスに合わせる。集計条件"`
 	// Methods は sign-in 試行とみなす HTTP メソッド。
-	Methods []string `yaml:"methods" default:"@DefaultSignInMethods" desc:"sign-in 試行とみなす HTTP メソッド"`
+	Methods []string `yaml:"-"`
 	// FailureStatuses は失敗とみなすステータス (Devise の再表示は、生成された initializer の既定なら 422、古い initializer のままなら 200。arata help ai logs の「よく詰まる点」。成功は 302 / 303)。
 	FailureStatuses []int    `yaml:"failure_statuses" default:"@DefaultSignInFailures" desc:"失敗とみなすステータス (Devise の再表示は、生成された initializer の既定なら 422、古い initializer のままなら 200。arata help ai logs の「よく詰まる点」。成功は 302 / 303)"`
 	Baseline        Baseline `yaml:",inline" desc.baseline_days:"平常帯 = その IP 自身の直近 baseline_days 日の中央値 × factor" desc.factor:"平常帯の倍率" default.min_count:"20" desc.min_count:"平常帯の下限 (中央値 0 の IP もこの件数までは鳴らさない)" desc.min_baseline_days:"「初出」判定に要る、データのある過去日数 (導入直後に全部が初出になるのを防ぐ)"`
@@ -396,7 +398,11 @@ func (c CostAnomaly) validate() error {
 // (overrides では変えられない)。既定は endpoints が空 = 何もしない (Logs Insights も流さない)。
 type EndpointAbuse struct {
 	// Endpoints は見る画面。名前ごとに集計する。
-	Endpoints []AbuseEndpoint `yaml:"endpoints" unset:"何もしない (Logs Insights も流さない)" desc:"見る画面 (例 [{ name: signup, paths: [/signup], methods: [POST] }])。空なら何もしない。paths は glob (* は 1 区間、** は 0 区間以上、:id は数字か UUID)。sources: [<ソース ID>] で数えるソースを選ぶ (http_access のみ)。集計条件"`
+	Endpoints []AbuseEndpoint `yaml:"-" unset:"何もしない (Logs Insights も流さない)" desc:"見る画面 (例 [{ name: signup, paths: [/signup], methods: [POST] }])。空なら何もしない。paths は glob (* は 1 区間、** は 0 区間以上、:id は数字か UUID)。sources: [<ソース ID>] で数えるソースを選ぶ (http_access のみ)。集計条件"`
+	// Use は見る口の行 (ADR 0153)。読み込みが Endpoints に開く。
+	Use []AbuseRow `yaml:"endpoints" unset:"何もしない (Logs Insights も流さない)" maxItems:"@MaxAbuseRows" desc:"見る口の行。口 (endpoints:) か束 (endpoint_groups:) の名前だけか、{ use: 名前, min_count, min_distinct_ips, statuses } (例 [login, { use: card_register, min_count: 40 }])。名前ごとに集計し、報告に出し、follow_ups から指す。束は 1 つにまとめて数える。1 つの要求は 1 行だけに数えるので、パスが重なりうる 2 行は誤り。行に出した名前の平常帯は 0 から貯まる。集計条件"`
+	// Sources は数える cloudwatch-logs のソース (検査に 1 つ。ADR 0153)。
+	Sources []string `yaml:"sources" unset:"http_access を出すソース全部" desc:"数えるソースの id。複数のソースが同じ口を数えると件数が重なる。集計条件"`
 	// Window は集計の時間幅 (1m 以上 1h 以下、1 日を割り切る分単位。例 10m)。
 	Window string `yaml:"window" default:"10m" pattern:"@duration" desc:"集計の時間幅 (1 日を割り切る 1m〜1h)。集計条件"`
 	// BaselineDays は平常帯 (過去の時間幅ごとの値の p99) に使う過去の日数。
@@ -430,6 +436,9 @@ type AbuseEndpoint struct {
 	Statuses []int `yaml:"statuses" unset:"すべてのステータス" desc:"数えるステータス"`
 	// Sources は数える cloudwatch-logs のソース ID (空なら http_access を出す全部)。複数のソースが同じ画面を数えると件数が重なる。
 	Sources []string `yaml:"sources" unset:"http_access を出すソース全部" desc:"数えるソースの id。複数のソースが同じ画面を数えると件数が重なる"`
+	// MinCount・MinDistinctIPs は、この画面の線 (書かなければ検査の値。ADR 0153)。
+	MinCount       *float64 `yaml:"min_count" unset:"endpoint_abuse.min_count" desc:"この画面の件数の下限"`
+	MinDistinctIPs *float64 `yaml:"min_distinct_ips" unset:"endpoint_abuse.min_distinct_ips" desc:"この画面の異なり IP 数の下限"`
 }
 
 // UAConcentration は同じ User-Agent の広がりの条件。
@@ -588,11 +597,13 @@ func (c *Checks) applyDefaults() {
 	c.WAFCollateral.applyDefaults()
 	c.AccountSuspension.applyDefaults()
 	lb := &c.LoginBruteforce
-	if len(lb.Paths) == 0 {
+	// 決定 (ADR 0153): 設定のファイルから読んだ値には、既定のパスを入れない (Load が空の並びにしてある。書かなければ sign-in を数えない)。
+	// ここで入るのは、Go から直接作った値 (DefaultChecks・テスト) だけ
+	if lb.Paths == nil {
 		lb.Paths = DefaultSignInPaths
-	}
-	if len(lb.Methods) == 0 {
-		lb.Methods = DefaultSignInMethods
+		if len(lb.Methods) == 0 {
+			lb.Methods = DefaultSignInMethods
+		}
 	}
 	if len(lb.FailureStatuses) == 0 {
 		lb.FailureStatuses = DefaultSignInFailures

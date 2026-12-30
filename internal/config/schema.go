@@ -57,6 +57,8 @@ var schemaValues = func() map[string]any {
 	m := map[string]any{
 		"duration": durationPattern, "delay": delayPattern, "storeURL": storePattern, "sourceID": safeNamePattern, "auditAccount": auditAccountPattern,
 		"sourceKinds": kinds, "formats": Formats(), "yields": slices.Compact(yields), "collectModes": []string{CollectHourlyMode}, "partLengths": []string{PartsQuarter, PartsHour},
+		"methodViews": MethodViews, "MaxAbuseRows": MaxAbuseRows, "MaxSimpleRows": MaxSimpleRows, "MaxEndpointDefs": MaxEndpointDefs, "MaxEndpointDefMethods": MaxEndpointDefMethods,
+		"MaxEndpointDefPaths": MaxEndpointDefPaths, "MaxEndpointGroupNames": MaxEndpointGroupNames,
 		"userIDFrom": []string{UserIDFromNone, UserIDFromAppLine, UserIDFromDebugSQL}, "familyKinds": []string{FamilyApp, FamilyBrowser}, "hygieneKinds": hygieneKinds,
 		"ipListReasons": ipListReasonNames, "MinSeverities": MinSeverities, "ProfileRecords": ProfileRecords, "ReloginVia": ReloginVia,
 		"DefaultComputeAPIs": DefaultComputeAPIs, "DefaultDeniedErrorCodes": DefaultDeniedErrorCodes, "DefaultExpectedCompleteRate": DefaultExpectedCompleteRate, "DefaultExpectedMatchRate": DefaultExpectedMatchRate,
@@ -118,6 +120,12 @@ func SchemaOptions() jsonschema.Options {
 		reflect.TypeOf(VolumeSources{}): json.RawMessage(`{"anyOf": [{"type": "string", "enum": ["` + VolumeSourcesAll + `"]}, {"type": ["array", "null"], "items": {"type": ["string", "number", "boolean"]}}]}`),
 		// min_severity は yaml.Node のまま受け取り、文字列の語だけを通す (空や null は誤り)。語彙はタグの enum
 		reflect.TypeOf(yaml.Node{}): json.RawMessage(`{"type": "string"}`),
+		// 行の use: 口か束の名前 1 つか、その並び (Names.UnmarshalYAML。ADR 0153)
+		reflect.TypeOf(Names{}): json.RawMessage(`{"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}`),
+	}, TextOr: map[reflect.Type]bool{
+		// 検査の行: 名前だけ (文字列) か、{use: …, 上書き…} (unmarshalRow)
+		reflect.TypeOf(UseRow{}): true, reflect.TypeOf(AbuseRow{}): true, reflect.TypeOf(ErrorRow{}): true, reflect.TypeOf(WriteRow{}): true,
+		reflect.TypeOf(LoginWAFRow{}): true, reflect.TypeOf(WatchActionRow{}): true, reflect.TypeOf(CollateralRow{}): true, reflect.TypeOf(ExemptRow{}): true,
 	}}
 }
 

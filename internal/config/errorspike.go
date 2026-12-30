@@ -25,7 +25,9 @@ type EndpointErrorSpike struct {
 	// NewStatusMinCount は新しい種類 (平常帯の日に 1 度も出ていないステータス) の件数の下限 (ADR 0145 の 3 節)。
 	NewStatusMinCount float64 `yaml:"new_status_min_count" default:"5" minimum:"1" desc:"新しい種類 (平常帯の日に 1 度も出ていない 5xx のステータス) の、60 分の窓の件数の下限 (medium)"`
 	// GroupOverrides は束ごとの上書き。雛形にも既定にも書かない。
-	GroupOverrides []ErrorGroupOverride `yaml:"group_overrides" unset:"上書きしない" maxItems:"@MaxDeniedGroups" desc:"束ごとの上書き (例 [{ group: signup, min_count: 1, severity: high }])。group は endpoint_denied_spike.groups の名前。min_count と severity の少なくとも 1 つ。普段の件数を数えて決める"`
+	GroupOverrides []ErrorGroupOverride `yaml:"-" unset:"上書きしない" maxItems:"@MaxDeniedGroups" desc:"束ごとの上書き (例 [{ group: signup, min_count: 1, severity: high }])。group は endpoint_denied_spike.groups の名前。min_count と severity の少なくとも 1 つ。普段の件数を数えて決める"`
+	// Use は口ごとの上書きの行 (ADR 0153)。読み込みが GroupOverrides に開く。
+	Use []ErrorRow `yaml:"endpoints" unset:"上書きしない" maxItems:"@MaxDeniedGroups" desc:"口ごとの上書き (例 [{ use: signup, min_count: 1, severity: high }])。use は endpoint_denied_spike.endpoints の行に書いた名前。min_count と severity の少なくとも 1 つ。普段の件数を数えてから書く"`
 	// MergeMinGroups 以上の束が同じ窓で超えたら 1 つにまとめる (ADR 0145 の 4 節)。
 	MergeMinGroups int `yaml:"merge_min_groups" default:"3" minimum:"2" desc:"同じソースの同じ 60 分の窓で、これ以上の束が超えたら 1 つの finding にまとめる"`
 }

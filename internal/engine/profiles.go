@@ -88,7 +88,7 @@ func Profiles(cfg *config.Config, reg *checks.Registry) ProfilesView {
 }
 
 // originLabel は人向けの由来の表記。
-var originLabel = map[string]string{config.OriginOverride: "overrides", config.OriginConfig: "checks:", config.OriginDefault: "既定値"}
+var originLabel = map[string]string{config.OriginConfig: "checks:", config.OriginDefault: "既定値"}
 
 // WriteTable は人向けの表を書く。
 func (v ProfilesView) WriteTable(w io.Writer) error {

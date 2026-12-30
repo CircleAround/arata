@@ -32,7 +32,9 @@ type WriteRepeat struct {
 	// MinSubjects は many_subjects (同じ口で多くの利用者がそれぞれくり返した) の線。
 	MinSubjects int `yaml:"min_subjects" default:"@DefaultWriteRepeatMinSubjects" minimum:"2" desc:"many_subjects の利用者の数の下限 (同じ時・同じ口で subject_min 以上くり返した利用者がこれ以上、かつ、その口のふだんの数の factor 倍を超えたら high)"`
 	// Overrides は口ごとの除外と線の上書き。
-	Overrides []WriteRepeatOverride `yaml:"overrides" unset:"どの口も同じ線で見る" maxItems:"@MaxWriteRepeatOverrides" desc:"口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う"`
+	Overrides []WriteRepeatOverride `yaml:"-" unset:"どの口も同じ線で見る" maxItems:"@MaxWriteRepeatOverrides" desc:"口ごとの除外と線の上書き (例 [{ path: '/orders/:id/cancel', methods: [POST], min_count: 500, high_count: 900 }])。設定の順で最初に当たったものを使う"`
+	// Use は口ごとの除外と線の上書きの行 (ADR 0153)。読み込みが Overrides に開く。
+	Use []WriteRow `yaml:"endpoints" unset:"どの口も同じ線で見る" maxItems:"@MaxWriteRepeatOverrides" desc:"既定と違う扱いの口の行 (例 [{ use: payment_notify, exclude: true }, { use: card_register, min_count: 30, high_count: 100 }])。上から最初に当たった 1 行を使う (全部に当たる口は最後に書く)。どの行にも当たらない口は、検査の既定の線で見る。パスは finding の endpoint の形 (ID は :id) に当てる。アプリのログのメソッド (methods) で当て、front_methods は使わない"`
 }
 
 // 既定値 (実データで確かめた。ADR 0151)。変えるのはここだけ。
@@ -293,13 +295,34 @@ func matchWriteGlob(glob, path string) bool {
 		switch {
 		case g[i] == "**":
 			out = match(i+1, j) || j < len(p) && match(i, j+1)
-		case j < len(p) && (g[i] == "*" && p[j] != "" || g[i] == p[j]):
+		case j < len(p) && (g[i] == "*" && p[j] != "" || g[i] == p[j] || partStar(g[i], p[j])):
 			out = match(i+1, j+1)
 		}
 		memo[k] = out
 		return out
 	}
 	return match(0, 0)
+}
+
+// partStar は、区間の一部に * のある glob の区間 g (例 cards*) が、口の区間 seg に当たるか。* は 0 文字以上。
+// 伏せた区間 (:id・:x) には当てない (元の文字が分からない。そういう口は、区間を * か :id で書く)。
+func partStar(g, seg string) bool {
+	if !strings.Contains(g, "*") || g == "*" || seg == "" || seg == WriteRepeatID || seg == WriteRepeatX {
+		return false
+	}
+	parts := strings.Split(g, "*")
+	if !strings.HasPrefix(seg, parts[0]) {
+		return false
+	}
+	rest := seg[len(parts[0]):]
+	for _, p := range parts[1 : len(parts)-1] {
+		i := strings.Index(rest, p)
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+len(p):]
+	}
+	return strings.HasSuffix(rest, parts[len(parts)-1])
 }
 
 // WriteRepeatMaxSegments は口に残す区間の数 (これより深い所は … にまとめる)。
@@ -321,6 +344,9 @@ func writeGlobUnmatchable(path string) string {
 			continue
 		case "*", WriteRepeatID, WriteRepeatX:
 			continue
+		}
+		if strings.Contains(seg, "*") {
+			continue // 区間の一部の * (cards* など): 決まった文字の部分だけでは、口の形を言い切れない
 		}
 		if got := WriteRepeatSegment(seg); got != dropDigits(seg) {
 			return fmt.Sprintf("segment %q becomes %s in an endpoint (write %s, * or **; see the endpoint of a finding for the exact form)", seg, got, got)

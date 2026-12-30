@@ -14,18 +14,22 @@ import (
 //   - 送信とアカウントの変更の入口は user_inactive_access.after_reset をそのまま使う (同じ入口を 2 か所に書かない)
 //   - account_update_severity は暗黙の既定を持たない (アプリの作りで決まる。雛形は medium)
 type LoginWAFRisk struct {
-	LoginPaths []string `yaml:"login_paths" unset:"判定しない" pattern:"@wafPathPattern" maxItems:"@MaxWAFPaths" desc:"ログインのパス (glob の全体一致・大小文字を問わない。例 [/login, /api/v1/sessions])。POST だけを数える"`
-	Labels     []string `yaml:"labels" unset:"判定しない" pattern:"@wafManagedLabelPattern" maxItems:"@MaxLoginWAFRiskLabels" desc:"漏れたパスワードなどの印のラベルの完全な名前 (awswaf: から。例 ATP の signal:credential_compromised)。signup_waf の列になる"`
+	LoginPaths []string `yaml:"-" unset:"判定しない" pattern:"@wafPathPattern" maxItems:"@MaxWAFPaths" desc:"ログインのパス (glob の全体一致・大小文字を問わない。例 [/login, /api/v1/sessions])。POST だけを数える"`
+	// Use はログインの口 (ADR 0153)。読み込みが LoginPaths に開く。
+	Use    []UseRow `yaml:"endpoints" unset:"判定しない" maxItems:"@MaxSimpleRows" desc:"ログインの口 (endpoints: の名前。例 [login])。WAF のログで見えるメソッドに POST がある口だけ。パスは大小文字を問わずに当て、POST だけを数える"`
+	Labels []string `yaml:"labels" unset:"判定しない" pattern:"@wafManagedLabelPattern" maxItems:"@MaxLoginWAFRiskLabels" desc:"漏れたパスワードなどの印のラベルの完全な名前 (awswaf: から。例 ATP の signal:credential_compromised)。signup_waf の列になる"`
 	// JoinWindow は印の付いたログインの POST とログインの成功を結ぶ、時刻の差の上限。
 	JoinWindow     string `yaml:"join_window" default:"1m" pattern:"@duration" desc:"印の付いたログインの要求とログインの成功を結ぶ、時刻の差の上限 (分の単位で 1m〜10m)"`
 	FollowWindow   string `yaml:"follow_window" default:"60m" pattern:"@duration" desc:"ログインの後の動き (アカウント・口座の変更、退会) を見る窓 (分の単位で 1m〜24h)。確かめのリンク (email_confirm) は、ログインの後 follow_window の中で、アカウントの変更より後のものを数える"`
 	OutboundWindow string `yaml:"outbound_window" default:"30m" pattern:"@duration" desc:"ログインの後の送信 (after_reset の outbound) を数える窓 (分の単位で 1m〜follow_window)"`
 	OutboundMin    int    `yaml:"outbound_min" default:"5" minimum:"1" desc:"outbound_window の中の送信がこの数以上なら high"`
 	// WAFPaths はクエリ A に入らない入口 (WAF のログで送り元ごとに数える)。
-	WAFPaths              LoginWAFPaths `yaml:"waf_paths" unset:"数えない" desc:"WAF のログで送り元ごとに数える入口 (種類ごとに [{ method か methods, path, any_extension, user_in_path }])。メソッドは WAF で見えるものを書く (画面のフォームを POST で送り _method で読み替えるアプリの更新は、アプリの行では PATCH でも WAF では POST)"`
-	WithdrawMin           int           `yaml:"withdraw_min" default:"4" minimum:"1" desc:"同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる)"`
-	AccountUpdateSeverity string        `yaml:"account_update_severity" jsonschema:"enum=@LoginAccountUpdateSeverities" unset:"labels と login_paths を書いたら誤り (必須)" template:"medium" desc:"アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)"`
-	MaxLoginsPerDay       int           `yaml:"max_logins_per_day" default:"5000" minimum:"1" maximum:"@MaxLoginsPerDayLimit" desc:"1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す"`
+	WAFPaths LoginWAFPaths `yaml:"-" unset:"数えない" desc:"WAF のログで送り元ごとに数える入口 (種類ごとに [{ method か methods, path, any_extension, user_in_path }])。メソッドは WAF で見えるものを書く (画面のフォームを POST で送り _method で読み替えるアプリの更新は、アプリの行では PATCH でも WAF では POST)"`
+	// WAFUse は WAF のログで数える口の行 (ADR 0153)。読み込みが WAFPaths に開く。
+	WAFUse                LoginWAFUse `yaml:"waf_paths" unset:"数えない" desc:"WAF のログで送り元ごとに数える口 (種類ごとに、口の名前か { use: 名前, user_in_path })。WAF のログで見えるメソッド (methods と front_methods) で当てる"`
+	WithdrawMin           int         `yaml:"withdraw_min" default:"4" minimum:"1" desc:"同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる)"`
+	AccountUpdateSeverity string      `yaml:"account_update_severity" jsonschema:"enum=@LoginAccountUpdateSeverities" unset:"labels と login_paths を書いたら誤り (必須)" template:"medium" desc:"アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)"`
+	MaxLoginsPerDay       int         `yaml:"max_logins_per_day" default:"5000" minimum:"1" maximum:"@MaxLoginsPerDayLimit" desc:"1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す"`
 }
 
 // LoginWAFPaths は waf_paths の種類 (ADR 0140 の 1.2 節)。

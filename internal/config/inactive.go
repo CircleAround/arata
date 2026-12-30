@@ -47,7 +47,9 @@ type UserInactiveAccess struct {
 	Anonymous bool `yaml:"anonymous" unset:"匿名のネットワークの出口は弱い X にする" template:"true" desc:"匿名のネットワークの出口 (ip_ranges の tor_exit) を強い X にする。false なら弱い X。一覧が無ければ使わない (coverage に出す)"`
 	// PassedExempt は、その状態の利用者がその入口に来て通っても passed に数えない規則 (ADR 0105)。既定は空 (ADR 0014)。収集の条件。
 	// 凍結 (suspended など) の利用者にも、アプリが壊れないよう少数の入口 (サインアウト、版の確認など) を通す作りのため。
-	PassedExempt []PassedExempt `yaml:"passed_exempt" unset:"どの入口も除外しない" maxItems:"@MaxPassedExempt" desc:"その状態の利用者にもアプリが通す入口 (サインアウト・版の確認など)。当たって通った要求は passed に数えない (例 [{ states: [suspended], method: GET, path: /api/app/version }])。path は glob (全体一致、問い合わせは見ない)。method は必須。10 まで。空なら除外しない。集計条件 (ADR 0105)"`
+	PassedExempt []PassedExempt `yaml:"-" unset:"どの入口も除外しない" maxItems:"@MaxPassedExempt" desc:"その状態の利用者にもアプリが通す入口 (サインアウト・版の確認など)。当たって通った要求は passed に数えない (例 [{ states: [suspended], method: GET, path: /api/app/version }])。path は glob (全体一致、問い合わせは見ない)。method は必須。10 まで。空なら除外しない。集計条件 (ADR 0105)"`
+	// ExemptUse は passed_exempt の行 (ADR 0153)。読み込みが PassedExempt に開く。
+	ExemptUse []ExemptRow `yaml:"passed_exempt" unset:"どの入口も除外しない" maxItems:"@MaxPassedExempt" desc:"その状態の利用者にもアプリが通す口 (サインアウト・版の確認など。例 [{ use: sign_out, states: [suspended] }])。当たって通った要求は passed に数えない。states は必須。any_extension の口と、メソッドを書かない口は使えない (広げると見逃す)。集計条件"`
 	// Flow は再設定の流れ (申し込み・リンク・更新) の入口 (ADR 0107 の 3 節・7 節)。書かなければ本人の形・no_link・update_repeat を見ない。収集の条件。
 	Flow ResetFlow `yaml:"flow" unset:"再設定の流れを見ない (本人の形・no_link・update_repeat を決めない)" desc:"再設定の流れの入口 (sources と、request・link・update の段ごとの [{ method, path }]、window、link_window、max_update_attempts)。書けば本人の形 (同じ送り元のまとまりから申し込み → リンク → 更新が窓の中に順に) で弱い X を 1 段下げ、no_link・update_repeat を強い印にする。画面と API の両方の経路を書く。update の行は after_reset と同じく methods と any_extension も書ける。link_window (申し込みとリンクを遡る窓。書かなければ window と同じ) は再設定トークンの有効時間に合わせる。書かなければ見ない。集計条件 (ADR 0107・0113・0124)"`
 	// AfterReset は再設定の後に数える書き込みの入口の種類 (ADR 0107 の 4 節・7 節)。書いた種類だけ数える。収集の条件。
@@ -79,9 +81,12 @@ type ResetFlow struct {
 	// 送り元・パス・メソッド・ステータスを取り出すもの)。
 	Sources []string `yaml:"sources,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" desc:"段の数を数えるソースの id (ip・path・method・status を取り出すもの)"`
 	// Request は再設定の申し込み、Link はメールのリンクを開く、Update は新しいパスワードの送信の入口。
-	Request []Endpoint `yaml:"request,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxResetEndpoints" desc:"再設定の申し込みの入口。画面と API の両方を書く。methods と any_extension は書けない"`
-	Link    []Endpoint `yaml:"link,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxResetEndpoints" desc:"メールのリンクを開く入口。methods と any_extension は書けない"`
-	Update  []Endpoint `yaml:"update,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxResetEndpoints" desc:"新しいパスワードを送る入口"`
+	Request    []Endpoint `yaml:"-" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxResetEndpoints" desc:"再設定の申し込みの入口。画面と API の両方を書く。methods と any_extension は書けない"`
+	RequestUse []UseRow   `yaml:"request" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxSimpleRows" desc:"再設定の申し込みの口 (口か束の名前)。画面と API の両方を書く。any_extension の口は使えない"`
+	Link       []Endpoint `yaml:"-" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxResetEndpoints" desc:"メールのリンクを開く入口。methods と any_extension は書けない"`
+	LinkUse    []UseRow   `yaml:"link" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxSimpleRows" desc:"メールのリンクを開く口。any_extension の口は使えない"`
+	Update     []Endpoint `yaml:"-" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxResetEndpoints" desc:"新しいパスワードを送る入口"`
+	UpdateUse  []UseRow   `yaml:"update" unset:"flow のほかの項目を書いたら誤り (必須)" maxItems:"@MaxSimpleRows" desc:"新しいパスワードを送る口"`
 	// Window は再設定の成功の前に、更新 (update) を数える窓 (分の単位で 1m〜1h。雛形の案は 15m)。update_repeat はこの窓で数える。
 	Window string `yaml:"window,omitempty" unset:"flow のほかの項目を書いたら誤り (必須)" pattern:"@duration" desc:"再設定の成功の前に update を数える窓 (分の単位で 1m〜1h。例 15m)"`
 	// LinkWindow は再設定の成功の前に、申し込み (request) とリンク (link) を遡って探す窓 (ADR 0113。分の単位で window〜24h)。
@@ -201,18 +206,25 @@ func (f ResetFlow) validate() error {
 // AfterReset は再設定の後に数える書き込みの入口 (ADR 0107 の 4 節・7 節)。書いた種類だけ数える。
 type AfterReset struct {
 	// Outbound は他人に届く書き込み (メッセージの送信など)。
-	Outbound []Endpoint `yaml:"outbound,omitempty" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"他人に届く書き込み (メッセージの送信など) の入口"`
+	Outbound    []Endpoint `yaml:"-" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"他人に届く書き込み (メッセージの送信など) の入口"`
+	OutboundUse []UseRow   `yaml:"outbound" unset:"この種類を数えない" maxItems:"@MaxSimpleRows" desc:"他人に届く書き込み (メッセージの送信など) の口"`
 	// EmailChange・PasswordChange はメールアドレス・パスワードの変更、LinkChange は連携の付け外し。
-	EmailChange    []Endpoint `yaml:"email_change,omitempty" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"メールアドレスの変更の入口"`
-	PasswordChange []Endpoint `yaml:"password_change,omitempty" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"パスワードの変更の入口"`
-	LinkChange     []Endpoint `yaml:"link_change,omitempty" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"外部の ID の連携の付け外しの入口"`
+	EmailChange       []Endpoint `yaml:"-" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"メールアドレスの変更の入口"`
+	EmailChangeUse    []UseRow   `yaml:"email_change" unset:"この種類を数えない" maxItems:"@MaxSimpleRows" desc:"メールアドレスの変更の口"`
+	PasswordChange    []Endpoint `yaml:"-" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"パスワードの変更の入口"`
+	PasswordChangeUse []UseRow   `yaml:"password_change" unset:"この種類を数えない" maxItems:"@MaxSimpleRows" desc:"パスワードの変更の口"`
+	LinkChange        []Endpoint `yaml:"-" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"外部の ID の連携の付け外しの入口"`
+	LinkChangeUse     []UseRow   `yaml:"link_change" unset:"この種類を数えない" maxItems:"@MaxSimpleRows" desc:"外部の ID の連携の付け外しの口"`
 	// AccountUpdate は項目を問わないアカウントの情報の更新 (名前・メール・パスワードなどを 1 つの入口で更新するアプリ用)。
 	// 決定 (ADR 0107 の追記): アクセスのログには更新した項目が無く、そうした入口を email_change に書くと、メールを変えていない更新も
 	// 「メールの変更」と出る。項目を問わない種類として分け、扱いはほかのアカウントの変更と同じにする。
-	AccountUpdate []Endpoint `yaml:"account_update,omitempty" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"名前・メール・パスワードなどを 1 つの入口で更新するアプリの、アカウントの更新の入口 (項目を問わない)"`
+	AccountUpdate    []Endpoint `yaml:"-" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"名前・メール・パスワードなどを 1 つの入口で更新するアプリの、アカウントの更新の入口 (項目を問わない)"`
+	AccountUpdateUse []UseRow   `yaml:"account_update" unset:"この種類を数えない" maxItems:"@MaxSimpleRows" desc:"名前・メール・パスワードなどを 1 つの口で更新するアプリの、アカウントの情報の更新の口 (項目を問わない)"`
 	// PayoutChange はお金の受け取り先の変更 (アカウントの変更の 1 つ)、AccountClose は退会の手続き (変更とは別)。ADR 0150。
-	PayoutChange []Endpoint `yaml:"payout_change,omitempty" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"お金の受け取り先 (振込先の口座など) の変更の入口。アカウントの変更として扱う (ADR 0150)"`
-	AccountClose []Endpoint `yaml:"account_close,omitempty" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"退会 (アカウントを閉じる手続き) の入口。アカウントの変更とは別に扱う (ADR 0150)"`
+	PayoutChange    []Endpoint `yaml:"-" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"お金の受け取り先 (振込先の口座など) の変更の入口。アカウントの変更として扱う (ADR 0150)"`
+	PayoutChangeUse []UseRow   `yaml:"payout_change" unset:"この種類を数えない" maxItems:"@MaxSimpleRows" desc:"お金の受け取り先 (振込先の口座など) の変更の口。アカウントの変更として扱う"`
+	AccountClose    []Endpoint `yaml:"-" unset:"この種類を数えない" maxItems:"@MaxResetEndpoints" desc:"退会 (アカウントを閉じる手続き) の入口。アカウントの変更とは別に扱う (ADR 0150)"`
+	AccountCloseUse []UseRow   `yaml:"account_close" unset:"この種類を数えない" maxItems:"@MaxSimpleRows" desc:"退会 (アカウントを閉じる手続き) の口。アカウントの変更とは別に扱う (ADR 0150)"`
 }
 
 // AfterResetKinds は after_reset の種類の名前 (data の kinds の key。この順)。

@@ -16,8 +16,10 @@ import (
 //     labels と min_count は判定だけ (時の値 waf_label_action_hour は waf_managed_labels.labels の全部を残す)
 //   - 材料は collect: hourly の wafv2 のソースの部品の行だけにある。書いたのにそのソースが無い設定は誤り
 type WAFCollateral struct {
-	Endpoints []WAFCollateralEndpoint `yaml:"endpoints" unset:"入口を見ない" maxItems:"@MaxWAFCollateralEndpoints" desc:"止めてはいけない入口 (例 [{ name: payment-notify, method: POST, path: /webhooks/payment, severity: high }])。method か methods (同じパスへの別のメソッドは数えない)、path は glob の全体一致 (* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)、severity は medium・high (必ず書く)。集計条件"`
-	Labels    []WAFCollateralLabel    `yaml:"labels" unset:"ラベルを見ない" maxItems:"@MaxWAFManagedLabels" desc:"止めてはいけない要求に付くラベル (例 [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium }])。waf_managed_labels.labels にあるものだけ。CAPTCHA・Challenge は出した数で数える (解いたかを結べない)"`
+	Endpoints []WAFCollateralEndpoint `yaml:"-" unset:"入口を見ない" maxItems:"@MaxWAFCollateralEndpoints" desc:"止めてはいけない入口 (例 [{ name: payment-notify, method: POST, path: /webhooks/payment, severity: high }])。method か methods (同じパスへの別のメソッドは数えない)、path は glob の全体一致 (* は 1 区間、** は 0 区間以上、:id は数字か UUID の区間)、severity は medium・high (必ず書く)。集計条件"`
+	// Use は止めてはいけない口の行 (ADR 0153)。読み込みが Endpoints に開く。
+	Use    []CollateralRow      `yaml:"endpoints" unset:"入口を見ない" maxItems:"@MaxWAFCollateralEndpoints" desc:"止めてはいけない口の行 (例 [{ use: payment_notify, severity: high }])。severity (medium・high) は必須で、上げも下げもしない。名前が報告の Key と時の値の key に出る。WAF のログで見えるメソッドで当てる"`
+	Labels []WAFCollateralLabel `yaml:"labels" unset:"ラベルを見ない" maxItems:"@MaxWAFManagedLabels" desc:"止めてはいけない要求に付くラベル (例 [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium }])。waf_managed_labels.labels にあるものだけ。CAPTCHA・Challenge は出した数で数える (解いたかを結べない)"`
 	// MinCount は endpoints と labels の、時の数の下限 (BLOCK は要求の数、CAPTCHA・Challenge は入口では解けなかった送り元の数、ラベルでは出した数)。
 	MinCount int                  `yaml:"min_count" default:"1" minimum:"1" desc:"endpoints と labels の時の数 (BLOCK は止めた要求の数、CAPTCHA・Challenge は入口では解けなかった送り元の数、ラベルでは出した数) がこれ以上で報告"`
 	Session  WAFCollateralSession `yaml:"session" unset:"ログイン中らしい要求を見ない" desc:"ログイン中らしい要求 (セッションの Cookie を持つ要求) が止まった・解けなかったのを数える (推定。例 { match: cookie_name, cookie: _example_session, countries: [JP], lines: [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }] })。match と lines を書く。クエリ waf_blocks・waf_challenges に印の列を 1 つ足す (Cookie の値は結果に出さない)。集計条件"`

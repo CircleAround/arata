@@ -102,6 +102,9 @@ func HTTPHitsQuery(p Profile, c config.Checks) string {
 		inList("path", quoteAll(lb.Paths)),
 		inList("status", intsToStrings(lb.FailureStatuses)),
 	)
+	if len(lb.Paths) == 0 {
+		signIn = "" // sign-in の口を書いていない設定 (ADR 0153): 数えない。パスの条件が無いまま、全部のパスの失敗を数えない
+	}
 	probe := and(
 		inList("status", intsToStrings(pp.Statuses)),
 		"path like /^("+prefixAlternation(pp.Paths)+")/",
@@ -113,6 +116,12 @@ func HTTPHitsQuery(p Profile, c config.Checks) string {
 	cond := ""
 	if signIn != "" && probe != "" {
 		cond = "(" + signIn + ") or (" + probe + ")"
+		if rate := rateCond(rl); rate != "" {
+			cond += " or (" + rate + ")"
+		}
+	} else if len(lb.Paths) == 0 && probe != "" {
+		// sign-in を数えない設定: 探索と 429 の行だけに絞る
+		cond = "(" + probe + ")"
 		if rate := rateCond(rl); rate != "" {
 			cond += " or (" + rate + ")"
 		}

@@ -96,28 +96,6 @@ func TestSignupBurstNeedsFields(t *testing.T) {
 	}
 }
 
-// 集計の条件 (path_sources・paths・methods・success_statuses・window) は overrides で変えられない。判定の閾値は変えられる。
-func TestSignupBurstOverrides(t *testing.T) {
-	for _, key := range []string{"path_sources: [web]", "paths: [/x]", "methods: [PUT]", "success_statuses: [200]", "window: 5m"} {
-		var o Checks
-		if err := yaml.Unmarshal([]byte("signup_burst:\n  "+key+"\n"), &o); err != nil {
-			t.Fatal(err)
-		}
-		if err := validateOverrides(o); err == nil {
-			t.Errorf("%s: overrides で変えられてしまう", key)
-		}
-	}
-	for _, key := range []string{"min_count: 5", "shared_min_count: 30"} {
-		var o Checks
-		if err := yaml.Unmarshal([]byte("signup_burst:\n  "+key+"\n"), &o); err != nil {
-			t.Fatal(err)
-		}
-		if err := validateOverrides(o); err != nil {
-			t.Errorf("%s: %v", key, err)
-		}
-	}
-}
-
 // 送り元の束と登録の方法の偏り (ADR 0106 の 4 節・7 節)。閾値は仮の値。
 func TestSignupBurstPrefixAndVia(t *testing.T) {
 	d := DefaultChecks().SignupBurst

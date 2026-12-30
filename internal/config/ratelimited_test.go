@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
 )
 
 // rate_limited_ip (ADR 0094 の 2 節) の設定。値はすべて架空。
@@ -61,27 +60,5 @@ func TestRateLimitedIPNeedsIP(t *testing.T) {
 	_, err := Load(write(t, body))
 	if err == nil || !strings.Contains(err.Error(), "(?P<ip>") {
 		t.Fatalf("err = %v", err)
-	}
-}
-
-// 集計の条件 (statuses・paths・user_sources・ip_users_store_*) は overrides で変えられない。判定の閾値は変えられる。
-func TestRateLimitedIPOverrides(t *testing.T) {
-	for _, key := range []string{"statuses: [503]", "paths: [/x]", "user_sources: [web]", "ip_users_store_min: 5", "ip_users_store_top: 10"} {
-		var o Checks
-		if err := yaml.Unmarshal([]byte("rate_limited_ip:\n  "+key+"\n"), &o); err != nil {
-			t.Fatal(err)
-		}
-		if err := validateOverrides(o); err == nil {
-			t.Errorf("%s: overrides で変えられてしまう", key)
-		}
-	}
-	for _, key := range []string{"min_count: 50", "suggest_min_users: 5"} {
-		var o Checks
-		if err := yaml.Unmarshal([]byte("rate_limited_ip:\n  "+key+"\n"), &o); err != nil {
-			t.Fatal(err)
-		}
-		if err := validateOverrides(o); err != nil {
-			t.Errorf("%s: %v", key, err)
-		}
 	}
 }

@@ -20,7 +20,9 @@ type EndpointDeniedSpike struct {
 	// Statuses は数える拒否のステータス (400〜499。404 と 429 を除く)。alb_access のソースはターゲットのステータスで数える (ADR 0112 の 3 節)。
 	Statuses []int `yaml:"statuses" unset:"sources と groups を書いたら誤り (必須)" template:"400|401|403|422" minimum:"400" maximum:"499" desc:"数える拒否のステータス (400〜499。404 と 429 は書けない。alb_access はターゲットのステータスで数える)。集計条件"`
 	// Groups は入口の束。
-	Groups []DeniedGroup `yaml:"groups" unset:"読まない" maxItems:"@MaxDeniedGroups" desc:"入口の束 (name・paths (glob の全体一致)・methods)。8 つまで、パスは束ごとに 10 個まで。重なるパスは先に書いた束に入れる。空なら読まない。集計条件"`
+	Groups []DeniedGroup `yaml:"-" unset:"読まない" maxItems:"@MaxDeniedGroups" desc:"入口の束 (name・paths (glob の全体一致)・methods)。8 つまで、パスは束ごとに 10 個まで。重なるパスは先に書いた束に入れる。空なら読まない。集計条件"`
+	// Use は入口の束の行 (ADR 0153)。読み込みが Groups に開く。
+	Use []UseRow `yaml:"endpoints" unset:"読まない" maxItems:"@MaxDeniedGroups" desc:"拒否を数える口の行 (口か束の名前。例 [login, password_reset])。名前ごとに数える。束は 1 つにまとめて数える。8 行まで、パスは行ごとに 10 個まで。パスが重なる行は、先に書いた行に入れる (広い口は下に書く)。endpoint_error_spike も同じ行で数える。行に出した名前の平常帯は 0 から貯まる。集計条件"`
 
 	// 以下は判定の閾値 (overrides で変えられる。既定は ADR 0112 の追記 1 節で実データから決めた値)。
 	// BaselineDays は平常帯 (同じ UTC の時の最大) に使う過去の日数。MinBaselineDays は判定に要る、B を読んだ過去の日数。

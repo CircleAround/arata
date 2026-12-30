@@ -23,9 +23,11 @@ type SignupBurst struct {
 	// PathSources はパスとステータスで登録の成功を数える cloudwatch-logs のソース (http_access を出し、送り元・パス・メソッド・ステータスを取り出すもの)。空なら数えない。
 	PathSources []string `yaml:"path_sources" unset:"パスでは数えない" desc:"登録の成功をパス・メソッド・ステータスで数えるソースの id (http_access で ip・path・method・status を取り出すもの)。空なら読まない。集計条件"`
 	// Paths は登録のパス (glob。endpoint_abuse の paths と同じ書き方)。
-	Paths []string `yaml:"paths" unset:"path_sources を書いたら誤り (必須)" pattern:"^/" desc:"登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件"`
+	Paths []string `yaml:"-" unset:"path_sources を書いたら誤り (必須)" pattern:"^/" desc:"登録のパス (glob。:id は数字の 1 区間)。path_sources を書いたら必須。集計条件"`
+	// Use は登録の口 (ADR 0153)。読み込みが Paths と Methods に開く。
+	Use []UseRow `yaml:"endpoints" unset:"path_sources を書いたら誤り (必須)" maxItems:"@MaxSimpleRows" desc:"登録の口 (endpoints: の名前。例 [signup])。メソッドの組は 1 つ。path_sources を書いたら必須。集計条件"`
 	// Methods は登録のメソッド。
-	Methods []string `yaml:"methods" unset:"path_sources を書いたら誤り (必須)" desc:"登録のメソッド。path_sources を書いたら必須。集計条件"`
+	Methods []string `yaml:"-"`
 	// SuccessStatuses は登録の成功のステータス。
 	SuccessStatuses []int `yaml:"success_statuses" unset:"path_sources を書いたら誤り (必須)" minimum:"100" maximum:"599" desc:"登録の成功のステータス (アプリが登録の成功に返すもの)。path_sources を書いたら必須。集計条件"`
 	// Window は集中を数える時間幅 (分の単位で 1m〜1h)。

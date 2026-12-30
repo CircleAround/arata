@@ -27,7 +27,9 @@ type UserWatch struct {
 	Countries       []string        `yaml:"countries" unset:"users を書いたら誤り (必須)" pattern:"@userWatchCountry" maxItems:"@MaxUserWatchCountries" desc:"ふだんの国 (2 文字の大文字。例 [JP])。送り元の国がこれ以外なら国外として、1 件から知らせる。国を引けない送り元は国外にせず、分からない数として出す。国は ip_orgs の表で引く"`
 	ForeignSeverity string          `yaml:"foreign_severity" unset:"users を書いたら誤り (必須)" template:"high" jsonschema:"enum=@UserWatchSeverities" desc:"国外の送り元からの要求の重大度 (medium・high)"`
 	// WAFActions は WAF のログで数える操作の種類 (ADR 0146)。
-	WAFActions []UserWatchWAFAction `yaml:"waf_actions" unset:"数えない (クエリ signup_waf の文も変わらない)" maxItems:"@MaxUserWatchWAFActions" desc:"WAF のログの入口の数で数える操作の種類 (例 [{ name: deletes, entries: [{ methods: [POST], path: '/admin/members/:id/close' }] }])。同じ時・同じ送り元の見張る利用者の数として数える。signup_waf.sources が要る。集計条件"`
+	WAFActions []UserWatchWAFAction `yaml:"-" unset:"数えない (クエリ signup_waf の文も変わらない)" maxItems:"@MaxUserWatchWAFActions" desc:"WAF のログの入口の数で数える操作の種類 (例 [{ name: deletes, entries: [{ methods: [POST], path: '/admin/members/:id/close' }] }])。同じ時・同じ送り元の見張る利用者の数として数える。signup_waf.sources が要る。集計条件"`
+	// WAFUse は WAF のログで数える操作の種類の行 (ADR 0153)。読み込みが WAFActions に開く。
+	WAFUse []WatchActionRow `yaml:"waf_actions" unset:"数えない (クエリ signup_waf の文も変わらない)" maxItems:"@MaxUserWatchWAFActions" desc:"WAF のログの口の数で数える操作の種類 (口か束の名前か、{ use: 名前, max_total }。例 [exports, { use: member_delete, max_total: 5 }])。名前 (小文字と _ の 1〜32 字) が種類の名前になり、日の値の key と知らせに出て、users[].max_actions の key になる。WAF のログで見えるメソッドで当てる"`
 }
 
 // UserWatchWAFAction は user_watch.waf_actions の 1 つ (名前を付けた操作の種類。ADR 0146 の 1 節)。
