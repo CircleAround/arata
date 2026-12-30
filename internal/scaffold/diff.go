@@ -139,6 +139,10 @@ func Diff(current []byte, reg *checks.Registry) ([]DiffItem, error) {
 				if c := paramComments[p.Check+"."+p.Key]; c != "" {
 					detail += "。" + c
 				}
+				if p.Check == "login_bruteforce" && p.Key == "endpoints" {
+					// 行だけでは足りない: 口の定義も要る (ADR 0153)
+					detail += "。口の定義も最上位に足す (雛形では endpoints: { " + TemplateLoginName + ": [{ methods: [POST], paths: [" + strings.Join(TemplateLoginPaths, ", ") + "] }] }。パスは実際の sign-in の送信先に合わせる)"
+				}
 				out = append(out, DiffItem{Kind: DiffMissingParam, Path: "checks." + p.Check + "." + p.Key, Template: flow(p.Value), Detail: detail})
 			}
 			continue

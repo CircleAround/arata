@@ -52,7 +52,7 @@ func requestRows(day string, rows ...[5]string) cwlogstest.Response {
 }
 
 func TestRequestLinesRun(t *testing.T) {
-	h := newHarnessWith(t, requestLinesSource, "")
+	h := newHarnessWith(t, requestLinesSource, loginEndpoint)
 	ctx := context.Background()
 	// 980 件は揃っている、20 件は最初の行が無い (途中から)、1 つの ID は最初の行が 3 つ。タグの無い行が 50 行 (うち最初の行 2 つ)
 	h.logs.On("as lines_total", requestRows("2026-10-21",

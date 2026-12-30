@@ -18,81 +18,102 @@ const (
 
 // AbuseRow は endpoint_abuse の行。
 type AbuseRow struct {
-	Use Names `yaml:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ"`
+	Use Names `yaml:"use" json:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ"`
 	// MinCount・MinDistinctIPs は、この行の線 (書かなければ検査の値)。
-	MinCount       *float64 `yaml:"min_count" unset:"endpoint_abuse.min_count" minimum:"1" desc:"この行の、時間幅ごとの件数の下限"`
-	MinDistinctIPs *float64 `yaml:"min_distinct_ips" unset:"endpoint_abuse.min_distinct_ips" minimum:"1" desc:"この行の、時間幅ごとの異なり IP 数の下限"`
-	Statuses       []int    `yaml:"statuses" unset:"すべてのステータス" desc:"この行で数えるステータス。集計条件"`
+	MinCount       *float64 `yaml:"min_count,omitempty" json:"min_count,omitempty" unset:"endpoint_abuse.min_count" minimum:"1" desc:"この行の、時間幅ごとの件数の下限"`
+	MinDistinctIPs *float64 `yaml:"min_distinct_ips,omitempty" json:"min_distinct_ips,omitempty" unset:"endpoint_abuse.min_distinct_ips" minimum:"1" desc:"この行の、時間幅ごとの異なり IP 数の下限"`
+	Statuses       []int    `yaml:"statuses,omitempty" json:"statuses,omitempty" unset:"すべてのステータス" desc:"この行で数えるステータス。集計条件"`
 }
 
 // UnmarshalYAML は行を読む。
 func (r *AbuseRow) UnmarshalYAML(v *yaml.Node) error { return unmarshalRow(v, r) }
 
+// MarshalYAML は行を書き出す。
+func (r AbuseRow) MarshalYAML() (any, error) { return marshalRow(r) }
+
 // ErrorRow は endpoint_error_spike の行。
 type ErrorRow struct {
-	Use      Names   `yaml:"use" jsonschema:"required" desc:"endpoint_denied_spike.endpoints の行に書いた名前 (口か束)"`
-	MinCount float64 `yaml:"min_count" unset:"全体の min_count" minimum:"1" desc:"この行の 60 分の窓の件数の下限。書いた行では平常帯の 1 の下支えを外す (平常帯が 0 なら、この件数だけで鳴る)"`
-	Severity string  `yaml:"severity" jsonschema:"enum=@ErrorSpikeSeverities" unset:"件数だけなら medium、送り元の数も超えれば high" desc:"この行の窓の件数が条件を満たしたときの重大度 (medium・high)。送り元の数を問わない"`
+	Use      Names   `yaml:"use" json:"use" jsonschema:"required" desc:"endpoint_denied_spike.endpoints の行に書いた名前 (口か束)"`
+	MinCount float64 `yaml:"min_count,omitempty" json:"min_count,omitempty" unset:"全体の min_count" minimum:"1" desc:"この行の 60 分の窓の件数の下限。書いた行では平常帯の 1 の下支えを外す (平常帯が 0 なら、この件数だけで鳴る)"`
+	Severity string  `yaml:"severity,omitempty" json:"severity,omitempty" jsonschema:"enum=@ErrorSpikeSeverities" unset:"件数だけなら medium、送り元の数も超えれば high" desc:"この行の窓の件数が条件を満たしたときの重大度 (medium・high)。送り元の数を問わない"`
 }
 
 // UnmarshalYAML は行を読む。
 func (r *ErrorRow) UnmarshalYAML(v *yaml.Node) error { return unmarshalRow(v, r) }
 
+// MarshalYAML は行を書き出す。
+func (r ErrorRow) MarshalYAML() (any, error) { return marshalRow(r) }
+
 // WriteRow は write_repeat の行。
 type WriteRow struct {
-	Use         Names    `yaml:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前。並びでも束でも、当たる口に同じ扱いをする (日の値の鍵は、ログから作った口のまま)"`
-	Exclude     bool     `yaml:"exclude" unset:"除外しない" desc:"この口を判定しない (日の値には残る)。線の上書きと一緒には書けない"`
-	MinCount    *float64 `yaml:"min_count" unset:"write_repeat.min_count" minimum:"1" desc:"この口の one_subject の件数の下限"`
-	HighCount   *float64 `yaml:"high_count" unset:"write_repeat.high_count" minimum:"1" desc:"この口の one_subject を high にする件数"`
-	MinSubjects *int     `yaml:"min_subjects" unset:"write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない)" minimum:"2" desc:"この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する"`
+	Use         Names    `yaml:"use" json:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前。並びでも束でも、当たる口に同じ扱いをする (日の値の鍵は、ログから作った口のまま)"`
+	Exclude     bool     `yaml:"exclude,omitempty" json:"exclude,omitempty" unset:"除外しない" desc:"この口を判定しない (日の値には残る)。線の上書きと一緒には書けない"`
+	MinCount    *float64 `yaml:"min_count,omitempty" json:"min_count,omitempty" unset:"write_repeat.min_count" minimum:"1" desc:"この口の one_subject の件数の下限"`
+	HighCount   *float64 `yaml:"high_count,omitempty" json:"high_count,omitempty" unset:"write_repeat.high_count" minimum:"1" desc:"この口の one_subject を high にする件数"`
+	MinSubjects *int     `yaml:"min_subjects,omitempty" json:"min_subjects,omitempty" unset:"write_repeat.min_subjects (平常帯が貯まるまで、この口の many_subjects は判定しない)" minimum:"2" desc:"この口の many_subjects の利用者の数の下限。書いた口は、平常帯が貯まる前もこの線で判定する"`
 }
 
 // UnmarshalYAML は行を読む。
 func (r *WriteRow) UnmarshalYAML(v *yaml.Node) error { return unmarshalRow(v, r) }
 
+// MarshalYAML は行を書き出す。
+func (r WriteRow) MarshalYAML() (any, error) { return marshalRow(r) }
+
 // LoginWAFRow は login_waf_risk.waf_paths の行。
 type LoginWAFRow struct {
-	Use        Names `yaml:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前"`
-	UserInPath bool  `yaml:"user_in_path" unset:"比べない" desc:"パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない)"`
+	Use        Names `yaml:"use" json:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前"`
+	UserInPath bool  `yaml:"user_in_path,omitempty" json:"user_in_path,omitempty" unset:"比べない" desc:"パスの :id (1 つだけ書く) が利用者の ID か。ログインした利用者と同じかを data の path_user_match に出す (重大度は変えない)"`
 }
 
 // UnmarshalYAML は行を読む。
 func (r *LoginWAFRow) UnmarshalYAML(v *yaml.Node) error { return unmarshalRow(v, r) }
 
+// MarshalYAML は行を書き出す。
+func (r LoginWAFRow) MarshalYAML() (any, error) { return marshalRow(r) }
+
 // LoginWAFUse は login_waf_risk.waf_paths の種類ごとの行。
 type LoginWAFUse struct {
-	AccountUpdate []LoginWAFRow `yaml:"account_update" unset:"数えない" maxItems:"@MaxSimpleRows" desc:"メール・パスワード・名前などを同じ入口で変えるアカウントの更新の口"`
-	AccountChange []LoginWAFRow `yaml:"account_change" unset:"数えない" maxItems:"@MaxSimpleRows" desc:"振込の口座などの変更の口 (high)"`
-	Withdraw      []LoginWAFRow `yaml:"withdraw" unset:"数えない" maxItems:"@MaxSimpleRows" desc:"退会の口"`
-	EmailConfirm  []LoginWAFRow `yaml:"email_confirm" unset:"数えない" maxItems:"@MaxSimpleRows" desc:"メールの確かめのリンクの口。アカウントの変更の後に来たときだけ印にする"`
+	AccountUpdate []LoginWAFRow `yaml:"account_update,omitempty" json:"account_update,omitempty" unset:"数えない" maxItems:"@MaxSimpleRows" desc:"メール・パスワード・名前などを同じ入口で変えるアカウントの更新の口"`
+	AccountChange []LoginWAFRow `yaml:"account_change,omitempty" json:"account_change,omitempty" unset:"数えない" maxItems:"@MaxSimpleRows" desc:"振込の口座などの変更の口 (high)"`
+	Withdraw      []LoginWAFRow `yaml:"withdraw,omitempty" json:"withdraw,omitempty" unset:"数えない" maxItems:"@MaxSimpleRows" desc:"退会の口"`
+	EmailConfirm  []LoginWAFRow `yaml:"email_confirm,omitempty" json:"email_confirm,omitempty" unset:"数えない" maxItems:"@MaxSimpleRows" desc:"メールの確かめのリンクの口。アカウントの変更の後に来たときだけ印にする"`
 }
 
 // WatchActionRow は user_watch.waf_actions の行。
 type WatchActionRow struct {
-	Use      Names `yaml:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前。種類の名前になる (小文字と _ の 1〜32 字)"`
-	MaxTotal *int  `yaml:"max_total" unset:"全体の数では知らせない" minimum:"0" desc:"見張る利用者と結ばずに、1 時間のこの種類の全体の数 (WAF が通した要求) がこれを超えたら知らせる (0 なら 1 件でも)"`
+	Use      Names `yaml:"use" json:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前。種類の名前になる (小文字と _ の 1〜32 字)"`
+	MaxTotal *int  `yaml:"max_total,omitempty" json:"max_total,omitempty" unset:"全体の数では知らせない" minimum:"0" desc:"見張る利用者と結ばずに、1 時間のこの種類の全体の数 (WAF が通した要求) がこれを超えたら知らせる (0 なら 1 件でも)"`
 }
 
 // UnmarshalYAML は行を読む。
 func (r *WatchActionRow) UnmarshalYAML(v *yaml.Node) error { return unmarshalRow(v, r) }
 
+// MarshalYAML は行を書き出す。
+func (r WatchActionRow) MarshalYAML() (any, error) { return marshalRow(r) }
+
 // CollateralRow は waf_collateral.endpoints の行。
 type CollateralRow struct {
-	Use      Names  `yaml:"use" jsonschema:"required" desc:"口 (endpoints:) の名前。パス 1 つ・メソッドの組 1 つの口だけ"`
-	Severity string `yaml:"severity" jsonschema:"required,enum=@WAFCollateralSeverities" desc:"報告の重大度 (medium・high)。上げも下げもしない"`
+	Use      Names  `yaml:"use" json:"use" jsonschema:"required" desc:"口 (endpoints:) の名前。パス 1 つ・メソッドの組 1 つの口だけ"`
+	Severity string `yaml:"severity,omitempty" json:"severity,omitempty" jsonschema:"required,enum=@WAFCollateralSeverities" desc:"報告の重大度 (medium・high)。上げも下げもしない"`
 }
 
 // UnmarshalYAML は行を読む。
 func (r *CollateralRow) UnmarshalYAML(v *yaml.Node) error { return unmarshalRow(v, r) }
 
+// MarshalYAML は行を書き出す。
+func (r CollateralRow) MarshalYAML() (any, error) { return marshalRow(r) }
+
 // ExemptRow は user_inactive_access.passed_exempt の行。
 type ExemptRow struct {
-	Use    Names    `yaml:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前"`
-	States []string `yaml:"states" jsonschema:"required" pattern:"@stateValue" desc:"この入口を通してよい状態。user_inactive_access.states に書いたもの"`
+	Use    Names    `yaml:"use" json:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前"`
+	States []string `yaml:"states" json:"states,omitempty" jsonschema:"required" pattern:"@stateValue" desc:"この入口を通してよい状態。user_inactive_access.states に書いたもの"`
 }
 
 // UnmarshalYAML は行を読む。
 func (r *ExemptRow) UnmarshalYAML(v *yaml.Node) error { return unmarshalRow(v, r) }
+
+// MarshalYAML は行を書き出す。
+func (r ExemptRow) MarshalYAML() (any, error) { return marshalRow(r) }
 
 // メソッドの見え方 (sources[].method_view)。
 const (
@@ -183,7 +204,7 @@ func (c *Config) resolveEndpoints() error {
 	if err := c.validateEndpointDefs(); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	c.endpointUse = nil
+	c.endpointUse, c.endpointRows = nil, nil
 	ch := &c.Checks
 	steps := []func() error{
 		c.resolveAbuse, c.resolveDenied, c.resolveErrorSpike, c.resolveWriteRepeat, c.resolveSignup, c.resolveLogin,
@@ -443,9 +464,7 @@ func (c *Config) resolveLogin() error {
 	lb := &c.Checks.LoginBruteforce
 	const where = "checks.login_bruteforce.endpoints"
 	ids := c.httpAccessSources()
-	// 決定 (ADR 0153): 既定のパスを持たない (ADR 0014)。書かなければ sign-in を数えず、login_bruteforce は判定しない (Disabled)。
-	// 空の並び (nil でない) にして、applyDefaults の Go の側の既定 (設定のファイルを通らない値用) が入らないようにする
-	lb.Paths, lb.Methods = []string{}, []string{}
+	// 決定 (ADR 0153): 既定のパスを持たない (ADR 0014)。書かなければ sign-in を数えず、login_bruteforce は判定しない (Disabled)
 	if lb.Use == nil {
 		return nil
 	}
@@ -457,6 +476,7 @@ func (c *Config) resolveLogin() error {
 	if err != nil {
 		return err
 	}
+	lb.Paths, lb.Methods = nil, nil
 	for i, t := range targets {
 		methods, paths, err := t.flatten(front)
 		if err != nil {

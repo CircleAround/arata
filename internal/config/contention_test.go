@@ -10,9 +10,17 @@ func TestUserInactiveAccessContention(t *testing.T) {
 	const all = "{ ipv4_prefix: 16, ipv6_prefix: 48, surge_baseline_days: 7, surge_min_baseline_days: 5, surge_factor: 3, surge_min: 5 }"
 	const auth = "      auth:\n        regex: 'auth result=(?P<auth_result>\\S+) kind=(?P<auth_kind>\\S+) id=(?P<auth_id>\\S+) via=(?P<auth_via>\\S+)$'\n"
 	src := railsRequest + actorStateBlock + auth
-	after := "    after_reset:\n      payout_change: [{ method: PUT, path: /account/payout }]\n      account_close: [{ method: POST, path: /account/close }]\n"
+	after := "    after_reset:\n      payout_change: [payout_change]\n      account_close: [account_close]\n"
+	const closeDef = "  account_close: [{ methods: [POST], paths: [/account/close] }]\n"
+	// 口の定義は、after が引く分だけを書く (どの検査からも使われない口は誤り)
 	load := func(src, after, contention string) (*Config, error) {
-		return Load(write(t, logsSource(src)+"checks:\n"+inactiveChecks+after+"    contention: "+contention+"\n"))
+		defs := ""
+		for name, def := range map[string]string{"payout_change": "  payout_change: [{ methods: [PUT], paths: [/account/payout] }]\n", "account_close": closeDef, "message": "  message: [{ methods: [POST], paths: [/messages] }]\n"} {
+			if strings.Contains(after, "["+name+"]") {
+				defs += def
+			}
+		}
+		return Load(write(t, eps(defs)+logsSource(src)+"checks:\n"+inactiveChecks+after+"    contention: "+contention+"\n"))
 	}
 	cfg, err := load(src, after, all)
 	if err != nil {
@@ -21,15 +29,12 @@ func TestUserInactiveAccessContention(t *testing.T) {
 	if u := cfg.Checks.UserInactiveAccess; !u.Contention.Enabled() || u.Contention.IPv4Prefix != 16 || strings.Join(u.AfterReset.Kinds(), ",") != "payout_change,account_close" {
 		t.Fatalf("%+v", u)
 	}
-	if !CollectionParams["contention"] {
-		t.Error("contention は収集の条件 (overrides では変えられない)")
-	}
 	if (ResetContention{}).Enabled() {
 		t.Error("書かなければ今までの見方")
 	}
 	for _, c := range []struct{ name, src, after, contention, want string }{
 		{"アカウントの変更の入口が無い", src, "", all, "no entry for an account change"},
-		{"退会と送信だけでは足りない", src, "    after_reset:\n      outbound: [{ method: POST, path: /messages }]\n      account_close: [{ method: POST, path: /account/close }]\n", all, "no entry for an account change"},
+		{"退会と送信だけでは足りない", src, "    after_reset:\n      outbound: [message]\n      account_close: [account_close]\n", all, "no entry for an account change"},
 		{"auth を読むソースが無い", railsRequest + actorStateBlock, after, all, "contention needs a source"},
 		{"粒度が無い", src, after, strings.Replace(all, "ipv4_prefix: 16, ", "", 1), "ipv4_prefix is required"},
 		{"IPv6 の粒度が広すぎる", src, after, strings.Replace(all, "ipv6_prefix: 48", "ipv6_prefix: 8", 1), "ipv6_prefix is required and must be"},

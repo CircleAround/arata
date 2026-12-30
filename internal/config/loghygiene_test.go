@@ -107,12 +107,6 @@ func TestLogHygieneConfigInvalid(t *testing.T) {
 		}
 	}
 
-	// 集計条件なので overrides では変えられない (スナップショットは全プロファイルで共有)
-	_, err := Load(write(t, hygieneBase+"    overrides:\n      log_hygiene: { kinds: [debug_sql] }\n"))
-	if err == nil || !strings.Contains(err.Error(), "log_hygiene.kinds") {
-		t.Errorf("overrides: %v", err)
-	}
-
 	// format: text は yields を持てない。他の形式の項目も書けない
 	for _, extra := range []string{"    yields: http_access\n", "    regex: 'x'\n", "    fields: { ip: ip, path: path }\n"} {
 		body := strings.Replace(hygieneBase, "    format: text\n", "    format: text\n"+extra, 1)

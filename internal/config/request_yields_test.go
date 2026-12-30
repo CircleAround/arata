@@ -51,7 +51,7 @@ func TestRequestYieldsHTTPUserInvalid(t *testing.T) {
 
 func TestRequestYieldsHTTPUserNotForEndpoints(t *testing.T) {
 	body := logsSource("    yields: http_user\n"+railsRequest+userBlock("app_line", actorRegex)) +
-		"checks:\n  endpoint_abuse:\n    endpoints:\n      - { name: signup, paths: [/signup], sources: [web] }\n"
+		"endpoints:\n  signup: [{ paths: [/signup] }]\nchecks:\n  endpoint_abuse:\n    sources: [web]\n    endpoints: [signup]\n"
 	if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), "yields http_access") {
 		t.Fatalf("endpoint_abuse の sources に http_user だけのソース: %v", err)
 	}

@@ -457,6 +457,23 @@ type FollowUp struct {
 	MinIPs float64 `yaml:"min_ips" default:"5" minimum:"1" desc:"連鎖した異なり IP 数の下限"`
 }
 
+// LinesOf は、画面 name の行に書いた線 (min_count・min_distinct_ips) を重ねた設定 (ADR 0153)。書いていない線は検査の値のまま。
+func (e EndpointAbuse) LinesOf(name string) EndpointAbuse {
+	for _, ep := range e.Endpoints {
+		if ep.Name != name {
+			continue
+		}
+		if ep.MinCount != nil {
+			e.MinCount = *ep.MinCount
+		}
+		if ep.MinDistinctIPs != nil {
+			e.MinDistinctIPs = *ep.MinDistinctIPs
+		}
+		break
+	}
+	return e
+}
+
 // WindowDuration は Window の期間 (検証済みの前提。解釈できなければ 0)。
 func (e EndpointAbuse) WindowDuration() time.Duration {
 	d, _ := ParseDuration(e.Window)
@@ -554,8 +571,6 @@ var DefaultDeniedErrorCodes = []string{"AccessDenied", "AccessDeniedException", 
 
 // 既定値。
 var (
-	DefaultSignInPaths     = []string{"/users/sign_in", "/login", "/signin"}
-	DefaultSignInMethods   = []string{"POST"}
 	DefaultSignInFailures  = []int{401, 403, 422}
 	DefaultProbePathPrefix = []string{"/.env", "/.git/", "/.aws/", "/.ssh/", "/wp-login.php", "/wp-admin", "/xmlrpc.php", "/phpmyadmin", "/pma", "/server-status", "/actuator", "/config.json", "/backup", "/.DS_Store"}
 	DefaultProbeStatuses   = []int{403, 404}
@@ -597,14 +612,7 @@ func (c *Checks) applyDefaults() {
 	c.WAFCollateral.applyDefaults()
 	c.AccountSuspension.applyDefaults()
 	lb := &c.LoginBruteforce
-	// 決定 (ADR 0153): 設定のファイルから読んだ値には、既定のパスを入れない (Load が空の並びにしてある。書かなければ sign-in を数えない)。
-	// ここで入るのは、Go から直接作った値 (DefaultChecks・テスト) だけ
-	if lb.Paths == nil {
-		lb.Paths = DefaultSignInPaths
-		if len(lb.Methods) == 0 {
-			lb.Methods = DefaultSignInMethods
-		}
-	}
+	// 決定 (ADR 0153): sign-in のパスとメソッドに既定は無い (ADR 0014)。書かなければ sign-in を数えず、login_bruteforce は判定しない
 	if len(lb.FailureStatuses) == 0 {
 		lb.FailureStatuses = DefaultSignInFailures
 	}

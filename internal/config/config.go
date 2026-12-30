@@ -47,6 +47,8 @@ type Config struct {
 	EndpointGroups map[string][]string `yaml:"endpoint_groups" unset:"束を定義しない" desc:"束。key は束の名前、値は口の名前の一覧 (例 { password_reset: [password_reset_web, password_reset_app] })。束の中に束は書けない。口と同じ名前は付けられない。1 つの口を 2 つ以上の束に入れてよい"`
 	// endpointUse は、口・束の名前 → 使った検査の行の場所 (どこからも使われない名前を誤りにし、config show endpoints が出す)。
 	endpointUse map[string][]string
+	// endpointRows は、検査の行を開いた結果 (書いた順。config show endpoints が出す)。
+	endpointRows []endpointRowSet
 	// Checks はアプリ層チェックのパス・閾値 (省略時は既定値)。
 	Checks Checks `yaml:"checks" desc:"チェックの条件と閾値。すべてのプロファイルに効く。ここに書いてもチェックは実行されない (実行するものは profiles に書く)"`
 	// checksRaw は既定値を埋める前の checks: (パラメータの由来の判定に使う)。

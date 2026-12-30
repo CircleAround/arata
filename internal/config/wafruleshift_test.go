@@ -81,17 +81,4 @@ func TestWAFRuleShift(t *testing.T) {
 	if _, err := Load(write(t, ruleShiftConfig("", "    drop_ratio: 0.1\n"))); err != nil {
 		t.Fatal(err)
 	}
-	// プロファイルの overrides に書いた rules も同じ検査を通す
-	over := "    overrides: { waf_rule_shift: { rules: [{ rule: block-example, direction: drop, severity: high }] } }\n"
-	base := strings.Replace(minimal, "profiles:", "  - { id: waf, kind: cloudwatch-logs, log_group: aws-waf-logs-example, format: wafv2 }\nprofiles:", 1)
-	if _, err := Load(write(t, base+over)); err == nil || !strings.Contains(err.Error(), "collect: hourly") {
-		t.Fatalf("overrides: %v", err)
-	}
-	cfg, err = Load(write(t, strings.Replace(base, "format: wafv2", "format: wafv2, collect: hourly", 1)+over))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := len(cfg.Checks.WAFRuleShift.Rules); n != 0 {
-		t.Fatalf("checks: に漏れた: %d", n)
-	}
 }

@@ -12,7 +12,7 @@ import (
 // 設定の段で分かる idle (ADR 0118): 設定が空 (endpoint_abuse の endpoints) と、要る記録を出すソースが無い (http_access) を、
 // プロファイルごとにまとめて名前の順に返す。動くチェック (CloudTrail だけで動くもの) は入れない。
 func TestIdleChecks(t *testing.T) {
-	h := newHarness(t)
+	h := newHarnessWith(t, "", loginEndpoint) // sign-in の口は書く (書かなければ、理由は口が無いことになる。ADR 0153)
 	got := map[string]IdleCheck{}
 	for _, ic := range IdleChecks(h.cfg, checks.NewRegistry()) {
 		got[ic.Check] = ic
@@ -33,7 +33,7 @@ func TestIdleChecks(t *testing.T) {
 		}
 	}
 	// 要る記録を出すソースを足せば idle でなくなる
-	h2 := newHarnessWith(t, "  - id: app\n    kind: cloudwatch-logs\n    log_group: prod-nginx-access\n    format: nginx_access\n", "")
+	h2 := newHarnessWith(t, "  - id: app\n    kind: cloudwatch-logs\n    log_group: prod-nginx-access\n    format: nginx_access\n", loginEndpoint)
 	for _, ic := range IdleChecks(h2.cfg, checks.NewRegistry()) {
 		if ic.Check == "login_bruteforce" {
 			t.Fatalf("login_bruteforce has a source: %+v", ic)

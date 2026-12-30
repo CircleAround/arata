@@ -130,7 +130,7 @@ type Deps struct {
 	// Sleep は Insights のポーリングと、スロットル時の再試行の待ち。nil なら実時間で待つ。テストでは即時に返す関数を渡す。
 	Sleep  func(ctx context.Context, d time.Duration) error
 	Logger *slog.Logger
-	// Registry はチェック名と周期の一覧 (default-* の展開と CHECK_UNUSED)。評価はプロファイルの overrides を重ねて組み直す (Engine.registry)。
+	// Registry はチェック名と周期の一覧 (default-* の展開と CHECK_UNUSED)。評価は設定の値で組み直す (Engine.registry)。
 	Registry *checks.Registry
 	// User は approve の approved_by の既定。Git は approve --commit の git 実行。
 	User func() string
@@ -955,7 +955,7 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			// IP ごとの利用者の数 (ADR 0099 の 7 節)。user_multi_source の止める案の巻き添えの根拠
 			c.IPUsers = e.st
 			c.IPUsersRetentionDays = e.cfg.Retention.IPUserDaysDays()
-			// 日の値に残す窓を、チェックと同じ数え方で選ぶ (ADR 0104 の追記)。日の値は全プロファイルで共有するので、overrides でなく全体の checks: の値
+			// 日の値に残す窓を、チェックと同じ数え方で選ぶ (ADR 0104 の追記)。日の値は全プロファイルで共有するので、全体の checks: の値
 			c.MultiCount = checks.UserMultiSource{Config: e.cfg.Checks.UserMultiSource, Ranges: e.ranges}.Counter(e.al)
 			if e.cfg.MultiWindowsWanted() {
 				// 利用者ごとの 60 分の窓と IP (ADR 0129 の 3 節)。組織と国の判定を使う設定のときだけ、短い間だけ残す
@@ -1266,7 +1266,7 @@ func (q excludeSources) Events(ctx context.Context, from, to time.Time, f store.
 	return q.Query.Events(ctx, from, to, f)
 }
 
-// registry はプロファイルで効くパラメータ (checks: に overrides を重ねたもの) でチェックを組んだ Registry。
+// registry はプロファイルで効くパラメータ (checks: の値。周期ごとの上書きは無い。ADR 0153) でチェックを組んだ Registry。
 func (e *Engine) registry(profileName string) *checks.Registry {
 	r := checks.NewRegistryFor(e.cfg.ChecksFor(profileName))
 	r.SetAuditLogGroups(e.cfg.AuditLogGroups())

@@ -99,14 +99,6 @@ func TestClientMismatchInvalid(t *testing.T) {
 	}
 }
 
-// sources・families は集計条件 (クエリの形を決める)、min_count は判定だけ (overrides で変えられる)。
-func TestClientMismatchParams(t *testing.T) {
-	if !CollectionParams["sources"] || !CollectionParams["families"] || !CollectionParams["max_ip_lookups"] ||
-		!CollectionParams["exclude_waf_labels"] || !CollectionParams["exclude_waf_rules"] || CollectionParams["min_count"] || CollectionParams["baseline_days"] || CollectionParams["min_baseline_days"] {
-		t.Fatal("params")
-	}
-}
-
 // 本物のアプリの一覧は、JA4 の全体のほかに、a 部と b 部 (`<a>_<b>`)、b 部だけ (`*_<b>`) で書ける (ADR 0100 の追記)。
 func TestClientMismatchJA4Patterns(t *testing.T) {
 	checks := strings.Replace(mismatchChecks, "ja4: [t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb]", "ja4: ['*_aaaaaaaaaaaa', t13d1717h2_cccccccccccc, t13d1516h2_aaaaaaaaaaaa_bbbbbbbbbbbb]", 1)

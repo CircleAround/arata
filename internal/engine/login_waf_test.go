@@ -15,9 +15,9 @@ func TestLoginWAFRiskEndToEnd(t *testing.T) {
         regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?$'
       signup:
 `, 1) + wafSources
-	base := strings.ReplaceAll(activityProfiles, "user_inactive_access]", "user_inactive_access, login_waf_risk]") + `  signup_waf:
+	base := withEndpoints(strings.ReplaceAll(activityProfiles, "user_inactive_access]", "user_inactive_access, login_waf_risk]"), "  signup: [{ methods: [POST], paths: [/users] }]\n") + `  signup_waf:
     sources: [waf]
-    creation_paths: [/users]
+    endpoints: [signup]
 `
 	run := func(profiles string) (map[string]string, int, *RunResult) {
 		h := newHarnessWith(t, src, profiles)
@@ -49,12 +49,12 @@ func TestLoginWAFRiskEndToEnd(t *testing.T) {
 	if len(without) != 0 {
 		t.Fatalf("設定に無いのに出た: %v", without)
 	}
-	got, after, r := run(base + `  login_waf_risk:
-    login_paths: [/login]
+	got, after, r := run(withEndpoints(base, "  login: [{ methods: [POST], paths: [/login] }]\n  bank_account: [{ methods: [POST], paths: [/settings/bank_account] }]\n") + `  login_waf_risk:
+    endpoints: [login]
     labels: ["awswaf:managed:aws:atp:signal:credential_compromised"]
     account_update_severity: medium
     waf_paths:
-      account_change: [{ method: POST, path: /settings/bank_account }]
+      account_change: [bank_account]
 `)
 	if len(got) != 2 || got["user:70|2026-10-21"] != "high" || got["user:71|2026-10-21"] != "low" {
 		t.Fatalf("%v\n%+v", got, r.Report.Coverage)

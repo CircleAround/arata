@@ -1,0 +1,555 @@
+## app / dest_rows
+parse @message /\[(?<rl_request_id>[0-9a-f-]+)\]/
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]+)[^"]*" for (?<rl_ip>\S+))/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d+))/
+| parse @message /(?<rl_k2>No route matches)/
+| parse @message /(?<rl_kd>dest op=(?<rl_dest_op>[a-z_]+) h=(?<rl_dest_h>[0-9a-f]+))$/
+| fields concat(coalesce(rl_dest_op, ""), " ", coalesce(rl_dest_h, "")) as rl_dp
+| parse rl_dp /^(?<rl_v_dest>[a-z_]{1,32} [0-9a-f]{4})$/
+| fields bin(1m) as rl_bin
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as t, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, count(rl_kd) as rl_dest_lines, count(rl_v_dest) as rl_dests, latest(rl_v_dest) as rl_dest by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter rl_dest_lines > 0
+| parse rl_dest /^(?<dest_op>[a-z_]{1,32}) (?<dest_h>[0-9a-f]{4})$/
+| stats sum(rl_starts) as d_n by t, ip, dest_op, dest_h, rl_dest_lines, rl_dests
+| sort d_n desc
+| limit 10000
+
+## app / http_hits
+parse @message /\[(?<rl_request_id>[0-9a-f-]+)\]/
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]+)[^"]*" for (?<rl_ip>\S+))/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d+))/
+| parse @message /(?<rl_k2>No route matches)/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<rl_m_sign_in>\/login|\/users\/sign_in|\/signin)$/
+| parse rl_path /^(?<rl_m_probe>\/\.env)/
+| parse rl_path /^(?<rl_m_probe_ex>\/admin)/
+| parse rl_path /^(?<rl_m_rate_path>\/api)/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_sign_in) as sign_in, earliest(rl_m_probe) as probe, earliest(rl_m_probe_ex) as probe_ex, earliest(rl_m_rate_path) as rate_path by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter (method in ["POST"] and path in ["/login", "/users/sign_in", "/signin"] and status in [401, 403, 422]) or (status in [403, 404] and path like /^(\/\.env)/ and path not like /^(\/admin)/) or (status in [429] and path like /^(\/api)/)
+| stats sum(rl_starts) as http_hits by day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+## app / http_lines
+parse @message /\[(?<rl_request_id>[0-9a-f-]+)\]/
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]+)[^"]*" for (?<rl_ip>\S+))/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d+))/
+| parse @message /(?<rl_k2>No route matches)/
+| parse @message /(?<rl_ku>actor kind=(?<rl_user_kind>[a-z_]+) id=(?<rl_user_id>[0-9]+)(?: state=(?<rl_user_state>[a-z_]+))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user_state /^(?<rl_v_user_state>[a-z_]{1,32})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, ""), " ", coalesce(rl_v_user_state, rl_user_state, "-")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,32}|-))$/
+| parse @message /(?<rl_ka>auth result=(?<rl_auth_result>[a-z]+) kind=(?<rl_auth_kind>[a-z_]+) id=(?<rl_auth_id>[0-9]+)(?: via=(?<rl_auth_via>[a-z_]+))?)$/
+| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/
+| parse rl_auth_kind /^(?<rl_v_auth_kind>[a-z_]{1,32})$/
+| parse rl_auth_id /^(?<rl_v_auth_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_via /^(?<rl_v_auth_via>[a-z_]{1,32})$/
+| parse @message /(?<rl_ks>signup result=(?<rl_signup_result>[a-z]+) kind=(?<rl_signup_kind>[a-z_]+) id=(?<rl_signup_id>[0-9]+))$/
+| parse rl_signup_result /^(?<rl_v_signup_result>success)$/
+| parse rl_signup_kind /^(?<rl_v_signup_kind>[a-z_]{1,32})$/
+| parse rl_signup_id /^(?<rl_v_signup_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_signup_kind, ""), " ", coalesce(rl_v_signup_id, "")) as rl_sp
+| parse rl_sp /^(?<rl_v_signup>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_kt>trap result=(?<rl_trap_result>[a-z_]+) name=(?<rl_trap_name>[a-z0-9_-]+) kind=(?<rl_trap_kind>[a-z_]+) id=(?<rl_trap_id>[0-9]+))$/
+| parse rl_trap_result /^(?<rl_v_trap_result>[a-z_]{1,32})$/
+| parse rl_trap_name /^(?<rl_v_trap_name>[a-z0-9_-]{1,64})$/
+| parse rl_trap_kind /^(?<rl_v_trap_kind>[a-z_]{1,32})$/
+| parse rl_trap_id /^(?<rl_v_trap_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_trap_result, ""), " ", coalesce(rl_v_trap_name, ""), " ", coalesce(rl_v_trap_kind, ""), " ", coalesce(rl_v_trap_id, ""), " ", "-") as rl_tp
+| parse rl_tp /^(?<rl_v_trap>[a-z_]{1,32} [a-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,64}|-))$/
+| parse @message /(?<rl_kp>suspension action=(?<rl_susp_action>[a-z_]+) id=(?<rl_susp_id>[0-9]+) by=(?<rl_susp_by_kind>[a-z_]+):(?<rl_susp_by_id>[0-9]+))$/
+| fields concat(coalesce(rl_susp_action, ""), " ", coalesce(rl_susp_id, ""), " ", coalesce(rl_susp_by_kind, ""), " ", coalesce(rl_susp_by_id, "")) as rl_sx
+| parse rl_sx /^(?<rl_v_susp>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_lu>actor kind=)/
+| parse @message /(?<rl_la>auth result=)/
+| parse @message /(?<rl_ls>signup result=)/
+| parse @message /(?<rl_lt>trap result=)/
+| parse @message /(?<rl_lp>suspension action=)/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<rl_m_probe_path>\/\.env.*)/
+| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, earliest(rl_m_probe_path) as probe_path, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, latest(rl_v_user) as rl_user, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, count(rl_ks) as rl_signup_lines, count(rl_v_signup) as rl_signups, latest(rl_v_signup_result) as signup_result, count(rl_kt) as rl_trap_lines, count(rl_v_trap) as rl_traps, latest(rl_v_trap) as rl_trap, count(rl_kp) as rl_susp_lines, count(rl_v_susp) as rl_susps, latest(rl_v_susp) as rl_susp, min(@timestamp) as rl_susp_ts, count(rl_lu) as rl_user_loose, count(rl_la) as rl_auth_loose, count(rl_ls) as rl_signup_loose, count(rl_lt) as rl_trap_loose, count(rl_lp) as rl_susp_loose by rl_request_id
+| parse rl_trap /^(?<trap_result>[a-z_]{1,32}) (?<trap_name>[a-z0-9_-]{1,64}) (?<trap_kind>[a-z_]{1,32}) (?<trap_id>[A-Za-z0-9_-]{1,64}) (?<trap_reason>[a-z_]{1,64}|-)$/
+| parse rl_susp /^(?<susp_action>[a-z_]{1,32}) (?<susp_id>[A-Za-z0-9_-]{1,64}) (?<susp_by_kind>[a-z_]{1,32}) (?<susp_by_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64}) (?<rl_user_st>[a-z_]{1,32}|-)$/
+| parse rl_user_st /^(?<user_state>[a-z_]{1,5}|[a-z_]{7,32}|[b-z_][a-z_]{5}|a[abd-z_][a-z_]{4}|ac[a-su-z_][a-z_]{3}|act[a-hj-z_][a-z_]{2}|acti[a-uw-z_][a-z_]|activ[a-df-z_])$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2, sum(rl_user_lines) as rl_kind_user, sum(rl_auth_lines) as rl_kind_auth, sum(rl_signup_lines) as rl_kind_signup, sum(rl_trap_lines) as rl_kind_trap, sum(rl_susp_lines) as rl_kind_susp, min(rl_susp_ts) as rl_susp_t0, max(rl_susp_ts) as rl_susp_t1, sum(rl_user_loose) as rl_kind_user_loose, sum(rl_auth_loose) as rl_kind_auth_loose, sum(rl_signup_loose) as rl_kind_signup_loose, sum(rl_trap_loose) as rl_kind_trap_loose, sum(rl_susp_loose) as rl_kind_susp_loose by day, status, probe_path, user_kind, rl_users, rl_user_lines, user_state, auth_result, auth_via, rl_auth_lines, signup_result, rl_signups, rl_signup_lines, trap_result, trap_name, trap_kind, trap_reason, rl_traps, rl_trap_lines, susp_action, susp_by_kind, susp_id, susp_by_id, rl_susps, rl_susp_lines, rl_starts
+| sort lines_total desc
+| limit 10000
+
+## app / ip_users
+parse @message /\[(?<rl_request_id>[0-9a-f-]+)\]/
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]+)[^"]*" for (?<rl_ip>\S+))/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d+))/
+| parse @message /(?<rl_k2>No route matches)/
+| parse @message /(?<rl_ku>actor kind=(?<rl_user_kind>[a-z_]+) id=(?<rl_user_id>[0-9]+)(?: state=(?<rl_user_state>[a-z_]+))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user_state /^(?<rl_v_user_state>[a-z_]{1,32})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, ""), " ", coalesce(rl_v_user_state, rl_user_state, "-")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,32}|-))$/
+| parse @message /(?<rl_ka>auth result=(?<rl_auth_result>[a-z]+) kind=(?<rl_auth_kind>[a-z_]+) id=(?<rl_auth_id>[0-9]+)(?: via=(?<rl_auth_via>[a-z_]+))?)$/
+| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/
+| parse rl_auth_kind /^(?<rl_v_auth_kind>[a-z_]{1,32})$/
+| parse rl_auth_id /^(?<rl_v_auth_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_via /^(?<rl_v_auth_via>[a-z_]{1,32})$/
+| parse @message /(?<rl_ks>signup result=(?<rl_signup_result>[a-z]+) kind=(?<rl_signup_kind>[a-z_]+) id=(?<rl_signup_id>[0-9]+))$/
+| parse rl_signup_result /^(?<rl_v_signup_result>success)$/
+| parse rl_signup_kind /^(?<rl_v_signup_kind>[a-z_]{1,32})$/
+| parse rl_signup_id /^(?<rl_v_signup_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_signup_kind, ""), " ", coalesce(rl_v_signup_id, "")) as rl_sp
+| parse rl_sp /^(?<rl_v_signup>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_kt>trap result=(?<rl_trap_result>[a-z_]+) name=(?<rl_trap_name>[a-z0-9_-]+) kind=(?<rl_trap_kind>[a-z_]+) id=(?<rl_trap_id>[0-9]+))$/
+| parse rl_trap_result /^(?<rl_v_trap_result>[a-z_]{1,32})$/
+| parse rl_trap_name /^(?<rl_v_trap_name>[a-z0-9_-]{1,64})$/
+| parse rl_trap_kind /^(?<rl_v_trap_kind>[a-z_]{1,32})$/
+| parse rl_trap_id /^(?<rl_v_trap_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_trap_result, ""), " ", coalesce(rl_v_trap_name, ""), " ", coalesce(rl_v_trap_kind, ""), " ", coalesce(rl_v_trap_id, ""), " ", "-") as rl_tp
+| parse rl_tp /^(?<rl_v_trap>[a-z_]{1,32} [a-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,64}|-))$/
+| parse @message /(?<rl_kp>suspension action=(?<rl_susp_action>[a-z_]+) id=(?<rl_susp_id>[0-9]+) by=(?<rl_susp_by_kind>[a-z_]+):(?<rl_susp_by_id>[0-9]+))$/
+| fields concat(coalesce(rl_susp_action, ""), " ", coalesce(rl_susp_id, ""), " ", coalesce(rl_susp_by_kind, ""), " ", coalesce(rl_susp_by_id, "")) as rl_sx
+| parse rl_sx /^(?<rl_v_susp>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields bin(1d) as rl_bin
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, latest(rl_v_user) as rl_user, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, count(rl_ks) as rl_signup_lines, count(rl_v_signup) as rl_signups, latest(rl_v_signup_result) as signup_result, count(rl_kt) as rl_trap_lines, count(rl_v_trap) as rl_traps, latest(rl_v_trap) as rl_trap, count(rl_kp) as rl_susp_lines, count(rl_v_susp) as rl_susps, latest(rl_v_susp) as rl_susp by rl_request_id
+| parse rl_trap /^(?<trap_result>[a-z_]{1,32}) (?<trap_name>[a-z0-9_-]{1,64}) (?<trap_kind>[a-z_]{1,32}) (?<trap_id>[A-Za-z0-9_-]{1,64}) (?<trap_reason>[a-z_]{1,64}|-)$/
+| parse rl_susp /^(?<susp_action>[a-z_]{1,32}) (?<susp_id>[A-Za-z0-9_-]{1,64}) (?<susp_by_kind>[a-z_]{1,32}) (?<susp_by_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64}) (?<rl_user_st>[a-z_]{1,32}|-)$/
+| parse rl_user_st /^(?<user_state>[a-z_]{1,5}|[a-z_]{7,32}|[b-z_][a-z_]{5}|a[abd-z_][a-z_]{4}|ac[a-su-z_][a-z_]{3}|act[a-hj-z_][a-z_]{2}|acti[a-uw-z_][a-z_]|activ[a-df-z_])$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter ispresent(user_id)
+| filter ispresent(user_kind)
+| filter not ispresent(user_state)
+| filter ispresent(ip)
+| stats count(*) as u_n by day, ip, user_kind, user_id
+| stats count(*) as ip_users by day, ip
+| sort ip_users desc
+| limit 10000
+
+## app / log_hygiene
+fields (@message like /"(address)"\s*(=>|:)\s*"[^"\[]/) as f_unfiltered_param, (@message like /"address"\s*(=>|:)\s*"[^"\[]/) as f_param_0, (@message like /[?&](reset_password_token)=[^&#\s"\[]/) as f_url_param, (@message like /[?&]reset_password_token=[^&#\s"\[]/) as f_urlp_0
+| stats count(*) as n_lines, sum(f_unfiltered_param) as n_unfiltered_param, sum(f_param_0) as n_param_0, sum(f_url_param) as n_url_param, sum(f_urlp_0) as n_urlp_0
+
+## app / reset_flow
+parse @message /\[(?<rl_request_id>[0-9a-f-]+)\]/
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]+)[^"]*" for (?<rl_ip>\S+))/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d+))/
+| parse @message /(?<rl_k2>No route matches)/
+| fields bin(1m) as rl_bin
+| parse rl_path /^(?<rl_m_rf0_0>\/)password\/?(?<rl_m_rf0_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_rf1_0>\/)password\/edit\/?(?<rl_m_rf1_0_g1>[?#].*)?$/
+| parse rl_path /^(?<rl_m_rf2_0>\/)password(?:\.[^\/.?#]+)?\/?(?<rl_m_rf2_0_g1>[?#].*)?$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as t, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_rf0_0) as rf0_0, earliest(rl_m_rf1_0) as rf1_0, earliest(rl_m_rf2_0) as rf2_0 by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| fields concat(coalesce(method, ""), " ", coalesce(rf0_0, "-")) as rf_s0
+| parse rf_s0 /^(?<rf_request>(?:POST \/))$/
+| fields concat(coalesce(method, ""), " ", coalesce(rf1_0, "-")) as rf_s1
+| parse rf_s1 /^(?<rf_link>(?:GET \/))$/
+| fields concat(coalesce(method, ""), " ", coalesce(rf2_0, "-")) as rf_s2
+| parse rf_s2 /^(?<rf_update>(?:(?:PATCH|PUT) \/))$/
+| fields coalesce(rf_request, rf_link, rf_update) as rf_any
+| filter ispresent(rf_any)
+| stats count(rf_request) as rf_n_request, count(rf_link) as rf_n_link, count(rf_update) as rf_n_update by t, ip
+| limit 10000
+
+## app / signup_paths
+parse @message /\[(?<rl_request_id>[0-9a-f-]+)\]/
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]+)[^"]*" for (?<rl_ip>\S+))/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d+))/
+| parse @message /(?<rl_k2>No route matches)/
+| fields bin(1m) as rl_bin
+| parse rl_path /^(?<rl_m_ed0>\/)login\/?(?<rl_m_ed0_g1>[?#].*)?$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as t, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(rl_m_ed0) as ed0 by rl_request_id
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter status in [401, 403, 500, 503] and (((path like /^\/login\/?([?#].*)?$/) and method in ["POST"]))
+| parse status /^(?<d_m>4)/
+| stats sum(rl_starts) as signup_hits, count(d_m) as d_mark by t, ip, status, method, ed0
+| fields coalesce(d_mark, 0) * 1000000 + signup_hits as rk
+| sort rk desc
+| limit 10000
+
+## app / user_activity
+parse @message /\[(?<rl_request_id>[0-9a-f-]+)\]/
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]+)[^"]*" for (?<rl_ip>\S+))/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d+))/
+| parse @message /(?<rl_k2>No route matches)/
+| parse @message /(?<rl_ku>actor kind=(?<rl_user_kind>[a-z_]+) id=(?<rl_user_id>[0-9]+)(?: state=(?<rl_user_state>[a-z_]+))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user_state /^(?<rl_v_user_state>[a-z_]{1,32})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, ""), " ", coalesce(rl_v_user_state, rl_user_state, "-")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,32}|-))$/
+| parse @message /(?<rl_ka>auth result=(?<rl_auth_result>[a-z]+) kind=(?<rl_auth_kind>[a-z_]+) id=(?<rl_auth_id>[0-9]+)(?: via=(?<rl_auth_via>[a-z_]+))?)$/
+| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/
+| parse rl_auth_kind /^(?<rl_v_auth_kind>[a-z_]{1,32})$/
+| parse rl_auth_id /^(?<rl_v_auth_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_via /^(?<rl_v_auth_via>[a-z_]{1,32})$/
+| parse @message /(?<rl_ks>signup result=(?<rl_signup_result>[a-z]+) kind=(?<rl_signup_kind>[a-z_]+) id=(?<rl_signup_id>[0-9]+))$/
+| parse rl_signup_kind /^(?<rl_v_signup_kind>[a-z_]{1,32})$/
+| parse rl_signup_id /^(?<rl_v_signup_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_signup_kind, ""), " ", coalesce(rl_v_signup_id, "")) as rl_sp
+| parse rl_sp /^(?<rl_v_signup>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_kt>trap result=(?<rl_trap_result>[a-z_]+) name=(?<rl_trap_name>[a-z0-9_-]+) kind=(?<rl_trap_kind>[a-z_]+) id=(?<rl_trap_id>[0-9]+))$/
+| parse rl_trap_result /^(?<rl_v_trap_result>[a-z_]{1,32})$/
+| parse rl_trap_name /^(?<rl_v_trap_name>[a-z0-9_-]{1,64})$/
+| parse rl_trap_kind /^(?<rl_v_trap_kind>[a-z_]{1,32})$/
+| parse rl_trap_id /^(?<rl_v_trap_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_trap_result, ""), " ", coalesce(rl_v_trap_name, ""), " ", coalesce(rl_v_trap_kind, ""), " ", coalesce(rl_v_trap_id, ""), " ", "-") as rl_tp
+| parse rl_tp /^(?<rl_v_trap>[a-z_]{1,32} [a-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,64}|-))$/
+| parse @message /(?<rl_kp>suspension action=(?<rl_susp_action>[a-z_]+) id=(?<rl_susp_id>[0-9]+) by=(?<rl_susp_by_kind>[a-z_]+):(?<rl_susp_by_id>[0-9]+))$/
+| fields concat(coalesce(rl_susp_action, ""), " ", coalesce(rl_susp_id, ""), " ", coalesce(rl_susp_by_kind, ""), " ", coalesce(rl_susp_by_id, "")) as rl_sx
+| parse rl_sx /^(?<rl_v_susp>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields bin(1h) as rl_bin
+| parse rl_path /^(?<a_p>[^?#]*)/
+| parse a_p /^(?<mix0>\/)help\/?$/
+| parse a_p /^(?<mix1>\/)messages\/?$/
+| parse a_p /^(?<mix2>\/)email\/?$/
+| parse a_p /^(?<mix3>\/)settings\/password\/?$/
+| parse a_p /^(?<mix4>\/)links\/?$/
+| parse a_p /^(?<mix5>\/)account\/?$/
+| parse a_p /^(?<mix6>\/)account\/payout\/?$/
+| parse a_p /^(?<mix7>\/)account\/close\/?$/
+| filter ispresent(rl_request_id)
+| stats min(rl_bin) as t, min(@timestamp) as rl_first, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(mix0) as ix0, earliest(mix1) as ix1, earliest(mix2) as ix2, earliest(mix3) as ix3, earliest(mix4) as ix4, earliest(mix5) as ix5, earliest(mix6) as ix6, earliest(mix7) as ix7, latest(rl_v_user) as rl_user, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_trap) as rl_trap, count(rl_kp) as rl_susp_lines, latest(rl_v_susp) as rl_susp, latest(rl_v_signup) as rl_signup by rl_request_id
+| parse rl_trap /^(?<trap_result>[a-z_]{1,32}) (?<trap_name>[a-z0-9_-]{1,64}) (?<trap_kind>[a-z_]{1,32}) (?<trap_id>[A-Za-z0-9_-]{1,64}) (?<trap_reason>[a-z_]{1,64}|-)$/
+| parse rl_susp /^(?<susp_action>[a-z_]{1,32}) (?<susp_id>[A-Za-z0-9_-]{1,64}) (?<susp_by_kind>[a-z_]{1,32}) (?<susp_by_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64}) (?<rl_user_st>[a-z_]{1,32}|-)$/
+| parse rl_user_st /^(?<user_state>[a-z_]{1,5}|[a-z_]{7,32}|[b-z_][a-z_]{5}|a[abd-z_][a-z_]{4}|ac[a-su-z_][a-z_]{3}|act[a-hj-z_][a-z_]{2}|acti[a-uw-z_][a-z_]|activ[a-df-z_])$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| fields concat(coalesce(auth_result, ""), " ", coalesce(auth_via, ""), " ", coalesce(auth_kind, ""), " ", coalesce(auth_id, "")) as a_au
+| parse a_au /^success (?<a_avia>[a-z_]{1,32})? (?<a_akind>[a-z_]{1,32}) (?<a_aid>[A-Za-z0-9_-]{1,64})$/
+| parse a_au /^failure [a-z_]* (?<a_fid>\S+ (?:\S{1,3}|\S{5,}|[^n]\S{3}|n[^o]\S\S|no[^n]\S|non[^e]))$/
+| parse rl_signup /^(?<a_skind>[a-z_]{1,32}) (?<a_sid>[A-Za-z0-9_-]{1,64})$/
+| parse user_id /^(?<a_uw>1001|1002)$/
+| fields coalesce(user_id, a_aid, a_fid, a_sid, trap_name) as a_any
+| filter ispresent(a_any)
+| fields coalesce(user_state, a_sid, trap_name, a_aid, a_uw) as a_m
+| parse path /^(?<a_rj>\/)unauthenticated\/?(?:[?#].*)?$/
+| fields concat(method, " ", status, coalesce(a_rj, "")) as a_ms
+| parse a_ms /^(?:(?:GET|HEAD) 3\d\d|\S+ (?<a_pr>3\d\d)|\S+ (?<a_ok>2\d\d)\/?)$/
+| fields coalesce(ix0, "-") as a_xf
+| fields concat(coalesce(a_ok, a_pr, "-"), " ", coalesce(method, ""), " ", coalesce(user_state, ""), " ", a_xf) as a_xs
+| parse a_xs /^(?<a_ex>\d\d\d) (?:GET (?:suspended) \/)$/
+| parse a_ms /^(?:POST|PUT|PATCH|DELETE) (?<a_w>3\d\d|2\d\d\/?)$/
+| fields concat(coalesce(a_ok, a_pr, "-"), " ", coalesce(method, "")) as a_pm
+| fields concat(a_pm, " ", coalesce(ix1, "-")) as a_s0
+| parse a_s0 /^(?<a_c0>\d\d\d) (?:POST \/)$/
+| fields concat(a_pm, " ", coalesce(ix2, "-")) as a_s1
+| parse a_s1 /^(?<a_c1>\d\d\d) (?:PUT \/)$/
+| fields concat(a_pm, " ", coalesce(ix3, "-")) as a_s2
+| parse a_s2 /^(?<a_c2>\d\d\d) (?:PUT \/)$/
+| fields concat(a_pm, " ", coalesce(ix4, "-")) as a_s3
+| parse a_s3 /^(?<a_c3>\d\d\d) (?:POST \/)$/
+| fields concat(a_pm, " ", coalesce(ix5, "-")) as a_s4
+| parse a_s4 /^(?<a_c4>\d\d\d) (?:PUT \/)$/
+| fields concat(a_pm, " ", coalesce(ix6, "-")) as a_s5
+| parse a_s5 /^(?<a_c5>\d\d\d) (?:PUT \/)$/
+| fields concat(a_pm, " ", coalesce(ix7, "-")) as a_s6
+| parse a_s6 /^(?<a_c6>\d\d\d) (?:POST \/)$/
+| fields concat(method, " ", path) as a_mp
+| parse a_mp /^(?<a_wr>(?:POST|PUT|PATCH|DELETE) [^?#]*)/
+| fields replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(a_wr,"0",""),"1",""),"2",""),"3",""),"4",""),"5",""),"6",""),"7",""),"8",""),"9","") as a_wk
+| parse status /^(?:(?<a_4>4)|(?<a_5>5))/
+| stats count(*) as a_n, count(a_m) as a_mark, min(rl_first) as a_t, max(rl_first) as a_t2, count(a_fid) as a_n_f, sum(rl_susp_lines) as a_susp_lines, count(a_ok) as a_n_ok, count(a_pr) as a_n_pr, count(a_ex) as a_n_ex, count(a_w) as a_n_w, count(a_c0) as a_n_outbound, count(a_c1) as a_n_email_change, count(a_c2) as a_n_password_change, count(a_c3) as a_n_link_change, count(a_c4) as a_n_account_update, count(a_c5) as a_n_payout_change, count(a_c6) as a_n_account_close, count_distinct(a_wr) as a_nd, count(a_4) as a_n4, count(a_5) as a_n5 by t, ip, user_kind, user_id, user_state, a_akind, a_aid, a_avia, a_fid, a_skind, a_sid, trap_result, trap_name, trap_kind, trap_id, trap_reason, susp_action, susp_by_kind, a_wk
+| fields coalesce(a_mark, 0) * 1000000 + coalesce(a_n_f, 0) as a_rk
+| sort a_rk desc
+| limit 10000
+
+## app / user_ids
+parse @message /\[(?<rl_request_id>[0-9a-f-]+)\]/
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]+)[^"]*" for (?<rl_ip>\S+))/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d+))/
+| parse @message /(?<rl_k2>No route matches)/
+| parse @message /(?<rl_ku>actor kind=(?<rl_user_kind>[a-z_]+) id=(?<rl_user_id>[0-9]+)(?: state=(?<rl_user_state>[a-z_]+))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user_state /^(?<rl_v_user_state>[a-z_]{1,32})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, ""), " ", coalesce(rl_v_user_state, rl_user_state, "-")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,32}|-))$/
+| parse @message /(?<rl_ka>auth result=(?<rl_auth_result>[a-z]+) kind=(?<rl_auth_kind>[a-z_]+) id=(?<rl_auth_id>[0-9]+)(?: via=(?<rl_auth_via>[a-z_]+))?)$/
+| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/
+| parse rl_auth_kind /^(?<rl_v_auth_kind>[a-z_]{1,32})$/
+| parse rl_auth_id /^(?<rl_v_auth_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_via /^(?<rl_v_auth_via>[a-z_]{1,32})$/
+| parse @message /(?<rl_ks>signup result=(?<rl_signup_result>[a-z]+) kind=(?<rl_signup_kind>[a-z_]+) id=(?<rl_signup_id>[0-9]+))$/
+| parse rl_signup_result /^(?<rl_v_signup_result>success)$/
+| parse rl_signup_kind /^(?<rl_v_signup_kind>[a-z_]{1,32})$/
+| parse rl_signup_id /^(?<rl_v_signup_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_signup_kind, ""), " ", coalesce(rl_v_signup_id, "")) as rl_sp
+| parse rl_sp /^(?<rl_v_signup>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_kt>trap result=(?<rl_trap_result>[a-z_]+) name=(?<rl_trap_name>[a-z0-9_-]+) kind=(?<rl_trap_kind>[a-z_]+) id=(?<rl_trap_id>[0-9]+))$/
+| parse rl_trap_result /^(?<rl_v_trap_result>[a-z_]{1,32})$/
+| parse rl_trap_name /^(?<rl_v_trap_name>[a-z0-9_-]{1,64})$/
+| parse rl_trap_kind /^(?<rl_v_trap_kind>[a-z_]{1,32})$/
+| parse rl_trap_id /^(?<rl_v_trap_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_trap_result, ""), " ", coalesce(rl_v_trap_name, ""), " ", coalesce(rl_v_trap_kind, ""), " ", coalesce(rl_v_trap_id, ""), " ", "-") as rl_tp
+| parse rl_tp /^(?<rl_v_trap>[a-z_]{1,32} [a-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,64}|-))$/
+| parse @message /(?<rl_kp>suspension action=(?<rl_susp_action>[a-z_]+) id=(?<rl_susp_id>[0-9]+) by=(?<rl_susp_by_kind>[a-z_]+):(?<rl_susp_by_id>[0-9]+))$/
+| fields concat(coalesce(rl_susp_action, ""), " ", coalesce(rl_susp_id, ""), " ", coalesce(rl_susp_by_kind, ""), " ", coalesce(rl_susp_by_id, "")) as rl_sx
+| parse rl_sx /^(?<rl_v_susp>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<pi_b>[^?#]*?)(?:\.(?:json))?(?:[?#][\s\S]*)?$/
+| parse pi_b /^(?:(?<pi_t0>\/users(?<pi_t0_0>\/[^\/]+)\/profile)|(?<pi_r>\/[^?#]*))$/
+| parse pi_r /^(?<pi_s0>\/[^\/]*)?(?<pi_s1>\/[^\/]*)?(?<pi_s2>\/[^\/]*)?(?<pi_s3>\/[^\/]*)?(?<pi_s4>\/[^\/]*)?(?<pi_s5>\/[^\/]*)?(?<pi_s6>\/[^\/]*)?(?<pi_s7>\/[^\/]*)?(?<pi_more>\/[^?#]*)?$/
+| parse pi_s0 /^(?:(?<pi_d0>\/(?:[0-9]{1,20}))|(?<pi_l0>\/[^\/]*))$/
+| parse pi_s1 /^(?:(?<pi_d1>\/(?:[0-9]{1,20}))|(?<pi_l1>\/[^\/]*))$/
+| parse pi_s2 /^(?:(?<pi_d2>\/(?:[0-9]{1,20}))|(?<pi_l2>\/[^\/]*))$/
+| parse pi_s3 /^(?:(?<pi_d3>\/(?:[0-9]{1,20}))|(?<pi_l3>\/[^\/]*))$/
+| parse pi_s4 /^(?:(?<pi_d4>\/(?:[0-9]{1,20}))|(?<pi_l4>\/[^\/]*))$/
+| parse pi_s5 /^(?:(?<pi_d5>\/(?:[0-9]{1,20}))|(?<pi_l5>\/[^\/]*))$/
+| parse pi_s6 /^(?:(?<pi_d6>\/(?:[0-9]{1,20}))|(?<pi_l6>\/[^\/]*))$/
+| parse pi_s7 /^(?:(?<pi_d7>\/(?:[0-9]{1,20}))|(?<pi_l7>\/[^\/]*))$/
+| fields coalesce(pi_l0, if(ispresent(pi_d0), "/?id", "")) as pi_g0, coalesce(pi_l1, if(ispresent(pi_d1), "/?id", "")) as pi_g1, coalesce(pi_l2, if(ispresent(pi_d2), "/?id", "")) as pi_g2, coalesce(pi_l3, if(ispresent(pi_d3), "/?id", "")) as pi_g3, coalesce(pi_l4, if(ispresent(pi_d4), "/?id", "")) as pi_g4, coalesce(pi_l5, if(ispresent(pi_d5), "/?id", "")) as pi_g5, coalesce(pi_l6, if(ispresent(pi_d6), "/?id", "")) as pi_g6, coalesce(pi_l7, if(ispresent(pi_d7), "/?id", "")) as pi_g7
+| fields concat(if(ispresent(pi_t0), "/users/?id/profile", ""), pi_g0, pi_g1, pi_g2, pi_g3, pi_g4, pi_g5, pi_g6, pi_g7, if(ispresent(pi_more), "/?more", "")) as pi_tpl0, concat(coalesce(pi_t0_0, ""), coalesce(pi_d0, ""), coalesce(pi_d1, ""), coalesce(pi_d2, ""), coalesce(pi_d3, ""), coalesce(pi_d4, ""), coalesce(pi_d5, ""), coalesce(pi_d6, ""), coalesce(pi_d7, "")) as pi_id0
+| parse pi_tpl0 /^(?<pi_tpl>\/[\s\S]*)$/
+| parse pi_id0 /^(?<pi_id>\/[\s\S]*)$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(pi_tpl) as tpl, earliest(pi_id) as tid, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, latest(rl_v_user) as rl_user, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, count(rl_ks) as rl_signup_lines, count(rl_v_signup) as rl_signups, latest(rl_v_signup_result) as signup_result, count(rl_kt) as rl_trap_lines, count(rl_v_trap) as rl_traps, latest(rl_v_trap) as rl_trap, count(rl_kp) as rl_susp_lines, count(rl_v_susp) as rl_susps, latest(rl_v_susp) as rl_susp by rl_request_id
+| parse rl_trap /^(?<trap_result>[a-z_]{1,32}) (?<trap_name>[a-z0-9_-]{1,64}) (?<trap_kind>[a-z_]{1,32}) (?<trap_id>[A-Za-z0-9_-]{1,64}) (?<trap_reason>[a-z_]{1,64}|-)$/
+| parse rl_susp /^(?<susp_action>[a-z_]{1,32}) (?<susp_id>[A-Za-z0-9_-]{1,64}) (?<susp_by_kind>[a-z_]{1,32}) (?<susp_by_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64}) (?<rl_user_st>[a-z_]{1,32}|-)$/
+| parse rl_user_st /^(?<user_state>[a-z_]{1,5}|[a-z_]{7,32}|[b-z_][a-z_]{5}|a[abd-z_][a-z_]{4}|ac[a-su-z_][a-z_]{3}|act[a-hj-z_][a-z_]{2}|acti[a-uw-z_][a-z_]|activ[a-df-z_])$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter ispresent(user_id)
+| filter ispresent(user_kind)
+| filter not ispresent(user_state)
+| filter ispresent(tid)
+| fields concat(coalesce(method, ""), " ", coalesce(status, "")) as u_ms
+| parse u_ms /^[^ ]* (?<u_ok>200)$/
+| parse u_ms /^(?<u_dm>[^ ]* (?:401|403|404))$/
+| parse u_dm / (?<u_dn>[0-9]{3})$/
+| parse u_ms /^(?:(?<u_m0>GET)|(?<u_m1>HEAD)|(?<u_m2>POST)|(?<u_m3>PUT)|(?<u_m4>PATCH)|(?<u_m5>DELETE)) /
+| stats count(*) as u_n, max(u_ok) as u_iok, max(u_dn) as u_idn, count(u_m0) as u_c0, count(u_m1) as u_c1, count(u_m2) as u_c2, count(u_m3) as u_c3, count(u_m4) as u_c4, count(u_m5) as u_c5 by day, user_kind, user_id, tpl, tid
+| stats count(*) as user_ids, count(u_iok) as user_ids_ok, count(u_idn) as user_ids_denied, sum(u_n) as u_rq, sum(u_c0) as u_s0, sum(u_c1) as u_s1, sum(u_c2) as u_s2, sum(u_c3) as u_s3, sum(u_c4) as u_s4, sum(u_c5) as u_s5 by day, user_kind, user_id, tpl
+| sort user_ids desc
+| limit 10000
+
+## app / user_summary
+parse @message /\[(?<rl_request_id>[0-9a-f-]+)\]/
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]+)[^"]*" for (?<rl_ip>\S+))/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d+))/
+| parse @message /(?<rl_k2>No route matches)/
+| parse @message /(?<rl_ku>actor kind=(?<rl_user_kind>[a-z_]+) id=(?<rl_user_id>[0-9]+)(?: state=(?<rl_user_state>[a-z_]+))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user_state /^(?<rl_v_user_state>[a-z_]{1,32})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, ""), " ", coalesce(rl_v_user_state, rl_user_state, "-")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,32}|-))$/
+| parse @message /(?<rl_ka>auth result=(?<rl_auth_result>[a-z]+) kind=(?<rl_auth_kind>[a-z_]+) id=(?<rl_auth_id>[0-9]+)(?: via=(?<rl_auth_via>[a-z_]+))?)$/
+| parse rl_auth_result /^(?<rl_v_auth_result>success|failure|impersonate)$/
+| parse rl_auth_kind /^(?<rl_v_auth_kind>[a-z_]{1,32})$/
+| parse rl_auth_id /^(?<rl_v_auth_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_auth_via /^(?<rl_v_auth_via>[a-z_]{1,32})$/
+| parse @message /(?<rl_ks>signup result=(?<rl_signup_result>[a-z]+) kind=(?<rl_signup_kind>[a-z_]+) id=(?<rl_signup_id>[0-9]+))$/
+| parse rl_signup_result /^(?<rl_v_signup_result>success)$/
+| parse rl_signup_kind /^(?<rl_v_signup_kind>[a-z_]{1,32})$/
+| parse rl_signup_id /^(?<rl_v_signup_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_signup_kind, ""), " ", coalesce(rl_v_signup_id, "")) as rl_sp
+| parse rl_sp /^(?<rl_v_signup>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| parse @message /(?<rl_kt>trap result=(?<rl_trap_result>[a-z_]+) name=(?<rl_trap_name>[a-z0-9_-]+) kind=(?<rl_trap_kind>[a-z_]+) id=(?<rl_trap_id>[0-9]+))$/
+| parse rl_trap_result /^(?<rl_v_trap_result>[a-z_]{1,32})$/
+| parse rl_trap_name /^(?<rl_v_trap_name>[a-z0-9_-]{1,64})$/
+| parse rl_trap_kind /^(?<rl_v_trap_kind>[a-z_]{1,32})$/
+| parse rl_trap_id /^(?<rl_v_trap_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_trap_result, ""), " ", coalesce(rl_v_trap_name, ""), " ", coalesce(rl_v_trap_kind, ""), " ", coalesce(rl_v_trap_id, ""), " ", "-") as rl_tp
+| parse rl_tp /^(?<rl_v_trap>[a-z_]{1,32} [a-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64} (?:[a-z_]{1,64}|-))$/
+| parse @message /(?<rl_kp>suspension action=(?<rl_susp_action>[a-z_]+) id=(?<rl_susp_id>[0-9]+) by=(?<rl_susp_by_kind>[a-z_]+):(?<rl_susp_by_id>[0-9]+))$/
+| fields concat(coalesce(rl_susp_action, ""), " ", coalesce(rl_susp_id, ""), " ", coalesce(rl_susp_by_kind, ""), " ", coalesce(rl_susp_by_id, "")) as rl_sx
+| parse rl_sx /^(?<rl_v_susp>[a-z_]{1,32} [A-Za-z0-9_-]{1,64} [a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<pi_b>[^?#]*?)(?:\.(?:json))?(?:[?#][\s\S]*)?$/
+| parse pi_b /^(?:(?<pi_t0>\/users(?<pi_t0_0>\/[^\/]+)\/profile)|(?<pi_r>\/[^?#]*))$/
+| parse pi_r /^(?<pi_s0>\/[^\/]*)?(?<pi_s1>\/[^\/]*)?(?<pi_s2>\/[^\/]*)?(?<pi_s3>\/[^\/]*)?(?<pi_s4>\/[^\/]*)?(?<pi_s5>\/[^\/]*)?(?<pi_s6>\/[^\/]*)?(?<pi_s7>\/[^\/]*)?(?<pi_more>\/[^?#]*)?$/
+| parse pi_s0 /^(?:(?<pi_d0>\/(?:[0-9]{1,20}))|(?<pi_l0>\/[^\/]*))$/
+| parse pi_s1 /^(?:(?<pi_d1>\/(?:[0-9]{1,20}))|(?<pi_l1>\/[^\/]*))$/
+| parse pi_s2 /^(?:(?<pi_d2>\/(?:[0-9]{1,20}))|(?<pi_l2>\/[^\/]*))$/
+| parse pi_s3 /^(?:(?<pi_d3>\/(?:[0-9]{1,20}))|(?<pi_l3>\/[^\/]*))$/
+| parse pi_s4 /^(?:(?<pi_d4>\/(?:[0-9]{1,20}))|(?<pi_l4>\/[^\/]*))$/
+| parse pi_s5 /^(?:(?<pi_d5>\/(?:[0-9]{1,20}))|(?<pi_l5>\/[^\/]*))$/
+| parse pi_s6 /^(?:(?<pi_d6>\/(?:[0-9]{1,20}))|(?<pi_l6>\/[^\/]*))$/
+| parse pi_s7 /^(?:(?<pi_d7>\/(?:[0-9]{1,20}))|(?<pi_l7>\/[^\/]*))$/
+| fields coalesce(pi_l0, if(ispresent(pi_d0), "/?id", "")) as pi_g0, coalesce(pi_l1, if(ispresent(pi_d1), "/?id", "")) as pi_g1, coalesce(pi_l2, if(ispresent(pi_d2), "/?id", "")) as pi_g2, coalesce(pi_l3, if(ispresent(pi_d3), "/?id", "")) as pi_g3, coalesce(pi_l4, if(ispresent(pi_d4), "/?id", "")) as pi_g4, coalesce(pi_l5, if(ispresent(pi_d5), "/?id", "")) as pi_g5, coalesce(pi_l6, if(ispresent(pi_d6), "/?id", "")) as pi_g6, coalesce(pi_l7, if(ispresent(pi_d7), "/?id", "")) as pi_g7
+| fields concat(if(ispresent(pi_t0), "/users/?id/profile", ""), pi_g0, pi_g1, pi_g2, pi_g3, pi_g4, pi_g5, pi_g6, pi_g7, if(ispresent(pi_more), "/?more", "")) as pi_tpl0, concat(coalesce(pi_t0_0, ""), coalesce(pi_d0, ""), coalesce(pi_d1, ""), coalesce(pi_d2, ""), coalesce(pi_d3, ""), coalesce(pi_d4, ""), coalesce(pi_d5, ""), coalesce(pi_d6, ""), coalesce(pi_d7, "")) as pi_id0
+| parse pi_tpl0 /^(?<pi_tpl>\/[\s\S]*)$/
+| parse pi_id0 /^(?<pi_id>\/[\s\S]*)$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(pi_tpl) as tpl, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, latest(rl_v_user) as rl_user, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, count(rl_ks) as rl_signup_lines, count(rl_v_signup) as rl_signups, latest(rl_v_signup_result) as signup_result, count(rl_kt) as rl_trap_lines, count(rl_v_trap) as rl_traps, latest(rl_v_trap) as rl_trap, count(rl_kp) as rl_susp_lines, count(rl_v_susp) as rl_susps, latest(rl_v_susp) as rl_susp by rl_request_id
+| parse rl_trap /^(?<trap_result>[a-z_]{1,32}) (?<trap_name>[a-z0-9_-]{1,64}) (?<trap_kind>[a-z_]{1,32}) (?<trap_id>[A-Za-z0-9_-]{1,64}) (?<trap_reason>[a-z_]{1,64}|-)$/
+| parse rl_susp /^(?<susp_action>[a-z_]{1,32}) (?<susp_id>[A-Za-z0-9_-]{1,64}) (?<susp_by_kind>[a-z_]{1,32}) (?<susp_by_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64}) (?<rl_user_st>[a-z_]{1,32}|-)$/
+| parse rl_user_st /^(?<user_state>[a-z_]{1,5}|[a-z_]{7,32}|[b-z_][a-z_]{5}|a[abd-z_][a-z_]{4}|ac[a-su-z_][a-z_]{3}|act[a-hj-z_][a-z_]{2}|acti[a-uw-z_][a-z_]|activ[a-df-z_])$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter ispresent(user_id)
+| filter ispresent(user_kind)
+| filter not ispresent(user_state)
+| parse status /^(?<u_dn>401|403)$/
+| parse status /^(?<u_ok>2[0-9][0-9])$/
+| parse status /^(?<u_nf>404)$/
+| stats sum(rl_starts) as u_n, count(u_dn) as u_d, max(u_ok) as u_tok, max(u_dn) as u_tdn, max(u_nf) as u_tnf by day, user_kind, user_id, tpl
+| stats sum(u_d) as user_denied, count(tpl) as user_templates, count(u_tok) as user_templates_ok, count(u_tdn) as user_templates_denied, count(u_tnf) as user_templates_not_found, sum(u_n) as u_rq by day, user_kind, user_id
+| fields coalesce(user_denied, 0) + user_templates as u_rank
+| sort u_rank desc
+| limit 10000
+
+## web / endpoint_abuse
+parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| filter (((path like /^\/signup\/?([?#].*)?$/) and method in ["POST"] and status in [302]) or ((path like /^\/messages\/?([?#].*)?$/))) and path not like /^\/health\/?([?#].*)?$/
+| parse path /^(?<ep0_0>\/)signup\/?(?<ep0_0_g1>[?#].*)?$/
+| parse path /^(?<ep1_0>\/)messages\/?(?<ep1_0_g1>[?#].*)?$/
+| stats count(*) as endpoint_hits, min(@timestamp) as first_seen, max(@timestamp) as last_seen by bin(10m) as t, ip, ua, method, status, ep0_0, ep1_0
+| sort endpoint_hits desc
+| limit 10000
+
+## web / http_hits
+parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| filter (method in ["POST"] and path in ["/login", "/users/sign_in", "/signin"] and status in [401, 403, 422]) or (status in [403, 404] and path like /^(\/\.env)/ and path not like /^(\/admin)/) or (status in [429] and path like /^(\/api)/)
+| parse path /^(?<sign_in>\/login|\/users\/sign_in|\/signin)$/
+| parse path /^(?<probe>\/\.env)/
+| parse path /^(?<probe_ex>\/admin)/
+| parse path /^(?<rate_path>\/api)/
+| stats count(*) as http_hits by bin(1h) as day, ip, method, status, sign_in, probe, probe_ex, rate_path
+| sort http_hits desc
+| limit 10000
+
+## web / http_lines
+parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| parse path /^(?<probe_path>\/\.env.*)/
+| stats count(*) as lines_total, count(path) as lines_matched by bin(1h) as day, status, probe_path
+| sort lines_total desc
+| limit 10000
+
+## web / signup_paths
+parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
+| filter (path like /^\/users\/?([?#].*)?$/) and method in ["POST"] and status in [302]
+| stats count(*) as signup_hits by bin(1m) as t, ip
+| sort signup_hits desc
+| limit 10000
+
+## waf / client_ip/app_ios
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(app\/app-alb\/.*)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "ALLOW" and ja4Fingerprint in ["t13d0000h2_000000000000_000000000000"] and not isIpInSubnet(ip, "198.51.100.0/24")
+| parse @message /"name":"[Uu][Ss][Ee][Rr]-[Aa][Gg][Ee][Nn][Tt]","value":"(?<ua>[^"]{0,512})/
+| parse ua /^(?<cm_app_ios>(?:ExampleApp\/))/
+| filter ispresent(cm_app_ios)
+| stats count(*) as n by ip
+| sort n desc
+| limit 20
+
+## waf / client_ip/chrome
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(app\/app-alb\/.*)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "ALLOW" and ja4Fingerprint in ["t13d0000h2_000000000000_000000000000"] and not isIpInSubnet(ip, "198.51.100.0/24")
+| parse @message /"name":"[Uu][Ss][Ee][Rr]-[Aa][Gg][Ee][Nn][Tt]","value":"(?<ua>[^"]{0,512})/
+| parse ua /^(?<cm_chrome>(?:Mozilla\/5))/
+| filter ispresent(cm_chrome)
+| parse @message /"labels":\[[^\]]*"name":"(?<x_waf_label>(?:awswaf:managed:aws:bot-control:bot:verified))"/
+| parse @message /"terminatingRuleId":"(?<x_waf_rule>(?:ExampleRule))"/
+| filter not ispresent(x_waf_label)
+| filter not ispresent(x_waf_rule)
+| stats count(*) as n by ip
+| sort n desc
+| limit 20
+
+## waf / client_mix
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(app\/app-alb\/.*)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "ALLOW" and ispresent(ja4Fingerprint) and not isIpInSubnet(ip, "198.51.100.0/24")
+| parse @message /"name":"[Uu][Ss][Ee][Rr]-[Aa][Gg][Ee][Nn][Tt]","value":"(?<ua>[^"]{0,512})/
+| parse ua /^(?<cm_app_ios>(?:ExampleApp\/))/
+| parse ua /^(?<sm_app_ios>(?:ExampleApp\/[0-9.]+ iOS))$/
+| parse ua /^(?<cm_chrome>(?:Mozilla\/5))/
+| parse @message /"labels":\[[^\]]*"name":"(?<x_waf_label>(?:awswaf:managed:aws:bot-control:bot:verified))"/
+| parse @message /"terminatingRuleId":"(?<x_waf_rule>(?:ExampleRule))"/
+| fields ispresent(ua) as has_ua, ispresent(cm_app_ios) as c_app_ios, ispresent(sm_app_ios) as s_app_ios, ispresent(cm_chrome) as c_chrome, ispresent(x_waf_label) as x_label, ispresent(x_waf_rule) as x_rule
+| stats count(*) as n, count_distinct(ip) as ips by bin(1h) as t, ja4Fingerprint as ja4, has_ua, c_app_ios, s_app_ios, c_chrome, x_label, x_rule
+| limit 10000
+
+## waf / signup_waf
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(app\/app-alb\/.*)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| parse path /(?i)^(?<sw_create>(?:\/users\/?))([?#].*)?$/
+| parse path /(?i)^(?<sw_trap>(?:\/trap\/?))([?#].*)?$/
+| fields concat(method, " ", path) as sw_mp
+| parse sw_mp /(?i)^(?<sw_login>POST (?:\/login\/?))(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?:PATCH|POST) \/users\/(?<sw_u0>(?:[0-9]+|[0-9a-fA-F-]{36}))\/?(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_account_update>(?:PATCH|POST) \/users\/(?:[0-9]+|[0-9a-fA-F-]{36})\/?)(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_account_change>POST \/settings\/bank_account(?:\.[^\/.?#]+)?\/?)(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_withdraw>POST \/account\/close\/?)(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_email_confirm>GET \/users\/confirmation\/?)(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_ua_deletes>(?:DELETE|POST) \/admin\/members\/(?:[0-9]+|[0-9a-fA-F-]{36})\/close(?:\.[^\/.?#]+)?\/?)(?:[?#].*)?$/
+| parse sw_mp /(?i)^(?<sw_ua_exports>GET \/admin\/members\/export\/?)(?:[?#].*)?$/
+| filter (method = "POST" and ispresent(sw_create)) or ispresent(sw_trap) or (ispresent(sw_login) and @message like /"name":"(?:awswaf:managed:aws:atp:signal:credential_compromised)"/) or ispresent(sw_account_update) or ispresent(sw_account_change) or ispresent(sw_withdraw) or ispresent(sw_email_confirm) or ispresent(sw_ua_deletes) or ispresent(sw_ua_exports)
+| fields ispresent(sw_create) as cp, ispresent(sw_trap) as tp, ispresent(sw_login) as lp, ispresent(sw_account_update) as wu, ispresent(sw_account_change) as wc, ispresent(sw_withdraw) as wd, ispresent(sw_email_confirm) as we, sw_u0 as wi, ispresent(sw_ua_deletes) as ua_deletes, ispresent(sw_ua_exports) as ua_exports, strcontains(@message, '"name":"awswaf:managed:aws:acfp:risk_score:high"') as rf_1806d6d5c7c4, strcontains(@message, '"name":"awswaf:managed:aws:atp:signal:credential_compromised"') as rf_ac3b06c0309f
+| stats count(*) as n, sum(rf_1806d6d5c7c4) as rl_1806d6d5c7c4, sum(rf_ac3b06c0309f) as rl_ac3b06c0309f by bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp, lp, wu, wc, wd, we, wi, ua_deletes, ua_exports
+| limit 10000
+
+## waf / waf_blocks
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(app\/app-alb\/.*)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "BLOCK" or (action = "ALLOW" and path like /^\/prod(\/\.env)/ and path not like /^\/prod(\/admin)/ and not isIpInSubnet(ip, "198.51.100.0/24"))
+| parse @message /"name":"[Cc][Oo][Oo][Kk][Ii][Ee]","value":"(?:[^"]*[ ;])?(?<wc_ck>_example_session)=/
+| fields concat(coalesce(wc_ck, ""), " ", coalesce(httpRequest.country, "")) as wc_cx
+| parse wc_cx /^[^ ]+ (?<wc_cc>JP)$/
+| fields ispresent(wc_cc) as wc_sess
+| stats count(*) as waf_actions by bin(1h) as day, acl, rule, action, terminatingRuleType, ruleGroupList.0.terminatingRule.ruleId, ruleGroupList.1.terminatingRule.ruleId, ruleGroupList.2.terminatingRule.ruleId, ruleGroupList.3.terminatingRule.ruleId, ruleGroupList.4.terminatingRule.ruleId, ruleGroupList.5.terminatingRule.ruleId, ruleGroupList.6.terminatingRule.ruleId, ruleGroupList.7.terminatingRule.ruleId, ruleGroupList.8.ruleGroupId, method, path, ip, wc_sess, nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.1.ruleId, nonTerminatingMatchingRules.2.ruleId, ruleGroupList.0.ruleGroupId, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.1.ruleGroupId, ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.2.ruleGroupId, ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.3.ruleGroupId, ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.4.ruleGroupId, ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.5.ruleGroupId, ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.6.ruleGroupId, ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.7.ruleGroupId, ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.3.ruleId
+| sort waf_actions desc
+| limit 10000
+
+## waf / waf_challenges
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(app\/app-alb\/.*)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter (action in ["CHALLENGE", "CAPTCHA"] or challengeResponse.solveTimestamp > 0 or captchaResponse.solveTimestamp > 0 or nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or nonTerminatingMatchingRules.1.action in ["CHALLENGE", "CAPTCHA"] or nonTerminatingMatchingRules.2.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.0.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.1.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.2.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.3.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.4.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.5.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.6.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"] or ruleGroupList.7.nonTerminatingMatchingRules.0.action in ["CHALLENGE", "CAPTCHA"]) and not isIpInSubnet(ip, "198.51.100.0/24")
+| parse action /^(?<ch_solved_row>ALLOW|BLOCK)$/
+| parse @message /"name":"[Cc][Oo][Oo][Kk][Ii][Ee]","value":"(?:[^"]*[ ;])?(?<wc_ck>_example_session)=/
+| fields concat(coalesce(wc_ck, ""), " ", coalesce(httpRequest.country, "")) as wc_cx
+| parse wc_cx /^[^ ]+ (?<wc_cc>JP)$/
+| fields ispresent(wc_cc) as wc_sess
+| stats count(*) as waf_actions, count(ch_solved_row) as ch_solved by bin(1h) as day, acl, rule, action, terminatingRuleType, ruleGroupList.0.terminatingRule.ruleId, ruleGroupList.1.terminatingRule.ruleId, ruleGroupList.2.terminatingRule.ruleId, ruleGroupList.3.terminatingRule.ruleId, ruleGroupList.4.terminatingRule.ruleId, ruleGroupList.5.terminatingRule.ruleId, ruleGroupList.6.terminatingRule.ruleId, ruleGroupList.7.terminatingRule.ruleId, ruleGroupList.8.ruleGroupId, method, path, ip, wc_sess, challengeResponse.solveTimestamp, challengeResponse.failureReason, captchaResponse.solveTimestamp, captchaResponse.failureReason, nonTerminatingMatchingRules.0.action, nonTerminatingMatchingRules.1.action, nonTerminatingMatchingRules.2.action, ruleGroupList.0.nonTerminatingMatchingRules.0.action, ruleGroupList.1.nonTerminatingMatchingRules.0.action, ruleGroupList.2.nonTerminatingMatchingRules.0.action, ruleGroupList.3.nonTerminatingMatchingRules.0.action, ruleGroupList.4.nonTerminatingMatchingRules.0.action, ruleGroupList.5.nonTerminatingMatchingRules.0.action, ruleGroupList.6.nonTerminatingMatchingRules.0.action, ruleGroupList.7.nonTerminatingMatchingRules.0.action
+| fields coalesce(ch_solved, 0) * 1000000000 + waf_actions as ch_rank
+| sort ch_rank desc
+| limit 10000
+
+## waf / waf_ip_rate
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(app\/app-alb\/.*)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter not isIpInSubnet(ip, "198.51.100.0/24")
+| parse path /^\/prod(?<grp>\/login)/
+| stats count(*) as n by bin(5m) as t, acl, grp, ip
+| stats count(*) as k by acl, grp, n
+
+## waf / waf_lines
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(app\/app-alb\/.*)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| fields strcontains(@message, '"name":"awswaf:managed:aws:acfp:risk_score:high"') as lf_1806d6d5c7c4, strcontains(@message, '"name":"awswaf:managed:aws:atp:signal:missing_credential"') as lf_7d5cdbaf2300, strcontains(@message, '"name":"awswaf:managed:aws:acfp:') as lf_ns_acfp, strcontains(@message, '"name":"awswaf:managed:aws:atp:') as lf_ns_atp
+| stats count(*) as lines_total, count(action) as lines_matched, sum(lf_1806d6d5c7c4) as wl_1806d6d5c7c4, sum(lf_7d5cdbaf2300) as wl_7d5cdbaf2300, sum(lf_ns_acfp) as wn_acfp, sum(lf_ns_atp) as wn_atp by bin(1h) as day, acl, rule, action
+| sort lines_total desc
+| limit 10000
+
+## waf / waf_rule_count_match
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| filter httpSourceId like /^(app\/app-alb\/.*)$/
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter (ispresent(nonTerminatingMatchingRules.0.ruleId) or ispresent(nonTerminatingMatchingRules.1.ruleId) or ispresent(nonTerminatingMatchingRules.2.ruleId) or ispresent(ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId) or ispresent(ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId)) and not isIpInSubnet(ip, "198.51.100.0/24")
+| parse path /^\/prod(?<probe>\/\.env)/
+| parse path /^\/prod(?<probe_ex>\/admin)/
+| stats count(*) as waf_rule_count_match by bin(1h) as day, acl, nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.1.ruleId, nonTerminatingMatchingRules.2.ruleId, ruleGroupList.0.ruleGroupId, ruleGroupList.0.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.1.ruleGroupId, ruleGroupList.1.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.2.ruleGroupId, ruleGroupList.2.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.3.ruleGroupId, ruleGroupList.3.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.4.ruleGroupId, ruleGroupList.4.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.5.ruleGroupId, ruleGroupList.5.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.6.ruleGroupId, ruleGroupList.6.nonTerminatingMatchingRules.0.ruleId, ruleGroupList.7.ruleGroupId, ruleGroupList.7.nonTerminatingMatchingRules.0.ruleId, nonTerminatingMatchingRules.3.ruleId, ruleGroupList.8.ruleGroupId, probe, probe_ex
+| sort waf_rule_count_match desc
+| limit 10000
+

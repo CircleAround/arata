@@ -21,10 +21,11 @@ func TestWAFCollateral(t *testing.T) {
 	if d.Enabled() || len(d.Endpoints)+len(d.Labels) != 0 || d.Session.Enabled() || d.MinCount != 1 {
 		t.Fatalf("既定: %+v", d)
 	}
-	cfg, err := Load(write(t, collateralConfig(hourlyCollect, `    endpoints:
-      - { name: payment-notify, method: POST, path: /webhooks/payment, severity: high }
-      - { name: qr, methods: [GET, HEAD], path: "/qr/*", severity: medium }
-      - { name: item, method: GET, path: "/items/:id", severity: medium }
+	okDefs := "  payment-notify: [{ methods: [POST], paths: [/webhooks/payment] }]\n  qr: [{ methods: [GET, HEAD], paths: ['/qr/*'] }]\n  item: [{ methods: [GET], paths: ['/items/:id'] }]\n"
+	cfg, err := Load(write(t, eps(okDefs)+collateralConfig(hourlyCollect, `    endpoints:
+      - { use: payment-notify, severity: high }
+      - { use: qr, severity: medium }
+      - { use: item, severity: medium }
     labels:
       - { label: "`+collateralLabel+`", severity: medium, exclude_rules: [crawler-limit-example, Default_Action] }
     min_count: 2
@@ -63,57 +64,66 @@ func TestWAFCollateral(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ep := func(s string) string { return "    endpoints:\n      - { " + s + " }\n" }
-	goodEP := ep("name: a, method: POST, path: /webhooks/payment, severity: high")
+	// def は口 a の定義、ep は waf_collateral.endpoints の行
+	def := func(s string) string { return "  a: [{ " + s + " }]\n" }
+	a := def("methods: [POST], paths: [/a]")
+	ep := func(s string) string { return "    endpoints:\n      - " + s + "\n" }
+	goodDef, goodEP := def("methods: [POST], paths: [/webhooks/payment]"), ep("{ use: a, severity: high }")
 	sess := func(s string) string { return "    session: { " + s + " }\n" }
 	line := "lines: [{ name: rate, min_ips: 3, severity: medium }]"
-	var many strings.Builder
+	var many, manyDefs strings.Builder
 	many.WriteString("    endpoints:\n")
 	for i := 0; i <= MaxWAFCollateralEndpoints; i++ {
-		fmt.Fprintf(&many, "      - { name: e%d, method: GET, path: /p%d, severity: high }\n", i, i)
+		fmt.Fprintf(&manyDefs, "  e%d: [{ methods: [GET], paths: [/p%d] }]\n", i, i)
+		fmt.Fprintf(&many, "      - { use: e%d, severity: high }\n", i)
 	}
-	for _, x := range []struct{ name, collect, body, want string }{
-		{"入口の重大度は暗黙の既定を持たない", hourlyCollect, ep("name: a, method: POST, path: /a"), "severity"},
-		{"入口の重大度の値", hourlyCollect, ep("name: a, method: POST, path: /a, severity: low"), "severity"},
-		{"入口の名前が無い", hourlyCollect, ep("method: POST, path: /a, severity: high"), "name"},
-		{"入口の名前に key の区切り", hourlyCollect, ep("name: 'a|b', method: POST, path: /a, severity: high"), "name"},
-		{"入口のメソッドが無い", hourlyCollect, ep("name: a, path: /a, severity: high"), "method"},
-		{"method と methods", hourlyCollect, ep("name: a, method: POST, methods: [GET], path: /a, severity: high"), "method"},
-		{"入口のパスが正規表現", hourlyCollect, ep("name: a, method: POST, path: '^/a$', severity: high"), "path"},
-		{"入口の名前が重なる", hourlyCollect, goodEP + "      - { name: a, method: GET, path: /b, severity: high }\n", "endpoints[1]"},
-		{"同じ入口を 2 行", hourlyCollect, goodEP + "      - { name: b, methods: [GET, POST], path: /webhooks/payment, severity: high }\n", "endpoints[1]"},
-		{"入口の数の上限", hourlyCollect, many.String(), "endpoints"},
-		{"ラベルが waf_managed_labels に無い", hourlyCollect, "    labels: [{ label: 'awswaf:managed:aws:bot-control:bot:other', severity: medium }]\n", "waf_managed_labels"},
-		{"ラベルの重大度", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "' }]\n", "severity"},
-		{"ラベルを 2 行", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium }, { label: '" + collateralLabel + "', severity: high }]\n", "labels[1]"},
-		{"数えないルールの形", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: ['a b'] }]\n", "exclude_rules"},
-		{"数えないルールに key の区切り", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: ['a|b'] }]\n", "exclude_rules"},
-		{"数えないルールにグループの中のルール", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: ['group/inner'] }]\n", "exclude_rules"},
-		{"数えないルールの長さ", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: [" + strings.Repeat("a", 129) + "] }]\n", "exclude_rules"},
-		{"数えないルールを 2 度", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: [r, r] }]\n", "exclude_rules"},
-		{"数えないルールの数の上限", hourlyCollect, "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10] }]\n", "exclude_rules"},
-		{"min_count の下限", hourlyCollect, goodEP + "    min_count: -1\n", "min_count"},
-		{"session の match が無い", hourlyCollect, sess("cookie: _example_session, " + line), "match"},
-		{"session の match の値", hourlyCollect, sess("match: cookie, cookie: _example_session, " + line), "match"},
-		{"cookie_name の Cookie が無い", hourlyCollect, sess("match: cookie_name, " + line), "cookie"},
-		{"Cookie の名前に正規表現の文字", hourlyCollect, sess("match: cookie_name, cookie: 'a|b', " + line), "cookie"},
-		{"Cookie の名前に /", hourlyCollect, sess("match: cookie_name, cookie: 'a/b', " + line), "cookie"},
-		{"Cookie の名前の長さ", hourlyCollect, sess("match: cookie_name, cookie: " + strings.Repeat("a", 65) + ", " + line), "cookie"},
-		{"cookie_header に Cookie の名前", hourlyCollect, sess("match: cookie_header, cookie: _example_session, " + line), "cookie"},
-		{"国の形", hourlyCollect, sess("match: cookie_header, countries: [jp], " + line), "countries"},
-		{"国の長さ", hourlyCollect, sess("match: cookie_header, countries: [JPN], " + line), "countries"},
-		{"国を 2 度", hourlyCollect, sess("match: cookie_header, countries: [JP, JP], " + line), "countries"},
-		{"行が無い", hourlyCollect, sess("match: cookie_header"), "lines"},
-		{"行の名前が重なる", hourlyCollect, sess("match: cookie_header, lines: [{ name: a, min_ips: 3, severity: medium }, { name: a, min_count: 1, severity: high }]"), "lines[1]"},
-		{"行に数の下限が無い", hourlyCollect, sess("match: cookie_header, lines: [{ name: a, severity: medium }]"), "min_count"},
-		{"行の重大度", hourlyCollect, sess("match: cookie_header, lines: [{ name: a, min_ips: 1 }]"), "severity"},
-		{"行のルールの形", hourlyCollect, sess("match: cookie_header, lines: [{ name: a, rules: ['a b'], min_ips: 1, severity: high }]"), "rules"},
-		{"行のルールを 2 度", hourlyCollect, sess("match: cookie_header, lines: [{ name: a, rules: [r, r], min_ips: 1, severity: high }]"), "rules"},
-		{"時の単位で読むソースが無い", "", goodEP, "collect: hourly"},
-		{"session も時の単位で読むソースが要る", "", sess("match: cookie_header, " + line), "collect: hourly"},
+	// in は誤りの文に出る場所 (空なら waf_collateral)。口の定義の誤りは endpoints:、行の書き方の誤りは行の番号だけが出る
+	for _, x := range []struct{ name, collect, defs, body, want, in string }{
+		{"入口の重大度は暗黙の既定を持たない", hourlyCollect, a, ep("{ use: a }"), "severity", ""},
+		{"入口の重大度の値", hourlyCollect, a, ep("{ use: a, severity: low }"), "severity", ""},
+		{"入口の名前が無い", hourlyCollect, a, ep("{ severity: high }"), "use is required", "line "},
+		{"入口の名前に key の区切り", hourlyCollect, "  'a|b': [{ methods: [POST], paths: [/a] }]\n", ep("{ use: 'a|b', severity: high }"), "name", "endpoints:"},
+		{"入口のメソッドが無い", hourlyCollect, def("paths: [/a]"), ep("{ use: a, severity: high }"), "methods is required", ""},
+		{"入口のパスが正規表現", hourlyCollect, def("methods: [POST], paths: ['^/a$']"), ep("{ use: a, severity: high }"), "path", "endpoints:"},
+		{"入口の名前が重なる", hourlyCollect, goodDef, goodEP + "      - { use: a, severity: high }\n", "endpoints[1]", ""},
+		{"同じ入口を 2 行", hourlyCollect, goodDef + "  b: [{ methods: [GET, POST], paths: [/webhooks/payment] }]\n", goodEP + "      - { use: b, severity: high }\n", "both define POST /webhooks/payment", "endpoints:"},
+		{"パスが 2 つの口", hourlyCollect, def("methods: [POST], paths: [/a, /b]"), ep("{ use: a, severity: high }"), "one path and one set of methods", ""},
+		{"入口の数の上限", hourlyCollect, manyDefs.String(), many.String(), "endpoints", ""},
+		{"ラベルが waf_managed_labels に無い", hourlyCollect, "", "    labels: [{ label: 'awswaf:managed:aws:bot-control:bot:other', severity: medium }]\n", "waf_managed_labels", ""},
+		{"ラベルの重大度", hourlyCollect, "", "    labels: [{ label: '" + collateralLabel + "' }]\n", "severity", ""},
+		{"ラベルを 2 行", hourlyCollect, "", "    labels: [{ label: '" + collateralLabel + "', severity: medium }, { label: '" + collateralLabel + "', severity: high }]\n", "labels[1]", ""},
+		{"数えないルールの形", hourlyCollect, "", "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: ['a b'] }]\n", "exclude_rules", ""},
+		{"数えないルールに key の区切り", hourlyCollect, "", "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: ['a|b'] }]\n", "exclude_rules", ""},
+		{"数えないルールにグループの中のルール", hourlyCollect, "", "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: ['group/inner'] }]\n", "exclude_rules", ""},
+		{"数えないルールの長さ", hourlyCollect, "", "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: [" + strings.Repeat("a", 129) + "] }]\n", "exclude_rules", ""},
+		{"数えないルールを 2 度", hourlyCollect, "", "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: [r, r] }]\n", "exclude_rules", ""},
+		{"数えないルールの数の上限", hourlyCollect, "", "    labels: [{ label: '" + collateralLabel + "', severity: medium, exclude_rules: [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10] }]\n", "exclude_rules", ""},
+		{"min_count の下限", hourlyCollect, goodDef, goodEP + "    min_count: -1\n", "min_count", ""},
+		{"session の match が無い", hourlyCollect, "", sess("cookie: _example_session, " + line), "match", ""},
+		{"session の match の値", hourlyCollect, "", sess("match: cookie, cookie: _example_session, " + line), "match", ""},
+		{"cookie_name の Cookie が無い", hourlyCollect, "", sess("match: cookie_name, " + line), "cookie", ""},
+		{"Cookie の名前に正規表現の文字", hourlyCollect, "", sess("match: cookie_name, cookie: 'a|b', " + line), "cookie", ""},
+		{"Cookie の名前に /", hourlyCollect, "", sess("match: cookie_name, cookie: 'a/b', " + line), "cookie", ""},
+		{"Cookie の名前の長さ", hourlyCollect, "", sess("match: cookie_name, cookie: " + strings.Repeat("a", 65) + ", " + line), "cookie", ""},
+		{"cookie_header に Cookie の名前", hourlyCollect, "", sess("match: cookie_header, cookie: _example_session, " + line), "cookie", ""},
+		{"国の形", hourlyCollect, "", sess("match: cookie_header, countries: [jp], " + line), "countries", ""},
+		{"国の長さ", hourlyCollect, "", sess("match: cookie_header, countries: [JPN], " + line), "countries", ""},
+		{"国を 2 度", hourlyCollect, "", sess("match: cookie_header, countries: [JP, JP], " + line), "countries", ""},
+		{"行が無い", hourlyCollect, "", sess("match: cookie_header"), "lines", ""},
+		{"行の名前が重なる", hourlyCollect, "", sess("match: cookie_header, lines: [{ name: a, min_ips: 3, severity: medium }, { name: a, min_count: 1, severity: high }]"), "lines[1]", ""},
+		{"行に数の下限が無い", hourlyCollect, "", sess("match: cookie_header, lines: [{ name: a, severity: medium }]"), "min_count", ""},
+		{"行の重大度", hourlyCollect, "", sess("match: cookie_header, lines: [{ name: a, min_ips: 1 }]"), "severity", ""},
+		{"行のルールの形", hourlyCollect, "", sess("match: cookie_header, lines: [{ name: a, rules: ['a b'], min_ips: 1, severity: high }]"), "rules", ""},
+		{"行のルールを 2 度", hourlyCollect, "", sess("match: cookie_header, lines: [{ name: a, rules: [r, r], min_ips: 1, severity: high }]"), "rules", ""},
+		{"時の単位で読むソースが無い", "", goodDef, goodEP, "collect: hourly", ""},
+		{"session も時の単位で読むソースが要る", "", "", sess("match: cookie_header, " + line), "collect: hourly", ""},
 	} {
-		_, err := Load(write(t, collateralConfig(x.collect, x.body)))
-		if err == nil || !strings.Contains(err.Error(), "waf_collateral") || !strings.Contains(err.Error(), x.want) {
+		in := x.in
+		if in == "" {
+			in = "waf_collateral"
+		}
+		_, err := Load(write(t, eps(x.defs)+collateralConfig(x.collect, x.body)))
+		if err == nil || !strings.Contains(err.Error(), in) || !strings.Contains(err.Error(), x.want) {
 			t.Errorf("%s: got %v, want error containing %q", x.name, err, x.want)
 		}
 	}
@@ -126,32 +136,5 @@ func TestWAFCollateral(t *testing.T) {
 	other = strings.Replace(other, "profiles:", "  - { id: waf2, kind: cloudwatch-logs, log_group: aws-waf-logs-example2, format: wafv2 }\nprofiles:", 1)
 	if _, err := Load(write(t, other)); err == nil || !strings.Contains(err.Error(), "waf_managed_labels.sources") {
 		t.Fatalf("labels のソース: %v", err)
-	}
-}
-
-// endpoints と session は収集の条件なので overrides では変えられない。labels と min_count は判定だけなので変えられる。
-func TestWAFCollateralOverrides(t *testing.T) {
-	base := collateralConfig(hourlyCollect, "    min_count: 1\n")
-	with := func(over string) string {
-		return strings.Replace(base, "root_usage]\n", "root_usage]\n    overrides: { waf_collateral: "+over+" }\n", 1)
-	}
-	for _, x := range []struct{ name, over, want string }{
-		{"入口", "{ endpoints: [{ name: a, method: POST, path: /a, severity: high }] }", "waf_collateral.endpoints"},
-		{"session", "{ session: { match: cookie_header, lines: [{ name: a, min_ips: 1, severity: high }] } }", "waf_collateral.session"},
-		{"ラベルの検査", "{ labels: [{ label: 'awswaf:managed:aws:bot-control:bot:other', severity: high }] }", "waf_managed_labels"},
-		{"数えないルールの検査", "{ labels: [{ label: '" + collateralLabel + "', severity: high, exclude_rules: ['a b'] }] }", "exclude_rules"},
-	} {
-		_, err := Load(write(t, with(x.over)))
-		if err == nil || !strings.Contains(err.Error(), x.want) {
-			t.Errorf("%s: got %v, want %q", x.name, err, x.want)
-		}
-	}
-	// exclude_rules も判定だけ (時の値は終了ルールを軸に持つ) なので変えられる
-	cfg, err := Load(write(t, with("{ min_count: 5, labels: [{ label: '"+collateralLabel+"', severity: high, exclude_rules: [crawler-limit-example] }] }")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := len(cfg.Checks.WAFCollateral.Labels); n != 0 {
-		t.Fatalf("checks: に漏れた: %d", n)
 	}
 }

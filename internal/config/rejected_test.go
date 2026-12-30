@@ -32,43 +32,41 @@ func TestRequestRejectedPaths(t *testing.T) {
 	if got := strings.Join(rejected(cfg), " "); got != "/unauthenticated /**/access_denied" {
 		t.Fatalf("got %q", got)
 	}
-	exempt := func(p string) string {
-		return "    passed_exempt:\n      - { states: [locked], method: PATCH, path: '" + p + "' }\n"
-	}
-	after := func(p string) string {
-		return "    after_reset:\n      outbound:\n        - { method: POST, path: '" + p + "' }\n"
-	}
-	for _, c := range []struct{ name, src, checks, want string }{
-		{"全部に当たる", src + block("['/**']"), "", "last segment"},
-		{"1 区間の全部", src + block("['/*']"), "", "last segment"},
-		{"下の階層の全部", src + block("['/api/**']"), "", "last segment"},
-		{"最後の区間の一部が *", src + block("['/un*']"), "", "last segment"},
-		{"ID の区間", src + block("['/items/:id']"), "", "last segment"},
-		{"数字の区間は ID と読まれる", src + block("[/401]"), "", "last segment"},
-		{"根", src + block("[/]"), "", "last segment"},
-		{"末尾の /", src + block("[/unauthenticated/]"), "", "last segment"},
-		{"/ で始まらない", src + block("[unauthenticated]"), "", "must start with /"},
-		{"空", src + block("['']"), "", "must start with /"},
-		{"正規表現", src + block("['^/unauthenticated$']"), "", "glob"},
-		{"問い合わせ", src + block("['/unauthenticated?x=1']"), "", "query"},
-		{"2 度", src + block("[/unauthenticated, /unauthenticated]"), "", "twice"},
-		{"多すぎる", src + block("[/a, /b, /c, /d, /e, /f]"), "", "at most"},
-		{"state を読まない", railsRequest + block("[/unauthenticated]"), "-", "user_state"},
-		{"passed_exempt と同じ入口", src + block("[/unauthenticated]"), exempt("/unauthenticated"), "passed_exempt"},
-		{"passed_exempt と重なる", src + block("['/**/messages']"), exempt("/api/*/messages/"), "passed_exempt"},
-		{"after_reset と重なる", src + block("['/**/messages']"), after("/api/v1/messages"), "after_reset"},
+	// 口の定義 (ADR 0153): exemptDef は passed_exempt の口 ex、afterDef は after_reset.outbound の口 out
+	const exempt, after = "    passed_exempt:\n      - { use: ex, states: [locked] }\n", "    after_reset:\n      outbound: [out]\n"
+	exemptDef := func(p string) string { return "  ex: [{ methods: [PATCH], paths: ['" + p + "'] }]\n" }
+	afterDef := func(p string) string { return "  out: [{ methods: [POST], paths: ['" + p + "'] }]\n" }
+	for _, c := range []struct{ name, src, checks, want, defs string }{
+		{"全部に当たる", src + block("['/**']"), "", "last segment", ""},
+		{"1 区間の全部", src + block("['/*']"), "", "last segment", ""},
+		{"下の階層の全部", src + block("['/api/**']"), "", "last segment", ""},
+		{"最後の区間の一部が *", src + block("['/un*']"), "", "last segment", ""},
+		{"ID の区間", src + block("['/items/:id']"), "", "last segment", ""},
+		{"数字の区間は ID と読まれる", src + block("[/401]"), "", "last segment", ""},
+		{"根", src + block("[/]"), "", "last segment", ""},
+		{"末尾の /", src + block("[/unauthenticated/]"), "", "last segment", ""},
+		{"/ で始まらない", src + block("[unauthenticated]"), "", "must start with /", ""},
+		{"空", src + block("['']"), "", "must start with /", ""},
+		{"正規表現", src + block("['^/unauthenticated$']"), "", "glob", ""},
+		{"問い合わせ", src + block("['/unauthenticated?x=1']"), "", "query", ""},
+		{"2 度", src + block("[/unauthenticated, /unauthenticated]"), "", "twice", ""},
+		{"多すぎる", src + block("[/a, /b, /c, /d, /e, /f]"), "", "at most", ""},
+		{"state を読まない", railsRequest + block("[/unauthenticated]"), "-", "user_state", ""},
+		{"passed_exempt と同じ入口", src + block("[/unauthenticated]"), exempt, "passed_exempt", exemptDef("/unauthenticated")},
+		{"passed_exempt と重なる", src + block("['/**/messages']"), exempt, "passed_exempt", exemptDef("/api/*/messages/")},
+		{"after_reset と重なる", src + block("['/**/messages']"), after, "after_reset", afterDef("/api/v1/messages")},
 	} {
 		checks := "checks:\n" + inactiveChecks + c.checks
 		if c.checks == "-" {
 			checks = ""
 		}
-		_, err := Load(write(t, logsSource(c.src)+checks))
+		_, err := Load(write(t, eps(c.defs)+logsSource(c.src)+checks))
 		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "rejected_paths") {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}
 	}
 	// 重ならない入口は書ける
-	if _, err := Load(write(t, logsSource(src+block("[/unauthenticated]"))+"checks:\n"+inactiveChecks+exempt("/api/**")+after("/messages"))); err != nil {
+	if _, err := Load(write(t, eps(exemptDef("/api/**")+afterDef("/messages"))+logsSource(src+block("[/unauthenticated]"))+"checks:\n"+inactiveChecks+exempt+after)); err != nil {
 		t.Fatal(err)
 	}
 }

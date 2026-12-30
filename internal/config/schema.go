@@ -64,7 +64,7 @@ var schemaValues = func() map[string]any {
 		"DefaultComputeAPIs": DefaultComputeAPIs, "DefaultDeniedErrorCodes": DefaultDeniedErrorCodes, "DefaultExpectedCompleteRate": DefaultExpectedCompleteRate, "DefaultExpectedMatchRate": DefaultExpectedMatchRate,
 		"DefaultIgnoreEventSources": DefaultIgnoreEventSources, "DefaultProbePathPrefix": DefaultProbePathPrefix, "DefaultProbeStatuses": DefaultProbeStatuses, "DefaultRateLimitedStatuses": DefaultRateLimitedStatuses,
 		"DefaultRatePathGroups": DefaultRatePathGroups, "DefaultRegion": DefaultRegion, "DefaultSensitivePorts": DefaultSensitivePorts, "DefaultSignInFailures": DefaultSignInFailures,
-		"DefaultSignInMethods": DefaultSignInMethods, "DefaultSignInPaths": DefaultSignInPaths, "MaxAfterResetEndpoints": MaxAfterResetEndpoints, "MinContentionIPv4": MinContentionIPv4, "MaxContentionIPv4": MaxContentionIPv4, "MinContentionIPv6": MinContentionIPv6, "MaxContentionIPv6": MaxContentionIPv6,
+		"MaxAfterResetEndpoints": MaxAfterResetEndpoints, "MinContentionIPv4": MinContentionIPv4, "MaxContentionIPv4": MaxContentionIPv4, "MinContentionIPv6": MinContentionIPv6, "MaxContentionIPv6": MaxContentionIPv6,
 		"MaxSurgeBaselineDays": MaxSurgeBaselineDays, "MaxSurgeFactor": MaxSurgeFactor, "MaxSurgeMin": MaxSurgeMin, "MaxClientExcludes": MaxClientExcludes,
 		"MaxClientFamilies": MaxClientFamilies, "MaxClientIPLookups": MaxClientIPLookups, "MaxDeniedBaselineDays": MaxDeniedBaselineDays, "MaxDeniedGroupPaths": MaxDeniedGroupPaths,
 		"MaxDeniedGroups": MaxDeniedGroups, "MaxDestOps": MaxDestOps, "MaxDormantDays": MaxDormantDays, "MaxEndpointMethods": MaxEndpointMethods,
@@ -107,7 +107,7 @@ var schemaValues = func() map[string]any {
 // 設定のスキーマの名前と版 (schemas/config.schema.json。ADR 0137)。
 const (
 	ConfigSchema            = "config"
-	ConfigSchemaVersion     = 1
+	ConfigSchemaVersion     = 2 // 版 2 (ADR 0153): アプリの口を名前付き (endpoints・endpoint_groups) にし、検査の古い鍵と profiles.<名前>.overrides を消した
 	ConfigSchemaDescription = "arata の設定ファイル (arata.yaml) の書き方。エディタの補完と、書き間違いの早い発見に使う。" +
 		"ここに合っても、項目どうしの規則 (どちらかが必須、重なりなど) は arata config check だけが確かめる。" +
 		"default は書かないときに効く値、x-arata-unset は default で表せない、書かないときの動き、x-arata-template は arata config init が書く勧める値 (既定ではない)"

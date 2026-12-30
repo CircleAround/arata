@@ -19,15 +19,13 @@ func TestSharedMinCountDefaults(t *testing.T) {
 	if got := cfg.Checks.LoginBruteforce.SharedMinCount; got != 150 {
 		t.Fatalf("min_count 30 の 5 倍: %v", got)
 	}
-	body := strings.Replace(minimal, "    checks: [default-daily, root_usage]\n",
-		"    checks: [default-daily, root_usage]\n    overrides:\n      login_bruteforce: { shared_min_count: 600 }\n", 1) +
-		"checks:\n  login_bruteforce:\n    shared_min_count: 400\n  rate_limited_ip:\n    shared_min_count: 500\n"
+	body := minimal + "checks:\n  login_bruteforce:\n    shared_min_count: 400\n  rate_limited_ip:\n    shared_min_count: 500\n"
 	cfg, err = Load(write(t, body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Checks.LoginBruteforce.SharedMinCount != 400 || cfg.Checks.RateLimitedIP.SharedMinCount != 500 || cfg.ChecksFor("daily").LoginBruteforce.SharedMinCount != 600 {
-		t.Fatalf("書いた値と overrides: %+v", cfg.Checks.LoginBruteforce)
+	if cfg.Checks.LoginBruteforce.SharedMinCount != 400 || cfg.Checks.RateLimitedIP.SharedMinCount != 500 || cfg.ChecksFor("daily").LoginBruteforce.SharedMinCount != 400 {
+		t.Fatalf("書いた値: %+v", cfg.Checks.LoginBruteforce)
 	}
 }
 

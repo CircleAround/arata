@@ -105,9 +105,9 @@ func (c *Config) validateSignupWAF() error {
 		}
 	}
 	if len(s.Sources) > 0 && len(s.CreationPaths) == 0 {
-		return fmt.Errorf("signup_waf: creation_paths is empty (write the account creation paths, the same as the ACFP rule group's)")
+		return fmt.Errorf("signup_waf: endpoints is empty (list the account creation endpoints, the same paths as the ACFP rule group's)")
 	}
-	if err := validateWAFPaths("signup_waf: creation_paths", s.CreationPaths); err != nil {
+	if err := validateWAFPaths("signup_waf: endpoints", s.CreationPaths); err != nil {
 		return err
 	}
 	if err := validateWAFPaths("trap_hit: waf_paths", c.Checks.TrapHit.WAFPaths); err != nil {

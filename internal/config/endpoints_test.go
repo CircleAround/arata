@@ -253,7 +253,7 @@ func TestEndpointsInvalid(t *testing.T) {
 		"endpoint_abuse の重なる 2 行": {rep("    endpoints: [login, password_reset, {use: card_register, min_count: 40, statuses: [200, 302]}]", "    endpoints: [login, all_writes]").andThen(rep("    follow_ups: [{from: login, to: card_register}]\n", "")), "can match the same request"},
 		"endpoint_abuse のメソッドの組":  {rep("    endpoints: [login, password_reset, {use: card_register, min_count: 40, statuses: [200, 302]}]", "    endpoints: [login, orders]").andThen(rep("    follow_ups: [{from: login, to: card_register}]\n", "")), "one set of methods per row"},
 		"denied の名前の形":            {rep("  app_all:            [{paths: ['/api/app/**']}]", "  App-All:            [{paths: ['/api/app/**']}]").andThen(rep("app_auth, app_all]", "app_auth, App-All]")), "must be 1-32 of a-z, 0-9 and _ here"},
-		"error_spike の無い行":        {rep("    endpoints: [{use: login, min_count: 5, severity: high}]", "    endpoints: [{use: signup, min_count: 5}]"), "not in endpoint_denied_spike"},
+		"error_spike の無い行":        {rep("    endpoints: [{use: login, min_count: 5, severity: high}]", "    endpoints: [{use: signup, min_count: 5}]"), "not a name listed in endpoint_denied_spike"},
 		"sign-in の glob":          {rep("  login_bruteforce:\n    endpoints: [login]", "  login_bruteforce:\n    endpoints: [card_register]"), "must be written out"},
 		"WAF で POST に見えない口":       {rep("  signup_waf:\n    sources: [waf]\n    endpoints: [signup]", "  signup_waf:\n    sources: [waf]\n    endpoints: [signup, orders]"), "counts POST in the WAF log"},
 		"waf_collateral の口の形":     {rep("    endpoints: [{use: payment_notify, severity: high}]", "    endpoints: [{use: card_register, severity: high}]"), "one path and one set of methods"},

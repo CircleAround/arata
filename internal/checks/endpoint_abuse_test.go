@@ -206,3 +206,53 @@ func TestEndpointAbuseDisabledWithoutEndpoints(t *testing.T) {
 		t.Fatalf("configured: %q", r)
 	}
 }
+
+// 行ごとの線 (ADR 0153): 行に書いた min_count・min_distinct_ips は、その口だけに効く。書かない口は検査の値のまま。
+func TestEndpointAbuseRowLines(t *testing.T) {
+	seed := func() *store.Dir {
+		st := newStore(t)
+		m := metricSeed{st: st, t: t}
+		collected(m, 14)
+		d := "2026-10-21"
+		for _, name := range []string{"signup", "search"} {
+			m.put(d, "web", cwlogs.MetricEndpointCount, name+"|05:00", 30) // 検査の線 (20 件) は超える
+			m.put(d, "web", cwlogs.MetricEndpointIPs, name+"|05:00", 12)   // 検査の線 (10 IP) は超える
+		}
+		return st
+	}
+	c := abuseCheck()
+	if obs := evalAbuse(t, c, seed()); len(obs) != 2 {
+		t.Fatalf("行の線が無ければ両方: %+v", obs)
+	}
+	hi, ips := 40.0, 15.0
+	c.Config.Endpoints[0].MinCount, c.Config.Endpoints[0].MinDistinctIPs = &hi, &ips // signup だけ上げる
+	obs := evalAbuse(t, c, seed())
+	if len(obs) != 1 {
+		t.Fatalf("線を上げた口は出ない: %+v", obs)
+	}
+	for _, o := range obs {
+		if o.Data["endpoint"] != "search" || o.Data["min_count"] != 20.0 || o.Data["min_distinct_ips"] != 10.0 {
+			t.Fatalf("%+v", o.Data)
+		}
+	}
+	// 線を下げた口は、検査の線に届かなくても出る。data には、効いた線を出す
+	lo := 5.0
+	c = abuseCheck()
+	c.Config.Endpoints[2].MinCount = &lo // search
+	st := newStore(t)
+	m := metricSeed{st: st, t: t}
+	collected(m, 14)
+	m.put("2026-10-21", "web", cwlogs.MetricEndpointCount, "search|05:00", 8)
+	m.put("2026-10-21", "web", cwlogs.MetricEndpointIPs, "search|05:00", 1)
+	m.put("2026-10-21", "web", cwlogs.MetricEndpointCount, "busy|05:00", 8)
+	m.put("2026-10-21", "web", cwlogs.MetricEndpointIPs, "busy|05:00", 1)
+	obs = evalAbuse(t, c, st)
+	if len(obs) != 1 {
+		t.Fatalf("線を下げた口だけ出る: %+v", obs)
+	}
+	for _, o := range obs {
+		if o.Data["endpoint"] != "search" || o.Data["min_count"] != 5.0 {
+			t.Fatalf("%+v", o.Data)
+		}
+	}
+}

@@ -230,7 +230,7 @@ func inWindow(end time.Time, w collect.Window) bool {
 func hm(t time.Time) string { return t.UTC().Format("15:04") }
 
 func (c EndpointAbuse) evalEndpoint(name string, s abuseSeries, base baselineOf, w collect.Window, first, last time.Time, bin time.Duration) (Observation, bool) {
-	ea := c.Config
+	ea := c.Config.LinesOf(name) // 行に書いた線を重ねる (ADR 0153)
 	prefix := name + "|"
 	p99IPs := base.p99(s[cwlogs.MetricEndpointIPs], prefix)
 	p99Count := base.p99(s[cwlogs.MetricEndpointCount], prefix)

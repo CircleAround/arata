@@ -22,14 +22,14 @@ import (
 // EndpointDef は口の定義の 1 行 (メソッドの組と、パスの一覧)。1 つの口に、メソッドの違う行を 2 つ以上書ける。
 type EndpointDef struct {
 	// Methods はアプリから見たメソッド (アプリのログに出るメソッド)。空ならメソッドを問わない。
-	Methods []string `yaml:"methods" unset:"メソッドを問わない" pattern:"@httpMethod" maxItems:"@MaxEndpointDefMethods" desc:"アプリのログに出る HTTP メソッド (大文字。例 [PUT, PATCH])。Rails のフォームの更新・削除は、アプリのログでは PUT・PATCH・DELETE、手前のログ (nginx・ALB・WAF) では POST に見える。手前で見えるメソッドは front_methods に書く"`
+	Methods []string `yaml:"methods" json:"methods,omitempty" unset:"メソッドを問わない" pattern:"@httpMethod" maxItems:"@MaxEndpointDefMethods" desc:"アプリのログに出る HTTP メソッド (大文字。例 [PUT, PATCH])。Rails のフォームの更新・削除は、アプリのログでは PUT・PATCH・DELETE、手前のログ (nginx・ALB・WAF) では POST に見える。手前で見えるメソッドは front_methods に書く"`
 	// FrontMethods はアプリの手前のログ (nginx・ALB・WAF) で見えるメソッド。手前のソースを読む検査が、methods に足して当てる。
 	// 決定 (ADR 0153): 自動では足さない (同じパスの POST が、別の操作のことがある)。同じパスの別の口の methods とぶつかるときは誤り。
-	FrontMethods []string `yaml:"front_methods" unset:"手前のログでも methods だけに当てる" pattern:"@httpMethod" maxItems:"@MaxEndpointDefMethods" desc:"アプリの手前のログ (nginx・ALB・WAF) で見えるメソッド (例 [POST]。_method 付きのフォームの送信)。手前のソースを読む検査が methods に足して当てる。アプリのログを読む検査は使わない。同じパスの別の口の methods と重なると誤り"`
+	FrontMethods []string `yaml:"front_methods" json:"front_methods,omitempty" unset:"手前のログでも methods だけに当てる" pattern:"@httpMethod" maxItems:"@MaxEndpointDefMethods" desc:"アプリの手前のログ (nginx・ALB・WAF) で見えるメソッド (例 [POST]。_method 付きのフォームの送信)。手前のソースを読む検査が methods に足して当てる。アプリのログを読む検査は使わない。同じパスの別の口の methods と重なると誤り"`
 	// Paths はパスの glob (全体一致)。
-	Paths []string `yaml:"paths" jsonschema:"required" pattern:"@exemptPath" maxItems:"@MaxEndpointDefPaths" desc:"パスの glob (全体一致。* は 1 区間か区間の一部、** は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない"`
+	Paths []string `yaml:"paths" json:"paths,omitempty" jsonschema:"required" pattern:"@exemptPath" maxItems:"@MaxEndpointDefPaths" desc:"パスの glob (全体一致。* は 1 区間か区間の一部、** は 0 区間以上、:id は数字か UUID の区間)。クエリは見ない"`
 	// AnyExtension は、最後の区間の後ろの拡張子 1 つを落としても比べるか (ADR 0124)。
-	AnyExtension bool `yaml:"any_extension" unset:"書いたパスだけに当てる" desc:"最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。広げると見逃す側 (flow.request・flow.link・passed_exempt) と、パスだけを読む検査では使えない"`
+	AnyExtension bool `yaml:"any_extension" json:"any_extension,omitempty" unset:"書いたパスだけに当てる" desc:"最後の区間の拡張子 1 つを落としても比べるか (/account が /account.json にも当たる)。広げると見逃す側 (flow.request・flow.link・passed_exempt) と、パスだけを読む検査では使えない"`
 }
 
 // 口の定義の上限 (クエリの文の長さと、誤りの文の読みやすさ)。
@@ -123,9 +123,46 @@ func unmarshalRow(v *yaml.Node, out any) error {
 	return nil
 }
 
+// MarshalYAML は、名前 1 つなら文字列、2 つ以上なら並びで書く。
+func (n Names) MarshalYAML() (any, error) {
+	if len(n) == 1 {
+		return n[0], nil
+	}
+	return []string(n), nil
+}
+
+// marshalRow は行を、書いたときと同じ形で書き出す: 上書きが無く名前が 1 つなら名前だけ、ほかは {use: …, 書いた上書き}。
+func marshalRow(row any) (any, error) {
+	rv := reflect.ValueOf(row)
+	n := &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle}
+	extra := false
+	for i := 0; i < rv.NumField(); i++ {
+		name := yamlName(rv.Type().Field(i))
+		if name == "" || name == "-" || name != "use" && rv.Field(i).IsZero() {
+			continue
+		}
+		extra = extra || name != "use"
+		var v yaml.Node
+		if err := v.Encode(rv.Field(i).Interface()); err != nil {
+			return nil, err
+		}
+		if v.Kind == yaml.SequenceNode {
+			v.Style = yaml.FlowStyle
+		}
+		n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: name}, &v)
+	}
+	if use := rv.FieldByName("Use").Interface().(Names); !extra && len(use) == 1 {
+		return use[0], nil
+	}
+	return n, nil
+}
+
+// MarshalYAML は行を書き出す。
+func (r UseRow) MarshalYAML() (any, error) { return marshalRow(r) }
+
 // UseRow は上書きの無い行 (名前だけか {use: …})。
 type UseRow struct {
-	Use Names `yaml:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ"`
+	Use Names `yaml:"use" json:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ"`
 }
 
 // UnmarshalYAML は行を読む。
@@ -368,6 +405,7 @@ func (c *Config) resolveRows(where string, rows []Names) ([]RowTarget, error) {
 			out = append(out, t)
 		}
 	}
+	c.endpointRows = append(c.endpointRows, endpointRowSet{where: where, targets: out})
 	return out, nil
 }
 

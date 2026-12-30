@@ -109,7 +109,7 @@ func TestConfigInitDiff(t *testing.T) {
 	}
 	schematest.Conforms(t, scaffold.DiffSchema, c.stdout.Bytes(), &[]scaffold.DiffItem{})
 	var items []struct{ Kind, Path string }
-	if err := json.Unmarshal(c.stdout.Bytes(), &items); err != nil || len(items) != 35 || !hasDiffPath(items, "checks.user_watch.severity") || !hasDiffPath(items, "checks.source_volume_drop.sources") || !hasDiffPath(items, "checks.source_volume_drop.rise_ratio") || !hasDiffPath(items, "retention.user_ip_days") || !hasDiffPath(items, "profiles.fast") || !hasDiffPath(items, "checks.user_multi_source.relay_ranges") || !hasDiffPath(items, "checks.user_multi_source.high_hosting") || !hasDiffPath(items, "checks.user_inactive_access.strong_ip_reasons") || !hasDiffPath(items, "checks.signin_session.session_lookback") || !hasDiffPath(items, "checks.user_inactive_access.states") || !hasDiffPath(items, "profiles.weekly.silenced") || !hasDiffPath(items, "profiles.hourly.min_severity") || !hasDiffPath(items, "checks.probe_paths.statuses") || !hasDiffPath(items, "ip_list") {
+	if err := json.Unmarshal(c.stdout.Bytes(), &items); err != nil || len(items) != 36 || !hasDiffPath(items, "checks.user_watch.severity") || !hasDiffPath(items, "checks.source_volume_drop.sources") || !hasDiffPath(items, "checks.source_volume_drop.rise_ratio") || !hasDiffPath(items, "retention.user_ip_days") || !hasDiffPath(items, "profiles.fast") || !hasDiffPath(items, "checks.user_multi_source.relay_ranges") || !hasDiffPath(items, "checks.user_multi_source.high_hosting") || !hasDiffPath(items, "checks.user_inactive_access.strong_ip_reasons") || !hasDiffPath(items, "checks.signin_session.session_lookback") || !hasDiffPath(items, "checks.user_inactive_access.states") || !hasDiffPath(items, "profiles.weekly.silenced") || !hasDiffPath(items, "profiles.hourly.min_severity") || !hasDiffPath(items, "checks.probe_paths.statuses") || !hasDiffPath(items, "ip_list") {
 		t.Fatalf("json: %v %s", err, c.stdout)
 	}
 	t.Chdir(t.TempDir()) // ./arata.yaml も無い
@@ -121,8 +121,7 @@ func TestConfigInitDiff(t *testing.T) {
 func TestProfilesCmd(t *testing.T) {
 	c := newCLI(t)
 	b, _ := os.ReadFile(c.cfg)
-	body := strings.Replace(string(b), "    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch, write_repeat, long_activity]\n",
-		"    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch, write_repeat, long_activity]\n    overrides:\n      login_bruteforce: { factor: 5 }\n", 1)
+	body := string(b)
 	// 重大度の下限 (ADR 0082) も表示に出る
 	body = strings.Replace(body, "    checks: [root_usage, ecs_exec, unknown_assume_role, oidc_assume_role]\n", "    min_severity: high\n    checks: [root_usage, ecs_exec, unknown_assume_role, oidc_assume_role]\n", 1)
 	c.writeConfig(body + "checks:\n  login_bruteforce:\n    min_count: 30\n")
@@ -153,7 +152,7 @@ func TestProfilesCmd(t *testing.T) {
 	for _, p := range v.Profiles[0].Params {
 		origins[p.Check+"."+p.Key] = p.Origin
 	}
-	if v.Profiles[0].Name != "daily" || origins["login_bruteforce.factor"] != "overrides" || origins["login_bruteforce.min_count"] != "checks" || origins["login_bruteforce.baseline_days"] != "default" {
+	if v.Profiles[0].Name != "daily" || origins["login_bruteforce.factor"] != "default" || origins["login_bruteforce.min_count"] != "checks" || origins["login_bruteforce.baseline_days"] != "default" {
 		t.Fatalf("origins: %v", origins)
 	}
 	if v.Profiles[0].MinSeverity != "" || v.Profiles[1].MinSeverity != "high" {

@@ -28,7 +28,7 @@ func TestDoctorWAFCollateralCookies(t *testing.T) {
     max_scan_gb: 200
 `)
 		b, _ := os.ReadFile(c.cfg)
-		c.writeConfig(string(b) + "checks:\n  waf_collateral:\n    session: " + session + "\n")
+		c.writeConfig(string(b) + "  waf_collateral:\n    session: " + session + "\n")
 		c.logs.LogGroups = []string{"/app/nginx", "/app/rails", "aws-waf-logs-prod"}
 		c.logs.On("sort @timestamp desc", doctorRows(100, 0))
 		c.logs.On("as lines_total", cwlogstest.Response{BytesScanned: 4e9})
@@ -107,7 +107,7 @@ func TestDoctorWAFCollateralExcludeRules(t *testing.T) {
     max_scan_gb: 200
 `)
 		b, _ := os.ReadFile(c.cfg)
-		c.writeConfig(string(b) + "checks:\n  waf_managed_labels: { sources: [waf], labels: ['" + label + "'] }\n" +
+		c.writeConfig(string(b) + "  waf_managed_labels: { sources: [waf], labels: ['" + label + "'] }\n" +
 			"  waf_collateral:\n    labels: [{ label: '" + label + "', severity: medium, exclude_rules: " + exclude + " }]\n")
 		c.logs.LogGroups = []string{"/app/nginx", "/app/rails", "aws-waf-logs-prod"}
 		c.logs.On("sort @timestamp desc", doctorRows(100, 0))

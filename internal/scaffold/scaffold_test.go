@@ -100,6 +100,8 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	}
 	want := config.DefaultChecks()
 	want.SigninSession.SessionLookback = "3d" // 既定を持たない値は、雛形に案の値を書く (noDefaultParams)
+	// sign-in の口は既定を持たない。雛形が、口の定義と行を書く (ADR 0153)
+	want.LoginBruteforce.Use, want.LoginBruteforce.Paths, want.LoginBruteforce.Methods = []config.UseRow{{Use: config.Names{"login"}}}, TemplateLoginPaths, []string{"POST"}
 	want.UserInactiveAccess.States = []string{"withdrawn", "suspended", "deleted"}
 	want.UserInactiveAccess.SuspectIPReasons, want.UserInactiveAccess.CloudRanges = []string{"waf_block", "probe", "sign_in_failure"}, true
 	want.UserInactiveAccess.RelayRanges, want.UserMultiSource.RelayRanges = true, true                                // ADR 0104
@@ -164,8 +166,6 @@ profiles:
     window: 24h
     checks: [default-daily, secret_access_unknown]
     overide: {}
-    overrides:
-      login_bruteforce: { min_count: 99 }
 checks:
   login_bruteforce:
     min_count: 30
@@ -217,7 +217,7 @@ checks:
 		"missing_profile profiles.weekly |credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene",
 		"param_changed checks.login_bruteforce.min_count 30|20",
 		// 節のあるチェックで、書いていないパラメータ (missing_param)。節の無いチェック (secret_access など) は出さない
-		"missing_param checks.login_bruteforce.paths |[/users/sign_in, /login, /signin]",
+		"missing_param checks.login_bruteforce.endpoints |[login]", // 既定が無いので、書くまで skip (ADR 0153)
 		"missing_param checks.login_bruteforce.failure_statuses |[401, 403, 422]",
 		"missing_param checks.login_bruteforce.baseline_days |14",
 		"missing_param checks.login_bruteforce.min_baseline_days |7",
@@ -239,6 +239,7 @@ checks:
 		"missing_key ip_list |active: 7d, reasons: waf_block / probe / sign_in_failure",
 		"missing_key retention.user_ip_days |15d",
 		"unknown_key profiles.daily.overide |",
+		"unknown_key checks.login_bruteforce.methods |", // 前の書き方の鍵 (ADR 0153 で無くなった) も、知らない鍵として出る
 		"unknown_key checks.probe_paths.bogus |",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

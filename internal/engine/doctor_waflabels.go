@@ -186,7 +186,7 @@ func (d *doctor) wafCookies(src config.Source) {
 //   - ログを新しく読まない。WebACL の設定 (wafv2:GetWebACL。waf_labels・resources と同じ 1 回の読み取り) のルールの名前に無ければ warn。
 //     名前は WebACL をまたいで当てるので、このソースの WebACL のどれにも無い名前を挙げる。文言は「誤りの疑い」(断定しない。WebACL から外したルールや、
 //     ほかのソースの WebACL にだけあるルールもある)。Default_Action は WebACL の既定の action の終了ルールなので、どの WebACL にもあるとみなす
-//   - 対象は、labels の材料のソース (collect: hourly で、waf_managed_labels の数えるソース)。checks: とプロファイルの overrides の名前を合わせて見る
+//   - 対象は、labels の材料のソース (collect: hourly で、waf_managed_labels の数えるソース)。checks: の名前を見る
 //   - WebACL の設定を読めない・ログの宛先が合う WebACL が無いときは「確かめられない」を ok の行に書く。doctor の行の状態は ok・warn・ng だけで、
 //     状態を足すと閉じた語彙が変わる (ADR 0054)。読めないことそのものは waf_labels の行 (同じ読み取り) が warn にするので、ここで warn を重ねない
 func (d *doctor) wafExcludeRules(ctx context.Context, src config.Source) {
@@ -233,7 +233,7 @@ func (d *doctor) wafExcludeRules(ctx context.Context, src config.Source) {
 	d.add(src, "waf_collateral_rules", DoctorOK, "", detail+"。どれも WebACL のルールの名前にある")
 }
 
-// excludeRuleNames は checks: とプロファイルの overrides の waf_collateral.labels[].exclude_rules の名前 (重なりを除き、名前の順)。
+// excludeRuleNames は checks: の waf_collateral.labels[].exclude_rules の名前 (重なりを除き、名前の順)。
 func (d *doctor) excludeRuleNames() []string {
 	var names []string
 	add := func(w config.WAFCollateral) {

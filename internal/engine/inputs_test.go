@@ -15,7 +15,7 @@ import (
 // 材料の数 (ADR 0118 の 2 節): 走ったチェックのうち材料を数えられるものは coverage.inputs に出す。窓の終わりの日から遡って、
 // 収集した日の材料が 7 日続けて 0 なら CHECK_NO_INPUT の WARN を 1 行 (profile・checks)。値はすべて架空。
 func TestEvaluateInputs(t *testing.T) {
-	h := newHarnessWith(t, "  - { id: alb, kind: cloudwatch-logs, log_group: prod-alb-access, format: alb_access }\n", "")
+	h := newHarnessWith(t, "  - { id: alb, kind: cloudwatch-logs, log_group: prod-alb-access, format: alb_access }\n", loginEndpoint)
 	e := h.open(t)
 	ctx := context.Background()
 	put := func(date, metric, key string, v float64) {

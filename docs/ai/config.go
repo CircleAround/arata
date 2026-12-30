@@ -125,7 +125,7 @@ func (n *configNode) inner() (suffix, name string, d *configNode) {
 		return "", name, d
 	}
 	if n.Items != nil {
-		if name, d = n.Items.def(); d != nil {
+		if name, d = n.Items.rowDef(); d != nil {
 			return "[]", name, d
 		}
 	}
@@ -133,8 +133,27 @@ func (n *configNode) inner() (suffix, name string, d *configNode) {
 		if name, d = v.def(); d != nil {
 			return ".<名前>", name, d
 		}
+		// 名前ごとの、節の並び (endpoints: の口の定義。ADR 0153)
+		if v.Items != nil {
+			if name, d = v.Items.rowDef(); d != nil {
+				return ".<名前>[]", name, d
+			}
+		}
 	}
 	return "", "", nil
+}
+
+// rowDef は、並びの中身が節のとき、その名前と中身。「名前だけか、節」の行 (ADR 0153 の検査の行) は、節の側を返す。
+func (n *configNode) rowDef() (string, *configNode) {
+	if name, d := n.def(); d != nil {
+		return name, d
+	}
+	for _, a := range n.AnyOf {
+		if name, d := a.def(); d != nil {
+			return name, d
+		}
+	}
+	return "", nil
 }
 
 // configSection は節 1 つ (`arata help ai config <name>`)。
@@ -198,7 +217,7 @@ func (s configSection) place() string {
 	if s.key != "" {
 		return "設定ファイルの最上位の `" + s.where + ":`。\n"
 	}
-	return "`" + s.where + ":` の下。判定のパラメータは `profiles.<名前>.overrides." + s.name + "` で、そのプロファイルだけ変えられる (集計条件は変えられない)。\n"
+	return "`" + s.where + ":` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。\n"
 }
 
 const configTableHead = "| 項目 | 型と範囲 | 書かないとき | 説明 |\n|---|---|---|---|\n"

@@ -26,7 +26,7 @@ func TestLongActivityDefaults(t *testing.T) {
 func TestLongActivityLoad(t *testing.T) {
 	src := loginSources(loginUserRegex)
 	body := "  long_activity:\n    sources: [app]\n    active_writes: 30\n    min_hours: 8\n    exempt_users: [{ user: 'user:42', reason: 'sync', expires: '2027-03-31' }]\n"
-	cfg, err := Load(write(t, src+watchAfter+body))
+	cfg, err := Load(write(t, eps(watchDefs)+src+watchAfter+body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,22 +48,17 @@ func TestLongActivityLoad(t *testing.T) {
 		{"利用者の形", watchAfter + "  long_activity: { sources: [app], exempt_users: [{ user: '42', reason: 'sync', expires: '2027-03-31' }] }\n", "user"},
 		{"sources が空でも値は確かめる", "  long_activity: { min_hours: 0, active_writes: 0, exempt_users: [{ user: 'x' }] }\n", "exempt_users"},
 	} {
-		if _, err := Load(write(t, src+x.checks)); err == nil || !strings.Contains(err.Error(), x.want) || !strings.Contains(err.Error(), "long_activity") {
+		defs := ""
+		if strings.Contains(x.checks, watchAfter) {
+			defs = watchDefs
+		}
+		if _, err := Load(write(t, eps(defs)+src+x.checks)); err == nil || !strings.Contains(err.Error(), x.want) || !strings.Contains(err.Error(), "long_activity") {
 			t.Errorf("%s: got %v, want error containing %q", x.name, err, x.want)
 		}
 	}
-	// 稼働した時の線 (active_writes) と除外は、日の値の形を決めるのでプロファイルの overrides では変えられない。時の数は変えられる
-	over := func(s string) string {
-		return strings.Replace(src, "checks: [", "overrides: { long_activity: "+s+" }\n    checks: [", 1) + watchAfter + one
-	}
-	if _, err := Load(write(t, over("{ active_writes: 5 }"))); err == nil || !strings.Contains(err.Error(), "long_activity.active_writes") {
-		t.Fatalf("overrides の active_writes: %v", err)
-	}
-	if _, err := Load(write(t, over("{ min_hours: 4 }"))); err != nil {
+	// 範囲の中の時の数は通る
+	if _, err := Load(write(t, eps(watchDefs)+src+watchAfter+"  long_activity: { sources: [app], min_hours: 4 }\n")); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := Load(write(t, over("{ min_hours: 1 }"))); err == nil || !strings.Contains(err.Error(), "min_hours") {
-		t.Fatalf("overrides の min_hours: %v", err)
 	}
 }
 

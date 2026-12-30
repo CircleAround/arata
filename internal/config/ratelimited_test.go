@@ -3,7 +3,6 @@ package config
 import (
 	"strings"
 	"testing"
-
 )
 
 // rate_limited_ip (ADR 0094 の 2 節) の設定。値はすべて架空。

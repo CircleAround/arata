@@ -28,7 +28,7 @@ type LoginWAFRisk struct {
 	// WAFUse は WAF のログで数える口の行 (ADR 0153)。読み込みが WAFPaths に開く。
 	WAFUse                LoginWAFUse `yaml:"waf_paths" unset:"数えない" desc:"WAF のログで送り元ごとに数える口 (種類ごとに、口の名前か { use: 名前, user_in_path })。WAF のログで見えるメソッド (methods と front_methods) で当てる"`
 	WithdrawMin           int         `yaml:"withdraw_min" default:"4" minimum:"1" desc:"同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる)"`
-	AccountUpdateSeverity string      `yaml:"account_update_severity" jsonschema:"enum=@LoginAccountUpdateSeverities" unset:"labels と login_paths を書いたら誤り (必須)" template:"medium" desc:"アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)"`
+	AccountUpdateSeverity string      `yaml:"account_update_severity" jsonschema:"enum=@LoginAccountUpdateSeverities" unset:"labels と endpoints を書いたら誤り (必須)" template:"medium" desc:"アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)"`
 	MaxLoginsPerDay       int         `yaml:"max_logins_per_day" default:"5000" minimum:"1" maximum:"@MaxLoginsPerDayLimit" desc:"1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す"`
 }
 
@@ -128,7 +128,7 @@ func (l *LoginWAFRisk) applyDefaults() {
 }
 
 func (l LoginWAFRisk) validate() error {
-	if err := validateWAFPaths("login_paths", l.LoginPaths); err != nil {
+	if err := validateWAFPaths("endpoints", l.LoginPaths); err != nil {
 		return err
 	}
 	if err := l.WAFPaths.validate(); err != nil {
@@ -169,7 +169,7 @@ func (l LoginWAFRisk) validate() error {
 	}
 	switch {
 	case len(l.Labels) > 0 && len(l.LoginPaths) == 0:
-		return fmt.Errorf("login_paths is empty (write the sign-in paths, the same as the ATP rule group's)")
+		return fmt.Errorf("endpoints is empty (list the sign-in endpoints, the same paths as the ATP rule group's)")
 	case len(l.LoginPaths) > 0 && len(l.Labels) == 0:
 		return fmt.Errorf("labels is empty (e.g. awswaf:managed:aws:atp:signal:credential_compromised)")
 	case l.Enabled() && l.AccountUpdateSeverity == "":

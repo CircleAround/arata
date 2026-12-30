@@ -14,13 +14,21 @@ import (
 
 const writeRepeatChecks = `  write_repeat:
     sources: [web]
-    overrides:
-      - { path: "/api/v1/sync/**", exclude: true }
+    endpoints:
+      - { use: sync, exclude: true }
+`
+
+// writeRepeatEndpoints は、writeRepeatChecks が引く口の定義。
+const writeRepeatEndpoints = `  sync: [{ paths: ["/api/v1/sync/**"] }]
 `
 
 func writeRepeatHarness(t *testing.T, checks string) *harness {
 	t.Helper()
-	h := newHarnessWith(t, activitySource, strings.ReplaceAll(activityProfiles, "user_inactive_access]", "user_inactive_access, write_repeat]")+checks)
+	profiles := strings.ReplaceAll(activityProfiles, "user_inactive_access]", "user_inactive_access, write_repeat]")
+	if strings.Contains(checks, "use: sync") {
+		profiles = withEndpoints(profiles, writeRepeatEndpoints) // 使われない口は誤りなので、引く設定のときだけ定義する
+	}
+	h := newHarnessWith(t, activitySource, profiles+checks)
 	h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "2", "rl_user_lines", "1", "rl_kind_user", "1000")))
 	row := func(ip, id, n, key, paths, s4 string) map[string]string {
 		r := cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "ip", ip, "a_n", n, "a_n_ok", n, "user_kind", "user", "user_id", id)

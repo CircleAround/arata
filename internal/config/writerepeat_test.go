@@ -190,15 +190,16 @@ func TestWriteRepeatParamsShowValues(t *testing.T) {
 	}
 }
 
-// 設定ファイルから読む: A を流すソースだけに書ける。口の上書きは導入の日から使うので 10 個以上書ける。集計条件は overrides (プロファイル) で変えられない。
+// 設定ファイルから読む: A を流すソースだけに書ける。口の上書きは導入の日から使うので 10 個以上書ける。
 func TestWriteRepeatLoad(t *testing.T) {
 	src := loginSources(loginUserRegex)
-	var ovs []string
+	var defs, ovs []string
 	for i := 0; i < 12; i++ {
-		ovs = append(ovs, fmt.Sprintf("      - { path: '/api/v1/items%d/:id/**', methods: [POST, DELETE], min_count: 500, high_count: 900, min_subjects: 5 }\n", i))
+		defs = append(defs, fmt.Sprintf("  items%d: [{ methods: [POST, DELETE], paths: ['/api/v1/items%d/:id/**'] }]\n", i, i))
+		ovs = append(ovs, fmt.Sprintf("      - { use: items%d, min_count: 500, high_count: 900, min_subjects: 5 }\n", i))
 	}
-	body := "  write_repeat:\n    sources: [app]\n    high_factor: 0\n    exempt_users: [{ user: 'user:42', reason: 'sync', expires: '2027-03-31' }]\n    overrides:\n" + strings.Join(ovs, "")
-	cfg, err := Load(write(t, src+watchBase+body))
+	body := "  write_repeat:\n    sources: [app]\n    high_factor: 0\n    exempt_users: [{ user: 'user:42', reason: 'sync', expires: '2027-03-31' }]\n    endpoints:\n" + strings.Join(ovs, "")
+	cfg, err := Load(write(t, eps(strings.Join(defs, ""))+src+watchBase+body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,35 +215,29 @@ func TestWriteRepeatLoad(t *testing.T) {
 	}
 	// user_state を取り出さないソースは、A を流すチェック (user_multi_source など) の検証が先に止める
 	one := "  write_repeat: { sources: [app] }\n"
-	for _, x := range []struct{ name, src, checks, want string }{
-		{"A を流すソースが無い", src, one, "user_inactive_access.sources"},
-		{"signup の行だけで A を流す設定", src, "  signup_burst: { sources: [] }\n" + one, "user_inactive_access.sources"},
-		{"定義の無いソース", src, watchBase + "  write_repeat: { sources: [nope] }\n", "not defined"},
-		{"期限の無い除外", src, watchBase + "  write_repeat: { sources: [app], exempt_users: [{ user: 'user:42', reason: 'sync' }] }\n", "expires"},
-		{"理由の無い除外", src, watchBase + "  write_repeat: { sources: [app], exempt_users: [{ user: 'user:42', expires: '2027-03-31' }] }\n", "reason"},
-		{"知らないメソッド", src, watchBase + "  write_repeat: { sources: [app], overrides: [{ path: '/a', methods: [GET], exclude: true }] }\n", "methods"},
-		{"sources が空でも値は確かめる", src, "  write_repeat: { min_count: -1 }\n", "min_count"},
-		{"当たりえない上書き (数字の区間)", src, watchBase + "  write_repeat: { sources: [app], overrides: [{ path: '/orders/123/pay', exclude: true }] }\n", "never match"},
-		{"当たりえない上書き (伏せられる区間)", src, watchBase + "  write_repeat: { sources: [app], overrides: [{ path: '/a/bulk-update-shipping-notes-now', exclude: true }] }\n", "never match"},
+	const excludeA = "  write_repeat: { sources: [app], endpoints: [{ use: a, exclude: true }] }\n"
+	for _, x := range []struct{ name, src, defs, checks, want string }{
+		{"A を流すソースが無い", src, "", one, "user_inactive_access.sources"},
+		{"signup の行だけで A を流す設定", src, "", "  signup_burst: { sources: [] }\n" + one, "user_inactive_access.sources"},
+		{"定義の無いソース", src, "", watchBase + "  write_repeat: { sources: [nope] }\n", "not defined"},
+		{"期限の無い除外", src, "", watchBase + "  write_repeat: { sources: [app], exempt_users: [{ user: 'user:42', reason: 'sync' }] }\n", "expires"},
+		{"理由の無い除外", src, "", watchBase + "  write_repeat: { sources: [app], exempt_users: [{ user: 'user:42', expires: '2027-03-31' }] }\n", "reason"},
+		{"知らないメソッド", src, "  a: [{ methods: [GET], paths: [/a] }]\n", watchBase + excludeA, "methods"},
+		{"sources が空でも値は確かめる", src, "", "  write_repeat: { min_count: -1 }\n", "min_count"},
+		{"当たりえない上書き (数字の区間)", src, "  a: [{ paths: ['/orders/123/pay'] }]\n", watchBase + excludeA, "never match"},
+		{"当たりえない上書き (伏せられる区間)", src, "  a: [{ paths: ['/a/bulk-update-shipping-notes-now'] }]\n", watchBase + excludeA, "never match"},
 	} {
-		if _, err := Load(write(t, x.src+x.checks)); err == nil || !strings.Contains(err.Error(), x.want) || !strings.Contains(err.Error(), "write_repeat") {
+		if _, err := Load(write(t, eps(x.defs)+x.src+x.checks)); err == nil || !strings.Contains(err.Error(), x.want) || !strings.Contains(err.Error(), "write_repeat") {
 			t.Errorf("%s: got %v, want error containing %q", x.name, err, x.want)
 		}
 	}
-	// 集計条件 (sources・subject_min・store_min・exempt_users) は、日の値の形を決めるのでプロファイルの overrides では変えられない。線は変えられる
-	over := func(s string) string {
-		return strings.Replace(src, "checks: [", "overrides: { write_repeat: "+s+" }\n    checks: [", 1) + watchBase + one
-	}
-	if _, err := Load(write(t, over("{ subject_min: 5 }"))); err == nil || !strings.Contains(err.Error(), "write_repeat.subject_min") {
-		t.Fatalf("overrides の subject_min: %v", err)
-	}
-	cfg, err = Load(write(t, over("{ min_count: 50, scatter_ratio: 0 }")))
+	// 線は checks: に書いた値が、どのプロファイルでも効く
+	cfg, err = Load(write(t, src+watchBase+"  write_repeat: { sources: [app], min_count: 50, scatter_ratio: 0 }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range cfg.ProfileNames() {
-		w := cfg.ChecksFor(p).WriteRepeat
-		if strings.Contains(src, p+":\n    overrides") && (w.MinCount != 50 || w.Scatter() != 0) {
+		if w := cfg.ChecksFor(p).WriteRepeat; w.MinCount != 50 || w.Scatter() != 0 {
 			t.Fatalf("%s: %+v", p, w)
 		}
 	}
@@ -258,7 +253,8 @@ func TestWriteRepeatOverrideUnmatchable(t *testing.T) {
 	}
 	const long = "confirm_monthly_report_export_settings_change" // 45 文字
 	for _, path := range []string{"/", "/orders", "/api/v1/orders/:id/pay", "/orders/*/pay", "/api/**", "/orders/:x/pay", "/admin/bulk_update_shipping_notes", "/admin/" + long + "/**",
-		"/a.b/c~d/e-f", "/v2"} {
+		"/a.b/c~d/e-f", "/v2",
+		"/items*"} { // 区間の一部の * は書ける (ADR 0153。当たるかは、口の区間と比べて決まる)
 		if err := check(path); err != nil {
 			t.Errorf("%q: %v", path, err)
 		}
@@ -270,7 +266,6 @@ func TestWriteRepeatOverrideUnmatchable(t *testing.T) {
 		"/orders/3f2a9c1e-7b4d-4e8a-9f10-0123456789ab": `:id`, // UUID
 		"/files/deadbeefcafe":                          `:id`, // 長い 16 進
 		"/users/a@b/invite":                            `:x`,  // パスに使わない文字
-		"/items*":                                      `:x`,  // * は区間の全体にだけ書ける
 		"/orders/:ID":                                  `:x`,  //
 		"/a/" + strings.Repeat("longword", 4):          `:x`,  // 長い 1 語は伏せられる
 		"/a/Bulk_Update_Shipping_Notes_Now":            `:x`,  // 大文字の混ざる長い値

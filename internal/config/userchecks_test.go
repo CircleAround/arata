@@ -81,24 +81,6 @@ func TestUserChecksInvalid(t *testing.T) {
 	}
 }
 
-// 集計の条件 (ストアの日の値の形を決める) は overrides では変えられず、誤りの文が checks: に書くよう案内する。
-func TestUserChecksOverrides(t *testing.T) {
-	for _, body := range []string{
-		"      user_denied: { statuses: [401] }\n",
-		"      user_denied: { sources: [web] }\n",
-		"      user_id_enumeration: { success_statuses: [201] }\n",
-		"      user_id_enumeration: { denied_statuses: [403] }\n",
-		"      user_id_enumeration: { store_min: 10 }\n",
-		"      user_path_breadth: { store_top: 50 }\n",
-	} {
-		cfg := strings.Replace(userChecksConfig(""), "    checks: [default-daily, root_usage]\n", "    checks: [default-daily, root_usage]\n    overrides:\n"+body, 1)
-		_, err := Load(write(t, cfg))
-		if err == nil || !strings.Contains(err.Error(), "overrides cannot change collection conditions") || !strings.Contains(err.Error(), "set them in checks:") {
-			t.Errorf("%q: err = %v", body, err)
-		}
-	}
-}
-
 // 3xx を拒否に数えるには、ソースがメソッドを取り出す必要がある (GET と HEAD だけ数えるため)。取り出さないソースでは 3xx が黙って 0 になるので誤りにする。
 func TestUserChecksRedirectsNeedMethod(t *testing.T) {
 	noMethod := strings.Replace(railsRequest, `Started (?P<method>[A-Z]+) "`, `Started [A-Z]+ "`, 1)
@@ -154,9 +136,8 @@ func TestUserChecksJudgmentInvalid(t *testing.T) {
 			t.Errorf("%s: err = %v, want containing %q", c.name, err, c.want)
 		}
 	}
-	// 判定の閾値は overrides で変えられる
-	cfg := strings.Replace(userChecksConfig(""), "    checks: [default-daily, root_usage]\n",
-		"    checks: [default-daily, root_usage]\n    overrides:\n      user_id_enumeration: { min_distinct: 80, exclude_templates: ['/courses/:id'], window: 14d }\n      user_denied: { window: 3d }\n", 1)
+	// 範囲の中の値は通る
+	cfg := userChecksConfig("  user_id_enumeration: { min_distinct: 80, exclude_templates: ['/courses/:id'], window: 14d }\n  user_denied: { window: 3d }\n")
 	if _, err := Load(write(t, cfg)); err != nil {
 		t.Fatal(err)
 	}

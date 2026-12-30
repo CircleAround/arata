@@ -117,15 +117,15 @@ func (d EndpointErrorSpike) validate(denied EndpointDeniedSpike) error {
 	for _, o := range d.GroupOverrides {
 		switch {
 		case !names[o.Group]:
-			return fmt.Errorf("group_overrides: %q is not in endpoint_denied_spike.groups", o.Group)
+			return fmt.Errorf("endpoints: %q is not a name listed in endpoint_denied_spike.endpoints", o.Group)
 		case seen[o.Group]:
-			return fmt.Errorf("group_overrides: %q is listed twice", o.Group)
+			return fmt.Errorf("endpoints: %q is listed twice", o.Group)
 		case o.MinCount == 0 && o.Severity == "":
-			return fmt.Errorf("group_overrides: %s: write min_count or severity", o.Group)
+			return fmt.Errorf("endpoints: %s: write min_count or severity", o.Group)
 		case o.MinCount != 0 && o.MinCount < 1:
-			return fmt.Errorf("group_overrides: %s: min_count >= 1", o.Group)
+			return fmt.Errorf("endpoints: %s: min_count >= 1", o.Group)
 		case o.Severity != "" && !contains(ErrorSpikeSeverities, o.Severity):
-			return fmt.Errorf("group_overrides: %s: severity %q must be medium or high", o.Group, o.Severity)
+			return fmt.Errorf("endpoints: %s: severity %q must be medium or high", o.Group, o.Severity)
 		}
 		seen[o.Group] = true
 	}
