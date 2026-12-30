@@ -344,3 +344,46 @@ func TestWriteRepeatPlainRow(t *testing.T) {
 		t.Fatalf("%+v", last)
 	}
 }
+
+// 区間の一部の * (ADR 0153): 口の区間の文字に当てる。伏せた区間 (:id・:x) と空の区間には当てない (元の文字が分からない)。
+func TestPartStar(t *testing.T) {
+	for _, tc := range []struct {
+		glob, seg string
+		want      bool
+	}{
+		{"cards*", "cards", true}, {"cards*", "cards_new", true}, {"*-export", "csv-export", true}, {"a*b*c", "aXbYc", true},
+		{"cards*", "card", false}, {"a*b*c", "acb", false},
+		{":i*", ":id", false}, {"*d", ":id", false}, {"*x", ":x", false}, {":*", ":x", false}, {"a*", "", false},
+		{"*", "cards", false}, {"cards", "cards", false}, // 区間の全体の * と、* の無い区間は、別の枝が当てる
+	} {
+		if got := partStar(tc.glob, tc.seg); got != tc.want {
+			t.Errorf("partStar(%q, %q) = %v", tc.glob, tc.seg, got)
+		}
+	}
+	// 口の全体の照合でも同じ: 伏せた区間の口には当たらない
+	for path, want := range map[string]bool{"/cards": true, "/cards_new": true, "/:x": false, "/:id": false, "/cards/new": false} {
+		if got := matchWriteGlob("/cards*", path); got != want {
+			t.Errorf("matchWriteGlob(/cards*, %q) = %v", path, got)
+		}
+		if got := matchWriteGlob("/*s*", path); got != want {
+			t.Errorf("matchWriteGlob(/*s*, %q) = %v", path, got)
+		}
+	}
+}
+
+// sources[].method_view に書けるのは front と app だけ (スキーマと同じ)。
+func TestSourceMethodView(t *testing.T) {
+	js := func(view string) string {
+		return strings.Replace(epBase, "    format: nginx_access\n", "    format: json\n    fields: { ip: ip, path: path, method: method, status: status }\n    method_view: "+view+"\n", 1)
+	}
+	for _, ok := range []string{"front", "app"} {
+		if _, err := Load(write0(t, js(ok))); err != nil && strings.Contains(err.Error(), "method_view "+`"`) {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, ng := range []string{"y", "Front", "both"} {
+		if _, err := Load(write0(t, js(ng))); err == nil || !strings.Contains(err.Error(), "method_view") || !strings.Contains(err.Error(), "front") {
+			t.Errorf("%s: %v", ng, err)
+		}
+	}
+}

@@ -80,7 +80,7 @@ JA4+ のほかの指紋 (JA4H・JA4S など) は使わない。
    b 部 (暗号の並びのハッシュ) は変わりにくい。日の値 `client_mix` (key `<系統>|<JA4>|<形>`) で、形が `ok` で件数と `client_mix_ips` の多い JA4 を集め、
    その b 部 (JA4 の 12〜23 文字目) が 1〜2 個にまとまるならそれを書く。同じ b 部を使う道具が多い (`client_mix_unclaimed` に同じ b 部が多い) なら、
    a 部と b 部 (`<a 部>_<b 部>`) に絞る。JA4 の全体は、それでも分けられないときだけ (版や端末が変わるたびに一覧を直すことになる)。
-   `min_count` は判定だけ (overrides で変えられる)。`sources`・`families` は全体の checks: でだけ変えられる。
+   `min_count` は判定だけ。`sources`・`families` は集計の条件。どれも `checks:` に書く (どのプロファイルでも同じ)。
    **WAF が検証済みのボットとして通した要求を B から外す**: `exclude_waf_labels` にラベルの完全な名前を書く (前方一致ではない)。
    AWS WAF の Bot Control (managed rule group `AWSManagedRulesBotControlRuleSet`) は、身元を確かめられたボットに `awswaf:managed:aws:bot-control:bot:verified` を付け、
    既定では止めない (<https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-bot.html>、2026-12-07 に確かめた)。
@@ -89,7 +89,7 @@ JA4+ のほかの指紋 (JA4H・JA4S など) は使わない。
    検証済みのボットを自分の規則で ALLOW している (Bot Control の後ろで、ラベルを見て通す) なら、その規則の名前を `exclude_waf_rules` に書いてもよい (例 `allow-good-bots`)。
    規則で外すと、その規則が通した要求はラベルを問わず外れるので、ラベルだけを見て通す規則に限る。
    ラベルは WAF のログの `labels` (最初の 100 個) にある名前で、Bot Control を入れていなければ付かない。
-   どちらも集計条件 (全体の checks: でだけ変えられる)。書くと WAF のログのクエリに `@message` の正規表現が 1〜2 行増える
+   どちらも集計条件。書くと WAF のログのクエリに `@message` の正規表現が 1〜2 行増える
 
 ## 片付け
 

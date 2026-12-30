@@ -72,7 +72,7 @@ cloudwatch-logs のソースの、ある日の行の数が平常から大きく�
 2. **ロググループが変わった**: arata の設定のソース (`log_group`) を新しいロググループに直す。直した後は平常帯が貯まるまで判定が遅れる
 3. **形式が変わった**: `FORMAT_MISMATCH` の対処 (`arata help ai logs`) で、ソースの `format` を直す
 4. **意図した減り**: snooze で平常帯が追いつくのを待つ (`baseline_days` の半分ほど。既定なら 7〜14 日)。ずっと少ないままのソースは `min_lines`・`drop_ratio` を
-   overrides で変えるか、`sources` から外す
+   `checks.source_volume_drop` で変えるか (全部のソースに効く。どのプロファイルでも同じ)、`sources` から外す
 5. **片付け**: 片付けは下の「片付け」の節
 
 ## 片付け

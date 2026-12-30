@@ -105,7 +105,7 @@ sources:
     sample_lines: false              # 個人情報を含み得るログでは、エラーに行の例を添えない
 ```
 
-全項目の雛形は `arata config init`。チェックの側 (`checks.login_bruteforce.paths` など) も、アプリの実際のパスとステータスに合わせる (下の「よく詰まる点」)。
+全項目の雛形は `arata config init`。チェックの側も、アプリの実際のパスとステータスに合わせる (下の「よく詰まる点」)。アプリの口 (メソッドとパス) は設定の最上位の `endpoints:` に名前を付けて書き、チェックは名前で引く (例: `endpoints: { login: [{ methods: [POST], paths: [/sign_in] }] }` と `checks.login_bruteforce.endpoints: [login]`。sign-in のパスに既定は無く、書かなければ数えない)。
 
 ## 確かめ方
 
@@ -132,7 +132,7 @@ sources:
 - **Devise のログイン失敗は 200 で返ることがある**: Devise は失敗時にフォームを再表示し、そのステータスは responder の `error_status` で決まる。ライブラリの既定は `:ok` (200) で、4.9 以降に生成した initializer は 422 にしている。
   古い initializer のままのアプリでは失敗が 200、成功が 302 (設定によっては 303) なので、`checks.login_bruteforce` を `failure_statuses: [200]` にする (既定の `[401, 403, 422]` では 1 件も数えない)。実際のログで確かめてから決める
 - **Rails の標準のログ (`request_lines`) に出る `Completed 401` は、実際の応答と違うことがある** (devise 4.9.4 で確かめた)。HTML のフォームのログインでは、Devise が応答の決まる前にログ用に 401 を入れ、実際の応答は描き直し (recall) なら 200 / 422、redirect なら 302。API や XHR では本当の 401。recall なら「401 → 200 (または 422)」と 2 回出て、arata は最後の値を使うので、上と同じく `failure_statuses: [200]` (`error_status` が `:unprocessable_entity` なら `[422]`)。版や設定で変わり得るので、失敗を 1 回起こし、その request_id の行と、ブラウザや ALB のログの実際のステータスを見比べて決める (`arata help ai request_lines`)
-- **ログインの送信先は 1 つとは限らない**: Devise はモデルごとに送信先を持つ (`/users/sign_in` と `/admins/sign_in` など)。`paths` は完全一致なので、全部を書く
+- **ログインの送信先は 1 つとは限らない**: Devise はモデルごとに送信先を持つ (`/users/sign_in` と `/admins/sign_in` など)。口 (`endpoints:` の `login` など) の `paths` は完全一致なので、全部を書く
 - **ALB の配信先のロググループ名**: CloudWatch Logs への配信は、名前が `/aws/vendedlogs/` で始まるロググループになりがち。`log_group` には配信の設定に出ている名前をそのまま書く
 - **Rails の標準ログをそのまま標準出力に出している** (ECS、AWS Copilot の既定の構成など): 1 リクエストが複数行で、1 行ずつの形式 (`regex`) ではステータスが別の行なのでログイン失敗を数えられない。
   ALB のログを使うか、lograge にするか、`format: request_lines` でリクエスト単位にまとめる (`arata help ai request_lines`。`requests` が `FORMAT_MISMATCH` のときの直し方もそこ)

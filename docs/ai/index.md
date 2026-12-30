@@ -21,7 +21,7 @@ LLM の役割は「危険の判定を代行する」ことではなく「人が�
   posture は一部の項目だけ取れなければ取れた項目で評価し、`coverage.sources_failed` に `partial: true` と `action` が出る
 - **ingest_delay (再走査)**: CloudTrail / CloudWatch Logs は記録まで数分〜15 分遅れるので、run は窓の前を `ingest_delay` だけ引き直す。前回の窓の末尾の出来事が今回のレポートに入ることがある (時刻が窓の From より前でも誤りではない)
 - **プロファイル**: 周期ごとの窓とチェックの組。**実行されるのは設定の `profiles` に書いたチェックだけ** (暗黙の既定は無い)。
-  実際に何が走りどの閾値が効いているかは `arata profiles` で見る。どのプロファイルにも入っていないチェックは `CHECK_UNUSED` で警告される
+  実際に何が走りどの閾値が効いているかは `arata profiles` で見る (口ごとの値は `arata config show endpoints`)。どのプロファイルにも入っていないチェックは `CHECK_UNUSED` で警告される
 - **重大度**: critical / high / medium / low / info。info は findings ではなく `info` 欄に入り、件数に数えない
 - **coverage**: 「静かだったのは平和だからか、取れていなかったからか」を区別する欄。要約では必ず確認する
 - **日付**: 日次集計 (アプリ層チェックの `date`) の日は UTC。時刻は RFC3339 (UTC)
@@ -33,7 +33,7 @@ LLM の役割は「危険の判定を代行する」ことではなく「人が�
 | `arata config init --audit-account <12 桁の ID>\|none [--out FILE]` | 推奨設定の雛形を書き出す (既定は `./arata.yaml`。`--out -` で標準出力。既存ファイルは `--force` 無しでは上書きしない)。`--audit-account` は必須で、既定は無い: 別のアカウントのロールが読み取り専用ロールを引き受けて監査するならそのアカウントの ID (allowlist.yaml にも `account:` で書く)、外から監査しないなら `none`。どちらかは人に確かめる (推測で選ばない) | 人の指示があれば |
 | `arata config init --diff` | 今の設定とこの版の雛形の差分 (入っていないチェック、既定値と違う値、節に書いていない新しいパラメータ (`missing_param`)、未知のキー、選んでいない `audit_account`、エディタ用の行が指す別の版 (`schema_url`)) | よい (読み取りのみ) |
 | `arata config check [--format json]` | 設定と allowlist.yaml の形をオフラインで検査 (AWS・ストアに繋がない。`ok` / `warn` / `ng` と「ファイル:行」。問題があれば終了コード 2)。allowlist.yaml を編集したら実行する。`arata config role-params [--format json]` は、読み取り専用ロールの `AllowedLogGroupNames` に渡す値 (sources の log_group の一覧) を設定から出す (AWS に繋がない) | よい (読み取りのみ) |
-| `arata profiles [--format json]` | プロファイルごとに実際に走るチェックとパラメータ、その由来 (overrides / checks: / 既定値) | よい (読み取りのみ) |
+| `arata profiles [--format json]`、`arata config show endpoints [--format json]` | プロファイルごとに実際に走るチェックとパラメータ、その由来 (checks: / 既定値)。チェックの値は `checks:` に 1 つで、どのプロファイルでも同じ (プロファイルごとの上書きは無い)。`arata config show endpoints [--format json]` は、名前付きの口 (設定の最上位の `endpoints:`。メソッドとパス) ごと・検査ごとに、効いている最終の値と、その値を書いた場所 (`endpoint` 口の行・`group` 束の行・`checks` 検査の値・`default` 既定値)。口の線・重大度・除外を直す前と後に見る (AWS・ストアに繋がない。スキーマは `arata schema arata-config-endpoints`) | よい (読み取りのみ) |
 | `arata doctor` | 権限・ロググループ・形式の解釈率を検査 | よい (読み取りのみ) |
 | `arata init [--window 7d] [--resume]` | ベースライン収集 (findings は出さない) | 人の指示があれば |
 | `arata run --profile daily --out DIR` | 収集 → 評価 → レポート | 組み込み側が定期実行する |

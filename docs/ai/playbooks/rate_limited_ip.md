@@ -58,7 +58,7 @@
 3. **expected_denied**: 対象外
 4. **片付け**: 片付けは下の「片付け」の節
 5. **設定の修正**: アプリの上限の見直し (人の多い送信元)、WAF の sign-in のパスのレートベースのルール (総当たり)。
-   arata の下限は `checks.rate_limited_ip.min_count`・`shared_min_count` (overrides で変えられる)。`ip_users` を添えるには `user_sources` にアプリのログのソースを書く
+   arata の下限は `checks.rate_limited_ip.min_count`・`shared_min_count` (値は `checks:` に書く。どのプロファイルでも同じ)。`ip_users` を添えるには `user_sources` にアプリのログのソースを書く
 
 ## 片付け
 

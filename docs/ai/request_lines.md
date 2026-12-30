@@ -93,7 +93,7 @@ I, [2026-11-01T01:02:03.230000 #1]  INFO -- : [5b0c1d2e-7a3f-4c1b-9e2d-0a1b2c3d4
 - **自分のアプリで確かめる**: 版や設定 (`error_status`・`navigational_formats`・`http_authenticatable`・独自の failure app や strategy) で変わり得る。
   ログインの失敗を 1 回起こし、その request_id の行を Logs Insights で見て、ブラウザや ALB のログに出る実際のステータスと見比べる
 - `checks.login_bruteforce` の `failure_statuses` は、HTML のフォームのログインで、上の確かめ方で recall と分かった場合は、最後の値に合わせて
-  `[200]` (`error_status` が `:unprocessable_entity` なら `[422]`) と書く (`methods: [POST]` のまま。成功が 302 / 303 なら、POST の 200 は失敗だけ)。
+  `[200]` (`error_status` が `:unprocessable_entity` なら `[422]`) と書く (口の `methods: [POST]` のまま。成功が 302 / 303 なら、POST の 200 は失敗だけ)。
   この場合に `[401]` と書くと、パスワードの誤り (最後は 200 / 422) は 1 件も入らず、`Completed 401` だけで終わるリクエストだけが入る。
   API や XHR のログインで、本当の 401 を返すと確かめた場合は `[401]`
 
@@ -130,7 +130,7 @@ I, [2026-11-01T01:02:03.010000 #1]  INFO -- : [5b0c1d2e-7a3f-4c1b-9e2d-0a1b2c3d4
    - 「request_id の異なりの数が最初の行の数の半分未満」も ng。`request.id` が別の角括弧 (時刻・ホスト名) を拾っている。実際の行と見比べ、鍵の直前の区切りを含めて書き直す
    - 「行の種類」は種類ごとの当たった行数。0 の種類があれば warn (その行の正規表現を見直す。経路の無いリクエストが窓に無いだけなら、そのままでよい)
    - `match_rate` (request_id の付いた行の割合) は、SQL や起動時の行などタグの付かない行が多いロググループでは低くて正常 (`expected_match_rate` を下げる)
-3. `arata run <profile> --dry-run` で、実際に出る指摘を見る。ログイン失敗を 1 回起こして数えられるかを確かめる (`checks.login_bruteforce` の `paths`・`failure_statuses`)
+3. `arata run <profile> --dry-run` で、実際に出る指摘を見る。ログイン失敗を 1 回起こして数えられるかを確かめる (口の定義 `endpoints:` のパスと `checks.login_bruteforce` の `endpoints`・`failure_statuses`。効いている値は `arata config show endpoints`)
 4. run の後は report.json の `coverage.formats[].requests` (`complete_rate`・`request_id_reused`・`starts_untagged`) を見る
 
 ## 送る側が選べる値

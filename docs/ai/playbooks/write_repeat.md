@@ -16,7 +16,7 @@
   線を超えた日は平常帯から外す (攻撃が帯を上げない)。外す日が半分以上になった口は、新しいふだんとみなして入れる (毎日大量に使う正規の口が鳴り続けない)。
   日の値に残っていない口は、0 でなく `store_min` (10) とみなす
 - **平常帯が貯まる前** (口を読んだ日が `min_baseline_days` (7) に満たない): `one_subject` は件数の線だけで判定し、根拠に `baseline.none` (平常帯なし) と出す。
-  `many_subjects` は `overrides` に `min_subjects` を書いた口だけ判定し、残りの日数を `coverage.notes` に出す
+  `many_subjects` は `checks.write_repeat.endpoints` の行に `min_subjects` を書いた口だけ判定し、残りの日数を `coverage.notes` に出す
 - 材料は、クエリ A (`user_activity`) の結果に足す口の軸と列から作る日の値 `write_repeat_peak` (key は口)・`write_repeat_subjects` (key は口)・`write_repeat_floor`・
   `write_repeat_hour` (key は `<利用者>|<時>|<n・paths・s4・s5>|<口>`)・`write_repeat_hours_read` (key は `<時>`、行の上限で切れた時は 1)・`write_repeat_dropped`。Logs Insights の読みは増えない
 - Key は `one_subject|<ソース>|<利用者>|<日>|<口>` と `many_subjects|<ソース>|<日>|<口>`。同じ日の時は 1 つにまとまる
@@ -57,27 +57,33 @@
 
 1. **封じ込め**: 試し続けている動きなら、その利用者のセッションを切る・アカウントを一時的に止める・その口に回数の制限を入れることを人に提案する。多くのアカウントなら WAF の規則も
 2. **被害の確かめ**: 通った書き込み (2xx・3xx) を一覧にし、成立した支払い・予約・変更を確かめる。カードの試しなら、決済の事業者の記録と合わせる
-3. **承認**: 正規だった場合。このチェックに既知リストの項目は無い。続けて出る正規の口は `overrides` で線を上げ、連携のアカウントは `exempt_users` に理由と期限を付けて書く
+3. **承認**: 正規だった場合。このチェックに既知リストの項目は無い。続けて出る正規の口は、その口の行 (`checks.write_repeat.endpoints` の `{ use: 名前, min_count: … }`) で線を上げ、連携のアカウントは `exempt_users` に理由と期限を付けて書く
 4. **expected_denied**: 対象外
 5. **片付け**: 下の「片付け」の節
-6. **設定の修正**: 日の値 `write_repeat_peak`・`write_repeat_subjects` で口ごとのふだんの値を見て、`overrides` を直す
+6. **設定の修正**: 日の値 `write_repeat_peak`・`write_repeat_subjects` で口ごとのふだんの値を見て、その口の行 (`checks.write_repeat.endpoints`) を直す。口に効いている値と書いた場所は `arata config show endpoints` で見る
 
 ### 設定の書き方
 
 ```yaml
+endpoints:                           # 口の定義 (メソッドとパス)。設定の最上位に、名前を付けて 1 回だけ書く
+  order_cancel:  [{ methods: [POST], paths: ['/orders/:id/cancel'] }]
+  sync_api:      [{ paths: ['/api/v1/sync/**'] }]          # methods を書かなければメソッドを問わない
+  card_register: [{ methods: [POST], paths: [/cards] }]
 checks:
   write_repeat:
     sources: [app]                   # クエリ A を流すソース (user_inactive_access などの sources で、user_state を読むもの) だけ。例は架空
-    overrides:                       # 口ごとの除外と線の上書き。設定の順で最初に当たったもの
-      - { path: "/orders/:id/cancel", methods: [POST], min_count: 500, high_count: 900 }   # 一括の取り消しが多い口
-      - { path: "/api/v1/sync/**", exclude: true }                                         # 連携が書き込む口
-      - { path: "/cards", methods: [POST], min_subjects: 5 }                               # 書いた口は、平常帯が貯まる前も many_subjects を判定する
+    endpoints:                       # 既定と違う扱いの口の行 (除外と線)。上から最初に当たった 1 行
+      - { use: order_cancel, min_count: 500, high_count: 900 }   # 一括の取り消しが多い口
+      - { use: sync_api, exclude: true }                         # 連携が書き込む口
+      - { use: card_register, min_subjects: 5 }                  # 書いた口は、平常帯が貯まる前も many_subjects を判定する
     exempt_users:
       - { user: "user:42", reason: "在庫の連携のアカウント", expires: "2027-03-31" }      # 理由と期限が必須
 ```
 
-- `path` は、finding の `endpoint` のパスの形で書く (`:id` は ID の区間、`*` は 1 区間、`**` は 0 区間以上)。数字は口と同じに落として比べるので、`/api/v1/…` と書いてよい
-- どの口にも当たりえない `path` (数字だけの区間、末尾の `/`、伏せられて `:x` になる区間など) は、`arata config check` が区間を示して止める。数字の ID の所は `:id` か `*` を書く
+- 線と除外は行に書き、パスとメソッドは口の定義に書く。行に書かない線は、検査の値 (`checks.write_repeat.min_count` など) を継ぐ。どの行にも当たらない口は、検査の値で見る。
+  同じ口をほかの検査でも使うなら、同じ名前をそちらの行にも書く (同じメソッドとパスを 2 つの口に定義しない)
+- 口の `paths` は、finding の `endpoint` のパスの形で書く (`:id` は ID の区間、`*` は 1 区間か区間の一部 (`/cards*`。伏せた区間 `:id`・`:x` には当たらない)、`**` は 0 区間以上)。数字は口と同じに落として比べるので、`/api/v1/…` と書いてよい
+- アプリのログのメソッド (`methods`) で当てる (`front_methods` は使わない)。どの口にも当たりえないパス (数字だけの区間、末尾の `/`、伏せられて `:x` になる区間など) は、`arata config check` が区間を示して止める。数字の ID の所は `:id` か `*` を書く
 - 線の値 (`min_count`・`high_count`・`factor`・`high_factor`・`scatter_ratio`・`subject_min`・`min_subjects`) は書かなければ既定の値。`high_factor: 0` で「平常帯の 10 倍以上で high」を切り、`scatter_ratio: 0` で low に下げるのを切る
 - `subject_min`・`store_min`・`exempt_users`・`sources` は集計の条件。変えると、その後に読んだ時から日の値が変わり、口ごとの人数の平常帯は貯め直しになる
 - 利用者の ID と口のパスは、監査を回すリポジトリの設定にだけ書く
@@ -101,7 +107,7 @@ checks:
 
 - ステータスが 2xx・3xx だから正規、と決めない (断ったことを 200 や 302 で返す画面がある)
 - 重大度が low だから正規の一括作業、と決めない (乗っ取った後の一括の操作も同じ形になる)。本人に確かめる
-- 鳴るのを止めるために、確かめずに `overrides` で除外しない・`exempt_users` に足さない。期限の無い除外は書けない
+- 鳴るのを止めるために、確かめずに口の行の `exclude: true` で除外しない・`exempt_users` に足さない。期限の無い除外は書けない
 - 口のパスに、名前やトークンの区間が残ることがある (形で決まる区間だけを伏せるため。ふつうの語と見分けられない短い値は残る)。finding の `endpoint` を、公開の場所や arata のリポジトリに書き写さない
 - 送り元の IP を外部の検索・評判のサービスに送らない (利用者の IP を外に出す)
 - 利用者の ID・氏名・送り元の IP を、公開の場所や arata のリポジトリに書かない

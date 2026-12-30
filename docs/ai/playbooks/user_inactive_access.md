@@ -71,8 +71,8 @@
 
 - **アプリの作りによる誤報**: その状態の利用者にもアプリが通す作り (停止しても閲覧だけ許す) なら、その状態を `states` から外して `ignore_states` に書く
 - **少数の入口だけを通す作り** (凍結中もサインアウト・版の確認だけは 2xx): 状態は `states` に残したまま、その入口を `passed_exempt` に書く。
-  例 `passed_exempt: [{ states: [suspended], method: GET, path: /api/app/version }]`。`path` は glob (`*` は 1 区間、`**` は 0 区間以上、`:id` は数字か UUID) で常に全体一致、問い合わせ (`?…`) は書かない。
-  `method` は必須で、メソッドごとに 1 行。凍結した利用者に何も渡さない入口に限る。通っている入口は「まず確かめること」の 2 のクエリで見る
+  入口は設定の最上位の `endpoints:` に口として定義し、行は口の名前で引く。例 `endpoints: { app_version: [{ methods: [GET], paths: [/api/app/version] }] }` と
+  `passed_exempt: [{ use: app_version, states: [suspended] }]`。口の `paths` は glob (`*` は 1 区間、`**` は 0 区間以上、`:id` は数字か UUID) で常に全体一致、問い合わせ (`?…`) は書かない。口の `methods` は必須。凍結した利用者に何も渡さない入口に限る。通っている入口は「まず確かめること」の 2 のクエリで見る
 - **弾いたのに 3xx**: 行のパスがアプリの弾いた印 (Devise の `/unauthenticated` など) なら、ソースの `request.rejected_paths` に書く (2xx は通ったまま。ADR 0122)
 - **自動のロックの後、連携で入り直した本人**: `relogin: { states: [locked], via: [oauth], window: 1h }` を書く。`after_reset.link_change` も書く (連携を始める POST。GET のコールバックの 302 は「通った」に数えない)。`passed_relogin` の medium は、連携先ごとの乗っ取りとは見分けられない。送り元に見覚えが無ければ本人に確かめてもらう
 - `passed_exempt` があっても critical なら除外の外で通っている。広げる前に、通してよい入口かをアプリの管理者に確かめる
@@ -88,9 +88,9 @@
 2. **承認**: 対象外 (有効でない身元の要求は承認しない)
 3. **expected_denied**: 対象外
 4. **片付け**: 片付けは下の「片付け」の節
-5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states`、通す作りの入口は `passed_exempt` (overrides では変えられない。
+5. **設定の修正**: 状態の分け方は `checks.user_inactive_access.states`・`ignore_states`、通す作りの入口は `passed_exempt` (どれも `checks:` に書く。どのプロファイルでも同じ。
    変えた後に読んだ時から効く)。再設定の流れと書き込みの入口 (`flow`・`after_reset`。既定なし) は、アプリのルーティングから**画面と API の両方**の入口
-   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を `{ method, path }` で書き、名前・メール・パスワードなどを 1 つの入口でまとめて更新するアプリは、その入口を `email_change` でなく `account_update` に書き、お金の受け取り先の変更は `payout_change`、退会は `account_close` に書き、自分の再設定が当たるかを 2. のクエリで確かめる。`after_reset` と `flow.update` は、`/account.json` や PUT と PATCH の違いで見張りから外れないよう `{ methods: [PUT, PATCH], path: /account, any_extension: true }` と書ける (ADR 0124)。`_method=put` で更新を送るアプリ (Rails など) は、nginx の行では申し込みと同じ POST に見えるので、`flow.sources` にアプリの行のソース (`request_lines`) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする。本人の遅い更新の `no_link` は `link_window` で直し、`window` は広げない (ADR 0113)。リンクの前後で送り元が変わる本人の `no_link` は、`flow.link_elsewhere_window` (1m〜15m、`link_window` 以下。値の例 `5m`) で `link_elsewhere` (弱い) に下げられる。長くするほど他人の申し込み → リンクと重なって本物の `no_link` が下がるので、本人の切り替わりを覆う短い値にする (ADR 0134)
+   (申し込み・リンクの着地・新しいパスワードの送信、他人に届く書き込み・メール/パスワードの変更・連携の付け外し) を、設定の最上位の `endpoints:` に口 (`名前: [{ methods, paths }]`) として定義して、`flow.request`・`after_reset.outbound` などに口の名前で書き (どの口がどこに入っているかは `arata config show endpoints`)、名前・メール・パスワードなどを 1 つの入口でまとめて更新するアプリは、その入口を `email_change` でなく `account_update` に書き、お金の受け取り先の変更は `payout_change`、退会は `account_close` に書き、自分の再設定が当たるかを 2. のクエリで確かめる。`after_reset` と `flow.update` は、`/account.json` や PUT と PATCH の違いで見張りから外れないよう、口を `account_update: [{ methods: [PUT, PATCH], paths: [/account], any_extension: true }]` と定義できる (ADR 0124)。`_method=put` で更新を送るアプリ (Rails など) は、nginx の行では申し込みと同じ POST に見えるので、`flow.sources` にアプリの行のソース (`request_lines`) を書く。`flow.link_window` (`window` 以上 24h 以下。値の例 `1h`) は、アプリの再設定トークンの有効時間 (例: Devise の `reset_password_within`) と再設定のメールに書かれた有効時間の短い方以下にする。本人の遅い更新の `no_link` は `link_window` で直し、`window` は広げない (ADR 0113)。リンクの前後で送り元が変わる本人の `no_link` は、`flow.link_elsewhere_window` (1m〜15m、`link_window` 以下。値の例 `5m`) で `link_elsewhere` (弱い) に下げられる。長くするほど他人の申し込み → リンクと重なって本物の `no_link` が下がるので、本人の切り替わりを覆う短い値にする (ADR 0134)
 
 ## 片付け
 

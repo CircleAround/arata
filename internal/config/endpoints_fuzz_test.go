@@ -106,6 +106,8 @@ func FuzzPartStar(f *testing.F) {
 	f.Add("a*b*c", "aXbYc", "zz")
 	f.Add("*", ":id", "")
 	f.Add("c*", ":x", ":")
+	f.Add(":i*", ":id", "d") // 伏せた区間の文字で始まる glob でも、伏せた区間には当てない
+	f.Add("*x", ":x", ":")
 	f.Fuzz(func(t *testing.T, g, seg, fill string) {
 		if strings.Contains(g, "/") || strings.Contains(seg, "/") || strings.Contains(fill, "*") || strings.Contains(fill, "/") {
 			return
