@@ -506,6 +506,40 @@ func TestTriageLogsOnlyCodesAndKeepsExitCode(t *testing.T) {
 	}
 }
 
+// ID ごとの結果は、ログにも 1 行ずつ出す (Summary は gh や API から読めない)。出すのは ID と決まった語彙だけで、check・key・エラーの文・形に合わない値は出さない。
+func TestTriageLogsTheResultPerID(t *testing.T) {
+	w, _ := load(t, triageFile)
+	script := stepByID(t, w, "triage").Run
+	result := `echo '{"schema":"triage-result","schema_version":1,"action":"resolve","dry_run":true,"written":false,"items":[
+{"id":"0123456789ab","result":"would_change","check":"secret_access","severity":"high","before":"open","after":"resolved","forced":false},
+{"id":"ffffffffffff","result":"refused","check":"alice@example.com","severity":"low","before":"open","forced":false,"code":"ACK_REFUSED","error":"x arn:aws:iam::123456789012:root"},
+{"id":"alice@example.com","result":"alice@example.com","severity":"alice@example.com","before":"alice@example.com","after":7,"forced":false,"code":"alice@example.com"}]}'
+`
+	for _, exit := range []int{0, 2} {
+		out, code, _ := runStep(t, script, fakeBin(t, "arata", result+fmt.Sprintf("exit %d\n", exit)), triageEnv("ACTION", "resolve", "DRY_RUN", "true")...)
+		if code != exit {
+			t.Fatalf("exit %d, want %d\n%s", code, exit, out)
+		}
+		want := `{"triage":"0123456789ab","dry_run":true,"result":"would_change","allowed":true,"severity":"high","before":"open","after":"resolved","code":null}
+{"triage":"ffffffffffff","dry_run":true,"result":"refused","allowed":false,"severity":"low","before":"open","after":null,"code":"ACK_REFUSED"}
+{"triage":null,"dry_run":true,"result":null,"allowed":null,"severity":null,"before":null,"after":null,"code":null}
+`
+		if !strings.Contains(out, want) {
+			t.Errorf("log:\n%s\nwant:\n%s", out, want)
+		}
+		for _, secret := range []string{"alice", "123456789012", "secret_access"} {
+			if strings.Contains(out, secret) {
+				t.Errorf("leaked %q:\n%s", secret, out)
+			}
+		}
+	}
+	// 結果が読めなくても、終了コードは変わらず、余計な文も出さない
+	out, code, _ := runStep(t, script, fakeBin(t, "arata", "echo 'not json'\nexit 2\n"), triageEnv()...)
+	if code != 2 || strings.TrimSpace(out) != "arata exit=2" {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
 // 誰が・何を・なぜ、は Summary にも残す (ストアにも残る。ADR 0068)。
 func TestTriageSummaryRecordsActorAndReason(t *testing.T) {
 	w, _ := load(t, triageFile)

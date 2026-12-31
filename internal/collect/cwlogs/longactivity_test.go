@@ -10,6 +10,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // long_activity (ADR 0152) の日の値。材料はクエリ A が今も数えている通った書き込み (a_n_w) だけで、A の文は 1 文字も変えない。値はすべて架空。
@@ -105,6 +106,51 @@ func TestCollectLongActivity(t *testing.T) {
 	}
 }
 
+// 口の列のある部品 (write_repeat も書いたソース) では、稼働した時の多い口を添える。数と時は変わらない。線に届かない利用者・除外した利用者の口は残さない。
+func TestCollectLongActivityTop(t *testing.T) {
+	c := writeChecks()
+	c.LongActivity = longActivityCfg()
+	c.LongActivity.ExemptUsers = []config.UserExempt{{User: "user:403", Reason: "連携", Expires: "2026-10-21"}}
+	got := longMetrics(collectWrite(t, c, longEvents(), time.Hour))
+	want := map[string]float64{"long_activity_hour|user:400|02": 25, "long_activity_hour|user:400|03": 25, "long_activity_hour|user:400|04": 25, "long_activity_hour|user:402|05": 20}
+	for h := 0; h <= 8; h++ {
+		want[fmt.Sprintf("long_activity_hours_read|%02d", h)] = 0
+	}
+	for _, m := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		for _, hh := range []string{"02", "03", "04"} {
+			want["long_activity_top|user:400|"+hh+"|"+m+" /items/:id"] = 6
+		}
+		want["long_activity_top|user:402|05|"+m+" /items/:id"] = 5
+	}
+	for _, hh := range []string{"02", "03", "04"} {
+		want["long_activity_top|user:400|"+hh+"|POST /items/:id"] = 7
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("\n got %v\nwant %v", got, want)
+	}
+}
+
+// 1 つの時に残す口は、多い順に longActivityTopEndpoints まで。
+func TestLongActivityTopIsCapped(t *testing.T) {
+	c := writeChecks()
+	c.LongActivity = longActivityCfg()
+	col := contentionCollector(t, c)
+	rows := []map[string]string{}
+	for i, p := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		n := fmt.Sprint(10 + i)
+		rows = append(rows, map[string]string{"t": "2026-10-21 02:00:00.000", "ip": "198.51.100.40", activityHits: n, "a_n_ok": n, activityWrites: n, "user_kind": "user", "user_id": "400", activityWriteKey: "POST /" + p})
+	}
+	raw := []store.PartSpan{{Start: day21(2, 0, 0), Length: time.Hour, Rows: rows}}
+	sink := &sinkRecorder{}
+	if err := col.emitLongActivity(t.Context(), day21(0, 0, 0), day21(4, 0, 0), mergeWriteSpans(raw), raw, sink); err != nil {
+		t.Fatal(err)
+	}
+	got := longMetrics(sink)
+	if len(got) != 2+longActivityTopEndpoints || got["long_activity_hour|user:400|02"] != 91 || got["long_activity_top|user:400|02|POST /g"] != 16 || got["long_activity_top|user:400|02|POST /c"] != 12 {
+		t.Fatal(got)
+	}
+}
+
 // 書かなければ long_activity の日の値は無く、書いても、ほかの日の値は 1 つも変わらない (write_repeat を書いた設定でも)。
 func TestLongActivityKeepsOtherMetrics(t *testing.T) {
 	ev := longEvents()
@@ -154,7 +200,7 @@ func TestLongActivityTruncatedHour(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := col.emitLongActivity(t.Context(), day21(0, 0, 0), day21(4, 0, 0), spans, sink); err != nil {
+	if err := col.emitLongActivity(t.Context(), day21(0, 0, 0), day21(4, 0, 0), spans, spans, sink); err != nil {
 		t.Fatal(err)
 	}
 	if got := fmt.Sprint(longMetrics(sink)); got != "map[long_activity_hours_read|02:1 long_activity_hour|user:400|02:31]" {
@@ -164,22 +210,23 @@ func TestLongActivityTruncatedHour(t *testing.T) {
 
 // A の部品の行はログ由来の値 (ADR 0041)。どんな行からも: 日の値は形に合う key だけ (<種類>:<ID>|<時> か <時>)、値は線以上の有限の数で、IP を残さない。
 func FuzzLongActivityRows(f *testing.F) {
-	f.Add("2026-10-21 02:00:00.000", "198.51.100.40", "30", "30", "25", "user", "400", "")
-	f.Add("2026-10-21 02:59:59.999", "x", "1e400", "-1", "NaN", "user|x", "4 00", "1")
-	f.Add("", "", "", "", "", "", "", "")
-	keyRe := regexp.MustCompile(`^2026-10-21\|long_activity_(hour\|[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}\|(?:[01][0-9]|2[0-3])|hours_read\|(?:[01][0-9]|2[0-3])|dropped\|hour)$`)
-	f.Fuzz(func(t *testing.T, at, ip, n, ok, w, kind, id, trunc string) {
+	f.Add("2026-10-21 02:00:00.000", "198.51.100.40", "30", "30", "25", "user", "400", "", "POST /items/:id")
+	f.Add("2026-10-21 02:59:59.999", "x", "1e400", "-1", "NaN", "user|x", "4 00", "1", "GET /a|b")
+	f.Add("2026-10-21 02:00:00.000", "198.51.100.40", "30", "30", "25", "user", "400", "", "POST /items/198.51.100.40")
+	f.Add("", "", "", "", "", "", "", "", "")
+	keyRe := regexp.MustCompile(`^2026-10-21\|long_activity_(hour\|[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}\|(?:[01][0-9]|2[0-3])|hours_read\|(?:[01][0-9]|2[0-3])|dropped\|hour|top\|[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}\|(?:[01][0-9]|2[0-3])\|(?:POST|PUT|PATCH|DELETE) /[^|0-9 ]*)$`)
+	f.Fuzz(func(t *testing.T, at, ip, n, ok, w, kind, id, trunc, ep string) {
 		c := contentionChecks()
 		c.LongActivity = longActivityCfg()
 		col := contentionCollector(t, c)
 		parts := &memParts{}
-		rows := []map[string]string{{"t": at, "ip": ip, activityHits: n, "a_n_ok": ok, activityWrites: w, "user_kind": kind, "user_id": id, activityTrunc: trunc}}
+		rows := []map[string]string{{"t": at, "ip": ip, activityHits: n, "a_n_ok": ok, activityWrites: w, "user_kind": kind, "user_id": id, activityTrunc: trunc, activityWriteKey: ep}}
 		if err := parts.PutPart(t.Context(), "web", ActivityPartsQuery, day21(2, 0, 0), time.Hour, rows, 30); err != nil {
 			t.Fatal(err)
 		}
 		spans, _ := parts.PartSpans(t.Context(), "web", ActivityPartsQuery, day21(0, 0, 0), day21(4, 0, 0))
 		sink := &sinkRecorder{}
-		if err := col.emitLongActivity(t.Context(), day21(0, 0, 0), day21(4, 0, 0), spans, sink); err != nil {
+		if err := col.emitLongActivity(t.Context(), day21(0, 0, 0), day21(4, 0, 0), spans, spans, sink); err != nil {
 			t.Fatal(err)
 		}
 		for k, v := range sink.metrics() {

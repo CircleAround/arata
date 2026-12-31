@@ -233,6 +233,7 @@ write_repeat_hours_read
 write_repeat_dropped
 long_activity_hour
 long_activity_hours_read
+long_activity_top
 long_activity_dropped
 write_repeat_ip_peak
 write_repeat_ip_subjects

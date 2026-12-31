@@ -885,7 +885,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 		}
 	}
 	if c.activityLong() {
-		if err := c.emitLongActivity(ctx, from, to, spans, sink); err != nil {
+		if err := c.emitLongActivity(ctx, from, to, spans, raw, sink); err != nil {
 			return err
 		}
 	}
