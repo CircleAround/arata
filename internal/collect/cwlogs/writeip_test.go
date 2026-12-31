@@ -95,7 +95,7 @@ func wantIP(carts bool) map[string]float64 {
 		"write_repeat_ip_hour|198.51.100.60|02|n|POST /login": 30, "write_repeat_ip_hour|198.51.100.60|02|paths|POST /login": 1, "write_repeat_ip_hour|198.51.100.60|02|s4|POST /login": 30,
 		"write_repeat_ip_hour|2001:db8:1:2::/64|02|n|POST /login": 25, "write_repeat_ip_hour|2001:db8:1:2::/64|02|paths|POST /login": 1,
 		"write_repeat_ip_hour|198.51.100.63|03|n|POST /password": 22, "write_repeat_ip_hour|198.51.100.63|03|paths|POST /password": 1, "write_repeat_ip_hour|198.51.100.63|03|s4|POST /password": 22,
-		"long_activity_ip_hour|2001:db8:1:2::/64|02": 25,
+		"long_activity_ip_hour|2001:db8:1:2::/64|02": 25, "long_activity_ip_top|2001:db8:1:2::/64|02|POST /login": 25,
 	}
 	if carts {
 		want["write_repeat_ip_peak|DELETE /carts/:id"], want["write_repeat_ip_subjects|DELETE /carts/:id"] = 24, 1
@@ -408,7 +408,7 @@ func FuzzWriteIPRows(f *testing.F) {
 	f.Add("", "x|y", "", "", "GET /", "", "", "", "", "")
 	f.Add("2026-10-21 03:00:00.000", "198.51.100.64", "50", "50", "DELETE /a/:id", "50", "0", "0", "", "1")
 	keyRe := regexp.MustCompile(`^2026-10-21\|(write_repeat_ip_(peak|subjects)\|(POST|PUT|PATCH|DELETE) /[^|0-9 ]*|write_repeat_ip_floor\|(peak|subjects)|(write_repeat|long_activity)_ip_hours_read\|([01][0-9]|2[0-3])|` +
-		`(write_repeat|long_activity)_ip_dropped\|(peak|subjects|hour)|write_repeat_ip_hour\|[0-9a-f.:/]+\|([01][0-9]|2[0-3])\|(n|paths|s4|s5)\|(POST|PUT|PATCH|DELETE) /[^|0-9 ]*|long_activity_ip_hour\|[0-9a-f.:/]+\|([01][0-9]|2[0-3]))$`)
+		`(write_repeat|long_activity)_ip_dropped\|(peak|subjects|hour)|write_repeat_ip_hour\|[0-9a-f.:/]+\|([01][0-9]|2[0-3])\|(n|paths|s4|s5)\|(POST|PUT|PATCH|DELETE) /[^|0-9 ]*|long_activity_ip_hour\|[0-9a-f.:/]+\|([01][0-9]|2[0-3])|long_activity_ip_top\|[0-9a-f.:/]+\|([01][0-9]|2[0-3])\|(POST|PUT|PATCH|DELETE) /[^|0-9 ]*)$`)
 	f.Fuzz(func(t *testing.T, at, ip, n, w, ep, paths, s4, s5, user, trunc string) {
 		col := contentionCollector(t, writeChecks())
 		col.Write = ipPlan()
@@ -438,10 +438,13 @@ func FuzzWriteIPRows(f *testing.F) {
 				t.Fatalf("数えない送り元・外した口が残った: %s", k)
 			}
 			p := strings.Split(k, "|")
-			if strings.HasSuffix(p[1], "_ip_hour") && !ValidWriteIPSubject(p[2]) {
+			if (strings.HasSuffix(p[1], "_ip_hour") || strings.HasSuffix(p[1], "_ip_top")) && !ValidWriteIPSubject(p[2]) {
 				t.Fatalf("送り元の値が正規の形でない: %s", k)
 			}
 			if p[1] == "write_repeat_ip_hour" && (user != "" || !ValidWriteEndpoint(p[5])) {
+				t.Fatalf("番号のある行・形の違う口が残った: %s", k)
+			}
+			if p[1] == "long_activity_ip_top" && (user != "" || !ValidWriteEndpoint(p[4])) {
 				t.Fatalf("番号のある行・形の違う口が残った: %s", k)
 			}
 			if p[1] == "long_activity_ip_hour" && (user != "" || v < 20) {

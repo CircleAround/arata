@@ -910,6 +910,9 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (長い連続。ADR 0152): `long_activity.sources` に書いたソース (A が通った書き込み `a_n_w` を数えるソースだけ) の、A の部品の行 (口の軸を足し戻した後) から日の値を作る。A の文は変えない。
   同じ時・同じ利用者の行の `a_n_w` を足し、`active_writes` 以上の時だけ `long_activity_hour` (key = `<kind>:<id>|<時>`。日に 5,000 組まで) に残す。
   `long_activity_hours_read` (key = `<時>`。行の上限で切れた時は 1)・`long_activity_dropped` (残さなかった組の数) も出す。key に IP が無いので `metrics` に置く。利用者の無い行は読まない
+- 決定 (長い連続の、多い口): 稼働した時として残した組には、通った書き込みの多い口を時ごとに 5 つまで `long_activity_top` (key = `<kind>:<id>|<時>|<口>`)・`long_activity_ip_top` (key = `<送り元>|<時>|<口>`。期限のある表) に残し、
+  finding の `top_endpoints` に、連続の間の和の多い 3 つを出す。口の列のある部品 (`write_repeat` も書いたソース・送り元の単位) の行をそのまま使うので、クエリの文も読む量も変わらない。
+  判定・Key・証拠には使わない (版を上げても、同じ連続が新しい指摘にならない)。時ごとに切った値の和なので、数は下限。却下: チェックが部品の行を直に読む (チェックは日の値だけを読む形を崩す)
 - 決定 (送り元の単位。ADR 0154): `write_repeat`・`long_activity` の `subjects` に `ip` を書いたソースだけ、**利用者の番号の無い書き込み**を送り元 (IPv4 はアドレス、IPv6 は /64) で数える。
   書かなければ (`[user]`)、クエリの文も日の値も結果も変わらない。材料は 2 つの形で、部品の行の形は同じ:
   - (a) 利用者を読むソース: A の filter を `ispresent(a_any) or method in ["POST","PUT","PATCH","DELETE"]` に広げる (問い合わせは増やさない。条件はこれより伸ばさない)。

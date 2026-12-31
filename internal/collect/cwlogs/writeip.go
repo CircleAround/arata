@@ -91,6 +91,8 @@ const (
 	MetricLongActivityIPHour      = "long_activity_ip_hour"
 	MetricLongActivityIPHoursRead = "long_activity_ip_hours_read"
 	MetricLongActivityIPDropped   = "long_activity_ip_dropped"
+	// MetricLongActivityIPTop は key = <送り元>|<時>|<口>。利用者の単位の MetricLongActivityTop と同じ意味。期限のある表に置く。
+	MetricLongActivityIPTop = "long_activity_ip_top"
 )
 
 const (
@@ -301,6 +303,7 @@ func (c *Collector) emitWriteIP(ctx context.Context, from, to time.Time, spans [
 	read := map[time.Time]bool{} // 読んだ時 → 切れたか
 	cells := map[writeSlot]*writeCount{}
 	writes := map[longSlot]float64{}
+	ops := map[writeSlot]float64{}
 	for _, p := range spans {
 		h := p.Start.UTC().Truncate(time.Hour)
 		if h.Before(first) || !h.Before(to) {
@@ -336,6 +339,7 @@ func (c *Collector) emitWriteIP(ctx context.Context, from, to time.Time, spans [
 				k := longSlot{h, r.subject}
 				if _, seen := writes[k]; seen || len(writes) < maxActivityUsers {
 					writes[k] = math.Min(writes[k]+r.passed, maxRequestCount)
+					addLongOp(ops, writeSlot{h, r.subject, r.endpoint}, r.passed)
 				}
 			}
 		}
@@ -346,7 +350,7 @@ func (c *Collector) emitWriteIP(ctx context.Context, from, to time.Time, spans [
 		}
 	}
 	if lp := plan.Long; lp != nil {
-		return c.emitLongHours(ctx, sink, longIPNames, lp.ActiveWrites, first, to, read, writes)
+		return c.emitLongHours(ctx, sink, longIPNames, lp.ActiveWrites, first, to, read, writes, ops)
 	}
 	return nil
 }

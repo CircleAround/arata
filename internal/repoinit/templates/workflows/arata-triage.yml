@@ -238,7 +238,9 @@ jobs:
       # 止められたら、ログと Summary に案内を出す (refused の出力を Summary の step が読む)。
       # 失敗の見分け: ACK_REFUSED = 表が許さない ack / FINDING_NOT_FOUND = ID が無い / FINDING_RESOLVED = 既に resolved への ack・snooze (resolve は何もせずに通る) / CONFIG_INVALID = 期日が過去・理由に使えない文字 / STORE_CONFLICT = 同時に書かれた (もう一度実行する)。
       # 複数の ID は 1 回の arata に渡す。arata が書く前に全部を確かめ、1 件でも通らなければ何も書かない。ストアへの書き込みは 1 回 (ADR 0080)。
-      # ID ごとの結果 (--format json。arata schema triage-result) は実行環境の一時ファイルに置き、Summary の step が読む (ログには出さない)。
+      # ID ごとの結果 (--format json。arata schema triage-result) は実行環境の一時ファイルに置き、Summary の step が読む。
+      # ログには、ID ごとに 1 行、ID・通るか・重大度・状態・code だけを出す (Summary は gh や API から読めないため)。allowed は arata の検査を通ったか (ほかの ID のせいで書かなかった not_written も true)。
+      # 決まった語彙・形に合う値だけを選び、合わない値は null にする。check・key・要約・エラーの文・理由は出さない (ログの方針は監査と同じ)。
       - id: triage
         name: arata ack / snooze / resolve
         timeout-minutes: 10
@@ -262,6 +264,14 @@ jobs:
           status=0
           arata "${args[@]}" "${ids[@]}" >"$RUNNER_TEMP/triage.json" 2>"$log" || status=$?
           jq -Rc 'fromjson? | objects | select(.level != "INFO") | {level, code, source}' "$log" || true
+          jq -c '
+            def word($re): if type == "string" and test($re) then . else null end;
+            def sev: word("^(critical|high|medium|low|info)$");
+            def state: word("^(open|acked|snoozed|resolved)$");
+            objects | (.dry_run == true) as $dry | .items[]? | objects
+            | {triage: (.id | word("^[0-9a-f]{12}$")), dry_run: $dry, result: (.result | word("^(changed|would_change|refused|not_written|unchanged)$")),
+               allowed: ({changed: true, would_change: true, unchanged: true, not_written: true, refused: false}[.result | strings]), severity: (.severity | sev), before: (.before | state), after: (.after | state), code: (.code | word("^[A-Z_]{1,64}$"))}
+            ' "$RUNNER_TEMP/triage.json" 2>/dev/null || true
           # code は機械が読む値 (人向けの文言は読まない。ADR 0054)
           if jq -Re 'fromjson? | objects | select(.code == "ACK_REFUSED")' "$log" >/dev/null; then
             echo "refused=true" >>"$GITHUB_OUTPUT"

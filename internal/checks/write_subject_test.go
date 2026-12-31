@@ -231,6 +231,20 @@ func laIP(m metricSeed, ip string, start time.Time, n int, writes float64) {
 	}
 }
 
+// 送り元の単位でも、多い口を出す (IPv6 の /64 は : と / を含むので、後ろから切る)。
+func TestLongActivityIPTopEndpoints(t *testing.T) {
+	m := metricSeed{newStore(t), t}
+	const ip = "2001:db8:1:2::/64"
+	start := laHour(21, 0)
+	laIPRead(m, laHour(20, 0), laHour(21, 9))
+	laIP(m, ip, start, 7, 40)
+	m.putIP("2026-10-21", cwlogs.MetricLongActivityIPTop, ip+"|03|POST /login", 33)
+	obs, _, err := LongActivity{Config: longActivityCheck().Config, Subjects: []string{WriteSubjectIP}}.EvaluateWithNotes(context.Background(), m.st, appWindow, appAllowlist(t))
+	if err != nil || len(obs) != 1 || !strings.Contains(obs[0].Summary, "多い口: POST /login 33 回") {
+		t.Fatalf("%v %+v", err, obs)
+	}
+}
+
 func laIPRead(m metricSeed, from, to time.Time) {
 	for h := from; h.Before(to); h = h.Add(time.Hour) {
 		m.putIP(h.Format(record.DateLayout), cwlogs.MetricLongActivityIPHoursRead, h.Format("15"), 0)

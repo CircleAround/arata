@@ -169,6 +169,45 @@ func TestLongActivityKeyAndEvidence(t *testing.T) {
 	}
 }
 
+// 多い口: 連続の間の内訳を足して、多い順に 3 つまで出す。連続の外の時・形の違う口・稼働していない時の内訳は使わない。
+// Key・重大度・Fingerprint・証拠は、内訳の有無で変わらない (版を上げた後に、同じ連続が新しい指摘にならない)。
+func TestLongActivityTopEndpoints(t *testing.T) {
+	m := laSeed(t)
+	start := laHour(20, 22)
+	m.laActive("user:300", start, 7, 30)
+	plain, _ := runLongActivity(t, m, longActivityCheck())
+	key := laKey("user:300", start)
+	if _, ok := plain[key].Data["top_endpoints"]; ok || strings.Contains(plain[key].Summary, "多い口") {
+		t.Fatalf("内訳が無いのに出した: %v", plain[key])
+	}
+	top := func(user string, h time.Time, ep string, n float64) {
+		m.put(h.Format(record.DateLayout), "web", cwlogs.MetricLongActivityTop, user+"|"+h.Format("15")+"|"+ep, n)
+	}
+	for i := 0; i < 7; i++ {
+		h := start.Add(time.Duration(i) * time.Hour)
+		top("user:300", h, "POST /messages", 12)
+		top("user:300", h, "PUT /items/:id", 8)
+	}
+	top("user:300", start, "POST /a", 9)
+	top("user:300", start, "POST /b", 9)
+	top("user:300", start.Add(-time.Hour), "POST /before", 999) // 連続の外 (稼働していない)
+	top("user:300", start, "GET /x", 999)                       // 口の形でない
+	top("user:300", start, "POST /198.51.100.7", 999)
+	top("user:301", start, "POST /other", 999)
+	got, _ := runLongActivity(t, m, longActivityCheck())
+	b, _ := json.Marshal(got[key].Data["top_endpoints"])
+	if string(b) != `[{"endpoint":"POST /messages","writes":84},{"endpoint":"PUT /items/:id","writes":56},{"endpoint":"POST /a","writes":9}]` {
+		t.Fatal(string(b))
+	}
+	if s := got[key].Summary; !strings.Contains(s, "多い口: POST /messages 84 回、PUT /items/:id 56 回、POST /a 9 回") {
+		t.Fatal(s)
+	}
+	before, after := EvidenceOf(plain[key]), EvidenceOf(got[key])
+	if len(got) != 1 || got[key].Severity != plain[key].Severity || got[key].Fingerprint != plain[key].Fingerprint || !after.CoveredBy(&before) || !before.CoveredBy(&after) {
+		t.Fatalf("内訳で判定が変わった: %+v / %+v", before, after)
+	}
+}
+
 // 何日も続く連続: さかのぼるのは LongActivityLookbackDays (31 日) まで。それより長い連続は、始まりをその日の頭で切り、切ったことを根拠に出す。
 func TestLongActivityLookback(t *testing.T) {
 	m := metricSeed{newStore(t), t}

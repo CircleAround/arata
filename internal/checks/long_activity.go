@@ -43,12 +43,13 @@ const longIPLookbackDays = 7
 type longUnit struct {
 	subject             string
 	hour, read, dropped string
+	top                 string
 	lookback            int
 }
 
 var longUnits = map[string]longUnit{
-	WriteSubjectUser: {WriteSubjectUser, cwlogs.MetricLongActivityHour, cwlogs.MetricLongActivityHoursRead, cwlogs.MetricLongActivityDropped, config.LongActivityLookbackDays},
-	WriteSubjectIP:   {WriteSubjectIP, cwlogs.MetricLongActivityIPHour, cwlogs.MetricLongActivityIPHoursRead, cwlogs.MetricLongActivityIPDropped, longIPLookbackDays},
+	WriteSubjectUser: {WriteSubjectUser, cwlogs.MetricLongActivityHour, cwlogs.MetricLongActivityHoursRead, cwlogs.MetricLongActivityDropped, cwlogs.MetricLongActivityTop, config.LongActivityLookbackDays},
+	WriteSubjectIP:   {WriteSubjectIP, cwlogs.MetricLongActivityIPHour, cwlogs.MetricLongActivityIPHoursRead, cwlogs.MetricLongActivityIPDropped, cwlogs.MetricLongActivityIPTop, longIPLookbackDays},
 }
 
 func (c LongActivity) subjects() []string {
@@ -79,6 +80,9 @@ const longActivityName = "long_activity"
 // maxLongHours は finding の by_hour に並べる時の数 (連続の最後から)。
 const maxLongHours = 48
 
+// maxLongEndpoints は finding に並べる口の数 (連続の間の書き込みの多い順)。
+const maxLongEndpoints = 3
+
 func (LongActivity) Name() string         { return longActivityName }
 func (LongActivity) Cadence() Cadence     { return Hourly }
 func (LongActivity) Mode() Mode           { return ModeEvent }
@@ -99,9 +103,16 @@ func (c LongActivity) Evaluate(ctx context.Context, q store.Query, w collect.Win
 
 // longSource は 1 つのソースの日の値。
 type longSource struct {
-	active  map[string]map[time.Time]float64 // 利用者 → 稼働した時 → 書き込みの数
-	read    map[time.Time]bool               // 読んだ時 → 行の上限で切れたか
-	dropped map[string]bool                  // 組を上限で落とした日
+	active  map[string]map[time.Time]float64            // 利用者 → 稼働した時 → 書き込みの数
+	read    map[time.Time]bool                          // 読んだ時 → 行の上限で切れたか
+	dropped map[string]bool                             // 組を上限で落とした日
+	ops     map[string]map[time.Time]map[string]float64 // 利用者 → 時 → 口 → 書き込みの数 (時ごとの多い口だけ。判定には使わない)
+}
+
+// longEndpoint は finding の top_endpoints の 1 つ。時ごとに多い口だけを残した値の和なので、数は下限。
+type longEndpoint struct {
+	Endpoint string  `json:"endpoint"`
+	Writes   float64 `json:"writes"`
 }
 
 // longHour は finding の by_hour の 1 つ。
@@ -126,7 +137,7 @@ func (c LongActivity) load(ctx context.Context, q store.Query, u longUnit, from,
 				continue
 			}
 			if out[m.Source] == nil {
-				out[m.Source] = &longSource{active: map[string]map[time.Time]float64{}, read: map[time.Time]bool{}, dropped: map[string]bool{}}
+				out[m.Source] = &longSource{active: map[string]map[time.Time]float64{}, read: map[time.Time]bool{}, dropped: map[string]bool{}, ops: map[string]map[time.Time]map[string]float64{}}
 			}
 			m.Value = math.Min(m.Value, maxWriteCount)
 			fn(out[m.Source], m, day)
@@ -168,7 +179,54 @@ func (c LongActivity) load(ctx context.Context, q store.Query, u longUnit, from,
 		}
 		s.active[user][hourOf(day, hh)] = m.Value
 	})
+	if err != nil {
+		return nil, err
+	}
+	err = get(u.top, func(s *longSource, m record.Metric, day time.Time) {
+		// <利用者か送り元>|<時>|<口>。口は | を含まない (ValidWriteEndpoint) ので、後ろから切る
+		i := strings.LastIndex(m.Key, "|")
+		if i < 0 {
+			return
+		}
+		rest, ep := m.Key[:i], m.Key[i+1:]
+		j := strings.LastIndex(rest, "|")
+		if j < 0 || !validHour(rest[j+1:]) || !cwlogs.ValidWriteEndpoint(ep) || !(m.Value >= 1) {
+			return
+		}
+		user, h := rest[:j], hourOf(day, rest[j+1:])
+		if _, ok := s.active[user][h]; !ok {
+			return // 稼働した時の内訳だけを使う
+		}
+		if s.ops[user] == nil {
+			s.ops[user] = map[time.Time]map[string]float64{}
+		}
+		if s.ops[user][h] == nil {
+			s.ops[user][h] = map[string]float64{}
+		}
+		s.ops[user][h][ep] = m.Value
+	})
 	return out, err
+}
+
+// topEndpoints は [start, end] の時の内訳を足した、書き込みの多い口。内訳の無い連続 (口を読んでいないソース・この値を残す前の版で読んだ時) では空。
+func topEndpoints(ops map[time.Time]map[string]float64, start, end time.Time) []longEndpoint {
+	sum := map[string]float64{}
+	for h := start; !h.After(end); h = h.Add(time.Hour) {
+		for ep, n := range ops[h] {
+			sum[ep] = math.Min(sum[ep]+n, maxWriteCount)
+		}
+	}
+	out := make([]longEndpoint, 0, len(sum))
+	for ep, n := range sum {
+		out = append(out, longEndpoint{ep, n})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Writes != out[j].Writes {
+			return out[i].Writes > out[j].Writes
+		}
+		return out[i].Endpoint < out[j].Endpoint
+	})
+	return out[:min(len(out), maxLongEndpoints)]
 }
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (読んでいない時、切れた時、落とした組) を添えて返す (Noter)。
@@ -332,7 +390,7 @@ func (c LongActivity) evaluateUnit(ctx context.Context, q store.Query, u longUni
 						continue
 					}
 				}
-				obs = append(obs, c.observe(u, src, user, start, end, hours, s.read, start.Equal(from) && !from.After(limit)))
+				obs = append(obs, c.observe(u, src, user, start, end, hours, s.read, topEndpoints(s.ops[user], start, end), start.Equal(from) && !from.After(limit)))
 			}
 			// 分からない時を挟めば線に届く連続 (どれも知らせていないもの) があるか
 			for i := 0; i < len(starts); i++ {
@@ -367,7 +425,7 @@ func (c LongActivity) evaluateUnit(ctx context.Context, q store.Query, u longUni
 	return obs, notes, nil
 }
 
-func (c LongActivity) observe(u longUnit, src, user string, start, end time.Time, hours map[time.Time]float64, read map[time.Time]bool, truncated bool) Observation {
+func (c LongActivity) observe(u longUnit, src, user string, start, end time.Time, hours map[time.Time]float64, read map[time.Time]bool, top []longEndpoint, truncated bool) Observation {
 	n := int(end.Sub(start)/time.Hour) + 1
 	var by []longHour
 	total := 0.0
@@ -384,6 +442,15 @@ func (c LongActivity) observe(u longUnit, src, user string, start, end time.Time
 		data["start_truncated"] = true
 		cutNote = fmt.Sprintf("。始まりは %d 日より前 (さかのぼる上限で切った)", u.lookback)
 	}
+	topNote := ""
+	if len(top) > 0 {
+		data["top_endpoints"] = top
+		parts := make([]string, len(top))
+		for i, e := range top {
+			parts[i] = fmt.Sprintf("%s %.0f 回", e.Endpoint, e.Writes)
+		}
+		topNote = "。多い口: " + strings.Join(parts, "、")
+	}
 	who := "1 人の利用者の書き込みが"
 	if u.subject == WriteSubjectIP {
 		// 送り元の単位: IP をそのまま出す (利用者の番号は出さない。組を作らない)
@@ -391,7 +458,7 @@ func (c LongActivity) observe(u longUnit, src, user string, start, end time.Time
 		data["subject"], data["ip"] = WriteSubjectIP, user
 		who = "1 つの送り元の、番号の無い書き込みが"
 	}
-	summary := fmt.Sprintf("%s、休みなく %d 時間続いた: %s の %s が %s から (UTC。1 時間に %d 回以上の書き込みが続いた。合わせて %.0f 回%s)",
-		who, n, src, user, start.Format(longHourLayout), c.Config.ActiveWrites, total, cutNote)
+	summary := fmt.Sprintf("%s、休みなく %d 時間続いた: %s の %s が %s から (UTC。1 時間に %d 回以上の書き込みが続いた。合わせて %.0f 回%s%s)",
+		who, n, src, user, start.Format(longHourLayout), c.Config.ActiveWrites, total, topNote, cutNote)
 	return Observation{Check: longActivityName, Key: src + "|" + writeSubjectKey(u.subject, user) + "|" + start.Format(longHourLayout), Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data}
 }

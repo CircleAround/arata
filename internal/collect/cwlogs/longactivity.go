@@ -28,11 +28,17 @@ const (
 	MetricLongActivityHoursRead = "long_activity_hours_read"
 	// MetricLongActivityDropped は key = hour。上限を超えて残さなかった (利用者, 時) の数 (0 は出さない)。
 	MetricLongActivityDropped = "long_activity_dropped"
+	// MetricLongActivityTop は key = <kind>:<id>|<時>|<口>。稼働した時 (long_activity_hour を残した組) の、通った書き込みの多い口 (組ごとに longActivityTopEndpoints まで)。
+	// 判定には使わない (finding に「何をしていたか」を添えるため)。口の列のある部品 (write_repeat も書いたソース) だけ。
+	MetricLongActivityTop = "long_activity_top"
 
 	LongActivityHourOf = "hour"
 
 	// longActivityHourTop は、1 日に残す (利用者, 時) の組の上限 (書き込みの多い順)。
 	longActivityHourTop = 5000
+
+	// longActivityTopEndpoints は、稼働した時 1 つに残す口の数。finding は連続の全部の時を足して 3 つを出すので、それより多く残す。
+	longActivityTopEndpoints = 5
 )
 
 // longCovered はこのソースの A の行から long_activity の日の値を作るか (config.Config.LongActivitySources と同じ条件)。
@@ -51,7 +57,8 @@ type longSlot struct {
 }
 
 // emitLongActivity は [from, to) の A の部品 spans (口の軸を足し戻した後の行) から、読んだ時の印と、稼働した時の書き込みの数を出す。
-func (c *Collector) emitLongActivity(ctx context.Context, from, to time.Time, spans []store.PartSpan, sink collect.RecordSink) error {
+// raw は足し戻す前の行で、口ごとの数だけに使う (数と判定は spans から。口の列の無い部品では口を出さないだけ)。
+func (c *Collector) emitLongActivity(ctx context.Context, from, to time.Time, spans, raw []store.PartSpan, sink collect.RecordSink) error {
 	cfg := c.checks.LongActivity
 	first := DayStart(from)
 	read := map[time.Time]bool{} // 読んだ時 → 切れたか
@@ -78,19 +85,50 @@ func (c *Collector) emitLongActivity(ctx context.Context, from, to time.Time, sp
 			writes[k] = math.Min(writes[k]+r.writes, maxRequestCount)
 		}
 	}
-	return c.emitLongHours(ctx, sink, longUserNames, cfg.ActiveWrites, first, to, read, writes)
+	ops := map[writeSlot]float64{}
+	for _, p := range raw {
+		h := p.Start.UTC().Truncate(time.Hour)
+		if h.Before(first) || !h.Before(to) {
+			continue
+		}
+		for _, row := range p.Rows {
+			ep := row[activityWriteKey]
+			if ep == "" || !ValidWriteEndpoint(ep) {
+				continue
+			}
+			r, ok := readActivityRow(row)
+			if !ok || r.user == "" || !(r.writes >= 1) || !r.t.Truncate(time.Hour).Equal(h) || writes[longSlot{h, r.user}] < float64(cfg.ActiveWrites) {
+				continue // 稼働した時の口だけを持つ (除外した利用者は writes に無い)
+			}
+			addLongOp(ops, writeSlot{h, r.user, ep}, r.writes)
+		}
+	}
+	return c.emitLongHours(ctx, sink, longUserNames, cfg.ActiveWrites, first, to, read, writes, ops)
+}
+
+// addLongOp は口ごとの書き込みの数を足す (組の数は maxActivityUsers まで)。
+func addLongOp(ops map[writeSlot]float64, k writeSlot, n float64) {
+	if _, seen := ops[k]; seen || len(ops) < maxActivityUsers {
+		ops[k] = math.Min(ops[k]+n, maxRequestCount)
+	}
 }
 
 // longNames は、1 つの単位 (利用者・送り元) の日の値の名前。
-type longNames struct{ hour, read, dropped string }
+type longNames struct{ hour, read, dropped, top string }
 
 var (
-	longUserNames = longNames{MetricLongActivityHour, MetricLongActivityHoursRead, MetricLongActivityDropped}
-	longIPNames   = longNames{MetricLongActivityIPHour, MetricLongActivityIPHoursRead, MetricLongActivityIPDropped}
+	longUserNames = longNames{MetricLongActivityHour, MetricLongActivityHoursRead, MetricLongActivityDropped, MetricLongActivityTop}
+	longIPNames   = longNames{MetricLongActivityIPHour, MetricLongActivityIPHoursRead, MetricLongActivityIPDropped, MetricLongActivityIPTop}
 )
 
 // emitLongHours は、読んだ時 read と (単位の値, 時) の通った書き込みの数 writes から、[first, to) の日の値を names の名前で出す (activeWrites 以上の時だけ)。
-func (c *Collector) emitLongHours(ctx context.Context, sink collect.RecordSink, names longNames, activeWrites int, first, to time.Time, read map[time.Time]bool, writes map[longSlot]float64) error {
+// ops は口ごとの内訳。残した組の、多い口だけを添える。
+func (c *Collector) emitLongHours(ctx context.Context, sink collect.RecordSink, names longNames, activeWrites int, first, to time.Time, read map[time.Time]bool, writes map[longSlot]float64, ops map[writeSlot]float64) error {
+	byActive := map[longSlot][]writeSlot{}
+	for k := range ops {
+		s := longSlot{k.hour, k.user}
+		byActive[s] = append(byActive[s], k)
+	}
 	for d := first; d.Before(to); d = d.AddDate(0, 0, 1) {
 		day := d.Format(record.DateLayout)
 		emit := func(name, key string, v float64) error {
@@ -135,6 +173,18 @@ func (c *Collector) emitLongHours(ctx context.Context, sink collect.RecordSink, 
 		for _, k := range active {
 			if err := emit(names.hour, fmt.Sprintf("%s|%02d", k.user, k.hour.Hour()), writes[k]); err != nil {
 				return err
+			}
+			top := byActive[k]
+			sort.Slice(top, func(i, j int) bool {
+				if x, y := ops[top[i]], ops[top[j]]; x != y {
+					return x > y
+				}
+				return top[i].endpoint < top[j].endpoint
+			})
+			for _, o := range top[:min(len(top), longActivityTopEndpoints)] {
+				if err := emit(names.top, fmt.Sprintf("%s|%02d|%s", k.user, k.hour.Hour(), o.endpoint), ops[o]); err != nil {
+					return err
+				}
 			}
 		}
 	}
