@@ -2,45 +2,13 @@ package checks
 
 import (
 	"encoding/json"
-	"maps"
 	"regexp"
 	"slices"
 
 	"github.com/CircleAround/arata/internal/store"
 )
 
-// 未対応 (open) のまま、同じ日に別の時が鳴ったときの data の足し方 (ADR 0159)。
-//
-// 決定:
-//   - 足すのは、finding の data にまだ無い時だけ。前から在る時の数は、最初に知らせたときのまま変えない (後から届いた値で黙って変わると、知らせと報告の数が合わない)
-//   - 見出しと和は、足した後の時の全部から作り直す。差分の分類 (still_open) と重大度は変えないので、知らせは増えない
-//   - 証拠 (evidence の hours) が覆っていても、data に無い時があれば足す (この決定より前の版が、時だけを証拠に足した行を直す)
-//   - ストアの data が読めない形なら、今回の観測で置き換える
-
-// dataGrowers は、still_open の data に足りない分を足すチェック。返す bool は、足す物があったか。
-var dataGrowers = map[string]func(f store.Finding, o Observation) (Observation, bool){
-	wafCollateralName: growCollateral,
-}
-
-// diffDataKeys は、差分判定が finding の data に足す印。data に時を足しても残す。
-var diffDataKeys = []string{"reopened", "new_evidence", "escalated_from_suppressed", "suppressed_status", "suppressed_severity"}
-
-// growData は、finding の data に足りない分を今回の観測から足したものを返す。見出しと data だけを変える。
-func growData(f store.Finding, o Observation) store.Finding {
-	g, ok := dataGrowers[o.Check](f, o)
-	if !ok {
-		return f
-	}
-	data := maps.Clone(g.Data)
-	for _, k := range diffDataKeys {
-		if v, in := f.Data[k]; in {
-			data[k] = v
-		}
-	}
-	f.Summary, f.Data = g.Summary, data
-	return f
-}
-
+// growCollateral は waf_collateral の足し方 (ADR 0159)。ログイン中の人の数の文は、足した後の時の全部から作り直す。
 func growCollateral(f store.Finding, o Observation) (Observation, bool) {
 	cur, ok := collHours(o.Data["by_hour"])
 	if !ok || len(cur) == 0 {

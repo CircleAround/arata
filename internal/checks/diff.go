@@ -146,9 +146,9 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 		}
 		// 決定: 証拠が増えた still_open は、Fingerprint が変わったとき (今までの changed) だけ data を書き直す。重大度は重い側を保つ。
 		// still_open の data を書き直さない今までの振る舞い (同じ Fingerprint の観測) は変えない。
-		// 決定 (ADR 0159): 時ごとの数を持つチェック (dataGrowers) の still_open は、data に無い時だけを足す。分類・重大度・last_changed は変えない
-		switch _, grows := dataGrowers[o.Check]; {
-		case class == ClassStillOpen && grows:
+		// 決定 (ADR 0159・0161): 時ごとの数を持つ観測 (grow) の still_open は、data に無い時だけを足す。分類・重大度・last_changed は変えない
+		switch {
+		case class == ClassStillOpen && o.grow != nil:
 			f = growData(f, o)
 		case class != ClassStillOpen || grown && !sameObservation(o, f):
 			sev := o.Severity

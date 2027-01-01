@@ -176,3 +176,4 @@
 | [0158](0158-collateral-signed-in-users.md) | `waf_collateral` の session で、止めた送り元にログイン中の人がいたかを、すでにある `ip_user_days` から数えて知らせに添える (`session.signed_in`)。いなかった分を除くと線を超えない時に重大度を 1 段下げるかは、設定で選ぶ (`absent`。既定は下げない)。分からない時は下げない | 採用 |
 | [0159](0159-collateral-grown-hours.md) | 未対応の `waf_collateral` に同じ日の別の時が増えたら、その時の数を data の `by_hour` に足す。前から在る時の数・分類・重大度は変えず、知らせは増やさない。0103 の still_open の data の決まりに例外を足す | 採用 |
 | [0160](0160-relogin-first-passed.md) | `relogin` の「入り直しの後」を、行の最初の要求でなく、通った要求の最初の時刻で決める。ロック中に古い token で一度拒まれてから入り直した本人が critical に残る誤報を無くす。クエリ A に列を 1 つ足す (`relogin` を書いたソースだけ)。0123 の一部を置き換える | 採用 |
+| [0161](0161-grown-hours-other-checks.md) | 未対応の指摘に同じ日の別の時の数を足す決まり (0159) を、`waf_rule_shift`・`waf_label_spike`・`user_watch`・`write_repeat` と `signup_burst` の方法の偏りに広げる。足し方は観測が持ち、見出しは最初の知らせと同じ関数で作る | 採用 |

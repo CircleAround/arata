@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -222,6 +223,19 @@ func (c UserWatch) EvaluateWithNotes(ctx context.Context, q store.Query, w colle
 	return append(obs, actions...), append(c.notes(d, own, w), actionNotes...), nil
 }
 
+// watchCountryShape は国の印の形 (ISO 3166-1 の 2 文字)。
+var watchCountryShape = regexp.MustCompile(`^[A-Z]{2}$`)
+
+// validWatchHour は、ストアから読み戻した時の値が種類 kind の見出しを作れる形か。
+func validWatchHour(kind string, h watchHour) bool {
+	for cc := range h.Countries {
+		if !watchCountryShape.MatchString(cc) {
+			return false
+		}
+	}
+	return kind != cwlogs.UserWatchWrites || h.Writes != nil
+}
+
 func (c UserWatch) observe(u config.UserWatchUser, date, kind string, over map[string]watchHour) Observation {
 	hours := make([]string, 0, len(over))
 	for h := range over {
@@ -265,7 +279,8 @@ func (c UserWatch) observe(u config.UserWatchUser, date, kind string, over map[s
 		data["max_requests"] = u.MaxRequests
 		summary = fmt.Sprintf("見張る利用者の要求の数が閾値を超えた: %s。最も多い時 %.0f 件、閾値 %d)", at, most, u.MaxRequests)
 	}
-	return Observation{Check: userWatchName, Key: u.User + "|" + date + "|" + kind, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data}
+	return Observation{Check: userWatchName, Key: u.User + "|" + date + "|" + kind, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data,
+		grow: growHours(over, func(h watchHour) bool { return validWatchHour(kind, h) }, func(all map[string]watchHour) Observation { return c.observe(u, date, kind, all) })}
 }
 
 // notes は coverage.notes の注記 (ADR 0144 の 4 節)。

@@ -111,7 +111,10 @@ func (c SignupBurst) observeVia(via, date string, f viaFinding) Observation {
 	data := map[string]any{"via": via, "date": date, "hours": f.hours, "by_hour": f.byHour, "factor": c.Config.ViaFactor, "min_count": c.Config.ViaMinCount,
 		"baseline_days": c.Config.ViaBaselineDays}
 	summary := fmt.Sprintf("登録の方法の偏り: %s に方法 %s の登録が時間帯の平常帯を超えた (時 %s)", date, via, strings.Join(f.hours, "・"))
-	return Observation{Check: signupBurstName, Key: signupViaKeyPrefix + via + "|" + date, Severity: Medium, Summary: summary, Fingerprint: fingerprint(Medium, nil, "via"), Data: data}
+	return Observation{Check: signupBurstName, Key: signupViaKeyPrefix + via + "|" + date, Severity: Medium, Summary: summary, Fingerprint: fingerprint(Medium, nil, "via"), Data: data,
+		grow: growHours(f.byHour, nil, func(all map[string]hourBand) Observation {
+			return c.observeVia(via, date, viaFinding{hours: sortedHours(all), byHour: all})
+		})}
 }
 
 // loadPrefixes は日 → 束 → 値 (数えるソースの大きい方)。

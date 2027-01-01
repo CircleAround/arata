@@ -611,5 +611,5 @@ func (c WAFCollateral) observe(kind, name, sev, date string, over map[string]col
 	}
 	return Observation{Check: wafCollateralName, Key: kind + "|" + name + "|" + date, Severity: s,
 		Summary:     fmt.Sprintf("WAF が%sを止めた・解けない CAPTCHA や Challenge を出した: %s の %s (時 %s、計 %.0f)", collKinds[kind], date, name, strings.Join(hours, "・"), total) + also,
-		Fingerprint: fingerprint(s, nil), Data: data}
+		Fingerprint: fingerprint(s, nil), Data: data, grow: growCollateral}
 }

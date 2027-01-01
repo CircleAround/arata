@@ -310,5 +310,6 @@ func (c WAFRuleShift) observe(r config.WAFRuleShiftRule, dir, date string, over 
 	sev := Severity(r.Severity)
 	return Observation{Check: wafRuleShiftName, Key: r.Rule + "|" + date + "|" + dir, Severity: sev,
 		Summary:     fmt.Sprintf("WAF のルールの数が平常より%s: %s の %s (時 %s、その時の計 %.0f)", what, date, r.Rule, strings.Join(hours, "・"), total),
-		Fingerprint: fingerprint(sev, nil), Data: data}
+		Fingerprint: fingerprint(sev, nil), Data: data,
+		grow: growHours(over, nil, func(all map[string]ruleHour) Observation { return c.observe(r, dir, date, all) })}
 }
