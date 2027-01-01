@@ -173,3 +173,4 @@
 | [0155](0155-part-mark-definition.md) | 口の設定の並びを変えた後に、貯めた時の部品を別の口に数えない (`endpoint_denied_spike`・`endpoint_error_spike`・`endpoint_abuse`)。部品に印の定義を残し、違う・無い部品は数えずに読み直す (多くて前の日の頭から)。読み直した日は、値の無い窓に 0 を書く。1 回の読み直しは 2 GB までで、超えるなら止めて `PARTS_REREAD_LIMITED` を出し、残りは次の回が読む | 採用 |
 | [0156](0156-ecs-scheduled-task.md) | 定時の実行を、AWS の中の ECS (Fargate) の「時刻ごとに立ち上がって終わる、専用のロールのタスク」で動かすひな形を配る (`deploy/ecs`)。arata・aratam は変えず、シェルが順に流す。報告は実行の番号ごとに別の置き場へ写し、合図 (SQS) には件数と重さだけを入れる。止まったことには GitHub Actions が外から気づく。0102 の CodeBuild を置き換える | 採用 |
 | [0157](0157-collateral-session-noise.md) | `waf_collateral` の session の誤報を減らす: 画面ではない自動の要求 (`session.exclude_paths`。既定はアイコンと `/.well-known/*`) を数えず、CAPTCHA・Challenge は別のパスで解いた送り元も解けたとみなす。除いた数は報告と注記に残す。0142 の 2 節の一部を置き換える | 採用 |
+| [0158](0158-collateral-signed-in-users.md) | `waf_collateral` の session で、止めた送り元にログイン中の人がいたかを、すでにある `ip_user_days` から見る。いないと分かった分を除くと線を超えない時は、重大度を 1 段下げる。分からない時は下げない | 案 (2027-01-01) |
