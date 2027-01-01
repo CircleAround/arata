@@ -2677,6 +2677,7 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
 | オンプレ cron | `cron → arata run → 終了コードと report.json で Slack 投稿 / claude -p で要約` | CircleAround が運用を預かる顧客。監視対象の外で動く |
 | Lambda | `EventBridge Scheduler → arata-lambda (S3 ストア) → SNS` | 顧客アカウント内で完結させたい顧客。**ストアと SNS は別の監査用アカウントか Object Lock バケット**に置き、侵害時に改ざんされにくくする |
 | GitHub Actions | `schedule → arata run (S3 ストア。5-5) → aratam notify` | サーバーを持たずに定期実行したい顧客。ストアのバケットは監査対象とは別のアカウントが望ましい。同時実行は `concurrency:` でも止める (衝突しても後のほうが失敗するだけ)。見本は [examples/github-actions](../examples/github-actions/README.md)、実行の仕組みは `deploy/github-actions/runner.yaml` |
+| ECS の定時のタスク | `EventBridge Scheduler → ECS (Fargate) のタスク → arata run / aratam notify / arata collect (S3 ストア)` | AWS の中で完結させたく、コンテナの基盤をすでに持つ顧客。報告は別の置き場へ写し、止まったことには外 (GitHub Actions) から気づく。ひな形は [deploy/ecs](../deploy/ecs/README.md) (ADR 0156) |
 | AgentConsole タイマー | 一時的な追跡のみ | 恒常運用には使わない |
 
 決定 (GitHub Actions のワークフロー。`arata repo init` が書き出す): 認証は OIDC の実行用ロール 1 つから分ける。監査は `aws.profile` で読み取り専用ロールへ連鎖し、ストアは `store_profile` を書かず実行用ロールのまま書く (`credential_source` は `role_arn` なしでは使えない)。

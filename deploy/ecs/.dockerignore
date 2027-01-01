@@ -1,0 +1,4 @@
+*
+!dist/arata
+!dist/aratam
+!run-audit.sh

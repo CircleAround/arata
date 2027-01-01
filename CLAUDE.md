@@ -111,4 +111,4 @@ go run ./cmd/arata help ai                               # LLM 向けの使い�
 - `examples/audit-repo` は `arata repo init` の出力そのもの (ADR 0059・0060。秘密は書き出さない。送り方は bot だけ)。**手で直さない**。雛形 (`internal/repoinit/templates`) を直し、
   `go test ./internal/repoinit -run TestExampleIsTheOutput -update` で作り直す (テストが 1 バイトの違いも落とす)。ワークフローの中身のテストは `examples/github-actions`。
   Terraform を変えたら `make test-terraform` も通す
-- `deploy/iam/readonly-role.yaml` 顧客に配る読み取り専用ロール (素の CFN) / `deploy/github-actions/runner.yaml` GitHub Actions の実行の仕組み (素の CFN。ADR 0040) / `deploy/slack/app-manifest.yaml` aratam の通知用の Slack アプリの manifest (scope は chat:write だけ。`internal/slack/manifest_test.go` が固定) / `deploy/sandbox` 試験環境 (CDK、pnpm、Node 24。Go とは独立。ADR 0020)
+- `deploy/iam/readonly-role.yaml` 顧客に配る読み取り専用ロール (素の CFN) / `deploy/github-actions/runner.yaml` GitHub Actions の実行の仕組み (素の CFN。ADR 0040) / `deploy/ecs` AWS の中の ECS の定時のタスクで動かすひな形 (イメージ・シェル・素の CFN。ADR 0156) / `deploy/slack/app-manifest.yaml` aratam の通知用の Slack アプリの manifest (scope は chat:write だけ。`internal/slack/manifest_test.go` が固定) / `deploy/sandbox` 試験環境 (CDK、pnpm、Node 24。Go とは独立。ADR 0020)
