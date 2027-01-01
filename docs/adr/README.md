@@ -174,3 +174,4 @@
 | [0156](0156-ecs-scheduled-task.md) | 定時の実行を、AWS の中の ECS (Fargate) の「時刻ごとに立ち上がって終わる、専用のロールのタスク」で動かすひな形を配る (`deploy/ecs`)。arata・aratam は変えず、シェルが順に流す。報告は実行の番号ごとに別の置き場へ写し、合図 (SQS) には件数と重さだけを入れる。止まったことには GitHub Actions が外から気づく。0102 の CodeBuild を置き換える | 採用 |
 | [0157](0157-collateral-session-noise.md) | `waf_collateral` の session の誤報を減らす: 画面ではない自動の要求 (`session.exclude_paths`。既定はアイコンと `/.well-known/*`) を数えず、CAPTCHA・Challenge は別のパスで解いた送り元も解けたとみなす。除いた数は報告と注記に残す。0142 の 2 節の一部を置き換える | 採用 |
 | [0158](0158-collateral-signed-in-users.md) | `waf_collateral` の session で、止めた送り元にログイン中の人がいたかを、すでにある `ip_user_days` から数えて知らせに添える (`session.signed_in`)。いなかった分を除くと線を超えない時に重大度を 1 段下げるかは、設定で選ぶ (`absent`。既定は下げない)。分からない時は下げない | 採用 |
+| [0159](0159-collateral-grown-hours.md) | 未対応の `waf_collateral` に同じ日の別の時が増えたら、その時の数を data の `by_hour` に足す。前から在る時の数・分類・重大度は変えず、知らせは増やさない。0103 の still_open の data の決まりに例外を足す | 採用 |
