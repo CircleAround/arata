@@ -57,7 +57,10 @@ var (
 	captureName = regexp.MustCompile(`\(\?<[A-Za-z_][A-Za-z0-9_]*>`)
 	statsLine   = regexp.MustCompile(`^stats (.*?)(?: by (.*))?$`)
 	binExpr     = regexp.MustCompile(`^bin\((\d+)([dhm])\) as (\S+)$`)
-	aggExpr     = regexp.MustCompile(`^(count_distinct|count|sum|min|max|earliest|latest)\(([^)]*)\) as (\S+)$`)
+	aggExpr     = regexp.MustCompile(`^(count_distinct|count|sum|min|max|earliest|latest)\(([^()]*|\w+\+0\*coalesce\(\w+,\w+\))\) as (\S+)$`)
+	// maskedArg は、どちらかの項目のある行だけの時刻 (min の中だけ)。本物は、数の形の文字列に 0 を掛けて時刻に足せ、どちらも無い行は min が飛ばし、
+	// 全部の行で無ければ列を返さない (2027-01-01 に確かめた。ADR 0160)
+	maskedArg   = regexp.MustCompile(`^(\w+)\+0\*coalesce\((\w+),(\w+)\)$`)
 	ifExpr      = regexp.MustCompile(`^fields if\((.+), "([^"]*)", ([A-Za-z_]\w*)\) as (\S+)$`)
 	coalesceIf  = regexp.MustCompile(`^fields coalesce\((\S+), if\((\S+) > 0, "([^"]*)", ""\)\) as (\S+)$`)
 	presentExpr = regexp.MustCompile(`^filter ispresent\((\S+)\)$`)
@@ -381,6 +384,15 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 			for i, ag := range aggs {
 				st := &a.st[i]
 				v, present := r.f[ag.arg]
+				if m := maskedArg.FindStringSubmatch(ag.arg); m != nil {
+					if ag.fn != "min" || !later {
+						panic("sim: " + ag.fn + "(" + ag.arg + ") is not confirmed on Insights; only min() after the first stats is")
+					}
+					if v = r.f[m[1]]; r.f[m[2]] == "" && r.f[m[3]] == "" {
+						v = ""
+					}
+					present = true
+				}
 				present = present && v != ""
 				switch {
 				case ag.fn == "count" && ag.arg == "*":

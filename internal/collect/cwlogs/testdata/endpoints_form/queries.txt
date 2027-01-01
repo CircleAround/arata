@@ -239,26 +239,26 @@ parse @message /\[(?<rl_request_id>[0-9a-f-]+)\]/
 | fields concat(coalesce(a_ok, a_pr, "-"), " ", coalesce(method, ""), " ", coalesce(user_state, ""), " ", a_xf) as a_xs
 | parse a_xs /^(?<a_ex>\d\d\d) (?:GET (?:suspended) \/)$/
 | parse a_ms /^(?:POST|PUT|PATCH|DELETE) (?<a_w>3\d\d|2\d\d\/?)$/
-| fields concat(coalesce(a_ok, a_pr, "-"), " ", coalesce(method, "")) as a_pm
-| fields concat(a_pm, " ", coalesce(ix1, "-")) as a_s0
+| fields concat(coalesce(a_ok, a_pr, "-"), " ", coalesce(method, ""), " ") as a_pm
+| fields concat(a_pm, coalesce(ix1, "-")) as a_s0
 | parse a_s0 /^(?<a_c0>\d\d\d) (?:POST \/)$/
-| fields concat(a_pm, " ", coalesce(ix2, "-")) as a_s1
+| fields concat(a_pm, coalesce(ix2, "-")) as a_s1
 | parse a_s1 /^(?<a_c1>\d\d\d) (?:PUT \/)$/
-| fields concat(a_pm, " ", coalesce(ix3, "-")) as a_s2
+| fields concat(a_pm, coalesce(ix3, "-")) as a_s2
 | parse a_s2 /^(?<a_c2>\d\d\d) (?:PUT \/)$/
-| fields concat(a_pm, " ", coalesce(ix4, "-")) as a_s3
+| fields concat(a_pm, coalesce(ix4, "-")) as a_s3
 | parse a_s3 /^(?<a_c3>\d\d\d) (?:POST \/)$/
-| fields concat(a_pm, " ", coalesce(ix5, "-")) as a_s4
+| fields concat(a_pm, coalesce(ix5, "-")) as a_s4
 | parse a_s4 /^(?<a_c4>\d\d\d) (?:PUT \/)$/
-| fields concat(a_pm, " ", coalesce(ix6, "-")) as a_s5
+| fields concat(a_pm, coalesce(ix6, "-")) as a_s5
 | parse a_s5 /^(?<a_c5>\d\d\d) (?:PUT \/)$/
-| fields concat(a_pm, " ", coalesce(ix7, "-")) as a_s6
+| fields concat(a_pm, coalesce(ix7, "-")) as a_s6
 | parse a_s6 /^(?<a_c6>\d\d\d) (?:POST \/)$/
 | fields concat(method, " ", path) as a_mp
 | parse a_mp /^(?<a_wr>(?:POST|PUT|PATCH|DELETE) [^?#]*)/
 | fields replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(a_wr,"0",""),"1",""),"2",""),"3",""),"4",""),"5",""),"6",""),"7",""),"8",""),"9","") as a_wk
 | parse status /^(?:(?<a_4>4)|(?<a_5>5))/
-| stats count(*) as a_n, count(a_m) as a_mark, min(rl_first) as a_t, max(rl_first) as a_t2, count(a_fid) as a_n_f, sum(rl_susp_lines) as a_susp_lines, count(a_ok) as a_n_ok, count(a_pr) as a_n_pr, count(a_ex) as a_n_ex, count(a_w) as a_n_w, count(a_c0) as a_n_outbound, count(a_c1) as a_n_email_change, count(a_c2) as a_n_password_change, count(a_c3) as a_n_link_change, count(a_c4) as a_n_account_update, count(a_c5) as a_n_payout_change, count(a_c6) as a_n_account_close, count_distinct(a_wr) as a_nd, count(a_4) as a_n4, count(a_5) as a_n5 by t, ip, user_kind, user_id, user_state, a_akind, a_aid, a_avia, a_fid, a_skind, a_sid, trap_result, trap_name, trap_kind, trap_id, trap_reason, susp_action, susp_by_kind, a_wk
+| stats count(*) as a_n, count(a_m) as a_mark, min(rl_first) as a_t, max(rl_first) as a_t2, count(a_fid) as a_n_f, sum(rl_susp_lines) as a_susp_lines, count(a_ok) as a_n_ok, count(a_pr) as a_n_pr, min(rl_first+0*coalesce(a_ok,a_pr)) as a_tp, count(a_ex) as a_n_ex, count(a_w) as a_n_w, count(a_c0) as a_n_outbound, count(a_c1) as a_n_email_change, count(a_c2) as a_n_password_change, count(a_c3) as a_n_link_change, count(a_c4) as a_n_account_update, count(a_c5) as a_n_payout_change, count(a_c6) as a_n_account_close, count_distinct(a_wr) as a_nd, count(a_4) as a_n4, count(a_5) as a_n5 by t, ip, user_kind, user_id, user_state, a_akind, a_aid, a_avia, a_fid, a_skind, a_sid, trap_result, trap_name, trap_kind, trap_id, trap_reason, susp_action, susp_by_kind, a_wk
 | fields coalesce(a_mark, 0) * 1000000 + coalesce(a_n_f, 0) as a_rk
 | sort a_rk desc
 | limit 10000

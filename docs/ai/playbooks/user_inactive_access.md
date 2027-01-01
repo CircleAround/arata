@@ -8,7 +8,7 @@
 - **critical**: `checks.user_inactive_access.states` にある状態で、**通った要求**が 1 件以上。通った = 2xx、または GET・HEAD 以外の 3xx (送信の後の転送。`request.rejected_paths` を除く)
 - **medium**: 同じ状態の要求が、その日はすべて拒まれた (401・403・GET の 3xx など)。古い cookie や token がまだ使われている記録。同じ日に通った要求が来れば critical に上がる
 - **passed_exempt (除外の入口)**: `checks.user_inactive_access.passed_exempt` の入口 (凍結中もアプリが通すサインアウトなど) で通った要求は、通った数に数えない (ADR 0105)。件数は data に残る。除外の分しか通っていない組は medium
-- **relogin (入り直しの後)**: ロック中に外部の ID の連携 (`via=oauth`) で入り直した後の要求も、`relogin` に書いた状態なら通った数に数えない (同じ利用者・同じ IP・`window` の中で、前の 24h に `link_change` が無いとき。ADR 0123)。件数は `passed_relogin`。除外と入り直しの後のほかに 1 件でも通れば critical
+- **relogin (入り直しの後)**: ロック中に外部の ID の連携 (`via=oauth`) で入り直した後の要求も、`relogin` に書いた状態なら通った数に数えない (同じ利用者・同じ IP・`window` の中で、前の 24h に `link_change` が無いとき。ADR 0123)。件数は `passed_relogin`。除外と入り直しの後のほかに 1 件でも通れば critical。入り直しの前に拒まれた要求 (アプリが古い token で送った 401 など) があっても下がる。入り直しの前に**通った**要求が同じ時・同じ IP に 1 件でもあれば、その時の分は下げない (ADR 0160)
 - **medium (`unknown_state=`)**: `states` にも `ignore_states` にも無い state の値の要求。値ごと・日ごとに 1 つ
 - **取り合いの見方** (`contention` を書いた設定だけ。ADR 0150): 再設定 (R) の重さを、下の印の強弱でなく、再設定の成功の後 24 時間の出来事で決める。匿名のネットワークの出口と `reset_many` の組だけは、下の印の強弱のまま出る
   - **high**: **取り合い** (再設定と別の場所からの、同じ利用者の、後 24 時間のログインの失敗か、前後 24 時間の別の再設定の成功) とアカウントの変更か退会 (`contention_change`・`contention_close`)、または**別の場所**からのアカウントの変更 (`change_elsewhere`)。**medium**: 取り合いと他人に届く書き込みだけ (`contention_outbound`。変更が続けば high に上がる)。**ほかは 1 件ずつ出さず**、日次の coverage.notes の 1 行と `coverage.resets` の一覧に出る **medium (`reset_surge=`)**: 件数の側の `no_link` か `update_repeat` が、過去の日の最大に比べて急に増えた。再設定の流れを迂回する攻撃か、アプリの入口の変更 **失敗した側が本人か相手かは、ログからは分からない。** どちらかに決めて書かない (追い出された本人の失敗も、相手が元のパスワードで試した失敗もある)
@@ -74,7 +74,7 @@
   入口は設定の最上位の `endpoints:` に口として定義し、行は口の名前で引く。例 `endpoints: { app_version: [{ methods: [GET], paths: [/api/app/version] }] }` と
   `passed_exempt: [{ use: app_version, states: [suspended] }]`。口の `paths` は glob (`*` は 1 区間、`**` は 0 区間以上、`:id` は数字か UUID) で常に全体一致、問い合わせ (`?…`) は書かない。口の `methods` は必須。凍結した利用者に何も渡さない入口に限る。通っている入口は「まず確かめること」の 2 のクエリで見る
 - **弾いたのに 3xx**: 行のパスがアプリの弾いた印 (Devise の `/unauthenticated` など) なら、ソースの `request.rejected_paths` に書く (2xx は通ったまま。ADR 0122)
-- **自動のロックの後、連携で入り直した本人**: `relogin: { states: [locked], via: [oauth], window: 1h }` を書く。`after_reset.link_change` も書く (連携を始める POST。GET のコールバックの 302 は「通った」に数えない)。`passed_relogin` の medium は、連携先ごとの乗っ取りとは見分けられない。送り元に見覚えが無ければ本人に確かめてもらう
+- **自動のロックの後、連携で入り直した本人**: `relogin: { states: [locked], via: [oauth], window: 1h }` を書く。`after_reset.link_change` も書く (連携を始める POST。GET のコールバックの 302 は「通った」に数えない)。`passed_relogin` の medium は、連携先ごとの乗っ取りとは見分けられない。送り元に見覚えが無ければ本人に確かめてもらう **一時ロックと運営の停止の違い**: 一時ロック (`locked`。Devise の lockable など) は、パスワードの失敗が続いたときにアプリが自動でかけ、時間で解ける。アプリによってはパスワードのログインだけを止め、連携のログインとその後の要求は通す。退会・停止 (`withdrawn`・`suspended`) は本人か運営が止めた状態で、通る要求があればアプリの穴。`relogin.states` に書いてよいのは一時ロックの状態だけ **一時ロックで critical のとき**は、下がらなかった理由を順に見る。(1) 連携のログイン (`via=oauth`) が無い → 古い cookie か token の利用。乗っ取りを疑う (2) ログインと要求の IP が違う (回線の切り替えか、別の人) (3) ログインの前に通った要求がある (4) 前の 24h に連携の変更がある (5) 前の 24h のログに、読めていない時か、行の上限に当たった時がある (6) ログインから `window` を過ぎている
 - `passed_exempt` があっても critical なら除外の外で通っている。広げる前に、通してよい入口かをアプリの管理者に確かめる
 - **要対応**: 退会・停止の後に通った要求がある。とくに送信・変更、心当たりのない送り元、同じ日に複数の利用者
 - medium (すべて拒まれた) は、ブラウザに残った古い cookie の再送のことが多い。件数が続く・送り元が変わるなら、token が外に出た疑いとして critical と同じに見る

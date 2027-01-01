@@ -720,6 +720,37 @@ func TestMergeWriteRowsOrder(t *testing.T) {
 	}
 }
 
+// 足し戻した行の、通った要求の最初の時刻 (a_tp) は、割れた行の最小。通った数があるのに読めない行が混ざれば、列を落とす (行の最初で決める側に戻す。ADR 0160)。
+func TestMergeWriteRowsFirstPassed(t *testing.T) {
+	row := func(key, at, passed, ok string) map[string]string {
+		m := map[string]string{"t": "2026-10-21 02:00:00.000", "ip": "198.51.100.3", "a_t": at, "a_t2": at, activityHits: "1", "user_kind": "user", "user_id": "42",
+			"user_state": "locked", activityWriteKey: key}
+		if passed != "" {
+			m[activityFirstPassed] = passed
+		}
+		if ok != "" {
+			m["a_n_ok"] = ok
+		}
+		return m
+	}
+	const t1, t2, t3 = "2026-10-21 02:05:00.000", "2026-10-21 02:10:00.000", "2026-10-21 02:20:00.000"
+	for _, c := range []struct {
+		name string
+		rows []map[string]string
+		want string
+	}{
+		{"拒まれた行には列が無い", []map[string]string{row("", t1, "", ""), row("POST /a", t3, t3, "1"), row("POST /b", t2, t2, "1")}, t2},
+		{"全部拒まれた", []map[string]string{row("", t1, "", ""), row("POST /a", t3, "", "")}, ""},
+		{"通ったのに列が無い", []map[string]string{row("", t1, "", "1"), row("POST /a", t3, t3, "1")}, ""},
+		{"通ったのに読めない", []map[string]string{row("POST /a", t3, t3, "1"), row("", t1, "x", "1")}, ""},
+	} {
+		got := mergeWriteRows(c.rows)
+		if len(got) != 1 || got[0][activityFirstPassed] != c.want || got[0]["a_t"] != t1 {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
 // _ でつないだ英小文字の語の名前 (画面や操作の名前) は、24 文字を超えても残す (ADR 0151 の追記)。伏せると、同じ階層の別々の口が 1 つに混ざる。
 // 各語 20 文字以下・全体 64 文字以下。ほかの形の長い値 (1 語、大文字の混ざる値、- つなぎ) は今までどおり伏せる。名前はすべて架空。
 func TestWriteEndpointLongNames(t *testing.T) {

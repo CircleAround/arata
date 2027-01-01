@@ -54,14 +54,14 @@ parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
 | fields concat(method, " ", status) as a_ms
 | parse a_ms /^(?:(?:GET|HEAD) 3\d\d|\S+ (?<a_pr>3\d\d)|\S+ (?<a_ok>2\d\d))$/
 | parse a_ms /^(?:POST|PUT|PATCH|DELETE) (?<a_w>[23]\d\d)$/
-| fields concat(coalesce(a_ok, a_pr, "-"), " ", coalesce(method, "")) as a_pm
-| fields concat(a_pm, " ", concat(coalesce(ix0, "-"), coalesce(ix1, "-"))) as a_s0
+| fields concat(coalesce(a_ok, a_pr, "-"), " ", coalesce(method, ""), " ") as a_pm
+| fields concat(a_pm, coalesce(ix0, "-"), coalesce(ix1, "-")) as a_s0
 | parse a_s0 /^(?<a_c0>\d\d\d) (?:POST \/.|POST .\/)$/
-| fields concat(a_pm, " ", coalesce(ix2, "-")) as a_s1
+| fields concat(a_pm, coalesce(ix2, "-")) as a_s1
 | parse a_s1 /^(?<a_c1>\d\d\d) (?:PATCH \/)$/
-| fields concat(a_pm, " ", coalesce(ix3, "-")) as a_s2
+| fields concat(a_pm, coalesce(ix3, "-")) as a_s2
 | parse a_s2 /^(?<a_c2>\d\d\d) (?:(?:PATCH|PUT) \/)$/
-| fields concat(a_pm, " ", coalesce(ix4, "-")) as a_s3
+| fields concat(a_pm, coalesce(ix4, "-")) as a_s3
 | parse a_s3 /^(?<a_c3>\d\d\d) (?:POST \/)$/
 | fields concat(method, " ", path) as a_mp
 | parse a_mp /^(?<a_wr>(?:POST|PUT|PATCH|DELETE) [^?#]*)/
