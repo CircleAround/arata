@@ -12,7 +12,7 @@
   `user_watch_country` (key は `<利用者>|<時>|<国か unknown>`、値は異なる送り元の数)・`user_watch_hours_read` (key は `<時>`、行の上限で切れた時は 1)。Logs Insights の読みは増えない
 - Key は `<利用者>|<日>|<requests か writes か foreign>`。同じ日の時は 1 つにまとまる
 - data: `user`・`date`・`kind`・`hours` (知らせた時)・`by_hour` (時ごとの `requests`・`writes`・`sources` (異なる送り元の数)・`unknown_sources` (そのうち国を引けない数)・`countries` (国ごとの送り元の数)・
-  `lower_bound` (クエリが行の上限で切れ、数が下限))・`foreign_countries`・`attribution` (国の表の出典)・`max_requests`・`max_writes`。**送り元の IP は残さない** (国に変えてから捨てる)
+  `lower_bound` (クエリが行の上限で切れ、数が下限))・`foreign_countries`・`attribution` (国の表の出典)・`max_requests`・`max_writes`。**送り元の IP は残さない** (国に変えてから捨てる)。未対応のまま同じ日の別の時が増えると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えず、前から在る時の数は変わらない。ADR 0161)
 - 代わりの操作 (アプリの行に `by=` の付いた要求) は、その利用者の要求に数えない
 - **操作 (`action:<種類>`)**: `waf_actions` (任意) の行に書いた入口 (退会・削除・書き出しなど。行は、設定の最上位の `endpoints:` に定義した口か、口をまとめた束 `endpoint_groups:` の名前で、行の名前が種類の名前) の、WAF が通した要求の数を、同じ時・同じ送り元で見張る利用者と結んで数え、
   その利用者の `max_actions` の種類の閾値を超えた (0 なら 1 件から。書かない種類は数えるだけ)。重大度は `severity`。ADR 0146

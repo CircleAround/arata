@@ -34,7 +34,7 @@
     `with` (重なった印: `ja4`・`via`・`trap`)・`related` (`signup_burst`: 束の中の送り元か、束の送り元を含む JA4 の束ね (`related_ja4`) にも finding がある (`related_ips`)、`trap_hit`: 罠の当たり)
 - **登録の方法の偏り (medium)**: signup の行の `via` (例 `form`・`oauth`・`app`・`invite`) ごとの時の数を、直近 `via_baseline_days` (既定 14) 日のうち登録を読んだ日の、
   同じ時の中央値 × `via_factor` (既定 3。下限 `via_min_count` 既定 10) と比べ、超えた時があれば報告する。Key は `via=<方法>|<日>`。読んだ日が `via_min_baseline_days` (既定 7) に
-  満たない間は判定しない。signup の行で数えるソース (`sources`) だけ。data: `via`・`date`・`hours` (超えた時)・`by_hour` (時ごとの `count`・`baseline_median`・`threshold`)
+  満たない間は判定しない。signup の行で数えるソース (`sources`) だけ。data: `via`・`date`・`hours` (超えた時)・`by_hour` (時ごとの `count`・`baseline_median`・`threshold`)。未対応のまま同じ日の別の時が増えると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えず、前から在る時の数は変わらない。ADR 0161)
 - **同じ JA4 の束ね (medium)**: `checks.signup_waf` (wafv2 のソースと作成のパス。WAF のログを 1 日に 1 日分多く読む) を書いたときだけ。作成のパスへの POST を TLS の指紋 (JA4) ごとに
   同じ窓で数え、最大が `ja4_min_count` (既定 5) 以上、その窓の送り元が `ja4_min_ips` (既定 3) 以上で、その JA4 が直近 `ja4_baseline_days` (既定 14) 日の作成の POST に占める割合が
   `ja4_common_share` (既定 5%) 未満なら報告する (ふつうのブラウザの JA4 は多くの利用者で同じなので束ねない)。Key は `ja4=<JA4>|<日>`。読んだ日が `ja4_min_baseline_days` (既定 7) に

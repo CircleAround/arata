@@ -1549,7 +1549,7 @@ type Observation struct {
     **settled** (finding を変えず、報告には `summary.settled_seen` の数だけ)。覆われなければ new で開き直し、data に `reopened`・`new_evidence` (片付け済みの証拠に無かった部分) を足す。
     片付け済みの証拠が無い (schema 12 より前・古い版で片付けた) 行は今までどおり new
   - event 型の open: 重大度が上がれば changed。覆われない観測は、記録の日が前の証拠の日にもその前の日にも無ければ recurred、それ以外は still_open に
-    `evidence_grown` を付ける (通知しない)。同じ重大度の Fingerprint の変化では changed にしない (data を書き直すのは Fingerprint が変わったときだけ。重大度は重い側を保つ。`waf_collateral` は、data に無い時の数だけを足す。ADR 0159)
+    `evidence_grown` を付ける (通知しない)。同じ重大度の Fingerprint の変化では changed にしない (data を書き直すのは Fingerprint が変わったときだけ。重大度は重い側を保つ。`waf_collateral`・`waf_rule_shift`・`waf_label_spike`・`user_watch`・`write_repeat` と `signup_burst` の方法の偏りは、data に無い時の数だけを足す。ADR 0159・0161)
   - 決定: recurred を記録の日で決める (前回の窓の始まりで決めると、窓の短い hourly だけが同じ日に再発を出す)。前の証拠か観測に日が無い (移行の前の行、日の分からない観測) ときは下の last_seen の境界
   - 決定: 窓の中の記録だけを見る event 型は、ADR 0103 の表の `records` (記録の識別子) の代わりに `through` を使う。同じ記録を別の窓 (hourly と daily) で評価し直しても変わらず、
     片付けの後の新しい記録は進む。片付けの前に遅れて届いた古い時刻の記録は、片付けの後に来ても覆われる (見落としうるのは片付けた時刻より前の記録だけ)

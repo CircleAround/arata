@@ -68,6 +68,10 @@ type Observation struct {
 	// count / first_time / last_time のように毎回変わる値は Data に残し Fingerprint には入れない。
 	Fingerprint string
 	Data        map[string]any // 根拠。個人特定値は入れない
+
+	// grow は、時ごとの数を持つチェックの、未対応の finding の data に無い時だけを今回の観測から足したものを作る (ADR 0159・0161。無ければ足さない)。
+	// 返す bool は、足す物があったか。o は見出し・data を足し終えた後のこの観測。
+	grow func(f store.Finding, o Observation) (Observation, bool)
 }
 
 // Check は 1 チェック。

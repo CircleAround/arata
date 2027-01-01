@@ -548,7 +548,11 @@ func (c WriteRepeat) observeOne(subject, src, date, user, ep string, by map[stri
 		summary += "。人の多い送信元 (shared_sources) の下限を超えた"
 		addShared(data, shared)
 	}
-	return Observation{Check: writeRepeatName, Key: writeReasonOne + "|" + src + "|" + writeSubjectKey(subject, user) + "|" + date + "|" + ep, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data}
+	return Observation{Check: writeRepeatName, Key: writeReasonOne + "|" + src + "|" + writeSubjectKey(subject, user) + "|" + date + "|" + ep, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data,
+		grow: growHours(by, func(h writeHour) bool { return Severity(h.Severity).Rank() > 0 },
+			func(all map[string]writeHour) Observation {
+				return c.observeOne(subject, src, date, user, ep, all, b, ready, o, shared)
+			})}
 }
 
 func (c WriteRepeat) observeMany(subject, src, date, ep string, by map[string]writeManyHour, b writeBand, ready bool, o WriteRule) Observation {
@@ -575,5 +579,8 @@ func (c WriteRepeat) observeMany(subject, src, date, ep string, by map[string]wr
 	}
 	summary := fmt.Sprintf("%s: %s の %s (%s。時 %s。最も多い時 %d %sが %d 回以上、合わせて %.0f 件、4xx %.0f・5xx %.0f。%s)",
 		who, date, ep, src, strings.Join(hours, "・"), most.Subjects, unit, cfg.SubjectMin, most.Count, most.Status4xx, most.Status5xx, band)
-	return Observation{Check: writeRepeatName, Key: key + "|" + date + "|" + ep, Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data}
+	return Observation{Check: writeRepeatName, Key: key + "|" + date + "|" + ep, Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data,
+		grow: growHours(by, nil, func(all map[string]writeManyHour) Observation {
+			return c.observeMany(subject, src, date, ep, all, b, ready, o)
+		})}
 }

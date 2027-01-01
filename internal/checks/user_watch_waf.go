@@ -307,7 +307,11 @@ func (c UserWatch) observeAction(u config.UserWatchUser, date, name string, over
 	case sharedUnknown:
 		summary += "。同じ送り元にほかの利用者がいたかは分からない (user_activity が切れた時)"
 	}
-	return Observation{Check: userWatchName, Key: u.User + "|" + date + "|action:" + name, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data}
+	return Observation{Check: userWatchName, Key: u.User + "|" + date + "|action:" + name, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data,
+		grow: growHours(over, func(h watchAction) bool {
+			return slices.Contains([]string{sharedYes, sharedNo, sharedUnknown}, h.SharedSource)
+		},
+			func(all map[string]watchAction) Observation { return c.observeAction(u, date, name, all) })}
 }
 
 func (c UserWatch) observeTotal(date string, a config.UserWatchWAFAction, over map[string]watchTotal) Observation {
@@ -320,5 +324,6 @@ func (c UserWatch) observeTotal(date string, a config.UserWatchWAFAction, over m
 	data := map[string]any{"date": date, "kind": "total", "action": a.Name, "hours": hours, "by_hour": over, "max_total": *a.MaxTotal}
 	summary := fmt.Sprintf("操作 %s の全体の数が閾値を超えた: %s (時 %s。最も多い時 %.0f 件、閾値 %d。見張る利用者と結んでいない数)",
 		a.Name, date, strings.Join(hours, "・"), most, *a.MaxTotal)
-	return Observation{Check: userWatchName, Key: "*|" + date + "|total:" + a.Name, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data}
+	return Observation{Check: userWatchName, Key: "*|" + date + "|total:" + a.Name, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data,
+		grow: growHours(over, nil, func(all map[string]watchTotal) Observation { return c.observeTotal(date, a, all) })}
 }

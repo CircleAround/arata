@@ -23,7 +23,7 @@
 - data: `reason`・`source`・`date`・`user` (one_subject)・`endpoint`・`hours` (知らせた時)・`by_hour` (時ごとの `count`・`distinct_paths` (異なる実パスの数)・`per_path` (件数 ÷ 異なる実パスの数)・
   `status_4xx`・`status_5xx`・`status_other`・`severity`・`scattered`・`lower_bound`。many_subjects は `subjects` (人数)・`users` (件数の多い順に 20 人まで) も)・
   `baseline` (`max`・`days`・`over_days` (線を超えた印のある日)。平常帯を使っていなければ `none`)・使った線 (`min_count`・`high_count`・`factor`・`high_factor`、`subject_min`・`min_subjects`)。
-  **送り元の IP は残さない**
+  **送り元の IP は残さない**。未対応のまま同じ日の別の時が増えると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えず、前から在る時の数は変わらない。ADR 0161)
 - 代わりの操作 (アプリの行に `by=` の付いた要求) は数えない。`exempt_users` に書いた利用者は、期限の日まで数えない
 
 ### 見えないもの (coverage.notes に出る)
