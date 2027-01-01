@@ -263,7 +263,7 @@ profile daily (window 24h, max_catchup 7d)
   waf_collateral.endpoints                             既定値   []
   waf_collateral.labels                                既定値   []
   waf_collateral.min_count                             既定値   1
-  waf_collateral.session                               既定値   {}
+  waf_collateral.session                               既定値   {exclude_paths: [/favicon.ico, /apple-touch-icon*, /.well-known/*]}
   signup_waf_risk.labels                               既定値   []
   signup_waf_risk.join_window                          既定値   2m
   signup_waf_risk.follow_days                          既定値   3

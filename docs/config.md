@@ -839,6 +839,7 @@ waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や 
 | `session.match` | 文字列 | 見ない (session のほかの項目を書いたら誤り) | 見方。cookie_name (Cookie のヘッダーに cookie の名前があるか。ログイン中らしい要求の推定) か cookie_header (Cookie のヘッダーがあるかだけ。WAF のログで Cookie の値を伏せているとき。前に来たことのあるブラウザーらしいという弱い推定) |
 | `session.cookie` | 文字列 (形 `^[A-Za-z0-9_.-]{1,64}$`) | match: cookie_name なら誤り (必須) | セッションの Cookie の名前 (match: cookie_name のとき。英数字・\_・.・- の 1〜64 文字)。値は結果に出さない |
 | `session.countries` | 文字列 (形 `^[A-Z]{2}$`) の並び (30 個まで) | 国で絞らない | WAF のログの国 (httpRequest.country。2 文字の大文字。例 [JP]) がこのどれかの要求だけを数える。海外からの収集の要求を混ぜない |
+| `session.exclude_paths` | 文字列 (形 `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`) の並び (20 個まで) | 既定 `[/favicon.ico, /apple-touch-icon*, /.well-known/*]` | session の行で数えないパスの glob (全体一致。\* は 1 区間か区間の中の続き、\*\* は 0 区間以上)。画面ではなく、ブラウザーや端末が自動で取りに行く要求 (止まっても人は困らず、解く画面も出ない)。除いた数は報告に残る。endpoints と labels の行、ほかの検査には効かない。[] なら何も除かない |
 | `session.lines` | 節の並び (20 個まで) | match を書いたら誤り (必須) | 数える行 (例 [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }])。rules (終了ルール。空ならどのルールでも)、min_count (要求の数。CAPTCHA・Challenge は解けなかった送り元の数) か min_ips (送り元の数) の少なくとも 1 つ、severity (medium・high) を書く |
 | `session.lines[].name` | 文字列 (形 `^[0-9A-Za-z_-]{1,64}$`) | **必須** | 行の名前 (報告の Key と時の値の key に出る。1〜64 文字の英数字・\_・-) |
 | `session.lines[].rules` | 文字列 (形 `^[0-9A-Za-z_-]{1,128}$`) の並び (20 個まで) | どの終了ルールでも数える | この終了ルール (terminatingRuleId。ルールグループなら WebACL に置いたグループの名前) で止まった・出されたときだけ数える |

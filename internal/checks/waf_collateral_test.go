@@ -388,3 +388,73 @@ func TestWAFCollateralLabelExcludeRules(t *testing.T) {
 		t.Fatalf("読んでいない範囲: %v", notes)
 	}
 }
+
+// session の除いた分 (exclude_paths) と、別のパスで解いた送り元 (ADR 0157)。除いただけなら鳴らさず注記に、鳴ったら報告の文と data に残す。
+// 除いた分があっても、画面の巻き添えが線を超えれば、今までどおり設定の重大度で鳴る。
+func TestWAFCollateralSessionExcluded(t *testing.T) {
+	seed := func() metricSeed {
+		m := metricSeed{newStore(t), t}
+		m.hoursRead("waf", shiftDay, 0, 8)
+		return m
+	}
+	eval := func(m metricSeed) (map[string]Observation, string) {
+		t.Helper()
+		obs, notes, err := collCheck().EvaluateWithNotes(context.Background(), m.st, appWindow, appAllowlist(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]Observation{}
+		for _, o := range obs {
+			got[o.Key] = o
+		}
+		return got, strings.Join(notes, "\n")
+	}
+	// other (1 件で high): 02 時は除いた BLOCK だけ、03 時は除いた Challenge (解けなかった 1) だけ、04 時は別のパスで解いた 2 だけ
+	m := seed()
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSession, "other|BLOCK|block-example|02", 0)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionExcluded, "other|BLOCK|block-example|02", 5)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionExcludedIPs, "other|BLOCK|block-example|02", 1)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionExcluded, "other|CHALLENGE|block-example|03", 2)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionExcludedIPs, "other|CHALLENGE|block-example|03", 1)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSession, "other|CHALLENGE|block-example|04", 2)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionIPs, "other|CHALLENGE|block-example|04", 2)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionUnsolved, "other|CHALLENGE|block-example|04", 0)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionElsewhere, "other|CHALLENGE|block-example|04", 2)
+	// 05 時: 除いた Challenge を全部解いていた (除かなくても鳴らない) ので、注記もしない
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionExcluded, "other|CHALLENGE|block-example|05", 2)
+	got, notes := eval(m)
+	if len(got) != 0 {
+		t.Fatalf("鳴らさない: %v", keysOf(got))
+	}
+	if !strings.Contains(notes, "時 02・03 は、exclude_paths で除いた要求 (計 7)") || !strings.Contains(notes, "時 04 は、CAPTCHA や Challenge を解けなかった送り元 (時ごとの計 2) を、同じ送り元の誰かが別のパスで解いた") ||
+		strings.Contains(notes, "05") || strings.Contains(notes, "行 rate") {
+		t.Fatalf("注記: %s", notes)
+	}
+
+	// 同じ時に画面の BLOCK と、どこでも解けない送り元があれば、high のまま鳴る
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSession, "other|BLOCK|block-example|02", 1)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionUnsolved, "other|CHALLENGE|block-example|04", 1)
+	got, _ = eval(m)
+	o := got["session|other|"+shiftDay]
+	if o.Severity != High || fmt.Sprint(o.Data["hours"]) != "[02 04]" || o.Data["excluded"] != 5.0 || !strings.Contains(o.Summary, "計 2)。ほかに送り元 2 は、同じ送り元の誰かが別のパスで解いたので数えていない") {
+		t.Fatalf("%+v", o)
+	}
+	if b := collHourOf(t, o, "02"); b.Count != 1 || b.Excluded != 5 || b.ExcludedIPs != 1 {
+		t.Fatalf("%+v", b)
+	}
+	if b := collHourOf(t, o, "04"); b.Count != 1 || b.UnsolvedIPs != 1 || b.Elsewhere != 2 {
+		t.Fatalf("%+v", b)
+	}
+
+	// 送り元の数の線 (rate は 3): 足せば届くときだけ注記する
+	m = seed()
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSession, "rate|BLOCK|rate-example|06", 9)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionHourIPs, "rate|06", 2)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionExcluded, "rate|BLOCK|rate-example|06", 1)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionExcludedIPs, "rate|BLOCK|rate-example|06", 1)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionExcluded, "rate|BLOCK|rate-example|07", 90)
+	m.put(shiftDay, "waf", cwlogs.MetricWAFCollateralSessionExcludedIPs, "rate|BLOCK|rate-example|07", 2)
+	if got, notes := eval(m); len(got) != 0 || !strings.Contains(notes, "行 rate の "+shiftDay+" の時 06 は") || strings.Contains(notes, "07") {
+		t.Fatalf("%v\n%s", keysOf(got), notes)
+	}
+}

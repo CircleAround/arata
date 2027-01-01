@@ -71,6 +71,18 @@ func TestWAFCollateral(t *testing.T) {
 	goodDef, goodEP := def("methods: [POST], paths: [/webhooks/payment]"), ep("{ use: a, severity: high }")
 	sess := func(s string) string { return "    session: { " + s + " }\n" }
 	line := "lines: [{ name: rate, min_ips: 3, severity: medium }]"
+	var paths []string
+	for i := 0; i <= MaxWAFCollateralExcludePaths; i++ {
+		paths = append(paths, fmt.Sprintf("/p%d", i))
+	}
+	manyPaths := strings.Join(paths, ", ")
+	// exclude_paths: 書かなければ既定、[] なら何も除かない、書けばそれだけ (ADR 0157)
+	for body, want := range map[string]string{"": fmt.Sprint(DefaultCollateralExcludePaths), "exclude_paths: [], ": "[]", "exclude_paths: [/icons/**], ": "[/icons/**]"} {
+		c, err := Load(write(t, collateralConfig(hourlyCollect, sess("match: cookie_header, "+body+line))))
+		if err != nil || fmt.Sprint(c.Checks.WAFCollateral.Session.ExcludePaths) != want {
+			t.Errorf("exclude_paths (%s): %v, want %s", body, err, want)
+		}
+	}
 	var many, manyDefs strings.Builder
 	many.WriteString("    endpoints:\n")
 	for i := 0; i <= MaxWAFCollateralEndpoints; i++ {
@@ -109,6 +121,13 @@ func TestWAFCollateral(t *testing.T) {
 		{"国の形", hourlyCollect, "", sess("match: cookie_header, countries: [jp], " + line), "countries", ""},
 		{"国の長さ", hourlyCollect, "", sess("match: cookie_header, countries: [JPN], " + line), "countries", ""},
 		{"国を 2 度", hourlyCollect, "", sess("match: cookie_header, countries: [JP, JP], " + line), "countries", ""},
+		{"除くパスの形", hourlyCollect, "", sess("match: cookie_header, exclude_paths: ['^/a$'], " + line), "exclude_paths", ""},
+		{"除くパスが全部", hourlyCollect, "", sess("match: cookie_header, exclude_paths: ['/**'], " + line), "first segment", ""},
+		{"除くパスの頭の区間がワイルドカード", hourlyCollect, "", sess("match: cookie_header, exclude_paths: ['/*/a'], " + line), "first segment", ""},
+		{"除くパスの頭の区間が :id", hourlyCollect, "", sess("match: cookie_header, exclude_paths: ['/:id'], " + line), "first segment", ""},
+		{"除くパスが /", hourlyCollect, "", sess("match: cookie_header, exclude_paths: [/], " + line), "first segment", ""},
+		{"除くパスを 2 度", hourlyCollect, "", sess("match: cookie_header, exclude_paths: [/a, /a], " + line), "exclude_paths", ""},
+		{"除くパスの数の上限", hourlyCollect, "", sess("match: cookie_header, exclude_paths: [" + manyPaths + "], " + line), "exclude_paths", ""},
 		{"行が無い", hourlyCollect, "", sess("match: cookie_header"), "lines", ""},
 		{"行の名前が重なる", hourlyCollect, "", sess("match: cookie_header, lines: [{ name: a, min_ips: 3, severity: medium }, { name: a, min_count: 1, severity: high }]"), "lines[1]", ""},
 		{"行に数の下限が無い", hourlyCollect, "", sess("match: cookie_header, lines: [{ name: a, severity: medium }]"), "min_count", ""},

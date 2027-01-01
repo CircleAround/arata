@@ -85,8 +85,13 @@ func collateralChecks(session bool) config.Checks {
 // runCollateral は時の単位で読むソースを、10-21 の 00 時から 09:05 まで、2 回に分けて流す。
 func runCollateral(t *testing.T, c config.Checks) (map[string]float64, *cwlogstest.Fake) {
 	t.Helper()
+	return runCollateralEvents(t, c, collateralEvents())
+}
+
+func runCollateralEvents(t *testing.T, c config.Checks, evs []cwlogstest.Event) (map[string]float64, *cwlogstest.Fake) {
+	t.Helper()
 	f := &cwlogstest.Fake{}
-	sim := &cwlogstest.Sim{Events: collateralEvents()}
+	sim := &cwlogstest.Sim{Events: evs}
 	registerWAF(f, sim, wafPreds{c: c})
 	f.On("as k by acl, grp, n", sim.Response(nil))
 	src := wafSource()
@@ -117,22 +122,27 @@ func TestWAFCollateralHours(t *testing.T) {
 		"waf_collateral_endpoint|payment-notify|BLOCK|block-example|01":     4,
 		"waf_collateral_endpoint_ips|payment-notify|BLOCK|block-example|01": 2,
 		// 出した送り元 3 のうち、.1 は次の時に解いた。.2 は次の時の後に解いた (解けなかったに数え、後で解いたにも数える)。.3 は解いていない
-		"waf_collateral_endpoint|qr|CAPTCHA|captcha-example|02":                  4,
-		"waf_collateral_endpoint_ips|qr|CAPTCHA|captcha-example|02":              3,
-		"waf_collateral_endpoint_unsolved_ips|qr|CAPTCHA|captcha-example|02":     2,
-		"waf_collateral_endpoint_solved_later_ips|qr|CAPTCHA|captcha-example|02": 1,
-		"waf_collateral_session|rate|BLOCK|rate-example|07":                      4,
-		"waf_collateral_session_ips|rate|BLOCK|rate-example|07":                  1,
-		"waf_collateral_session|rate|CAPTCHA|rate-example|07":                    2,
-		"waf_collateral_session_ips|rate|CAPTCHA|rate-example|07":                2,
-		"waf_collateral_session_unsolved_ips|rate|CAPTCHA|rate-example|07":       2,
-		"waf_collateral_endpoint|qr|CAPTCHA|rate-example|07":                     1,
-		"waf_collateral_endpoint_ips|qr|CAPTCHA|rate-example|07":                 1,
-		"waf_collateral_endpoint_unsolved_ips|qr|CAPTCHA|rate-example|07":        1,
-		"waf_collateral_endpoint_solved_later_ips|qr|CAPTCHA|rate-example|07":    0,
-		"waf_collateral_session_solved_later_ips|rate|CAPTCHA|rate-example|07":   0,
-		"waf_collateral_session_block_ips|rate|07":                               1,
-		"waf_collateral_session_hour_ips|rate|07":                                3,
+		"waf_collateral_endpoint|qr|CAPTCHA|captcha-example|02":                    4,
+		"waf_collateral_endpoint_ips|qr|CAPTCHA|captcha-example|02":                3,
+		"waf_collateral_endpoint_unsolved_ips|qr|CAPTCHA|captcha-example|02":       2,
+		"waf_collateral_endpoint_solved_later_ips|qr|CAPTCHA|captcha-example|02":   1,
+		"waf_collateral_session|rate|BLOCK|rate-example|07":                        4,
+		"waf_collateral_session_ips|rate|BLOCK|rate-example|07":                    1,
+		"waf_collateral_session|rate|CAPTCHA|rate-example|07":                      2,
+		"waf_collateral_session_ips|rate|CAPTCHA|rate-example|07":                  2,
+		"waf_collateral_session_unsolved_ips|rate|CAPTCHA|rate-example|07":         2,
+		"waf_collateral_endpoint|qr|CAPTCHA|rate-example|07":                       1,
+		"waf_collateral_endpoint_ips|qr|CAPTCHA|rate-example|07":                   1,
+		"waf_collateral_endpoint_unsolved_ips|qr|CAPTCHA|rate-example|07":          1,
+		"waf_collateral_endpoint_solved_later_ips|qr|CAPTCHA|rate-example|07":      0,
+		"waf_collateral_session_solved_later_ips|rate|CAPTCHA|rate-example|07":     0,
+		"waf_collateral_session_solved_elsewhere_ips|rate|CAPTCHA|rate-example|07": 0,
+		"waf_collateral_session_excluded|rate|BLOCK|rate-example|07":               0,
+		"waf_collateral_session_excluded_ips|rate|BLOCK|rate-example|07":           0,
+		"waf_collateral_session_excluded|rate|CAPTCHA|rate-example|07":             0,
+		"waf_collateral_session_excluded_ips|rate|CAPTCHA|rate-example|07":         0,
+		"waf_collateral_session_block_ips|rate|07":                                 1,
+		"waf_collateral_session_hour_ips|rate|07":                                  3,
 	}
 	for h := 0; h <= 8; h++ {
 		want["waf_collateral_hours_read|"+hourKey(h)] = 0
@@ -313,4 +323,75 @@ func FuzzWAFCollateralMark(f *testing.F) {
 			}
 		}
 	})
+}
+
+// session の数え方 (ADR 0157): exclude_paths のパスは数えず、別のパスで解いた送り元は解けなかったに数えない。どちらも数は残す。
+// 入口 (endpoints) の数は変わらない。本物の巻き添え (画面が止まった・どこでも解けない) は今までどおり数える。
+func TestWAFCollateralSessionExcludeAndElsewhere(t *testing.T) {
+	sess := collMsg("cookie", "a=1; _example_session=abc")
+	solved := []string{"challengeResponse.solveTimestamp", "1792990000"}
+	evs := []cwlogstest.Event{
+		// 02 時: 除くパスだけ (端末の自動の要求の BLOCK・アイコンへの Challenge)
+		collEv(2, 1, "BLOCK", "rate-example", "GET", "/.well-known/passkey-endpoints", "198.51.100.1", sess, "JP", 2),
+		collEv(2, 2, "CHALLENGE", "rate-example", "GET", "/apple-touch-icon-120x120.png", "198.51.100.2", sess, "JP", 3),
+		// 除いた Challenge のうち、画面で解いた送り元は、除いた送り元に数えない (除かなくても鳴らない)
+		collEv(2, 3, "CHALLENGE", "rate-example", "GET", "/favicon.ico", "198.51.100.10", sess, "JP", 1),
+		collEv(2, 4, "ALLOW", "Default_Action", "GET", "/b", "198.51.100.10", "", "", 1, solved...),
+		// 04 時: 画面に Challenge。.3 は同じ時に別のパスで解き、.4 は次の時に別のパスで解き、.5 は解かず、.6 は前の時に解いただけ、
+		// .7 は 2 つ後の時に解き、.8 は種類の違うトークン
+		collEv(3, 1, "ALLOW", "Default_Action", "GET", "/b", "198.51.100.6", sess, "JP", 1, solved...),
+		collEv(4, 1, "CHALLENGE", "rate-example", "GET", "/a", "198.51.100.3", sess, "JP", 1),
+		collEv(4, 1, "CHALLENGE", "rate-example", "GET", "/a", "198.51.100.4", sess, "JP", 1),
+		collEv(4, 1, "CHALLENGE", "rate-example", "GET", "/a", "198.51.100.5", sess, "JP", 1),
+		collEv(4, 1, "CHALLENGE", "rate-example", "GET", "/a", "198.51.100.6", sess, "JP", 1),
+		collEv(4, 1, "CHALLENGE", "rate-example", "GET", "/a", "198.51.100.7", sess, "JP", 1),
+		collEv(4, 1, "CHALLENGE", "rate-example", "GET", "/a", "198.51.100.8", sess, "JP", 1),
+		collEv(4, 9, "ALLOW", "Default_Action", "GET", "/b", "198.51.100.3", "", "", 1, solved...),
+		collEv(5, 9, "ALLOW", "Default_Action", "GET", "/b", "198.51.100.4", "", "", 1, solved...),
+		collEv(6, 9, "ALLOW", "Default_Action", "GET", "/b", "198.51.100.7", "", "", 1, solved...),
+		collEv(4, 9, "ALLOW", "Default_Action", "GET", "/b", "198.51.100.8", "", "", 1, "captchaResponse.solveTimestamp", "1792990000"),
+		// 06 時: 画面の BLOCK と、除くパスの BLOCK が混ざる
+		collEv(6, 1, "BLOCK", "rate-example", "GET", "/home", "198.51.100.1", sess, "JP", 4),
+		collEv(6, 1, "BLOCK", "rate-example", "GET", "/favicon.ico", "198.51.100.9", sess, "JP", 7),
+	}
+	c := collateralChecks(true)
+	// 除くパスと同じ glob を入口にも書いたら、入口は数える (利用者が名指ししている)
+	c.WAFCollateral.Endpoints = []config.WAFCollateralEndpoint{{Name: "wk", Method: "GET", Path: "/.well-known/*", Severity: "high"}, {Name: "page", Method: "GET", Path: "/a", Severity: "high"}}
+	c.WAFCollateral.Session.ExcludePaths = config.DefaultCollateralExcludePaths
+	got, f := runCollateralEvents(t, c, evs)
+	m := collateralMetrics(got)
+	for k, want := range map[string]float64{
+		"waf_collateral_session|rate|BLOCK|rate-example|02": 0, "waf_collateral_session_excluded|rate|BLOCK|rate-example|02": 2,
+		"waf_collateral_session_excluded_ips|rate|BLOCK|rate-example|02": 1, "waf_collateral_session|rate|CHALLENGE|rate-example|02": 0,
+		"waf_collateral_session_excluded|rate|CHALLENGE|rate-example|02": 4, "waf_collateral_session_excluded_ips|rate|CHALLENGE|rate-example|02": 1,
+		"waf_collateral_session_hour_ips|rate|02": 0, "waf_collateral_session_block_ips|rate|02": 0,
+		"waf_collateral_endpoint|wk|BLOCK|rate-example|02":          2,
+		"waf_collateral_session_ips|rate|CHALLENGE|rate-example|04": 6, "waf_collateral_session_unsolved_ips|rate|CHALLENGE|rate-example|04": 4,
+		"waf_collateral_session_solved_elsewhere_ips|rate|CHALLENGE|rate-example|04": 2, "waf_collateral_session_hour_ips|rate|04": 4,
+		"waf_collateral_endpoint_unsolved_ips|page|CHALLENGE|rate-example|04": 6, // 入口は同じパスだけで見る (今までどおり)
+		"waf_collateral_session|rate|BLOCK|rate-example|06":                   4, "waf_collateral_session_excluded|rate|BLOCK|rate-example|06": 7, "waf_collateral_session_hour_ips|rate|06": 1,
+	} {
+		if v, ok := m[k]; !ok || v != want {
+			t.Errorf("%s = %v (%v), want %v", k, v, ok, want)
+		}
+	}
+	// 何も除かない設定なら、除いたパスの要求も数える。流す文と、巻き添えのほかの日の値は変わらない (攻める側が除いたパスに寄せても、ほかの検査からは消えない)
+	c.WAFCollateral.Session.ExcludePaths = []string{}
+	all, f2 := runCollateralEvents(t, c, evs)
+	if v := all["2026-10-21|waf_collateral_session|rate|BLOCK|rate-example|02"]; v != 2 {
+		t.Errorf("除かないときの 02 時: %v", v)
+	}
+	if !reflect.DeepEqual(f.Queries(), f2.Queries()) {
+		t.Error("exclude_paths で、流す文が変わった")
+	}
+	for _, x := range []map[string]float64{got, all} {
+		for k := range x {
+			if strings.Contains(k, "|waf_collateral_session") {
+				delete(x, k)
+			}
+		}
+	}
+	if !reflect.DeepEqual(got, all) || len(got) == 0 {
+		t.Errorf("session のほかの日の値が変わった:\n%s", strings.Join(diffMetrics(got, all), "\n"))
+	}
 }

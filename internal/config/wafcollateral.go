@@ -47,10 +47,12 @@ func (l WAFCollateralLabel) Excludes(rule string) bool { return slices.Contains(
 
 // WAFCollateralSession は session (ADR 0142 の 4 節)。
 type WAFCollateralSession struct {
-	Match     string              `yaml:"match,omitempty" enum:"@WAFCollateralMatches" unset:"見ない (session のほかの項目を書いたら誤り)" desc:"見方。cookie_name (Cookie のヘッダーに cookie の名前があるか。ログイン中らしい要求の推定) か cookie_header (Cookie のヘッダーがあるかだけ。WAF のログで Cookie の値を伏せているとき。前に来たことのあるブラウザーらしいという弱い推定)"`
-	Cookie    string              `yaml:"cookie,omitempty" pattern:"@wafCollateralCookie" unset:"match: cookie_name なら誤り (必須)" desc:"セッションの Cookie の名前 (match: cookie_name のとき。英数字・_・.・- の 1〜64 文字)。値は結果に出さない"`
-	Countries []string            `yaml:"countries,omitempty" pattern:"@wafCollateralCountry" maxItems:"@MaxWAFCollateralCountries" unset:"国で絞らない" desc:"WAF のログの国 (httpRequest.country。2 文字の大文字。例 [JP]) がこのどれかの要求だけを数える。海外からの収集の要求を混ぜない"`
-	Lines     []WAFCollateralLine `yaml:"lines,omitempty" maxItems:"@MaxWAFCollateralLines" unset:"match を書いたら誤り (必須)" desc:"数える行 (例 [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }])。rules (終了ルール。空ならどのルールでも)、min_count (要求の数。CAPTCHA・Challenge は解けなかった送り元の数) か min_ips (送り元の数) の少なくとも 1 つ、severity (medium・high) を書く"`
+	Match     string   `yaml:"match,omitempty" enum:"@WAFCollateralMatches" unset:"見ない (session のほかの項目を書いたら誤り)" desc:"見方。cookie_name (Cookie のヘッダーに cookie の名前があるか。ログイン中らしい要求の推定) か cookie_header (Cookie のヘッダーがあるかだけ。WAF のログで Cookie の値を伏せているとき。前に来たことのあるブラウザーらしいという弱い推定)"`
+	Cookie    string   `yaml:"cookie,omitempty" pattern:"@wafCollateralCookie" unset:"match: cookie_name なら誤り (必須)" desc:"セッションの Cookie の名前 (match: cookie_name のとき。英数字・_・.・- の 1〜64 文字)。値は結果に出さない"`
+	Countries []string `yaml:"countries,omitempty" pattern:"@wafCollateralCountry" maxItems:"@MaxWAFCollateralCountries" unset:"国で絞らない" desc:"WAF のログの国 (httpRequest.country。2 文字の大文字。例 [JP]) がこのどれかの要求だけを数える。海外からの収集の要求を混ぜない"`
+	// ExcludePaths は nil なら既定 (DefaultCollateralExcludePaths)、[] なら何も除かない。
+	ExcludePaths []string            `yaml:"exclude_paths" default:"@DefaultCollateralExcludePaths" pattern:"@exemptPath" maxItems:"@MaxWAFCollateralExcludePaths" desc:"session の行で数えないパスの glob (全体一致。* は 1 区間か区間の中の続き、** は 0 区間以上)。画面ではなく、ブラウザーや端末が自動で取りに行く要求 (止まっても人は困らず、解く画面も出ない)。除いた数は報告に残る。endpoints と labels の行、ほかの検査には効かない。[] なら何も除かない"`
+	Lines        []WAFCollateralLine `yaml:"lines,omitempty" maxItems:"@MaxWAFCollateralLines" unset:"match を書いたら誤り (必須)" desc:"数える行 (例 [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }])。rules (終了ルール。空ならどのルールでも)、min_count (要求の数。CAPTCHA・Challenge は解けなかった送り元の数) か min_ips (送り元の数) の少なくとも 1 つ、severity (medium・high) を書く"`
 }
 
 // WAFCollateralLine は session.lines の 1 行。
@@ -81,7 +83,12 @@ const (
 	MaxWAFCollateralCountries = 30
 	// MaxWAFCollateralExcludeRules は labels の 1 行の exclude_rules の上限 (ADR 0142 の追記)。
 	MaxWAFCollateralExcludeRules = 10
+	// MaxWAFCollateralExcludePaths は session.exclude_paths の上限 (ADR 0157)。
+	MaxWAFCollateralExcludePaths = 20
 )
+
+// DefaultCollateralExcludePaths は session.exclude_paths の既定 (ADR 0157)。どのサイトでも、画面ではなくブラウザーや端末が自動で取りに行くパスだけ。
+var DefaultCollateralExcludePaths = []string{"/favicon.ico", "/apple-touch-icon*", "/.well-known/*"}
 
 var (
 	// wafCollateralName は入口と行の名前の形。時の値の key の区切り (|) を含まない。
@@ -126,6 +133,9 @@ func (l WAFCollateralLine) Watches(rule string) bool {
 
 func (w *WAFCollateral) applyDefaults() {
 	setInt(&w.MinCount, 1)
+	if w.Session.ExcludePaths == nil {
+		w.Session.ExcludePaths = slices.Clone(DefaultCollateralExcludePaths)
+	}
 }
 
 func (w WAFCollateral) validate(managed []string) error {
@@ -197,6 +207,21 @@ func (w WAFCollateral) validate(managed []string) error {
 }
 
 func (s WAFCollateralSession) validate() error {
+	if len(s.ExcludePaths) > MaxWAFCollateralExcludePaths {
+		return fmt.Errorf("exclude_paths: up to %d (got %d)", MaxWAFCollateralExcludePaths, len(s.ExcludePaths))
+	}
+	for i, p := range s.ExcludePaths {
+		if err := validateGlobPath(p); err != nil {
+			return fmt.Errorf("exclude_paths[%d]: %w", i, err)
+		}
+		// 決定 (ADR 0157): 頭の区間がワイルドカードか変数だけの glob は、画面まで広く除くので書かせない
+		if first, _, _ := strings.Cut(p[1:], "/"); strings.Trim(first, "*") == "" || first == ":id" {
+			return fmt.Errorf("exclude_paths[%d]: %q must name its first segment (it would exclude ordinary pages)", i, p)
+		}
+		if slices.Contains(s.ExcludePaths[:i], p) {
+			return fmt.Errorf("exclude_paths: %q is listed twice", p)
+		}
+	}
 	if !s.Enabled() {
 		if s.Cookie != "" || len(s.Countries) > 0 || len(s.Lines) > 0 {
 			return fmt.Errorf("match is required (cookie_name or cookie_header)")
