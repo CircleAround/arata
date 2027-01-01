@@ -11,6 +11,10 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
   - `session`: ログイン中らしい要求 (`session.lines` の名前)。止めた・出した要求そのものが、セッションの Cookie を持っていたかで推定する (`estimated: true`)
 - 時の数: `BLOCK` は止めた要求の数。CAPTCHA・Challenge は、`endpoint` と `session` では**出した送り元のうち、同じ日・同じ WebACL・同じメソッドとパス・同じ種類のトークンが、次の時の終わりまでに受理されなかった送り元の数**
   (解いて通った人は巻き添えと言えない)。`label` では**出した数** (送り元の軸が無く、解いたかを結べない。確かめ済みのクローラーは CAPTCHA を解かない)。`COUNT` と `ALLOW` は数えない
+- `session` は、さらに 2 つの形を数えない (ADR 0157)。どちらも除いた数を残し、除かなければ鳴っていた時は、鳴らなくても coverage の注記に出す
+  - `session.exclude_paths` のパス (既定 `/favicon.ico`・`/apple-touch-icon*`・`/.well-known/*`): 画面ではなく、ブラウザーや端末が自動で取りに行く要求。`BLOCK` も CAPTCHA・Challenge も数えず、`excluded` (要求)・`excluded_ips` (送り元) に出す
+  - **別のパスで解いた送り元**: 出した時か次の時に、同じ WebACL・同じ種類のトークンがどこかのパスで受理された送り元。画像に出た Challenge は、その画像では解けないため。`solved_elsewhere_ips` に出し、鳴ったときは報告の文にも書く。
+    **解いたのは、同じ送り元の別の人かもしれない** (携帯の回線などは 1 つの IP を多くの人が分け合う)。`endpoint` は今までどおり同じメソッドとパスだけで見る
 - `label` の行に `exclude_rules` (終了ルールの名前の完全一致。最大 10) を書けば、そのルールで止めた・出した要求はそのラベルの数に入れない (ADR 0142 の追記)。
   わざと制限をかけている確かめ済みのクローラーなどを巻き添えに数えないため。名前は WebACL をまたいで当てる。除いた数は `excluded` に出し、見えなくはしない
 - 鳴らす線: `endpoint` と `label` は時の数が `min_count` (既定 1) 以上。`session` の行は `min_count` (要求の数) か `min_ips` (止めた送り元と解けなかった送り元を合わせた異なりの数) のどちらかを超えたら
@@ -19,8 +23,8 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
 - 材料は、時の単位で読む (`collect: hourly`) wafv2 のソースの日の値 `waf_collateral_endpoint*`・`waf_collateral_session*` (key は `<名前>|<action>|<終了ルール>|<時>`)、
   `waf_collateral_session_hour_ips`・`_block_ips` (key は `<行>|<時>`)、`waf_label_action_hour` (key は `<WebACL>|<ラベル>|<action>|<時>`)、`exclude_rules` の除く分の `waf_label_rule_hour` (key は `<WebACL>|<ラベル>|<action>|<終了ルール>|<時>`。この値の無い日は除かずに数える)、読み終えた時の印 `waf_collateral_hours_read`。
   Logs Insights の本数と範囲は変わらない (`session` を書くと、`waf_blocks`・`waf_challenges` に印の列が 1 つ増える)
-- data: `kind`・`name`・`date`・`hours` (鳴らした時)・`by_hour` (時ごとの `count` (判定に使った数)・`blocked`・`blocked_ips`・`issued`・`issued_ips`・`solved_ips`・`unsolved_ips`・`solved_later_ips`・`ips` (session)・`actions`・`rules` (終了ルール)・`challenge_pending`・`lower_bound` (行数の上限で切れた時。数は下限)・`excluded` (label。`exclude_rules` で除いた数。`count` には入っていない))。
-  `endpoint` は `methods`・`path`、`label` は `counted: issued` と、`exclude_rules` を書いたときは `exclude_rules`・`excluded` (鳴らした時に除いた数の和)、`session` は `estimated: true`・`match`・`countries`・`rules`・`min_count`・`min_ips`。送り元の値は出さない (件数だけ)
+- data: `kind`・`name`・`date`・`hours` (鳴らした時)・`by_hour` (時ごとの `count` (判定に使った数)・`blocked`・`blocked_ips`・`issued`・`issued_ips`・`solved_ips`・`unsolved_ips`・`solved_later_ips`・`ips` (session)・`actions`・`rules` (終了ルール)・`challenge_pending`・`lower_bound` (行数の上限で切れた時。数は下限)・`solved_elsewhere_ips`・`excluded_ips` (session)・`excluded` (label は `exclude_rules`、session は `exclude_paths` で除いた数。`count` には入っていない))。
+  `endpoint` は `methods`・`path`、`label` は `counted: issued` と、`exclude_rules` を書いたときは `exclude_rules`・`excluded` (鳴らした時に除いた数の和)、`session` は `estimated: true`・`match`・`countries`・`exclude_paths`・`excluded`・`rules`・`min_count`・`min_ips`。送り元の値は出さない (件数だけ)
 - `session` の見方 (`match`):
   - `cookie_name`: 要求の Cookie のヘッダーに `<cookie>=` があるか。ログイン中らしい要求の推定
   - `cookie_header`: Cookie のヘッダーがあるかだけ。WAF のログの設定で Cookie の値を伏せているログ用 (値を伏せても項目は残る)。「前に来たことのあるブラウザーらしい」という**弱い推定**で、ログイン中とは言えない
@@ -39,6 +43,7 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
 5. `label` なら、ラベルの付いた要求に、ほかのルールが当たっていないかを見る (確かめ済みのラベルを付けたうえで、後ろのルールが止めている)。
    `exclude_rules` を書いているなら、`excluded` と coverage の注記を見る。「除かなければ鳴っていた」の注記が続くなら、除いたルールが、わざと制限をかけた相手のほかにも当たっていないかを確かめる
 6. `session` なら、`ips` と `count` を見る。少数の送り元が多く開いて量のルールに当たったのか、多くの送り元が少しずつ当たったのかで、意味が違う。
+   `solved_elsewhere_ips` や coverage の注記の「別のパスで解いた」が多い時は、解けなかった人が隠れていることがある。問い合わせが来ていないかも見る。
    アプリのログで、同じ時間にその画面のエラーや問い合わせが増えていないかを見る。`cookie_header` の指摘は、ログイン中の人とは限らない
 
 ## 判断の分かれ目
@@ -60,7 +65,7 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
 4. **片付け**: 下の「片付け」の節
 5. **設定の修正**: 入口のメソッドやパスが広すぎる (探りまで数える) なら、最上位の `endpoints:` の口の定義を狭める (この検査で使う口は、パス 1 つ・メソッドの組 1 つ。WAF で見えるメソッドで当てるので、
    `_method` で読み替えるフォームの入口は `front_methods` も書く)。重大度は検査の行 (例 `checks.waf_collateral.endpoints: [{ use: payment_notify, severity: high }]`) に書く。効いている値は `arata config show endpoints` で見る。`session` の量のルールの行は `min_ips` を使い、`rules` を巻き添えが起きやすいルールに絞る。
-   `countries` で国を絞る。Cookie の値を伏せているログでは `cookie_name` が当たらない (doctor が warn を出す) ので `cookie_header` にする。
+   `countries` で国を絞る。画面ではない要求 (アイコン・端末の自動の要求) で鳴るなら、そのパスを `session.exclude_paths` に足す (書いた並びが既定を置き換えるので、既定の 3 つも書く)。画面のパスは書かない。Cookie の値を伏せているログでは `cookie_name` が当たらない (doctor が warn を出す) ので `cookie_header` にする。
    パスの glob の `:id` と `*` は、正規化で `:id` にした区間 (数字・UUID) にも当たる。数字の区間を `1*` のような glob で書くと当たらない。
    `label` で、わざと制限をかけている相手 (確かめ済みのクローラーに量のルールをかけているなど) を数えたくないなら、そのルールの名前を `exclude_rules` に書く
    (例 `labels: [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium, exclude_rules: [crawler-limit-example] }]`。名前は架空)。
@@ -81,7 +86,7 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
 
 ## やってはいけないこと
 
-- 鳴るのを止めるために、確かめずに入口・ラベル・行を設定から外さない (巻き添えを見なくなる)。`exclude_rules` に、巻き添えを起こしているルールそのものを書かない (直すべき巻き添えを数えなくなる)
+- 鳴るのを止めるために、確かめずに入口・ラベル・行を設定から外さない (巻き添えを見なくなる)。`exclude_rules` や `session.exclude_paths` に、巻き添えを起こしているルールや、画面のパスを書かない (直すべき巻き添えを数えなくなる)
 - `session` の指摘を「ログイン中の利用者が止まった」と言い切らない (推定。Cookie は攻撃の側も付けられる。`cookie_header` はさらに弱い)
 - Cookie の値・ヘッダーの値・送り元の IP を報告や外部の検索・評判のサービスに写さない
 - WAF のルールの変更を LLM が実行しない

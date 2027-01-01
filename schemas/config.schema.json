@@ -6286,6 +6286,23 @@
           },
           "maxItems": 30
         },
+        "exclude_paths": {
+          "description": "session の行で数えないパスの glob (全体一致。* は 1 区間か区間の中の続き、** は 0 区間以上)。画面ではなく、ブラウザーや端末が自動で取りに行く要求 (止まっても人は困らず、解く画面も出ない)。除いた数は報告に残る。endpoints と labels の行、ほかの検査には効かない。[] なら何も除かない",
+          "default": [
+            "/favicon.ico",
+            "/apple-touch-icon*",
+            "/.well-known/*"
+          ],
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9._~!$\u0026'()*+,;=:@%/-]*$"
+          },
+          "maxItems": 20
+        },
         "lines": {
           "description": "数える行 (例 [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }])。rules (終了ルール。空ならどのルールでも)、min_count (要求の数。CAPTCHA・Challenge は解けなかった送り元の数) か min_ips (送り元の数) の少なくとも 1 つ、severity (medium・high) を書く",
           "x-arata-unset": "match を書いたら誤り (必須)",
