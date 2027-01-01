@@ -1,0 +1,108 @@
+# main に入った設定 (aws/・IP の表) を、AWS の中で動くタスク (deploy/ecs) が読む置き場へ写す見本 (ADR 0156)。
+# 監査のリポジトリの .github/workflows/ に置き、下の「直す」の値を変えて使う。
+#
+# 設定はコミットごとの置き場 (config/<SHA>/) に全部置いてから、current を書き換える。タスクが書きかけの設定を読むことは無い。
+# 設定と既知リストを書ける者は監査を黙らせられるので、この置き場に書けるのは、main だけを通すこの workflow の実行用ロールに限る。
+name: ecs-config-sync
+on:
+  push:
+    branches: [main]
+    paths: ['aws/**', 'ip-ranges.tsv', 'ip-orgs.tsv', '.github/workflows/ecs-config-sync.yml']
+  workflow_dispatch: {}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash     # -eo pipefail で動く
+
+env:
+  ARATA_VERSION: v0.84.0       # 直す: 動かしているイメージの arata と同じ版 (ほかの workflow とも揃える)
+  AWS_REGION: ap-northeast-1                                   # 直す
+  ARATA_CONFIG_URL: s3://example-arata-store/config            # 直す: タスク定義の ARATA_CONFIG_URL と同じ値
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: audit    # 実行用ロールを持つ environment (main だけ)
+    concurrency:
+      group: ecs-config-sync
+      cancel-in-progress: false
+    permissions:
+      id-token: write     # OIDC で実行用ロールを引き受ける
+      contents: read      # 設定ファイルの checkout
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: install
+        name: arata と aratam を取得する
+        env:
+          # arata のリポジトリは公開なので、Release は github.token で読める (ほかのトークンは要らない)
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/arata-bin"
+          mkdir -p "$dir"
+          # Release の取得は、一時的な失敗 (公開した直後の release not found など) があるので、5・10・15 秒の間を空けて 4 回まで試す。
+          # 照合 (SHA256SUMS) は取得の後に 1 回だけ行うので、再試行で弱めない。途中まで落ちたファイルは --clobber で上書きする
+          for attempt in 1 2 3 4; do
+            if gh release download "$ARATA_VERSION" -R CircleAround/arata -D "$dir" --clobber \
+              -p arata-linux-amd64 -p aratam-linux-amd64 -p SHA256SUMS; then
+              break
+            fi
+            if [ "$attempt" = 4 ]; then
+              echo "::error::arata の Release ($ARATA_VERSION) を 4 回とも取得できませんでした"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          cd "$dir"
+          for name in arata aratam; do
+            grep " ${name}-linux-amd64\$" SHA256SUMS | sha256sum --check --strict --quiet -
+            install -m 0755 "${name}-linux-amd64" "$name"
+          done
+          echo "$dir" >>"$GITHUB_PATH"
+
+      - id: check
+        name: 置く前に、設定の形を確かめる (通らない設定は置かない。タスクは前の設定で動き続ける)
+        run: |
+          status=0
+          for file in aws/*/arata.yaml; do
+            arata config check -c "$file" </dev/null >/dev/null 2>&1 || { echo "::error::arata config check が通らない: $file"; status=1; }
+          done
+          for file in aws/*/aratam.yaml; do
+            aratam config check -c "$file" </dev/null >/dev/null 2>&1 || { echo "::error::aratam config check が通らない: $file"; status=1; }
+          done
+          exit "$status"
+
+      - id: aws
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.ARATA_RUNNER_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: ecs-config-sync
+          mask-aws-account-id: true
+
+      - id: put
+        name: 設定を置き、current を切り替える
+        timeout-minutes: 5
+        run: |
+          if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::コミットの SHA が読めない"
+            exit 1
+          fi
+          # git が管理する、ふつうのファイルだけを写す
+          if git ls-files -s -- aws ip-ranges.tsv ip-orgs.tsv | grep -qv '^100'; then
+            echo "::error::設定に、シンボリックリンクなど、ふつうのファイルでない物がある"
+            exit 1
+          fi
+          dir="$RUNNER_TEMP/arata-config"
+          mkdir -p "$dir"
+          git ls-files -z -- aws ip-ranges.tsv ip-orgs.tsv | xargs -0 cp --parents -t "$dir"
+          aws s3 cp "$dir/" "$ARATA_CONFIG_URL/$GITHUB_SHA/" --recursive --only-show-errors
+          printf '%s\n' "$GITHUB_SHA" >"$RUNNER_TEMP/current"
+          aws s3 cp "$RUNNER_TEMP/current" "$ARATA_CONFIG_URL/current" --only-show-errors
+          echo "設定 revision=$GITHUB_SHA"

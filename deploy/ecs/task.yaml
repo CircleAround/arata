@@ -1,0 +1,481 @@
+# arata を AWS の中で、定時の ECS (Fargate) のタスクとして動かす仕組み (ADR 0156)。手順は README.md。
+#
+# 作る物: タスク定義、ロール 3 つ (タスク・実行・定時の起動)、定時の起動、ログのロググループ、(任意) 合図のキュー、
+#         GitHub の実行用ロールに足す権限 (任意)、報告を読む側に付ける権限。
+# 作らない物 (すでにある物を渡す): ストアのバケットと GitHub の実行用ロール (../github-actions/runner.yaml)、
+#         監査対象の読み取り専用ロール (../iam/readonly-role.yaml)、クラスター、サブネット、セキュリティグループ、ECR のリポジトリ、Slack のトークン。
+#
+# 動かす前に: (1) このスタックの TaskRoleArn を信頼する読み取り専用ロールを、タスク用にもう 1 つ作る (readonly-role.yaml を別の RoleName で)。
+# (2) 既知リスト (allowlist.yaml) に、作ったロールを足す (足さないと、監査そのものが「知らない主体の引き受け」などで出る)。
+#
+# 監査対象のアカウントの中に置くと、そのアカウントを乗っ取った者は監査も止められる。外から気づく仕組み (workflows/ecs-heartbeat.yml) と組で使う。
+AWSTemplateFormatVersion: '2010-09-09'
+Description: arata scheduled audit on ECS Fargate (task definition, roles, schedule)
+
+Parameters:
+  Account:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$'
+    Description: 監査対象の名前 (aws/<名前>/ の名前)
+  ImageUri:
+    Type: String
+    # digest で固定する (タグの付け替えで、動く物が変わらないように)
+    AllowedPattern: '^\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com(\.cn)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$'
+    ConstraintDescription: must be an ECR image URI pinned by digest (...@sha256:...)
+    Description: 動かすイメージ (digest で固定)
+  ImageRepositoryArn:
+    Type: String
+    AllowedPattern: '^arn:aws[a-z-]*:ecr:[a-z0-9-]+:\d{12}:repository/[a-z0-9._/-]+$'
+    Description: イメージのリポジトリの ARN
+  CpuArchitecture:
+    Type: String
+    AllowedValues: [ARM64, X86_64]
+    Description: イメージの CPU の種類 (fetch-release.sh の arm64 / amd64 と揃える)
+  Cpu:
+    Type: String
+    AllowedValues: ['512', '1024', '2048', '4096']
+    Description: CPU (1024 = 1 vCPU)
+  Memory:
+    Type: String
+    AllowedPattern: '^[1-9]\d{3,4}$'
+    Description: メモリ (MiB)。Cpu との組み合わせの決まりがある。試しの実行のログに出る「メモリの最大」で決める
+  ClusterArn:
+    Type: String
+    AllowedPattern: '^arn:aws[a-z-]*:ecs:[a-z0-9-]+:\d{12}:cluster/[A-Za-z0-9_-]+$'
+    Description: 動かすクラスターの ARN
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: 外 (AWS の API と slack.com) へ HTTPS で出られるサブネット
+  SecurityGroupIds:
+    Type: List<AWS::EC2::SecurityGroup::Id>
+    Description: セキュリティグループ。受け口は要らない (出ていく 443 と DNS だけ)
+  AssignPublicIp:
+    Type: String
+    AllowedValues: [ENABLED, DISABLED]
+    Description: NAT の無い公開のサブネットなら ENABLED、NAT などで出るなら DISABLED
+
+  ScheduleExpression:
+    Type: String
+    AllowedPattern: '^cron\([0-9*/,? A-Za-z-]+\)$'
+    Description: 起こす時刻 (UTC。例 cron(25 * * * ? *))。1 時間に 1 回。毎時ちょうどを避ける
+  ScheduleState:
+    Type: String
+    AllowedValues: [ENABLED, DISABLED]
+    Description: 試しの間は DISABLED にして手で流す
+  TimeLimitSeconds:
+    Type: Number
+    MinValue: 300
+    MaxValue: 3300
+    Description: 1 回の時間の上限 (秒)。次の回と重ならないように、間隔の 1 時間より短くする
+
+  StoreBucket:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: ストアのバケット (runner.yaml の StoreBucketName)。設定と報告の置き場も、このバケットの別の prefix に置く
+  StorePrefix:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
+    Description: ストアの prefix。arata.yaml の store と同じ (s3://<バケット>/<prefix>)。ConfigPrefix・OutboxPrefix と違う名前にする
+  ConfigPrefix:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
+    Description: 設定の置き場の prefix (例 config)。タスクは読むだけ
+  OutboxPrefix:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
+    Description: 報告と印の置き場の prefix (例 outbox)。この下の <Account>/ に置く
+  AuditRoleArn:
+    Type: String
+    AllowedPattern: '^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=.@/-]+$'
+    Description: タスク用の読み取り専用ロール (readonly-role.yaml) の ARN。このスタックの後に作るので、決めた RoleName から先に書く
+  BedrockInferenceProfileArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-z-]*:bedrock:[a-z0-9-]+:\d{12}:(application-)?inference-profile/[A-Za-z0-9._:-]+$'
+    Description: (任意) aratam の llm.provider が bedrock のときの推論プロファイルの ARN。空なら権限を足さない
+  SlackTokenParameterName:
+    Type: String
+    AllowedPattern: '^/[A-Za-z0-9_./-]+$'
+    Description: Slack の bot のトークンを置いた SSM の SecureString の名前 (/ で始める。値はここに書かない)
+  SlackTokenKmsKeyArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:key/[A-Za-z0-9-]+$'
+    Description: トークンを自分で作った KMS の鍵で暗号化したときの、鍵の ARN。既定の鍵 (aws/ssm) なら空
+
+  Profiles:
+    Type: String
+    AllowedPattern: '^(hourly|daily|weekly)( (hourly|daily|weekly))*$'
+    Description: 流すプロファイル (空白区切り。例 hourly daily weekly)。arata.yaml の profiles にある物だけ
+  Collect:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Description: 毎回、続きの記録を集めるか (arata collect --incremental)
+  DailyHourUtc:
+    Type: Number
+    MinValue: 0
+    MaxValue: 23
+    Description: daily・weekly を流し始める時 (UTC)。その時を過ぎた最初の回が流す
+  WeeklyDay:
+    Type: Number
+    MinValue: 1
+    MaxValue: 7
+    Description: weekly の曜日 (UTC。1 = 月曜、7 = 日曜)
+  Notify:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Description: Slack に知らせるか。写したストアで並べて動かす間は false
+  DryRun:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Description: true なら試しの実行だけ (ストア・置き場・合図・Slack に何も書かない)。まず true で流す
+  SignalQueue:
+    Type: String
+    AllowedValues: ['yes', 'no']
+    Description: 合図のキュー (SQS) を作るか
+  LogRetentionDays:
+    Type: Number
+    AllowedValues: [7, 14, 30, 60, 90, 180, 365]
+    Description: タスクのログを残す日数
+  GitHubRunnerRoleName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[\w+=,.@-]{1,64}$'
+    Description: GitHub の実行用ロール (runner.yaml の RoleName)。渡すと、設定を置く権限と印を読む権限を足す。空なら足さない
+
+Conditions:
+  HasBedrockInferenceProfile: !Not [!Equals [!Ref BedrockInferenceProfileArn, '']]
+  HasSlackTokenKmsKey: !Not [!Equals [!Ref SlackTokenKmsKeyArn, '']]
+  CreateSignalQueue: !Equals [!Ref SignalQueue, 'yes']
+  HasGitHubRunner: !Not [!Equals [!Ref GitHubRunnerRoleName, '']]
+
+Rules:
+  # 置き場が重なると、設定を書ける者がストアを書き換えられたり、報告を読む側にストア (利用者の ID と IP が入る) が見えたりする
+  PrefixesMustDiffer:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref StorePrefix, !Ref ConfigPrefix]]
+        AssertDescription: StorePrefix and ConfigPrefix must differ
+      - Assert: !Not [!Equals [!Ref StorePrefix, !Ref OutboxPrefix]]
+        AssertDescription: StorePrefix and OutboxPrefix must differ
+      - Assert: !Not [!Equals [!Ref ConfigPrefix, !Ref OutboxPrefix]]
+        AssertDescription: ConfigPrefix and OutboxPrefix must differ
+
+Resources:
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /arata/${Account}
+      RetentionInDays: !Ref LogRetentionDays
+
+  Queue:
+    Type: AWS::SQS::Queue
+    Condition: CreateSignalQueue
+    Properties:
+      QueueName: !Sub arata-signal-${Account}
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 345600
+
+  # arata・aratam が使う。runner.yaml の実行用ロールと同じ範囲に、設定の読み取り・置き場への書き込み・合図だけを足した物
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub arata-task-${Account}
+      Description: arata scheduled task (store read/write, config read, outbox write, AssumeRole to the read-only audit role)
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: arata-task
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: AssumeAuditRole
+                Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Ref AuditRoleArn
+              # 条件付きの書き込み (If-Match) にも s3:GetObject が要る。削除の権限は付けない
+              - Sid: StoreObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StoreBucket}/${StorePrefix}/*
+              # 設定は読むだけ。書けると、タスクが自分の監査を黙らせられる
+              - Sid: ConfigRead
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StoreBucket}/${ConfigPrefix}/*
+              - Sid: OutboxWrite
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StoreBucket}/${OutboxPrefix}/${Account}/*
+              - Sid: OutboxStatusRead
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StoreBucket}/${OutboxPrefix}/${Account}/status/*
+              # s3:prefix で絞らない。ListBucket が無いと、無いキーが 404 ではなく 403 になり、arata が「まだ無い」と区別できない
+              - Sid: BucketList
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StoreBucket}
+              - !If
+                - CreateSignalQueue
+                - Sid: Signal
+                  Effect: Allow
+                  Action: sqs:SendMessage
+                  Resource: !GetAtt Queue.Arn
+                - !Ref AWS::NoValue
+              # 推論プロファイルを通した呼び出しだけを許す (runner.yaml と同じ考え)
+              - !If
+                - HasBedrockInferenceProfile
+                - Sid: BedrockInferenceProfile
+                  Effect: Allow
+                  Action: bedrock:InvokeModel
+                  Resource: !Ref BedrockInferenceProfileArn
+                - !Ref AWS::NoValue
+              - !If
+                - HasBedrockInferenceProfile
+                - Sid: BedrockModelsThroughTheProfile
+                  Effect: Allow
+                  Action: bedrock:InvokeModel
+                  Resource: !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
+                  Condition:
+                    StringEquals:
+                      bedrock:InferenceProfileArn: !Ref BedrockInferenceProfileArn
+                - !Ref AWS::NoValue
+
+  # ECS がタスクを起こすときに使う (イメージ・ログ・トークン)。arata のプロセスからは使えない
+  TaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub arata-task-exec-${Account}
+      Description: ECS agent for the arata task (pull the image, write logs, read the Slack token)
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: arata-task-exec
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ECRLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: PullImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !Ref ImageRepositoryArn
+              - Sid: WriteLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt LogGroup.Arn
+              - Sid: SlackToken
+                Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SlackTokenParameterName}
+              - !If
+                - HasSlackTokenKmsKey
+                - Sid: SlackTokenKey
+                  Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref SlackTokenKmsKeyArn
+                - !Ref AWS::NoValue
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub arata-${Account}
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref Cpu
+      Memory: !Ref Memory
+      RuntimePlatform:
+        CpuArchitecture: !Ref CpuArchitecture
+        OperatingSystemFamily: LINUX
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      Volumes:
+        - Name: work
+      ContainerDefinitions:
+        - Name: arata
+          Image: !Ref ImageUri
+          Essential: true
+          User: '65532:65532'
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            InitProcessEnabled: true
+          StopTimeout: 120
+          MountPoints:
+            - SourceVolume: work
+              ContainerPath: /work
+              ReadOnly: false
+          Environment:
+            - { Name: ARATA_ACCOUNT, Value: !Ref Account }
+            - { Name: ARATA_CONFIG_URL, Value: !Sub 's3://${StoreBucket}/${ConfigPrefix}' }
+            - { Name: ARATA_CONFIG_DIR, Value: !Sub 'aws/${Account}' }
+            - { Name: ARATA_OUTBOX_URL, Value: !Sub 's3://${StoreBucket}/${OutboxPrefix}/${Account}' }
+            - { Name: ARATA_AUDIT_ROLE_ARN, Value: !Ref AuditRoleArn }
+            - { Name: ARATA_PROFILES, Value: !Ref Profiles }
+            - { Name: ARATA_COLLECT, Value: !Ref Collect }
+            - { Name: ARATA_DAILY_HOUR_UTC, Value: !Ref DailyHourUtc }
+            - { Name: ARATA_WEEKLY_DAY, Value: !Ref WeeklyDay }
+            - { Name: ARATA_NOTIFY, Value: !Ref Notify }
+            - { Name: ARATA_DRY_RUN, Value: !Ref DryRun }
+            - { Name: ARATA_SIGNAL_QUEUE_URL, Value: !If [CreateSignalQueue, !Ref Queue, none] }
+            - { Name: ARATA_TIME_LIMIT, Value: !Ref TimeLimitSeconds }
+            - { Name: AWS_REGION, Value: !Ref AWS::Region }
+          Secrets:
+            - Name: ARATAM_SLACK_BOT_TOKEN
+              ValueFrom: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SlackTokenParameterName}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: arata
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub arata-scheduler-${Account}
+      Description: EventBridge Scheduler for the arata task (RunTask of this task definition only)
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: arata-scheduler
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: RunTask
+                Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Ref TaskDefinition
+                Condition:
+                  ArnEquals:
+                    ecs:cluster: !Ref ClusterArn
+              - Sid: PassTaskRoles
+                Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !GetAtt TaskRole.Arn
+                  - !GetAtt TaskExecutionRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: ecs-tasks.amazonaws.com
+
+  Schedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub arata-${Account}
+      Description: arata scheduled audit
+      State: !Ref ScheduleState
+      ScheduleExpression: !Ref ScheduleExpression
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: !Ref ClusterArn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        # 起こせなかったときだけの出し直し。次の回と重ならないうちに諦める (飛んだ回の分は、次の回が続きから拾う)
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 600
+        EcsParameters:
+          TaskDefinitionArn: !Ref TaskDefinition
+          LaunchType: FARGATE
+          TaskCount: 1
+          EnableExecuteCommand: false
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              Subnets: !Ref SubnetIds
+              SecurityGroups: !Ref SecurityGroupIds
+              AssignPublicIp: !Ref AssignPublicIp
+
+  # GitHub Actions の側 (workflows/ecs-config-sync.yml が設定を置き、ecs-heartbeat.yml が印を読む) に足す権限
+  GitHubAccess:
+    Type: AWS::IAM::Policy
+    Condition: HasGitHubRunner
+    Properties:
+      PolicyName: !Sub arata-task-access-${Account}
+      Roles:
+        - !Ref GitHubRunnerRoleName
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ConfigWrite
+            Effect: Allow
+            Action: s3:PutObject
+            Resource: !Sub arn:${AWS::Partition}:s3:::${StoreBucket}/${ConfigPrefix}/*
+          - Sid: StatusRead
+            Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub arn:${AWS::Partition}:s3:::${StoreBucket}/${OutboxPrefix}/${Account}/status/*
+
+  # 報告を読む側 (見張りの仕組みや AI のロール) に付ける。ストアと設定は読めない。どのロールにも付けずに作る
+  OutboxReaderPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub arata-outbox-reader-${Account}
+      Description: Read arata reports and receive signals (no access to the store or the config)
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ReadOutbox
+            Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub arn:${AWS::Partition}:s3:::${StoreBucket}/${OutboxPrefix}/${Account}/*
+          - !If
+            - CreateSignalQueue
+            - Sid: ReceiveSignal
+              Effect: Allow
+              Action:
+                - sqs:ReceiveMessage
+                - sqs:DeleteMessage
+                - sqs:GetQueueAttributes
+              Resource: !GetAtt Queue.Arn
+            - !Ref AWS::NoValue
+
+Outputs:
+  TaskRoleArn:
+    Description: タスク用の readonly-role.yaml の TrustedPrincipalArn と、allowlist.yaml に書く
+    Value: !GetAtt TaskRole.Arn
+  TaskExecutionRoleArn:
+    Description: allowlist.yaml に足す (起動のたびに Slack のトークンを読む)
+    Value: !GetAtt TaskExecutionRole.Arn
+  TaskDefinitionArn:
+    Description: 手で流すときの aws ecs run-task の --task-definition
+    Value: !Ref TaskDefinition
+  OutboxReaderPolicyArn:
+    Description: 報告を読む側のロールに付けるポリシー
+    Value: !Ref OutboxReaderPolicy
+  SignalQueueUrl:
+    Condition: CreateSignalQueue
+    Description: 合図のキュー
+    Value: !Ref Queue
