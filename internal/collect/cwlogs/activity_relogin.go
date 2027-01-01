@@ -13,10 +13,10 @@ import (
 	"github.com/CircleAround/arata/internal/store"
 )
 
-// ロック中に外部の ID の連携で入り直した後の、通った要求 (user_inactive_access.relogin。ADR 0123)。クエリ A は変えず、部品の行から Go で決める。
+// ロック中に外部の ID の連携で入り直した後の、通った要求 (user_inactive_access.relogin。ADR 0123)。部品の行から Go で決める。
 //
-// 決定 (ADR 0123):
-//   - 判定は A の行の単位。行の最初の分 (a_t) が auth 以後、最後の分 (a_t2) が auth + window 以内のときだけ、行の通った数を数える。一部でも外れる行は数えない
+// 決定 (ADR 0123・0160):
+//   - 判定は A の行の単位。行の中の、通った要求の最初の分 (a_tp。無ければ行の最初の分 a_t) が auth 以後、最後の分 (a_t2) が auth + window 以内のときだけ、行の通った数を数える。一部でも外れる行は数えない
 //   - 同じソース・同じ利用者・完全に同じ IP の、relogin.via の成功の auth だけ。auth の行の時刻は、最初と最後の分だけを使う (どちらも実際の auth の分)
 //   - after_reset.link_change を書いたら、要求の前の ReloginLinkLookback に、その利用者の連携の変更があれば数えない (送り元は問わない)
 //   - 材料が欠けたら数えない (critical のまま): 時刻の読めない行。link_change を書いたときは、遡る範囲の読んでいない部品と行の上限に当たった部品、
@@ -146,17 +146,17 @@ func (in *reloginInput) passed(r activityRow) float64 {
 	return r.passed - r.exempt
 }
 
-// loggedIn は、行 r の全体が、同じ利用者・同じ IP の 1 つの auth の成功から window の中か。同じ分の中の前後は見分けない (時刻は分に丸めてある)。
+// loggedIn は、行 r の通った要求の全体 (最後は行の最後) が、同じ利用者・同じ IP の 1 つの auth の成功から window の中か。同じ分の中の前後は見分けない (時刻は分に丸めてある)。
 func (in *reloginInput) loggedIn(r activityRow) bool {
 	for _, l := range in.logins[r.user] {
-		if l.ip == r.ip && !r.t.Before(l.t) && !r.tLast.After(l.t.Add(in.window)) {
+		if l.ip == r.ip && !r.passedFrom.Before(l.t) && !r.tLast.After(l.t.Add(in.window)) {
 			return true
 		}
 	}
 	return false
 }
 
-// linkChanged は、行 r の要求の前の ReloginLinkLookback に、その利用者の連携の変更があったか、無かったと言えないか。
+// linkChanged は、行 r の要求 (拒まれた要求を含む) の前の ReloginLinkLookback に、その利用者の連携の変更があったか、無かったと言えないか。
 func (in *reloginInput) linkChanged(r activityRow) bool {
 	from := r.t.Add(-config.ReloginLinkLookback)
 	if in.full[r.user] || !in.known(from, r.tLast) {

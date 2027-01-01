@@ -162,7 +162,7 @@ func ActivityQuery(p Profile, exempt []config.PassedExempt) (MergedQuery, error)
 //   - 長さの上限に近い設定にも入るよう、書いたときだけ、意味の同じ短い形にする: パスの印の中のグループに名前を付けず、同じパスの印は 1 つの列を共有する
 //   - 弾いたパスは 2 段目で、1 段目が作った path の列を読む (1 段目に印の列を足すより短い)
 func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.AfterReset) (MergedQuery, error) {
-	return activityQueryWatch(p, exempt, after, nil, false, false, false)
+	return activityQueryWatch(p, exempt, after, nil, false, false, false, false)
 }
 
 // activityQueryWatch は、見張る利用者の ID (user_watch。ADR 0144 の 2 節) を印 (a_m) に足した A。watch が空なら ActivityQueryWith と同じ文。
@@ -174,7 +174,9 @@ func ActivityQueryWith(p Profile, exempt []config.PassedExempt, after config.Aft
 //   - 「通った数字とメソッド」の列を種類の間で共有し、途中の列の名前を短くする
 //
 // byWrite は書き込みの口の軸と列 (write_repeat。ADR 0151。writerepeat.go) を足すか。false なら文は 1 文字も変わらない。state を読む設定でだけ使う。
-func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.AfterReset, watch []string, contention, byWrite, anon bool) (MergedQuery, error) {
+//
+// relogin は、通った要求の最初の時刻の列 (a_tp) を足すか (ADR 0160)。false なら文は 1 文字も変わらない。state と auth を読む設定でだけ使う。
+func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.AfterReset, watch []string, contention, byWrite, anon, relogin bool) (MergedQuery, error) {
 	r := p.req
 	if r == nil || r.userPrelude == "" {
 		return MergedQuery{}, errors.New("user_activity: the source does not read request.user_id")
@@ -341,6 +343,11 @@ func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.Af
 		}
 		b.WriteString("\n| fields concat(method, \" \", status" + rejectMark + ") as a_ms\n| parse a_ms /" + okRegex + "/")
 		aggs = append(aggs, "count(a_ok) as a_n_ok", "count(a_pr) as a_n_pr")
+		if relogin && auth {
+			// 通った要求 (a_ok か a_pr のある行) の最初の時刻。0 を掛けたステータスを足し、通らなかった要求を null にして min から外す
+			// (2027-01-01 に本物の Insights で確かめた。通った要求の無い組では列が無い。ADR 0160)
+			aggs = append(aggs, "min("+rlFirst+"+0*coalesce(a_ok,a_pr)) as "+activityFirstPassed)
+		}
 		if len(exempt) > 0 {
 			b.WriteString(exemptLines(exempt, col))
 			aggs = append(aggs, "count(a_ex) as "+activityExempt)
@@ -348,10 +355,10 @@ func activityQueryWatch(p Profile, exempt []config.PassedExempt, after config.Af
 		if !after.IsZero() {
 			b.WriteString("\n| parse a_ms /" + writes + "/")
 			aggs = append(aggs, "count(a_w) as "+activityWrites)
-			passed := statusMethodExpr
+			passed := statusMethodExpr + `, " "`
 			if contention {
+				b.WriteString("\n| fields concat(" + passed + ") as a_pm")
 				passed = "a_pm"
-				b.WriteString("\n| fields concat(" + statusMethodExpr + ") as a_pm")
 			}
 			for i, kind := range after.Kinds() {
 				b.WriteString(afterLines(kind, after.Endpoints(kind), col, passed, contention, i))
@@ -416,6 +423,9 @@ const activitySuspRead = "a_susp_read"
 // activityExempt は A の、除外の入口 (passed_exempt) に当たって通った要求の数の列 (ADR 0105)。
 const activityExempt = "a_n_ex"
 
+// activityFirstPassed は A の、通った要求の最初の時刻の列 (relogin を書いたときだけ。通った要求の無い行には無い。ADR 0160)。
+const activityFirstPassed = "a_tp"
+
 // activityWrites は A の、通った書き込みの要求の数の列 (ADR 0107 の 4 節)。
 const activityWrites = "a_n_w"
 
@@ -434,6 +444,9 @@ const notNonePattern = `(?:\S{1,3}|\S{5,}|[^n]\S{3}|n[^o]\S\S|no[^n]\S|non[^e])`
 // statusMethodExpr は「通った数字か -」とメソッド (種類の印の頭)。取り合いの見方では 1 つの列にして種類の間で共有する。
 const statusMethodExpr = `coalesce(a_ok, a_pr, "-"), " ", coalesce(method, "")`
 
+// maxFlatFlags は、取り合いの見方 (短い形) で、入れ子にせずに a_pm と並べる印の数 (concat の引数は 10 個まで。1 つは a_pm)。
+const maxFlatFlags = 9
+
 // afterLines は、2 段目で種類 kind の入口に当たって通った要求に印を付ける行 (exemptLines と同じ形。state は見ない)。
 // 入口は config.MaxResetEndpoints (10) までなので、内側の concat の引数は上限に収まる。
 func afterLines(kind string, eps []config.Endpoint, col func(string) string, passed string, short bool, n int) string {
@@ -446,11 +459,11 @@ func afterLines(kind string, eps []config.Endpoint, col func(string) string, pas
 		flags = append(flags, `coalesce(`+col(afterMark(kind, i))+`, "-")`)
 		alts = append(alts, methodRegex(e)+" "+strings.Repeat(".", i)+`\/`+strings.Repeat(".", len(eps)-1-i))
 	}
-	flag := flags[0]
-	if len(flags) > 1 {
-		flag = "concat(" + strings.Join(flags, ", ") + ")"
+	flag := strings.Join(flags, ", ")
+	if len(flags) > 1 && (!short || len(flags) > maxFlatFlags) {
+		flag = "concat(" + flag + ")"
 	}
-	return "\n| fields concat(" + passed + ", \" \", " + flag + ") as " + raw +
+	return "\n| fields concat(" + passed + ", " + flag + ") as " + raw +
 		"\n| parse " + raw + " /^(?<" + capt + ">\\d\\d\\d) (?:" + strings.Join(alts, "|") + ")$/"
 }
 
@@ -493,7 +506,8 @@ func (c *Collector) activityQuery() (MergedQuery, error) {
 	if c.watchCovered() {
 		watch = c.checks.UserWatch.IDs()
 	}
-	return activityQueryWatch(c.prof, exempt, after, watch, c.contention(), c.writeCovered(), c.anonCovered())
+	return activityQueryWatch(c.prof, exempt, after, watch, c.contention(), c.writeCovered(), c.anonCovered(),
+		c.inactiveCovered() && c.checks.UserInactiveAccess.Relogin.Enabled())
 }
 
 // inactiveCovered はこのソースで、有効でない利用者の要求 (S) を数えるか。
@@ -609,6 +623,8 @@ type activityRow struct {
 	// lockNoSusp は罠の lock なのに、同じ要求に system の lock の凍結の行が無い (ADR 0106 の 2 節)。
 	// 凍結の行を読んだ部品の行 (activitySuspRead) だけで決め、凍結の行が形に合わないときは数えない
 	lockNoSusp bool
+	// passedFrom は通った要求の最初の分 (a_tp)。読めない・行の最初と最後の間に無いときは t (前から通っていたとみなす。ADR 0160)
+	passedFrom time.Time
 	timed      bool // 最初と最後の分 (a_t・a_t2) がどちらも読めた (ADR 0123)
 	noLink     bool // 連携の変更 (after_reset.link_change) の通った要求が無いと言える (ADR 0123)
 }
@@ -633,6 +649,12 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 		out.tLast, out.timed = at.UTC().Truncate(time.Minute), first
 		if l := at.UTC().Truncate(time.Second); first && l.After(out.last) {
 			out.last = l
+		}
+	}
+	out.passedFrom = out.t
+	if at, ok := parseTime(r[activityFirstPassed]); ok && out.timed {
+		if m := at.UTC().Truncate(time.Minute); m.After(out.t) && !m.After(out.tLast) {
+			out.passedFrom = m
 		}
 	}
 	if k, id, ok := strings.Cut(r["a_fid"], " "); ok && ValidUserKind(k) && ValidUserID(id) && id != "none" {

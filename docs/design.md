@@ -784,7 +784,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (チェック): `user_inactive_access` は `states` の状態で通った要求があれば critical、すべて拒まれたら medium、`states` にも `ignore_states` にも無い値は `unknown_state=<値>|<日>` (medium)。
   `states` は既定を持たない (アプリが決める値。雛形に `[withdrawn, suspended, deleted]` を案として書く)。
   `passed_exempt` (既定は空) の入口 (状態, メソッド, glob のパスの全体一致) に当たって通った要求は passed に数えず data の `passed_exempt` に残し、除外の分しか通っていない組は medium。
-  `relogin` (既定は空。ADR 0123) に書いた状態では、外部の ID の連携で入り直した後に通った要求も passed に数えず data の `passed_relogin` に残す。A の行の全体が、同じ利用者・同じ IP の `via=oauth` の成功から `window` の中にあり、
+  `relogin` (既定は空。ADR 0123) に書いた状態では、外部の ID の連携で入り直した後に通った要求も passed に数えず data の `passed_relogin` に残す。A の行の通った要求の最初 (列 `a_tp`。拒まれた要求は含めない。ADR 0160) から行の最後までが、同じ利用者・同じ IP の `via=oauth` の成功から `window` の中にあり、
   前の 24h に `after_reset.link_change` の通った要求が無いときだけ。材料 (時刻・部品) が欠けたら下げない。`link_change` を変える前に読んだ部品は、行に書き添えた印 `a_link_read` (入口の組の当たり方のハッシュ) で見分け、欠けた部品と同じに扱う。A は変えず、部品を最大 24h 遡る (R・N・`user_multi_source` に渡す範囲は変えない)。
   クエリ A は 1 段目で規則ごとのパスの印 `ix<i>` を付け、2 段目で `concat(通った印の数字, メソッド, state, 印の並び)` を規則の和の 1 つの `parse` で `a_ex` にし、`count(a_ex) as a_n_ex` を足す (ADR 0105)。`signup_burst` は `sources` と `path_sources` の両方を読み、data に `created_ids`・`via`
 - doctor: queries の行に A、`activity_cost` の行に読むプロファイルと「1 日に読むのは 1 日分」

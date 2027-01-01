@@ -222,7 +222,7 @@ func summedCol(k string) bool {
 	return k == activityHits || k == "a_mark" || k == "a_rk" || k == activitySuspLines || strings.HasPrefix(k, "a_n_")
 }
 
-// mergeWriteRows は、口の列を除いた軸が同じ行を 1 つにする: 件数の列は和、a_t は最小、a_t2 は最大。口の列は落とす。
+// mergeWriteRows は、口の列を除いた軸が同じ行を 1 つにする: 件数の列は和、a_t・a_tp は最小、a_t2 は最大。口の列は落とす。
 // 口の列がどの行にも無ければ rows をそのまま返す (write_repeat を書かない設定では何も変えない)。
 //
 // 決定: 足し戻した行の順は、A の並べ替えと同じ「印の多い順」にし、同じ順位の中は最初の要求の早い順にする。
@@ -243,6 +243,8 @@ func mergeWriteRows(rows []map[string]string) []map[string]string {
 	type acc struct {
 		row  map[string]string
 		sums map[string]float64
+		// noFirst は、通った数があるのに a_tp の読めない行が混ざったか (混ざれば a_tp を落とし、行の最初で決める側に戻す。ADR 0160)
+		noFirst bool
 	}
 	byKey := map[string]*acc{}
 	var order []*acc
@@ -250,7 +252,7 @@ func mergeWriteRows(rows []map[string]string) []map[string]string {
 	for _, r := range rows {
 		keys = keys[:0]
 		for k := range r {
-			if !summedCol(k) && k != "a_t" && k != "a_t2" && !containsStr(writeCols, k) {
+			if !summedCol(k) && k != "a_t" && k != "a_t2" && k != activityFirstPassed && !containsStr(writeCols, k) {
 				keys = append(keys, k)
 			}
 		}
@@ -271,6 +273,9 @@ func mergeWriteRows(rows []map[string]string) []map[string]string {
 			byKey[kb.String()] = a
 			order = append(order, a)
 		}
+		if _, ok := parseTime(r[activityFirstPassed]); !ok && num(r["a_n_ok"])+num(r["a_n_pr"]) > 0 {
+			a.noFirst = true
+		}
 		for k, v := range r {
 			switch {
 			case summedCol(k):
@@ -279,7 +284,7 @@ func mergeWriteRows(rows []map[string]string) []map[string]string {
 				} else if _, ok := a.sums[k]; !ok && err != nil {
 					a.row[k] = v // 数として読めない値は、そのまま渡す (読む側が捨てる)
 				}
-			case k == "a_t":
+			case k == "a_t", k == activityFirstPassed:
 				if cur, ok := a.row[k]; !ok || timeLess(v, cur) {
 					a.row[k] = v
 				}
@@ -295,6 +300,9 @@ func mergeWriteRows(rows []map[string]string) []map[string]string {
 	for i, a := range order {
 		for k, v := range a.sums {
 			a.row[k] = strconv.FormatFloat(v, 'f', -1, 64)
+		}
+		if a.noFirst {
+			delete(a.row, activityFirstPassed)
 		}
 		out[i] = a.row
 		if v, ok := a.sums["a_rk"]; ok {
