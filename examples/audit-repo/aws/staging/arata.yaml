@@ -570,7 +570,7 @@ checks:
     endpoints: []                                # 止めてはいけない口の行 (例 [{ use: payment_notify, severity: high }])。severity (medium・high) は必須で、上げも下げもしない。名前が報告の Key と時の値の key に出る。WAF のログで見えるメソッドで当てる
     labels: []                                   # 止めてはいけない要求に付くラベル (例 [{ label: awswaf:managed:aws:bot-control:bot:verified, severity: medium }])。waf_managed_labels.labels にあるものだけ。CAPTCHA・Challenge は出した数で数える (解いたかを結べない)
     min_count: 1                                 # endpoints と labels の時の数 (BLOCK は止めた要求の数、CAPTCHA・Challenge は入口では解けなかった送り元の数、ラベルでは出した数) がこれ以上で報告
-    session: {}                                  # ログイン中らしい要求 (セッションの Cookie を持つ要求) が止まった・解けなかったのを数える (推定。例 { match: cookie_name, cookie: _example_session, countries: [JP], lines: [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }] })。match と lines を書く。クエリ waf_blocks・waf_challenges に印の列を 1 つ足す (Cookie の値は結果に出さない)。集計条件
+    session: {exclude_paths: [/favicon.ico, /apple-touch-icon*, /.well-known/*]} # ログイン中らしい要求 (セッションの Cookie を持つ要求) が止まった・解けなかったのを数える (推定。例 { match: cookie_name, cookie: _example_session, countries: [JP], lines: [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }] })。match と lines を書く。クエリ waf_blocks・waf_challenges に印の列を 1 つ足す (Cookie の値は結果に出さない)。集計条件
   signup_waf:
     sources: []                                  # WAF のログとの突き合わせのクエリ signup_waf を流す wafv2 のソースの id (1 日に WAF のログ 1 日分を多く読む。時の単位で続きから読む。ADR 0106)
     endpoints: []                                # 作成の口 (endpoints: の名前。例 [signup])。WAF のログで見えるメソッド (methods と front_methods) に POST がある口だけ。パスは大小文字を問わずに当て、POST だけを数える
