@@ -53,7 +53,25 @@ type WAFCollateralSession struct {
 	// ExcludePaths は nil なら既定 (DefaultCollateralExcludePaths)、[] なら何も除かない。
 	ExcludePaths []string            `yaml:"exclude_paths" default:"@DefaultCollateralExcludePaths" pattern:"@exemptPath" maxItems:"@MaxWAFCollateralExcludePaths" desc:"session の行で数えないパスの glob (全体一致。* は 1 区間か区間の中の続き、** は 0 区間以上)。画面ではなく、ブラウザーや端末が自動で取りに行く要求 (止まっても人は困らず、解く画面も出ない)。除いた数は報告に残る。endpoints と labels の行、ほかの検査には効かない。[] なら何も除かない"`
 	Lines        []WAFCollateralLine `yaml:"lines,omitempty" maxItems:"@MaxWAFCollateralLines" unset:"match を書いたら誤り (必須)" desc:"数える行 (例 [{ name: rate, rules: [rate-example], min_ips: 3, severity: medium }])。rules (終了ルール。空ならどのルールでも)、min_count (要求の数。CAPTCHA・Challenge は解けなかった送り元の数) か min_ips (送り元の数) の少なくとも 1 つ、severity (medium・high) を書く"`
+	// SignedIn は、止めた送り元にログイン中の人がいたかを見る (ADR 0158)。書かなければ、重大度は行に書いたまま。
+	SignedIn WAFCollateralSignedIn `yaml:"signed_in,omitempty" unset:"見ない (重大度は行に書いたまま)" desc:"止めた送り元から、その日か前の日に、ログイン中の利用者がアプリを使っていたかを見て、数を知らせに添える (例 { sources: [app], absent: lower })。absent: lower なら、使っていなかったと分かった送り元を除くと行の線を超えない時に、重大度を 1 段下げる。クエリは増えない"`
 }
+
+// WAFCollateralSignedIn は session.signed_in (ADR 0158)。
+type WAFCollateralSignedIn struct {
+	Sources      []string `yaml:"sources,omitempty" maxItems:"@MaxWAFCollateralSignedInSources" unset:"signed_in のほかの項目を書いたら誤り (必須)" desc:"ログイン中の利用者を読むソースの ID。user_multi_source.sources にあるもの (送り元ごとの利用者の数 ip_user_days を使う)"`
+	LookbackDays int      `yaml:"lookback_days,omitempty" default:"1" minimum:"1" maximum:"@MaxWAFCollateralLookbackDays" desc:"その日に加えて、前の何日を見るか (UTC の日。sources を書いたとき)。長くすると、いなかったと言いにくくなる"`
+	Absent       string   `yaml:"absent,omitempty" default:"keep" enum:"@WAFCollateralAbsents" desc:"いなかった送り元を除くと行の線を超えない時の重大度 (sources を書いたとき)。keep (変えない。数を添えるだけ) か lower (1 段下げる。high → medium、medium → low)。アプリのログを読み終えていない時は、lower でも下げない"`
+}
+
+// Enabled は signed_in を書いたか。
+func (s WAFCollateralSignedIn) Enabled() bool { return len(s.Sources) > 0 }
+
+// Lowers は、いなかったときに重大度を下げるか。
+func (s WAFCollateralSignedIn) Lowers() bool { return s.Absent == WAFCollateralAbsentLower }
+
+// Covers は source の利用者を見るか。
+func (s WAFCollateralSignedIn) Covers(source string) bool { return slices.Contains(s.Sources, source) }
 
 // WAFCollateralLine は session.lines の 1 行。
 type WAFCollateralLine struct {
@@ -61,17 +79,21 @@ type WAFCollateralLine struct {
 	Rules    []string `yaml:"rules,omitempty" pattern:"@wafRuleShiftName" maxItems:"@MaxWAFCollateralRules" unset:"どの終了ルールでも数える" desc:"この終了ルール (terminatingRuleId。ルールグループなら WebACL に置いたグループの名前) で止まった・出されたときだけ数える"`
 	MinCount int      `yaml:"min_count,omitempty" minimum:"1" unset:"要求の数では鳴らさない (min_ips を書く)" desc:"時の要求の数 (CAPTCHA・Challenge は解けなかった送り元の数) がこれ以上で報告"`
 	MinIPs   int      `yaml:"min_ips,omitempty" minimum:"1" unset:"送り元の数では鳴らさない (min_count を書く)" desc:"時の送り元の数 (止めた送り元と、解けなかった送り元を合わせた異なりの数) がこれ以上で報告。1 人が短い時間に多く開くと正しく止まる量のルール用"`
-	Severity string   `yaml:"severity" jsonschema:"required" enum:"@WAFCollateralSeverities" desc:"報告の重大度 (medium・high)。上げも下げもしない"`
+	Severity string   `yaml:"severity" jsonschema:"required" enum:"@WAFCollateralSeverities" desc:"報告の重大度 (medium・high)。下げるのは signed_in の absent: lower だけ"`
 }
 
 // session の見方。
 const (
 	WAFCollateralCookieName   = "cookie_name"
 	WAFCollateralCookieHeader = "cookie_header"
+	// session.signed_in.absent の値
+	WAFCollateralAbsentKeep  = "keep"
+	WAFCollateralAbsentLower = "lower"
 )
 
 var (
 	WAFCollateralSeverities = []string{"medium", "high"}
+	WAFCollateralAbsents    = []string{WAFCollateralAbsentKeep, WAFCollateralAbsentLower}
 	WAFCollateralMatches    = []string{WAFCollateralCookieName, WAFCollateralCookieHeader}
 )
 
@@ -85,6 +107,9 @@ const (
 	MaxWAFCollateralExcludeRules = 10
 	// MaxWAFCollateralExcludePaths は session.exclude_paths の上限 (ADR 0157)。
 	MaxWAFCollateralExcludePaths = 20
+	// MaxWAFCollateralSignedInSources・MaxWAFCollateralLookbackDays は session.signed_in の上限 (ADR 0158)。前の日数は retention.ip_user_days の下限 (15d) に収まる長さ。
+	MaxWAFCollateralSignedInSources = 10
+	MaxWAFCollateralLookbackDays    = 14
 )
 
 // DefaultCollateralExcludePaths は session.exclude_paths の既定 (ADR 0157)。どのサイトでも、画面ではなくブラウザーや端末が自動で取りに行くパスだけ。
@@ -135,6 +160,12 @@ func (w *WAFCollateral) applyDefaults() {
 	setInt(&w.MinCount, 1)
 	if w.Session.ExcludePaths == nil {
 		w.Session.ExcludePaths = slices.Clone(DefaultCollateralExcludePaths)
+	}
+	if w.Session.SignedIn.Enabled() {
+		setInt(&w.Session.SignedIn.LookbackDays, 1)
+		if w.Session.SignedIn.Absent == "" {
+			w.Session.SignedIn.Absent = WAFCollateralAbsentKeep
+		}
 	}
 }
 
@@ -222,8 +253,11 @@ func (s WAFCollateralSession) validate() error {
 			return fmt.Errorf("exclude_paths: %q is listed twice", p)
 		}
 	}
+	if err := s.SignedIn.validate(); err != nil {
+		return fmt.Errorf("signed_in: %w", err)
+	}
 	if !s.Enabled() {
-		if s.Cookie != "" || len(s.Countries) > 0 || len(s.Lines) > 0 {
+		if s.Cookie != "" || len(s.Countries) > 0 || len(s.Lines) > 0 || s.SignedIn.Enabled() {
 			return fmt.Errorf("match is required (cookie_name or cookie_header)")
 		}
 		return nil
@@ -290,6 +324,30 @@ func (s WAFCollateralSession) validate() error {
 	return nil
 }
 
+func (s WAFCollateralSignedIn) validate() error {
+	if !s.Enabled() {
+		if s.LookbackDays != 0 || s.Absent != "" {
+			return fmt.Errorf("sources is required (a source listed in user_multi_source.sources)")
+		}
+		return nil
+	}
+	if len(s.Sources) > MaxWAFCollateralSignedInSources {
+		return fmt.Errorf("sources: up to %d (got %d)", MaxWAFCollateralSignedInSources, len(s.Sources))
+	}
+	for i, id := range s.Sources {
+		if slices.Contains(s.Sources[:i], id) {
+			return fmt.Errorf("sources: %q is listed twice", id)
+		}
+	}
+	if s.LookbackDays < 1 || s.LookbackDays > MaxWAFCollateralLookbackDays {
+		return fmt.Errorf("lookback_days must be 1 to %d (got %d)", MaxWAFCollateralLookbackDays, s.LookbackDays)
+	}
+	if !slices.Contains(WAFCollateralAbsents, s.Absent) {
+		return fmt.Errorf("absent %q must be keep or lower", s.Absent)
+	}
+	return nil
+}
+
 // validateWAFCollateral は、判定する物を書いたのに材料のソースが無い設定を誤りにする (w は checks: か、プロファイルで効く値)。
 //
 // 決定: 材料はどれも collect: hourly の wafv2 のソースの部品の行にある。labels はさらに、そのソースが waf_managed_labels.sources に入っていること
@@ -307,6 +365,11 @@ func (c *Config) validateWAFCollateral(w WAFCollateral) error {
 	}
 	if len(w.Labels) > 0 && !slices.ContainsFunc(hourly, c.Checks.WAFManagedLabels.Covers) {
 		return fmt.Errorf("waf_collateral: labels needs one of the hourly wafv2 sources [%s] in waf_managed_labels.sources (the label columns are read only there)", strings.Join(hourly, ", "))
+	}
+	for _, id := range w.Session.SignedIn.Sources {
+		if !c.Checks.UserMultiSource.Covers(id) {
+			return fmt.Errorf("waf_collateral: session: signed_in: source %q must be in user_multi_source.sources (the per-source user counts are written only there)", id)
+		}
 	}
 	return nil
 }

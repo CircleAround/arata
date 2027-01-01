@@ -489,6 +489,9 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 		if err := c.putIPUsers(ctx, d, ms); err != nil {
 			return err
 		}
+		if err := c.emitCollateralUsersRead(ctx, d, emit); err != nil {
+			return err
+		}
 		if c.prof.req == nil || len(c.prof.req.signupFields) == 0 {
 			if err := emit(day, MetricMultiNoSignup, "", 1); err != nil {
 				return err

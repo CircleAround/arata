@@ -28,7 +28,7 @@ import (
 //     (クエリ 1' に送り元の軸が無く、解いたかを結べない)。COUNT と ALLOW は数えない
 //   - CAPTCHA・Challenge は、次の時を読み終えてから数える (waf_collateral_hours_read。23 時は同じ日の次の時が無いので待たない)。
 //     待つ間は BLOCK だけで判定し、by_hour に challenge_pending を出す。後で解いた送り元は取り消さず、solved_later_ips に出す
-//   - 重大度は設定に書いた値のまま。endpoints と labels は min_count、session の行は min_count (要求の数) か min_ips (送り元の数) のどちらかを超えたら
+//   - 重大度は設定に書いた値のまま (下げるのは session.signed_in の absent: lower だけ)。endpoints と labels は min_count、session の行は min_count (要求の数) か min_ips (送り元の数) のどちらかを超えたら
 //   - 送り元の値そのものは data に出さない (件数だけ)。ログ由来の終了ルールの名前は形を確かめて写す (合わなければ OTHER)
 //
 // 決定 (ADR 0142 の追記。labels[].exclude_rules):
@@ -46,6 +46,8 @@ import (
 //   - 別のパスで解いた送り元は、解けなかったに数えない。数は solved_elsewhere_ips と報告の文に出す。同じ送り元の別の人が解いたのかもしれない
 //     (携帯の回線などは 1 つの IP を多くの人が分け合う)
 //   - どちらも、数えていれば線を超えていた時は、鳴らさなくても coverage の注記に出す (黙って消さない)
+//
+// session.signed_in (ADR 0158。止めた送り元にログイン中の人がいたか) の決定は waf_collateral_signed.go。
 //
 // 決定 (実装): wafv2 のソースが 2 つ以上あるときは、ソースごとに次の時を読み終えたかを見て、数を足す (送り元の数も足す。異なりの数ではない)。
 type WAFCollateral struct {
@@ -88,6 +90,14 @@ type collHour struct {
 	Rules          []string           `json:"rules,omitempty"`                // 終了ルール
 	Pending        bool               `json:"challenge_pending,omitempty"`    // 次の時を読み終えていないので、CAPTCHA・Challenge を数えていない
 	LowerBound     bool               `json:"lower_bound,omitempty"`          // 行数の上限で切れた時 (数は下限)
+	// SignedIn・NoUser・UnknownIPs は、IPs のうち、その日か前の日にログイン中の人がいた・いなかった・分からない送り元の数 (session.signed_in。ADR 0158)。
+	SignedIn float64 `json:"signed_in_ips,omitempty"`
+	// SignedInToday は SignedIn のうち、前の日にはいたと分からず、その日だけにいた送り元の数。
+	SignedInToday float64 `json:"signed_in_today_only_ips,omitempty"`
+	NoUser        float64 `json:"no_user_ips,omitempty"`
+	UnknownIPs    float64 `json:"unknown_ips,omitempty"`
+	// BelowLine は、いなかった送り元を除くと線を超えない時 (この時だけで absent: lower なら、重大度を 1 段下げる)。
+	BelowLine bool `json:"below_line_without_no_user,omitempty"`
 	// masked・maskedIPs は、除かなければ Count・IPs に足された数の上限 (session は除いた分と別のパスで解いた分。注記の判定だけに使う)。
 	masked, maskedIPs float64
 }
@@ -394,6 +404,10 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 	if err != nil {
 		return nil, nil, err
 	}
+	signed, err := c.loadSigned(ctx, q, dates[0], dates[len(dates)-1])
+	if err != nil {
+		return nil, nil, err
+	}
 	type target struct {
 		kind, name, sev string
 		hit             func(collHour) bool
@@ -432,6 +446,9 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 		if l.MinIPs > 0 {
 			data["min_ips"] = l.MinIPs
 		}
+		if signed != nil {
+			data["signed_in"] = map[string]any{"sources": s.SignedIn.Sources, "lookback_days": s.SignedIn.LookbackDays, "absent": s.SignedIn.Absent}
+		}
 		targets = append(targets, target{"session", l.Name, l.Severity, func(b collHour) bool {
 			return l.MinCount > 0 && b.Count >= float64(l.MinCount) && b.Count > 0 || l.MinIPs > 0 && b.IPs >= float64(l.MinIPs) && b.IPs > 0
 		}, data})
@@ -442,12 +459,23 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 			over := map[string]collHour{}
 			var masked, elsewhere []string // 除かなければ・別のパスで解いたのを認めなければ、鳴っていた時
 			var maskedN, elsewhereN float64
+			low := signed != nil && t.kind == "session" // 鳴らした時が全部、下げてよい時か
+			var unread []string
 			for _, h := range hoursOfDay {
 				b, ok := c.hour(in, t.kind+"|"+t.name, d, h)
 				if !ok {
 					continue
 				}
 				if t.hit(b) {
+					if signed != nil && t.kind == "session" {
+						var rest collHour
+						b, rest = signed.apply(in, c.Sources, t.name, d, h, b)
+						b.BelowLine = !t.hit(rest)
+						low = low && b.BelowLine
+						if b.UnknownIPs > 0 && !signed.complete(d, h) {
+							unread = append(unread, h)
+						}
+					}
 					over[h] = b
 					continue
 				}
@@ -467,7 +495,18 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 				}
 			}
 			if len(over) > 0 {
-				obs = append(obs, c.observe(t.kind, t.name, t.sev, d, over, t.data))
+				sev := t.sev
+				if low && s.SignedIn.Lowers() {
+					sev = lowered(sev)
+				}
+				o := c.observe(t.kind, t.name, sev, d, over, t.data)
+				if signed != nil && t.kind == "session" {
+					o.Summary += signedText(over, low, s.SignedIn.Lowers())
+				}
+				obs = append(obs, o)
+			}
+			if len(unread) > 0 && own[d] {
+				notes = append(notes, unreadNote(t.name, d, unread))
 			}
 			if len(masked) > 0 && own[d] && t.kind == "session" {
 				notes = append(notes, fmt.Sprintf("%s: session の行 %s の %s の時 %s は、exclude_paths で除いた要求 (計 %.0f) を数えていれば鳴っていた (画面まで除いていないかを確かめる)",

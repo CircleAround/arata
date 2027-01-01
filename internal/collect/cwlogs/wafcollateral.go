@@ -119,8 +119,9 @@ type collCell struct {
 	n                       float64
 	challenge               bool // CAPTCHA・CHALLENGE (解けなかった送り元を数える)
 	ips, unsolved, solvedLt map[string]bool
-	elsewhere, exclIPs      map[string]bool // session だけ: 別のパスで解いた送り元・exclude_paths で除いた送り元
-	excl                    float64         // session だけ: exclude_paths で除いた要求の数
+	elsewhere, exclIPs      map[string]bool    // session だけ: 別のパスで解いた送り元・exclude_paths で除いた送り元
+	excl                    float64            // session だけ: exclude_paths で除いた要求の数
+	byIP                    map[string]float64 // session の BLOCK だけ: 送り元 → 止めた要求の数 (ADR 0158)
 }
 
 // collAgg は巻き添えの時の値の集計。
@@ -179,7 +180,7 @@ func (a *collAgg) cell(ev collEvent, target, rule string) *collCell {
 	cell := a.cells[ev.day][k]
 	if cell == nil {
 		cell = &collCell{challenge: ev.kind != "block", ips: map[string]bool{}, unsolved: map[string]bool{}, solvedLt: map[string]bool{},
-			elsewhere: map[string]bool{}, exclIPs: map[string]bool{}}
+			elsewhere: map[string]bool{}, exclIPs: map[string]bool{}, byIP: map[string]float64{}}
 		a.cells[ev.day][k] = cell
 	}
 	return cell
@@ -273,6 +274,11 @@ func (c *Collector) addCollateral(a *collAgg, ev collEvent) {
 		}
 		cell.add(ev, still, stillLater)
 		addAll(cell.elsewhere, elsewhere)
+		for _, ip := range ev.ips {
+			if ev.kind == "block" { // BLOCK の行の送り元は 1 つ
+				cell.byIP[ip] += ev.n
+			}
+		}
 		addAll(sets["all"], stopped)
 		if ev.kind == "block" {
 			addAll(sets["block"], stopped)
@@ -440,6 +446,7 @@ func (c *Collector) emitCollateral(ctx context.Context, a *collAgg, qs []MergedQ
 			out.add(at.Format(record.DateLayout), MetricWAFCollateralHoursRead+"\x00"+at.Format("15"), read[at])
 		}
 	}
+	c.addStoppedIPs(a, out)
 	for _, day := range sortedDays(out) {
 		keys := sortedNames(out[day])
 		sort.Strings(keys)
