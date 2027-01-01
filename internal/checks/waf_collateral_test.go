@@ -291,6 +291,44 @@ func FuzzWAFCollateral(f *testing.F) {
 	})
 }
 
+// signed_in の材料 (送り元ごとの値・読み終えた時の印) がどんな値でも、ログイン中の人がいた送り元が止まった時があれば下げない (ADR 0158)。
+func FuzzWAFCollateralSignedIn(f *testing.F) {
+	f.Add("waf", cwlogs.MetricWAFCollateralStoppedIP, "other|03|192.0.2.1", 1.0)
+	f.Add("waf", cwlogs.MetricWAFCollateralStoppedIP, "other|03|192.0.2.200", math.Inf(1))
+	f.Add("waf", cwlogs.MetricWAFCollateralUnsolvedIP, "other|3|x|y", -1.0)
+	f.Add("waf", cwlogs.MetricWAFCollateralSession, "other|BLOCK|block-example|03", 0.5)
+	f.Add("waf", cwlogs.MetricWAFCollateralSessionHourIPs, "other|03", 0.0)
+	f.Add("app", cwlogs.MetricWAFCollateralUsersRead, "03", 1e300)
+	f.Fuzz(func(t *testing.T, src, metric, key string, v float64) {
+		if math.IsNaN(v) || src != "waf" && src != "app" {
+			return
+		}
+		m := signedSeed(t)
+		m.blocked("other", "block-example", "03", 2, "192.0.2.200", "192.0.2.7")
+		m.blocked("other", "block-example", "04", 2, "192.0.2.8")
+		m.put(shiftDay, src, metric, key, v)
+		got, _ := runSigned(t, m, signedCheck("lower"))
+		for k, o := range got {
+			all := true
+			for h, b := range o.Data["by_hour"].(map[string]collHour) {
+				all = all && b.BelowLine
+				if b.SignedIn < 0 || b.NoUser < 0 || b.UnknownIPs < 0 || b.SignedInToday > b.SignedIn || b.SignedIn > b.IPs || b.NoUser > b.IPs {
+					t.Fatalf("%s %s %+v", k, h, b)
+				}
+				if k == otherKey && h == "03" && b.Blocked >= 4 && (b.BelowLine || o.Severity != High) {
+					t.Fatalf("いた送り元が止まったのに下げた: %+v %s", b, o.Severity)
+				}
+			}
+			if k == otherKey && (o.Severity == Medium) != all {
+				t.Fatalf("%s: %+v", o.Severity, o.Data)
+			}
+			if _, err := json.Marshal(o.Data); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
 // ラベルの exclude_rules (ADR 0142 の追記): そのルールが終了ルールの行は、そのラベルの数に入れない。除いた数は data の excluded に出し、
 // 除かなければ鳴っていた時と、評価した範囲の waf_lines に 1 度も出ていない名前は coverage の注記に出す (重大度は付けない)。
 func TestWAFCollateralLabelExcludeRules(t *testing.T) {

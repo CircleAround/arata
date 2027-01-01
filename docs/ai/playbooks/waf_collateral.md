@@ -15,6 +15,13 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
   - `session.exclude_paths` のパス (既定 `/favicon.ico`・`/apple-touch-icon*`・`/.well-known/*`): 画面ではなく、ブラウザーや端末が自動で取りに行く要求。`BLOCK` も CAPTCHA・Challenge も数えず、`excluded` (要求)・`excluded_ips` (送り元) に出す
   - **別のパスで解いた送り元**: 出した時か次の時に、同じ WebACL・同じ種類のトークンがどこかのパスで受理された送り元。画像に出た Challenge は、その画像では解けないため。`solved_elsewhere_ips` に出し、鳴ったときは報告の文にも書く。
     **解いたのは、同じ送り元の別の人かもしれない** (携帯の回線などは 1 つの IP を多くの人が分け合う)。`endpoint` は今までどおり同じメソッドとパスだけで見る
+- `session.signed_in` を書くと、**止めた送り元にログイン中の人がいたか**を添える (ADR 0158)。止めた要求が Cookie を付けた自動の読み取りだったのか、人だったのかを見分ける手がかり
+  - いた (`signed_in_ips`): その送り元から、その日 (UTC) か前の `lookback_days` 日に、ログイン中の利用者の通った要求がある。うち、前の日にはいたと分からず、その日だけにいた数が `signed_in_today_only_ips`
+  - いなかった (`no_user_ips`): 1 つも無く、アプリのログを止めた時まで全部読み終えている
+  - 分からない (`unknown_ips`): アプリのログを読み終えていない・行の上限で切れた・利用者が 1 人もいない日がある。**いなかったとは数えない。** 鳴った時は coverage の注記に出す
+  - `absent: lower` なら、いなかった送り元を除くと行の線を超えない時だけ (`below_line_without_no_user: true`)、重大度を 1 段下げる (high → medium、medium → low)。同じ日に線を超える時が 1 つでもあれば下げない。既定の `keep` は数を添えるだけ
+  - **「いなかった」は、人が止まっていない証拠ではない。** しばらく来ていなかった人が、新しい送り元で、最初の要求から止められると、アプリに届かないのでこう見える。1 つの送り元を分け合う別の人がいれば「いた」になる
+  - アプリのログが、WAF の見た利用者の IP を書いていることが前提。手前のプロキシの IP を書いていると、全部が「いなかった」になる。`lower` にする前に `keep` で動かし、`signed_in_ips` が出る日があることを確かめる
 - `label` の行に `exclude_rules` (終了ルールの名前の完全一致。最大 10) を書けば、そのルールで止めた・出した要求はそのラベルの数に入れない (ADR 0142 の追記)。
   わざと制限をかけている確かめ済みのクローラーなどを巻き添えに数えないため。名前は WebACL をまたいで当てる。除いた数は `excluded` に出し、見えなくはしない
 - 鳴らす線: `endpoint` と `label` は時の数が `min_count` (既定 1) 以上。`session` の行は `min_count` (要求の数) か `min_ips` (止めた送り元と解けなかった送り元を合わせた異なりの数) のどちらかを超えたら
@@ -24,7 +31,7 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
   `waf_collateral_session_hour_ips`・`_block_ips` (key は `<行>|<時>`)、`waf_label_action_hour` (key は `<WebACL>|<ラベル>|<action>|<時>`)、`exclude_rules` の除く分の `waf_label_rule_hour` (key は `<WebACL>|<ラベル>|<action>|<終了ルール>|<時>`。この値の無い日は除かずに数える)、読み終えた時の印 `waf_collateral_hours_read`。
   Logs Insights の本数と範囲は変わらない (`session` を書くと、`waf_blocks`・`waf_challenges` に印の列が 1 つ増える)
 - data: `kind`・`name`・`date`・`hours` (鳴らした時)・`by_hour` (時ごとの `count` (判定に使った数)・`blocked`・`blocked_ips`・`issued`・`issued_ips`・`solved_ips`・`unsolved_ips`・`solved_later_ips`・`ips` (session)・`actions`・`rules` (終了ルール)・`challenge_pending`・`lower_bound` (行数の上限で切れた時。数は下限)・`solved_elsewhere_ips`・`excluded_ips` (session)・`excluded` (label は `exclude_rules`、session は `exclude_paths` で除いた数。`count` には入っていない))。
-  `endpoint` は `methods`・`path`、`label` は `counted: issued` と、`exclude_rules` を書いたときは `exclude_rules`・`excluded` (鳴らした時に除いた数の和)、`session` は `estimated: true`・`match`・`countries`・`exclude_paths`・`excluded`・`rules`・`min_count`・`min_ips`。送り元の値は出さない (件数だけ)
+  `endpoint` は `methods`・`path`、`label` は `counted: issued` と、`exclude_rules` を書いたときは `exclude_rules`・`excluded` (鳴らした時に除いた数の和)、`session` は `estimated: true`・`match`・`countries`・`exclude_paths`・`excluded`・`signed_in` (設定)・`rules`・`min_count`・`min_ips`。送り元の値は出さない (件数だけ)
 - `session` の見方 (`match`):
   - `cookie_name`: 要求の Cookie のヘッダーに `<cookie>=` があるか。ログイン中らしい要求の推定
   - `cookie_header`: Cookie のヘッダーがあるかだけ。WAF のログの設定で Cookie の値を伏せているログ用 (値を伏せても項目は残る)。「前に来たことのあるブラウザーらしい」という**弱い推定**で、ログイン中とは言えない
@@ -44,6 +51,7 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
    `exclude_rules` を書いているなら、`excluded` と coverage の注記を見る。「除かなければ鳴っていた」の注記が続くなら、除いたルールが、わざと制限をかけた相手のほかにも当たっていないかを確かめる
 6. `session` なら、`ips` と `count` を見る。少数の送り元が多く開いて量のルールに当たったのか、多くの送り元が少しずつ当たったのかで、意味が違う。
    `solved_elsewhere_ips` や coverage の注記の「別のパスで解いた」が多い時は、解けなかった人が隠れていることがある。問い合わせが来ていないかも見る。
+   `signed_in_ips` があれば、本物の利用者が止まった見込みが高い。全部が `no_user_ips` なら自動の読み取りの見込みがあるが、`rules` と止めた要求の形も見てから決める。
    アプリのログで、同じ時間にその画面のエラーや問い合わせが増えていないかを見る。`cookie_header` の指摘は、ログイン中の人とは限らない
 
 ## 判断の分かれ目
@@ -76,9 +84,10 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
 
 | 重大度 | 上がる余地 | 許す操作 |
 |---|---|---|
-| high・medium | なし | snooze・resolve |
+| high・medium・low | なし | snooze・resolve |
 
 上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・鳴らした時 (`hours`)。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
+`signed_in` の `absent: lower` で下げた指摘は、同じ日の後の時にログイン中の人がいた送り元が止まると、同じ Key のまま元の重大度に上がる。一部だけなので、表は上がらない側に倒してある。
 
 - resolve: 確かめて片付いた (ルールを直した、止めたのが正しかった)。Key に日が入るので、次の日も続けば新規として報告される。同じ日に別の時が鳴れば出直す
 - snooze: ルールの直しを入れるまで

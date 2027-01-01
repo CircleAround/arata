@@ -6230,7 +6230,7 @@
           ]
         },
         "severity": {
-          "description": "報告の重大度 (medium・high)。上げも下げもしない",
+          "description": "報告の重大度 (medium・high)。下げるのは signed_in の absent: lower だけ",
           "type": [
             "string",
             "number",
@@ -6314,6 +6314,51 @@
             "$ref": "#/$defs/WAFCollateralLine"
           },
           "maxItems": 20
+        },
+        "signed_in": {
+          "description": "止めた送り元から、その日か前の日に、ログイン中の利用者がアプリを使っていたかを見て、数を知らせに添える (例 { sources: [app], absent: lower })。absent: lower なら、使っていなかったと分かった送り元を除くと行の線を超えない時に、重大度を 1 段下げる。クエリは増えない",
+          "x-arata-unset": "見ない (重大度は行に書いたまま)",
+          "$ref": "#/$defs/WAFCollateralSignedIn"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WAFCollateralSignedIn": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sources": {
+          "description": "ログイン中の利用者を読むソースの ID。user_multi_source.sources にあるもの (送り元ごとの利用者の数 ip_user_days を使う)",
+          "x-arata-unset": "signed_in のほかの項目を書いたら誤り (必須)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "maxItems": 10
+        },
+        "lookback_days": {
+          "description": "その日に加えて、前の何日を見るか (UTC の日。sources を書いたとき)。長くすると、いなかったと言いにくくなる",
+          "default": 1,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 14
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "absent": {
+          "description": "いなかった送り元を除くと行の線を超えない時の重大度 (sources を書いたとき)。keep (変えない。数を添えるだけ) か lower (1 段下げる。high → medium、medium → low)。アプリのログを読み終えていない時は、lower でも下げない",
+          "default": "keep",
+          "$ref": "#/$defs/text"
         }
       },
       "additionalProperties": false

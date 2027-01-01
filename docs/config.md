@@ -845,7 +845,11 @@ waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や 
 | `session.lines[].rules` | 文字列 (形 `^[0-9A-Za-z_-]{1,128}$`) の並び (20 個まで) | どの終了ルールでも数える | この終了ルール (terminatingRuleId。ルールグループなら WebACL に置いたグループの名前) で止まった・出されたときだけ数える |
 | `session.lines[].min_count` | 整数 (1 以上) | 要求の数では鳴らさない (min_ips を書く) | 時の要求の数 (CAPTCHA・Challenge は解けなかった送り元の数) がこれ以上で報告 |
 | `session.lines[].min_ips` | 整数 (1 以上) | 送り元の数では鳴らさない (min_count を書く) | 時の送り元の数 (止めた送り元と、解けなかった送り元を合わせた異なりの数) がこれ以上で報告。1 人が短い時間に多く開くと正しく止まる量のルール用 |
-| `session.lines[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
+| `session.lines[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。下げるのは signed_in の absent: lower だけ |
+| `session.signed_in` | 節 | 見ない (重大度は行に書いたまま) | 止めた送り元から、その日か前の日に、ログイン中の利用者がアプリを使っていたかを見て、数を知らせに添える (例 { sources: [app], absent: lower })。absent: lower なら、使っていなかったと分かった送り元を除くと行の線を超えない時に、重大度を 1 段下げる。クエリは増えない |
+| `session.signed_in.sources` | 文字列の並び (10 個まで) | signed_in のほかの項目を書いたら誤り (必須) | ログイン中の利用者を読むソースの ID。user_multi_source.sources にあるもの (送り元ごとの利用者の数 ip_user_days を使う) |
+| `session.signed_in.lookback_days` | 整数 (1〜14) | 既定 `1` | その日に加えて、前の何日を見るか (UTC の日。sources を書いたとき)。長くすると、いなかったと言いにくくなる |
+| `session.signed_in.absent` | 文字列 | 既定 `keep` | いなかった送り元を除くと行の線を超えない時の重大度 (sources を書いたとき)。keep (変えない。数を添えるだけ) か lower (1 段下げる。high → medium、medium → low)。アプリのログを読み終えていない時は、lower でも下げない |
 
 ## signup_waf
 

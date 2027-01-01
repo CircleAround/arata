@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -83,6 +84,21 @@ func TestWAFCollateral(t *testing.T) {
 			t.Errorf("exclude_paths (%s): %v, want %s", body, err, want)
 		}
 	}
+	// signed_in: sources だけなら前の 1 日・重大度は変えない (ADR 0158)。書かなければ見ない
+	signed := func(s string) string { return sess("match: cookie_header, signed_in: " + s + ", " + line) }
+	if s := w.Session.SignedIn; s.Enabled() || s.Lowers() || s.LookbackDays != 0 {
+		t.Errorf("signed_in を書かない設定: %+v", s)
+	}
+	app, err := os.ReadFile("testdata/schema/app.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]string{"{ sources: [app] }": "{[app] 1 keep}", "{ sources: [app], lookback_days: 3, absent: lower }": "{[app] 3 lower}"} {
+		c, err := Load(write(t, strings.Replace(string(app), "signed_in: { sources: [app], lookback_days: 1, absent: lower }", "signed_in: "+body, 1)))
+		if err != nil || fmt.Sprint(c.Checks.WAFCollateral.Session.SignedIn) != want {
+			t.Errorf("signed_in %s: %v, want %s", body, err, want)
+		}
+	}
 	var many, manyDefs strings.Builder
 	many.WriteString("    endpoints:\n")
 	for i := 0; i <= MaxWAFCollateralEndpoints; i++ {
@@ -128,6 +144,12 @@ func TestWAFCollateral(t *testing.T) {
 		{"除くパスが /", hourlyCollect, "", sess("match: cookie_header, exclude_paths: [/], " + line), "first segment", ""},
 		{"除くパスを 2 度", hourlyCollect, "", sess("match: cookie_header, exclude_paths: [/a, /a], " + line), "exclude_paths", ""},
 		{"除くパスの数の上限", hourlyCollect, "", sess("match: cookie_header, exclude_paths: [" + manyPaths + "], " + line), "exclude_paths", ""},
+		{"signed_in のソースが user_multi_source に無い", hourlyCollect, "", signed("{ sources: [app] }"), "user_multi_source.sources", ""},
+		{"signed_in のソースが無い", hourlyCollect, "", signed("{ absent: lower }"), "sources is required", ""},
+		{"signed_in のソースを 2 度", hourlyCollect, "", signed("{ sources: [app, app] }"), "listed twice", ""},
+		{"signed_in の日数", hourlyCollect, "", signed("{ sources: [app], lookback_days: 15 }"), "lookback_days", ""},
+		{"signed_in の absent", hourlyCollect, "", signed("{ sources: [app], absent: drop }"), "absent", ""},
+		{"match が無い signed_in", hourlyCollect, "", sess("signed_in: { sources: [app] }"), "match is required", ""},
 		{"行が無い", hourlyCollect, "", sess("match: cookie_header"), "lines", ""},
 		{"行の名前が重なる", hourlyCollect, "", sess("match: cookie_header, lines: [{ name: a, min_ips: 3, severity: medium }, { name: a, min_count: 1, severity: high }]"), "lines[1]", ""},
 		{"行に数の下限が無い", hourlyCollect, "", sess("match: cookie_header, lines: [{ name: a, severity: medium }]"), "min_count", ""},
