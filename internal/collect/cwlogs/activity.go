@@ -563,6 +563,10 @@ func (c *Collector) collectActivity(ctx context.Context, w collect.Window, sink 
 	if err := c.emitActivity(ctx, from, to, sink); err != nil {
 		return err
 	}
+	// 部品ごとのログイン・登録の成功の数 (ADR 0148)
+	if err := c.emitActivityOKParts(ctx, from, to, sink); err != nil {
+		return err
+	}
 	return c.markUserIPs(ctx, from, to, sink)
 }
 

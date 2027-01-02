@@ -85,6 +85,7 @@
 | [signup_waf](#signup_waf) | `checks.signup_waf` | WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない |
 | [signup_waf_risk](#signup_waf_risk) | `checks.signup_waf_risk` | signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106) |
 | [login_waf_risk](#login_waf_risk) | `checks.login_waf_risk` | login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140) |
+| [login_signup_stop](#login_signup_stop) | `checks.login_signup_stop` | ログイン・登録の成功の数を、部品 (1 時間か 15 分) ごとに残す条件 (ADR 0148)。今は値を残すだけで、知らせない。チェックではない (プロファイルの checks には書かない) |
 | [user_watch](#user_watch) | `checks.user_watch` | user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144) |
 | [write_repeat](#write_repeat) | `checks.write_repeat` | write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151) |
 | [long_activity](#long_activity) | `checks.long_activity` | long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152) |
@@ -906,6 +907,18 @@ login_waf_risk (漏れたパスワードの印の付いたログインの成功�
 | `withdraw_min` | 整数 (1 以上) | 既定 `4` | 同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる) |
 | `account_update_severity` | `low` / `medium` / `high` | labels と endpoints を書いたら誤り (必須) | アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `medium` |
 | `max_logins_per_day` | 整数 (1〜100000) | 既定 `5000` | 1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す |
+
+## login_signup_stop
+
+ログイン・登録の成功の数を、部品 (1 時間か 15 分) ごとに残す条件 (ADR 0148)。今は値を残すだけで、知らせない。チェックではない (プロファイルの checks には書かない)。
+
+`checks.login_signup_stop:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `login_sources` | 文字列の並び | 残さない | ログインの成功の数を、部品 (1 時間か 15 分) ごと・手段ごとに残すソースの id。user_inactive_access・user_multi_source・trap_hit のどれかの sources に書いてあり、request.user_id が user_state を、request.auth が auth_kind と auth_id を取り出すものだけ。クエリは増えない。集計条件 |
+| `signup_sources` | 文字列の並び | 残さない | 登録の成功の数を、部品ごとに残すソースの id。signup_burst.path_sources に書いたソースか、利用者の要求を読むソース (signup_burst・user_inactive_access・user_multi_source・trap_hit の sources) で request.signup を書いたものだけ。クエリは増えない。集計条件 |
+| `judge` | 真偽値 | 値を残すだけ | 止まり・急な減りを判定して知らせるか。判定はまだ無く、false だけ書ける (値を貯めてから、判定を別に足す)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `false` |
 
 ## user_watch
 
