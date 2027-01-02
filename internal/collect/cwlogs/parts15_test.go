@@ -180,10 +180,19 @@ func TestCollectActivityQuarterPartsSameDayValues(t *testing.T) {
 			t.Errorf("%s = %v, want %v (1 時間の部品と同じ)", k, quarter[k], v)
 		}
 	}
+	minutes := 0
 	for k := range quarter {
+		// 時ごとに読めた分 (ADR 0187) は、15 分の部品で読んだ日にだけ残す
+		if strings.Contains(k, "|"+MetricHourMinutes+"|") {
+			minutes++
+			continue
+		}
 		if _, ok := hour[k]; !ok && !partFormMetric(k) {
 			t.Errorf("15 分の部品だけに %s がある", k)
 		}
+	}
+	if minutes == 0 {
+		t.Errorf("15 分の部品で、%s が無い", MetricHourMinutes)
 	}
 }
 
