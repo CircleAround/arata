@@ -1492,8 +1492,8 @@ profiles:
   - `--audit-account none`: 外から監査しない (同じアカウントの中で動かす・手元の認証で直接動かす)。設定に `audit_account: none` を書き、既知リストには書かない
   - `audit_account` は判定に使わない。承認は既知リストだけが持つ。`config check` と `doctor` が食い違いを確かめる: ID を書いたのに期限内の `account:` の項目が
     既知リストに無ければ ng。`doctor` はさらに、その ID が監査対象のアカウントそのもの (`sts:GetCallerIdentity`) なら ng (`account:` が自アカウントの全主体を承認してしまう)
-  - この項目より前の版で作った設定 (`audit_account` が無い) は `run` / `doctor` を止めない。`config check` は warn、`config init --diff` は `missing_key` で知らせる。
-    `config check` の規則は run / doctor の起動時の検証と同じ、という ADR 0042 の原則の例外 (run は止めず、PR の時点で止める)
+  - `audit_account` が無い・空の設定は誤り (ADR 0188。前は警告だけだった)。設定を読むどのコマンドも止まる。`config init --diff` だけは止めずに `missing_key` で知らせる。
+    ID と既知リストの食い違いは、`config check` が ng にし、run は止めない (`config check` の規則は run / doctor の起動時の検証と同じ、という ADR 0042 の原則の例外)
 - 決定 (ADR 0042): `arata config check` は、設定とそれが指す allowlist.yaml の形を **オフラインで** 検査する (AWS にもストアにも繋がず、認証も要らない)。
   PR の CI で allowlist.yaml の書き間違いをマージの前に止めるためのもの。規則は run / doctor が起動時にする検証そのもの
   (`config.Load`、`allowlist.Parse`、profiles のチェック名は `engine.UnknownChecks`) で、check のための規則は足さない。check が通した設定は run でも読め、逆も同じ。

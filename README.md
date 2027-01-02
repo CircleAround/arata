@@ -62,8 +62,8 @@ arata を呼ばず、AWS の監査ロールもストアも使わない (出力�
 - Slack への送り方は bot トークン (`slack.bot_token_env` と `slack.channel`。docs/aratam.md 4-1 章)。秘密はトークン 1 つで、送り先はチャンネル ID (秘密ではない) を設定に書く。
   監査対象ごとにチャンネルを分けても秘密が増えない。要る scope は `chat:write` だけで、bot を招待したチャンネルにだけ送れる (下の「bot トークンで送る」)
   - トークンは、bot が入っているどのチャンネルにも書ける (読めはしない)。会社 (監査を任される組織) ごとに Slack アプリを分け、bot を招待するのは通知に使うチャンネルだけにする
-  - Incoming Webhook の方式 (`slack.webhook_env`) は**非推奨** (ADR 0061)。今の設定は動き続けるが、`aratam config check` と `aratam doctor` が警告 (`SLACK_WEBHOOK_DEPRECATED`) を出す。
-    移し方は docs/aratam.md 4-1 章の「Webhook から bot トークンへ移す」。Slack が Webhook を非推奨にしたのではなく、送り先が固定で、投稿を後から消せない・更新できないための、arata の判断
+  - Incoming Webhook の方式 (`slack.webhook_env`) と、1 通だけの形 (`slack.details: inline`) は受けない (ADR 0188)。行が残っていれば (空でも)、消す行と書く行を出して止まる。
+    移し方は docs/aratam.md 4-1 章の「前の版の設定を直す」
 - bot トークンは設定ファイルに書かず、設定に書いた名前の環境変数で渡す。秘密をどこに置き、どう環境変数に入れるかは実行環境が決める (ADR 0044)。
   LLM に渡すデータは report.json (と下の提案の候補・前提) だけ
 - weekly の report.json に WAF の修正提案の候補 (`proposals`) があれば、「WAF の改善提案」を 2 通目として通常用に送る (ADR 0024)。
@@ -91,7 +91,7 @@ arata を呼ばず、AWS の監査ロールもストアも使わない (出力�
 aratam config init                          # ./aratam.yaml (全項目を明示した雛形。provider は none。slack.channel にチャンネル ID を書く)
 read -rs ARATAM_SLACK_BOT_TOKEN && export ARATAM_SLACK_BOT_TOKEN   # トークン (xoxb-…) を貼り付けて Enter (シェルの履歴に残さない)
 aratam config check                         # 設定の形だけを検査 (Slack・LLM に繋がない。PR の CI 向け)
-aratam config check --format json           # 同じ検査を機械が読む形で (Slack への送り方は .slack.method。スキーマは aratam schema aratam-config-check)
+aratam config check --format json           # 同じ検査を機械が読む形で (スキーマは aratam schema aratam-config-check)
 aratam doctor                               # bot トークンの環境変数と auth.test、LLM の疎通 (送信はしない)
 aratam test-notify                          # Slack に試験メッセージを 1 通 (--urgent で緊急用)
 aratam notify --in /var/lib/arata/out/daily --dry-run   # 送らずに標準出力へ (LLM は呼ぶ。--llm none で呼ばない)
@@ -115,8 +115,6 @@ slack:
   bot_token_env: ARATAM_SLACK_BOT_TOKEN   # 環境変数の名前 (トークンは書かない)
   channel: C0123456789                    # 通常用のチャンネル ID
   urgent_channel: C0123456780             # 緊急用。空なら channel に送り、冒頭に urgent_mention を付ける
-  webhook_env: ""                         # 非推奨の Webhook の 2 つは空のままにする
-  urgent_webhook_env: ""
 ```
 
 ```sh
@@ -205,7 +203,7 @@ CI は [.github/workflows/test.yml](.github/workflows/test.yml): `go mod verify`
 ### 環境変数 (.env)
 
 Slack の bot トークンなど、値をリポジトリに書けないものは `.env` (git の管理外) に置く。書く項目は [.env.sample](.env.sample)。
-使うときは `set -a; . ./.env; set +a`。bot トークン (や Webhook の URL) は知っている人が誰でも投稿できるので、リポジトリ・PR・Issue に貼らない。
+使うときは `set -a; . ./.env; set +a`。bot トークンは知っている人が誰でも投稿できるので、リポジトリ・PR・Issue に貼らない。
 
 サプライチェーン対策 (ADR 0017・0035。点検の結果と運用は [docs/supply-chain.md](docs/supply-chain.md)):
 
@@ -255,9 +253,8 @@ arata config check                # 設定と allowlist.yaml の形だけを検�
 - `--audit-account` に監査対象のアカウント自身の ID を書いてはいけない (`account:` がそのアカウントの全主体を承認してしまう。`arata doctor` が確かめる)。
   同じアカウントの中の実行用ロールが読み取り専用ロールを引き受けるなら、その実行用ロールを `arn:` で既知リストに書く
 - `arata config check` (オフライン) は、`audit_account` に ID を書いたのに既知リストに期限内の `account:` が無ければ ng (終了コード 2) にする
-- **この項目より前の版で作った設定**: `audit_account` が無くても `run` / `doctor` は今までどおり動く。`config check` は warn (終了コード 0)、
-  `config init --diff` は `[missing_key] audit_account` を出す。設定に `audit_account: none` か `audit_account: "<12 桁の ID>"` を 1 行足せば消える
-  (ID を書くなら既知リストにも `account: "<同じ ID>"` を足す)
+- **`audit_account` が無い (空の) 設定は誤り** (ADR 0188)。どのコマンドも終了コード 2 で止まる。設定に `audit_account: none` か `audit_account: "<12 桁の ID>"` を 1 行足す
+  (ID を書くなら既知リストにも `account: "<同じ ID>"` を足す)。`config init --diff` は、止まらずに `[missing_key] audit_account` を出す
 
 `config init` (arata・aratam) と `repo init` が書く設定と既知リストの 1 行目は、エディタ (yaml-language-server) が補完と検査に使うスキーマの URL (書き出した版のタグのファイル)。
 コメントなので run には影響せず、要らなければ消してよい。既にあるファイルには足さないので、使うなら自分で書く (`<版>` は使っている arata の版。例 `v1.2.3`):
@@ -520,7 +517,7 @@ internal/allowlist/     既知リストの読み込みと approve の追記
 internal/report/        report.json / report.md (型は schema/ に置き、aratam と共有)
 internal/notify/        aratam の設定・入力の検査・振り分け・LLM 出力の検証と組み立て
 internal/llm/           aratam の LLM プロバイダ (claude-cli / bedrock)
-internal/slack/         Slack への送信 (bot トークンの chat.postMessage。非推奨の Incoming Webhook)
+internal/slack/         Slack への送信 (bot トークンの chat.postMessage)
 internal/engine/        collect → evaluate → report の束ねと doctor
 docs/ai/                arata help ai の文書 (embed でバイナリに入る)
 docs/config.md          設定ファイル (arata.yaml) の項目の一覧 (スキーマから作る。手で直さない)

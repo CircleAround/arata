@@ -6,7 +6,7 @@
 同じ内容を、使っている版の arata から引ける (`arata help ai aratam-config`)。エディタの補完には JSON Schema (`arata schema aratam-config`) を使う。
 書いた後は `aratam config check` で確かめる。
 
-- 雛形は `aratam config init`。トークンと Webhook の URL は秘密なので、値でなく環境変数の名前を書く
+- 雛形は `aratam config init`。bot トークンは秘密なので、値でなく環境変数の名前を書く
 
 ## 表の読み方
 
