@@ -480,6 +480,43 @@ func TestPrincipalNewSourceDeniedOrigin(t *testing.T) {
 	}
 }
 
+// 拒否の IP が多くても、新しい送信元からの 1 件を見落とさない (#447)。
+// 拒否の送信元は access_denied の data の ips から読む。この一覧に上限を付けると、落ちた IP の分だけ黙って high が消えるので、ここで止める。
+// 上限を付けるなら、先に principal_new_source を、data を通さず全部の IP を受け取る形に直す。
+func TestPrincipalNewSourceManyDeniedIPs(t *testing.T) {
+	const role = "arn:aws:iam::123456789012:role/example-scanner"
+	for name, other := range map[string]string{"並びの先頭": "198.51.100.9", "並びの末尾": "2001:db8:ffff::1"} {
+		t.Run(name, func(t *testing.T) {
+			st := newStore(t)
+			a, d := activitySeed{st: st, t: t}, &deniedSeed{st: st, t: t}
+			coverage(t, st, 30)
+			a.principal(role, record.PrincipalAssumedRole, time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), store.PrincipalBaseline)
+			a.history(role, "2001:db8:1::/48", "ap-northeast-1", 30)
+			prefix, _ := record.SourcePrefix(other)
+			a.source("2026-10-21", role, prefix, 1, 0)
+			const usual = 1000
+			for i := range usual {
+				d.put(role, record.PrincipalAssumedRole, now.Add(-time.Hour), "AccessDenied", fmt.Sprintf("2001:db8:1::%x", i+1), apis("iam", 6)[i%6])
+			}
+			eval := func() Observation {
+				t.Helper()
+				obs, err := newSourceCheck().Evaluate(context.Background(), st, appWindow, &allowlist.List{})
+				if err != nil || len(obs) != 1 {
+					t.Fatal(err, obs)
+				}
+				return obs[0]
+			}
+			if o := eval(); o.Severity != Low || o.Data["access_denied_from_known_sources"] != true { // 前提: いつもの送信元だけなら上がらない
+				t.Fatalf("%s %+v", o.Severity, o.Data)
+			}
+			d.put(role, record.PrincipalAssumedRole, now.Add(-2*time.Hour), "AccessDenied", other, "iam:List00")
+			if o := eval(); o.Severity != High {
+				t.Errorf("%d 個のいつもの IP に混ざった、新しい送信元の拒否を見落とした: %s %s", usual, o.Severity, o.Summary)
+			}
+		})
+	}
+}
+
 // 前に high で知らせた指摘は、下がっても知らせ直さない。後で新しい送信元からの拒否が出たら上がる。
 func TestPrincipalNewSourceDeniedOriginDiff(t *testing.T) {
 	obs := func(sev Severity) []Observation {
