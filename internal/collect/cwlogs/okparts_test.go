@@ -460,7 +460,7 @@ func TestOKPartsSignupPathsTruncated(t *testing.T) {
 	denied := map[string]string{"t": "2026-10-21 02:00:00.000", "ip": "192.0.2.1", "status": "401", "ed0": "/", signupHits: "9", deniedTrunc: "1"}
 	signup := signupRow("2026-10-21 02:00:00.000", "203.0.113.7", 2)
 	signup[signupMark], signup[deniedTrunc] = "2", "1"
-	got := signupPathOKParts([]store.PartSpan{{Start: day21(2, 0, 0), Length: time.Hour, Rows: []map[string]string{signup, denied}}})
+	got, _ := signupPathOKParts([]store.PartSpan{{Start: day21(2, 0, 0), Length: time.Hour, Rows: []map[string]string{signup, denied}}})
 	if want := map[string]float64{"*|02:00|60": 2}; !reflect.DeepEqual(got["2026-10-21"], want) {
 		t.Fatalf("%v", got)
 	}
@@ -483,7 +483,18 @@ func FuzzOKParts(f *testing.F) {
 		}
 		spans := []store.PartSpan{{Start: day21(2, 0, 0), Length: time.Hour, Rows: rows}, {Start: day21(3, 15, 0), Length: 15 * time.Minute}}
 		a := activityOKParts(spans)
-		for _, m := range []dayCounts{a.login, a.signup, signupPathOKParts(spans)} {
+		byPath, spread := signupPathOKParts(spans)
+		for _, m := range []dayCounts{a.spread, spread} {
+			if x := ReadOKSpread(okMetrics(m)); len(m["2026-10-21"]) != 4 || len(x) != 2 {
+				t.Fatalf("散り具合: %v %v", m, x)
+			}
+			for id, x := range ReadOKSpread(okMetrics(m)) {
+				if x.Sources > 1 || x.Top < x.Sources || id.Length == store.PartQuarter && x.Sources != 0 {
+					t.Fatalf("送り元は 1 つまで: %v %+v", id, x)
+				}
+			}
+		}
+		for _, m := range []dayCounts{a.login, a.signup, byPath} {
 			day := m["2026-10-21"]
 			if len(m) != 1 || len(day) > 2*(maxUserKeys+4) {
 				t.Fatalf("日か key の数: %v", m)
@@ -502,4 +513,84 @@ func FuzzOKParts(f *testing.F) {
 			}
 		}
 	})
+}
+
+func okMetrics(m dayCounts) (out []record.Metric) {
+	for day, ks := range m {
+		for k, v := range ks {
+			out = append(out, record.Metric{Date: day, Key: k, Value: v})
+		}
+	}
+	return out
+}
+
+// signup_burst.total_surge を書いたソースだけ、部品ごとの送り元の散り具合を数だけ残す (ADR 0176)。クエリは変わらない。
+func TestSignupOKSpread(t *testing.T) {
+	run := func(total bool) (map[string]float64, []string) {
+		f := &cwlogstest.Fake{}
+		f.On("as "+activityHits, (&cwlogstest.Sim{Events: okEvents()}).Response(nil))
+		c := okChecks(true)
+		c.SignupBurst.Sources = []string{"web"}
+		if total {
+			c.SignupBurst.TotalSources = []string{"web"}
+		}
+		col, err := New(signalSource(), c, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		col.Sleep = func(context.Context, time.Duration) error { return nil }
+		col.Now = func() time.Time { return activityNow }
+		col.Parts, col.LastSeen = &memParts{}, &memLastSeen{since: "2026-06-01"}
+		col.Select(map[record.Kind]bool{record.KindHTTPUserActivity: true, record.KindHTTPSignup: true})
+		sink := &sinkRecorder{}
+		if err := col.Collect(t.Context(), collect.Window{From: activityNow.Add(-time.Hour), To: activityNow}, sink); err != nil {
+			t.Fatal(err)
+		}
+		var qs []string
+		for _, in := range f.Started {
+			qs = append(qs, *in.QueryString)
+		}
+		return sink.metrics(), qs
+	}
+	off, q1 := run(false)
+	on, q2 := run(true)
+	if !slices.Equal(q1, q2) {
+		t.Error("クエリが変わった")
+	}
+	const d = "2026-10-21|" + MetricSignupOKSpread + "|"
+	for k, want := range map[string]float64{d + "ips|04:00|60": 2, d + "top|04:00|60": 2, d + "ips|03:00|60": 0, d + "top|03:00|60": 0} {
+		if v, ok := on[k]; !ok || v != want {
+			t.Errorf("%s = %v (%v), want %v", k, v, ok, want)
+		}
+	}
+	for k := range on {
+		if _, ok := off[k]; !ok && !strings.HasPrefix(k, "2026-10-21|"+MetricSignupOKSpread) && !strings.Contains(k, MetricSignupOKSpread) {
+			t.Errorf("ほかの値が増えた: %s", k)
+		}
+	}
+	for k := range off {
+		if strings.Contains(k, MetricSignupOKSpread) {
+			t.Errorf("書いていないのに残した: %s", k)
+		}
+	}
+	// B のソース: 送り元の読めない行は、数には入り、散り具合には入らない
+	rows := []map[string]string{signupRow("2026-10-21 02:00:00.000", "203.0.113.7", 2), signupRow("2026-10-21 02:05:00.000", "203.0.113.7", 3), signupRow("2026-10-21 02:05:00.000", "203.0.113.8", 1), signupRow("2026-10-21 02:05:00.000", "-", 9)}
+	n, spread := signupPathOKParts([]store.PartSpan{{Start: day21(2, 0, 0), Length: time.Hour, Rows: rows}})
+	if n["2026-10-21"]["*|02:00|60"] != 15 || !reflect.DeepEqual(spread["2026-10-21"], map[string]float64{"ips|02:00|60": 2, "top|02:00|60": 5}) {
+		t.Errorf("%v %v", n, spread)
+	}
+	// A のソースも同じ
+	row := func(ip, id string) map[string]string {
+		return map[string]string{"t": "2026-10-21 02:00:00.000", "ip": ip, "a_skind": "user", "a_sid": id, activityHits: "1"}
+	}
+	a := activityOKParts([]store.PartSpan{{Start: day21(2, 0, 0), Length: time.Hour, Rows: []map[string]string{row("203.0.113.7", "60"), row("-", "61"), row("-", "62")}}})
+	if a.signup["2026-10-21"]["*|02:00|60"] != 3 || !reflect.DeepEqual(a.spread["2026-10-21"], map[string]float64{"ips|02:00|60": 1, "top|02:00|60": 1}) {
+		t.Errorf("%v %v", a.signup, a.spread)
+	}
+	// 読む側: 片方の欠けた部品・在りえない組は返さない
+	ms := []record.Metric{{Date: "2026-10-21", Key: "ips|02:00|60", Value: 2}, {Date: "2026-10-21", Key: "top|02:00|60", Value: 5}, {Date: "2026-10-21", Key: "ips|03:00|60", Value: 2},
+		{Date: "2026-10-21", Key: "ips|04:00|60", Value: 2}, {Date: "2026-10-21", Key: "top|04:00|60", Value: 0}, {Date: "2026-10-21", Key: "ips|05:10|60", Value: 2}, {Date: "2026-10-21", Key: "top|05:10|60", Value: 2}}
+	if got := ReadOKSpread(ms); len(got) != 1 || got[OKPartID{day21(2, 0, 0), time.Hour}] != (OKSpread{2, 5}) {
+		t.Errorf("%v", got)
+	}
 }

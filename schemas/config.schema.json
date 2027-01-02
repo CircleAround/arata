@@ -5119,6 +5119,11 @@
           ],
           "minimum": 0
         },
+        "total_surge": {
+          "description": "登録の全体の急な増え (ADR 0176)。窓の数が min_count 以上で、平常 (同じ時刻の直近 14 日の中央値と、同じ曜日・同じ時刻の 4 週の中央値の大きいほう) の factor 倍を超えたら medium。login_signup_stop.signup_sources にも書いたソースだけを見る (読む量は増えない)。例 { window: 1h, factor: 3, min_count: 30 }",
+          "x-arata-unset": "全体の増えを見ない",
+          "$ref": "#/$defs/SignupSurge"
+        },
         "ja4_min_count": {
           "description": "同じ TLS の指紋 (JA4) の作成の POST の、窓の中の数の下限 (signup_waf を書いたときだけ。medium。ADR 0106)",
           "default": 5,
@@ -5182,6 +5187,37 @@
           "minimum": 0
         }
       },
+      "additionalProperties": false
+    },
+    "SignupSurge": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "window": {
+          "description": "登録の全体の数を足す窓 (1 時間の単位で 1h〜24h)。読む単位 (1 時間か 15 分) ずつずらして数える",
+          "type": "string",
+          "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+        },
+        "factor": {
+          "description": "平常に掛ける倍率。窓の数がこれを超え、min_count 以上なら知らせる",
+          "type": "number",
+          "exclusiveMinimum": 1,
+          "maximum": 1000
+        },
+        "min_count": {
+          "description": "窓の数の下限。平常が 0 に近いソースでは、この数だけで決まる",
+          "type": "number",
+          "minimum": 2,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "window",
+        "factor",
+        "min_count"
+      ],
       "additionalProperties": false
     },
     "SignupWAF": {
