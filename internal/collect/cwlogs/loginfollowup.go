@@ -39,10 +39,10 @@ const (
 	MetricFollowupParts         = "followup_parts"          // key = <部品の始まりの UNIX 秒>。値は部品の長さ (分)
 	MetricFollowupTruncated     = "followup_truncated"      // key = <部品の始まりの UNIX 秒>。行の上限で切れた部品 (値 1)
 
-	MetricFollowupWAFJA4     = "followup_waf_ja4"     // key = <送り元>|<分の頭の UNIX 秒>|<端末の形>。WAF が通したログインの POST の数
-	MetricFollowupWAFDropped = "followup_waf_dropped" // key なし。followupWAFTop を超えて残さなかった組の数
-	MetricFollowupWAFParts   = "followup_waf_parts"   // key = <部品の始まりの UNIX 秒>。値は部品の長さ (分)
-	MetricFollowupWAFCut     = "followup_waf_cut"     // key = <部品の始まりの UNIX 秒>。行の上限で、ログインの POST の行が落ちた部品 (値 1)
+	MetricWAFFollowupJA4     = "followup_waf_ja4"     // key = <送り元>|<分の頭の UNIX 秒>|<端末の形>。WAF が通したログインの POST の数
+	MetricWAFFollowupDropped = "followup_waf_dropped" // key なし。followupWAFTop を超えて残さなかった組の数
+	MetricWAFFollowupParts   = "followup_waf_parts"   // key = <部品の始まりの UNIX 秒>。値は部品の長さ (分)
+	MetricWAFFollowupCut     = "followup_waf_cut"     // key = <部品の始まりの UNIX 秒>。行の上限で、ログインの POST の行が落ちた部品 (値 1)
 
 	// followupWAFTop は 1 日に残す、ログインの POST の (送り元, 分, 端末の形) の数。
 	followupWAFTop = 50000
@@ -384,12 +384,12 @@ func (c *Collector) emitFollowupWAF(ctx context.Context, d time.Time, ja4 map[st
 	}
 	for _, p := range spans {
 		start := strconv.FormatInt(p.Start.Unix(), 10)
-		if err := emit(day, MetricFollowupWAFParts, start, p.Length.Minutes()); err != nil {
+		if err := emit(day, MetricWAFFollowupParts, start, p.Length.Minutes()); err != nil {
 			return err
 		}
 		for _, r := range p.Rows {
 			if r[wafLoginCut] == "1" {
-				if err := emit(day, MetricFollowupWAFCut, start, 1); err != nil {
+				if err := emit(day, MetricWAFFollowupCut, start, 1); err != nil {
 					return err
 				}
 				break
@@ -403,13 +403,13 @@ func (c *Collector) emitFollowupWAF(ctx context.Context, d time.Time, ja4 map[st
 	// 早い分から残す (ログインの成功も早い順に残すので、同じ側が残る)
 	sort.SliceStable(keys, func(i, j int) bool { return minuteOfKey(keys[i]) < minuteOfKey(keys[j]) })
 	if n := len(keys) - followupWAFTop; n > 0 {
-		if err := emit(day, MetricFollowupWAFDropped, "", float64(n)); err != nil {
+		if err := emit(day, MetricWAFFollowupDropped, "", float64(n)); err != nil {
 			return err
 		}
 		keys = keys[:followupWAFTop]
 	}
 	for _, k := range keys {
-		if err := emit(day, MetricFollowupWAFJA4, k, ja4[k]); err != nil {
+		if err := emit(day, MetricWAFFollowupJA4, k, ja4[k]); err != nil {
 			return err
 		}
 	}

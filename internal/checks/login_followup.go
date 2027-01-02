@@ -704,12 +704,12 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 	}
 	if needWAF {
 		readers = append(readers,
-			reader{cwlogs.MetricFollowupWAFParts, prev, next, waf, func(m record.Metric) {
+			reader{cwlogs.MetricWAFFollowupParts, prev, next, waf, func(m record.Metric) {
 				if p, ok := part(m); ok {
 					d.waf = append(d.waf, p)
 				}
 			}},
-			reader{cwlogs.MetricFollowupWAFCut, prev, next, waf, func(m record.Metric) {
+			reader{cwlogs.MetricWAFFollowupCut, prev, next, waf, func(m record.Metric) {
 				if p, ok := part(record.Metric{Date: m.Date, Key: m.Key, Value: 1}); ok {
 					d.wafCut = append(d.wafCut, followSpan{p.from, p.from + 3600})
 					if k := m.Source + "|" + m.Date; !cutNoted[k] {
@@ -739,7 +739,7 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 	}
 	if needWAF && c.Config.Has(config.MarkNewDevice) {
 		readers = append(readers,
-			reader{cwlogs.MetricFollowupWAFJA4, prev, next, waf, func(m record.Metric) {
+			reader{cwlogs.MetricWAFFollowupJA4, prev, next, waf, func(m record.Metric) {
 				ks := strings.Split(m.Key, "|")
 				if len(ks) != 3 || !canonicalIP(ks[0]) || !store.ValidUserSource("user:0", "as0", ks[2]) || ks[2] == "" || !countOK(m.Value) {
 					return
@@ -755,7 +755,7 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 					d.devices[ks[0]][at.Unix()] = append(d.devices[ks[0]][at.Unix()], ks[2])
 				}
 			}},
-			reader{cwlogs.MetricFollowupWAFDropped, first, last, waf, note("ログインの端末の形が上限を超え、残りを見ていない")})
+			reader{cwlogs.MetricWAFFollowupDropped, first, last, waf, note("ログインの端末の形が上限を超え、残りを見ていない")})
 	}
 	for _, x := range readers {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: x.name, From: x.from, To: x.to})

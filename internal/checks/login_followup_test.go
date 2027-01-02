@@ -147,7 +147,7 @@ func leak(ip string) seed { return post(ip, 0, 1) }
 
 func fdevice(ip, dev string) seed {
 	return func(m metricSeed) {
-		fput(m, sec(0), "waf", cwlogs.MetricFollowupWAFJA4, fmt.Sprintf("%s|%d|%s", ip, sec(0), dev), 1)
+		fput(m, sec(0), "waf", cwlogs.MetricWAFFollowupJA4, fmt.Sprintf("%s|%d|%s", ip, sec(0), dev), 1)
 	}
 }
 
@@ -173,7 +173,7 @@ func followStore(t testing.TB, seeds ...seed) *store.Dir {
 	if err := st.PutUserSources(context.Background(), rows, store.UserSourceOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	all := append([]seed{fprev(1), fparts("app", cwlogs.MetricFollowupParts, 8, 9, 10, 11, 12), fparts("waf", cwlogs.MetricFollowupWAFParts, 8, 9, 10, 11, 12)}, seeds...)
+	all := append([]seed{fprev(1), fparts("app", cwlogs.MetricFollowupParts, 8, 9, 10, 11, 12), fparts("waf", cwlogs.MetricWAFFollowupParts, 8, 9, 10, 11, 12)}, seeds...)
 	for _, s := range all {
 		s(metricSeed{st, t})
 	}
@@ -423,7 +423,7 @@ func TestLoginFollowupUnknown(t *testing.T) {
 		if err := st.PutUserSources(context.Background(), []store.UserSource{usRow("user:1", "as64999", "", sec(0)-3*86400, sec(0)-3*86400)}, store.UserSourceOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		for _, s := range append([]seed{fparts("app", cwlogs.MetricFollowupParts, 9, 10, 11), fparts("waf", cwlogs.MetricFollowupWAFParts, 9, 10, 11), flogin(followUser, newIP, 0), fprev(1)}, seeds...) {
+		for _, s := range append([]seed{fparts("app", cwlogs.MetricFollowupParts, 9, 10, 11), fparts("waf", cwlogs.MetricWAFFollowupParts, 9, 10, 11), flogin(followUser, newIP, 0), fprev(1)}, seeds...) {
 			s(metricSeed{st, t})
 		}
 		return st
@@ -557,7 +557,7 @@ func TestLoginFollowupHoldAndLearn(t *testing.T) {
 			for h := 8; h <= 12; h++ {
 				at := time.Date(2026, 10, d, h, 0, 0, 0, time.UTC).Unix()
 				fput(m, at, "app", cwlogs.MetricFollowupParts, strconv.FormatInt(at, 10), 60)
-				fput(m, at, "waf", cwlogs.MetricFollowupWAFParts, strconv.FormatInt(at, 10), 60)
+				fput(m, at, "waf", cwlogs.MetricWAFFollowupParts, strconv.FormatInt(at, 10), 60)
 			}
 		}
 	}
@@ -634,7 +634,7 @@ func TestLoginFollowupHoldAndLearn(t *testing.T) {
 	}
 
 	// 指摘にならないログインは、その時から覚える。known_after の前は、まだ初めて
-	st = followStore(t, flogin(followUser, newIP, 0), flogin(followUser, newIP, 6*3600), heavyOp("email_change", 6*3600+100), fparts("app", cwlogs.MetricFollowupParts, 13, 14, 15, 16, 17), fparts("waf", cwlogs.MetricFollowupWAFParts, 13, 14, 15, 16, 17))
+	st = followStore(t, flogin(followUser, newIP, 0), flogin(followUser, newIP, 6*3600), heavyOp("email_change", 6*3600+100), fparts("app", cwlogs.MetricFollowupParts, 13, 14, 15, 16, 17), fparts("waf", cwlogs.MetricWAFFollowupParts, 13, 14, 15, 16, 17))
 	obs, _, rows := followRun(t, c, st, dayWindow(22), noAllowlist(t))
 	if r, ok := orgRow(rows, newOrg); obs[followKey].Severity != Medium || !ok || r.CleanFrom != store.UserSourceHeld {
 		t.Fatalf("6 時間後のログイン: %v %+v", obs, rows)
@@ -721,7 +721,7 @@ func TestLoginFollowupTwin(t *testing.T) {
 func TestLoginFollowupNotes(t *testing.T) {
 	st := followStore(t, func(m metricSeed) {
 		m.put("2026-10-21", "app", cwlogs.MetricFollowupLoginsDropped, "", 12)
-		m.put("2026-10-21", "waf", cwlogs.MetricFollowupWAFDropped, "", 3)
+		m.put("2026-10-21", "waf", cwlogs.MetricWAFFollowupDropped, "", 3)
 		m.put("2026-10-19", "app", cwlogs.MetricFollowupLoginsDropped, "", 5)
 	})
 	_, notes, _ := followRun(t, followCheck(t), st, appWindow, noAllowlist(t))
@@ -761,7 +761,7 @@ func FuzzLoginFollowup(f *testing.F) {
 			{Metric: cwlogs.MetricFollowupLight, Key: op, Value: n}, {Metric: cwlogs.MetricFollowupFails, Key: fail, Value: fn},
 			{Metric: cwlogs.MetricFollowupPrev, Key: login, Value: fn}, {Metric: cwlogs.MetricFollowupParts, Key: fail, Value: n},
 			{Metric: cwlogs.MetricFollowupParts, Key: strconv.FormatInt(sec(0), 10), Value: 120}, {Metric: cwlogs.MetricFollowupTruncated, Key: op, Value: 1},
-			{Metric: cwlogs.MetricFollowupWAFJA4, Source: "waf", Key: login, Value: n}, {Metric: cwlogs.MetricFollowupWAFParts, Source: "waf", Key: fail, Value: fn},
+			{Metric: cwlogs.MetricWAFFollowupJA4, Source: "waf", Key: login, Value: n}, {Metric: cwlogs.MetricWAFFollowupParts, Source: "waf", Key: fail, Value: fn},
 		} {
 			m.Date, m.From = "2026-10-21", record.KindHTTPUserActivity
 			if m.Source == "" {

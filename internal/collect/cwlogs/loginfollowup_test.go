@@ -193,7 +193,7 @@ func TestFollowupWAFTruncation(t *testing.T) {
 			t.Errorf("今までに無い日の値が増えた: %s", k)
 		}
 	}
-	if got["2026-10-21|"+MetricWAFSignupTruncated+"|"] != 0 || got["2026-10-21|"+MetricFollowupWAFCut+"|"+strconv.FormatInt(day21(10, 0, 0).Unix(), 10)] != 1 {
+	if got["2026-10-21|"+MetricWAFSignupTruncated+"|"] != 0 || got["2026-10-21|"+MetricWAFFollowupCut+"|"+strconv.FormatInt(day21(10, 0, 0).Unix(), 10)] != 1 {
 		t.Fatalf("切れた印: %v", got)
 	}
 }
@@ -211,17 +211,17 @@ func TestEmitFollowupWAF(t *testing.T) {
 	noJA4 := lwRow("2026-10-21 10:06:00.000", "198.51.100.7", "POST", "ALLOW", loginPostColumn, "", 1)
 	noJA4["ja4"] = "not-a-ja4"
 	m := putWAFParts(t, c, append(rows, noJA4))
-	key := "2026-10-21|" + MetricFollowupWAFJA4 + "|198.51.100.7|" + strconv.FormatInt(day21(10, 0, 0).Unix(), 10) + "|" + DeviceKey(swJA4Tool)
+	key := "2026-10-21|" + MetricWAFFollowupJA4 + "|198.51.100.7|" + strconv.FormatInt(day21(10, 0, 0).Unix(), 10) + "|" + DeviceKey(swJA4Tool)
 	n := 0
 	for k := range m {
-		if strings.Contains(k, "|"+MetricFollowupWAFJA4+"|") {
+		if strings.Contains(k, "|"+MetricWAFFollowupJA4+"|") {
 			n++
 		}
 		if strings.Contains(k, "|followup_") && strings.Contains(k, swJA4Tool) {
 			t.Errorf("JA4 そのものを残した: %s", k)
 		}
 	}
-	if n != 1 || m[key] != 2 || m["2026-10-21|"+MetricFollowupWAFParts+"|"+strconv.FormatInt(day21(10, 0, 0).Unix(), 10)] != 60 {
+	if n != 1 || m[key] != 2 || m["2026-10-21|"+MetricWAFFollowupParts+"|"+strconv.FormatInt(day21(10, 0, 0).Unix(), 10)] != 60 {
 		t.Fatalf("%d 個: %v", n, m)
 	}
 	if len(DeviceKey(swJA4Tool)) != 16 || DeviceKey(swJA4Tool) == DeviceKey(swJA4Tool+"x") {
@@ -231,11 +231,11 @@ func TestEmitFollowupWAF(t *testing.T) {
 	c.LoginFollowup = followupCfg(config.MarkLeaked)
 	m = putWAFParts(t, c, rows)
 	for k := range m {
-		if strings.Contains(k, "|"+MetricFollowupWAFJA4+"|") {
+		if strings.Contains(k, "|"+MetricWAFFollowupJA4+"|") {
 			t.Fatalf("new_device を書かずに残した: %s", k)
 		}
 	}
-	if m["2026-10-21|"+MetricFollowupWAFParts+"|"+strconv.FormatInt(day21(10, 0, 0).Unix(), 10)] != 60 {
+	if m["2026-10-21|"+MetricWAFFollowupParts+"|"+strconv.FormatInt(day21(10, 0, 0).Unix(), 10)] != 60 {
 		t.Fatalf("読んだ部品が無い: %v", m)
 	}
 	// login_followup を書かない設定には何も足さない
@@ -445,7 +445,7 @@ func FuzzFollowupRows(f *testing.F) {
 		waf[1]["ja4"] = ja4
 		for day, m := range followupWAFDays(waf) {
 			for k, v := range m {
-				if err := sink.Emit(t.Context(), record.Metric{Date: day, Metric: MetricFollowupWAFJA4, Key: k, Value: v}); err != nil {
+				if err := sink.Emit(t.Context(), record.Metric{Date: day, Metric: MetricWAFFollowupJA4, Key: k, Value: v}); err != nil {
 					t.Fatal(err)
 				}
 			}
