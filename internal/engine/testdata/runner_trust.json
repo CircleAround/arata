@@ -1,0 +1,80 @@
+{
+  "environment": {
+    "Statement": [
+      {
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:ref": "refs/heads/main",
+            "token.actions.githubusercontent.com:sub": "repo:example-org@1234567/security-audit@7654321:environment:audit"
+          }
+        },
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "\u003cGitHubOIDCProvider\u003e"
+        }
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "environment + branch": {
+    "Statement": [
+      {
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:job_workflow_ref": "example-org/security-audit/.github/workflows/arata-audit.yml@refs/heads/main",
+            "token.actions.githubusercontent.com:ref": "refs/heads/release/1.x",
+            "token.actions.githubusercontent.com:sub": "repo:example-org@1234567/security-audit@7654321:environment:audit"
+          }
+        },
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+        }
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "environment + provider": {
+    "Statement": [
+      {
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:ref": "refs/heads/main",
+            "token.actions.githubusercontent.com:sub": "repo:example-org@1234567/security-audit@7654321:environment:audit"
+          }
+        },
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+        }
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "environment + workflow": {
+    "Statement": [
+      {
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:job_workflow_ref": "example-org/security-audit/.github/workflows/arata-audit.yml@refs/heads/main",
+            "token.actions.githubusercontent.com:ref": "refs/heads/main",
+            "token.actions.githubusercontent.com:sub": "repo:example-org@1234567/security-audit@7654321:environment:audit"
+          }
+        },
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "\u003cGitHubOIDCProvider\u003e"
+        }
+      }
+    ],
+    "Version": "2012-10-17"
+  }
+}
