@@ -106,10 +106,15 @@ func (c *Config) checkSources() []CheckSources {
 	if ch.WAFCollateral.Enabled() {
 		collateral.ids, collateral.auto = c.HourlyWAFSources(), true
 	}
+	expect := entry{check: "waf_rule_expect"}
+	if slices.ContainsFunc(ch.WAFRuleExpect.Rules, func(r WAFRuleExpectRule) bool { return len(r.MayStop.Entries) > 0 }) ||
+		slices.ContainsFunc(ch.WAFRuleExpect.MustStop, func(r WAFRuleExpectMustRow) bool { return len(r.Match.Entries) > 0 }) {
+		expect.ids, expect.auto = c.HourlyWAFSources(), true
+	}
 	out := []CheckSources{}
 	for _, e := range []entry{abuse, {"endpoint_denied_spike", ch.EndpointDeniedSpike.Sources, false}, {"endpoint_error_spike", errorSpike, false},
 		{"write_repeat", ch.WriteRepeat.Sources, false}, {"long_activity", ch.LongActivity.Sources, false}, {"login_followup", ch.LoginFollowup.Sources, false}, {"payment_probe", ch.PaymentProbe.Sources, false}, {"action_surge", ch.ActionSurge.Sources, false}, {"new_account_activity", ch.NewAccountActivity.Sources, false}, {"signup_burst", signup, false},
-		{"signup_waf", ch.SignupWAF.Sources, false}, login, loginWAF, collateral, {"user_inactive_access", ch.UserInactiveAccess.Sources, false}, watch, queryIDs} {
+		{"signup_waf", ch.SignupWAF.Sources, false}, login, loginWAF, collateral, expect, {"user_inactive_access", ch.UserInactiveAccess.Sources, false}, watch, queryIDs} {
 		if len(e.ids) == 0 {
 			continue
 		}

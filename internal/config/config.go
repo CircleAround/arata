@@ -603,6 +603,9 @@ func (c *Config) Validate() error {
 	if err := c.validateWAFRuleShift(c.Checks.WAFRuleShift); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
+	if err := c.validateWAFRuleExpect(c.Checks.WAFRuleExpect); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
 	if err := c.validateWAFCollateral(c.Checks.WAFCollateral); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
