@@ -18,6 +18,13 @@ const (
 	maxActions     = 5  // ステートメント 1 つあたりに残す action の数
 )
 
+// detailSources は、要求の内容が空なら印を残すサービス (defense_evasion / public_exposure が、必ず送られる値を読む。ADR 0182)。
+var detailSources = map[string]bool{
+	"cloudtrail.amazonaws.com": true, "guardduty.amazonaws.com": true, "access-analyzer.amazonaws.com": true, "logs.amazonaws.com": true,
+	"ec2.amazonaws.com": true, "config.amazonaws.com": true, "securityhub.amazonaws.com": true, "wafv2.amazonaws.com": true,
+	"s3.amazonaws.com": true, "rds.amazonaws.com": true, "lambda.amazonaws.com": true,
+}
+
 func extractDetail(source, name string, rp map[string]any, d map[string]any) {
 	if rp == nil {
 		return

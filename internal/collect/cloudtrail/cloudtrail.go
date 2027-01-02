@@ -433,6 +433,10 @@ func normalizeRaw(source string, r rawEvent, id string, t *time.Time) (record.Tr
 		}
 	}
 	extractDetail(r.EventSource, r.EventName, r.RequestParameters, e.Data)
+	// 決定 (ADR 0182): 成功したのに要求の内容が空の記録に印を付ける (100 KB を超えると CloudTrail が落とす)。鍵の形の違いと見分けるため
+	if r.ErrorCode == "" && len(r.RequestParameters) == 0 && detailSources[r.EventSource] {
+		e.Data[record.RequestEmptyKey] = true
+	}
 	trustDetail(r.EventSource, r.EventName, r.RequestParameters, e.Data)
 	if v, ok := r.AdditionalEventData["MFAUsed"].(string); ok {
 		e.Data["mfa"] = v

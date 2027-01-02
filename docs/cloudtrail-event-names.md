@@ -162,6 +162,7 @@ UpdateWebACL             requestParameters: { defaultAction, id, lockToken, name
 
 `internal/collect/cloudtrail/detail.go` が requestParameters から読む鍵を、AWS の文書の記録例と突き合わせた結果 (2027-01-02)。**API の綴りから記録の綴りは決められない**
 (多くのサービスは頭が小文字になるが、Security Hub は大文字のまま記録される)。鍵を足す時は、記録例か実物で確かめて、この表にも足す。
+必ず送られる値を読めなかった時は、報告の注記に出る (ADR 0182)。任意の鍵の間違いは出ない。
 
 - 一致: その操作の記録例か、実物の記録で、読む鍵を確かめた
 - 同じ形: 同じサービスのほかの操作の記録例と、頭の大文字・小文字がそろう。その操作の記録例は見つかっていない

@@ -85,9 +85,9 @@ func (c DefenseEvasion) Evaluate(ctx context.Context, q store.Query, w collect.W
 	return obs, err
 }
 
-// EvaluateWithNotes は、操作ごとの判定に、WAF の中身の変更 (ADR 0180) を足す。注記は WAF の変更の物だけ。
+// EvaluateWithNotes は、操作ごとの判定に、WAF の中身の変更 (ADR 0180) を足す。注記は、必ず送られる値を読めなかった記録 (ADR 0182) と、WAF の変更の物。
 func (c DefenseEvasion) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
-	obs, err := c.evaluateAPIs(ctx, q, w, al)
+	obs, unread, err := c.evaluateAPIs(ctx, q, w, al)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -95,17 +95,17 @@ func (c DefenseEvasion) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 	if err != nil {
 		return nil, nil, err
 	}
-	return sortedObs(obsMap(append(obs, waf...))), notes, nil
+	return sortedObs(obsMap(append(obs, waf...))), append(unread, notes...), nil
 }
 
-func (c DefenseEvasion) evaluateAPIs(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
+func (c DefenseEvasion) evaluateAPIs(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
 	evs, err := windowEvents(ctx, q, w, store.EventFilter{EventSources: apiSources(defenseEvasionAPIs), WriteOnly: true})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	trailBuckets, err := c.trailBuckets(ctx, q, w)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	audit := map[string]bool{}
 	for _, g := range c.AuditLogGroups {
@@ -114,6 +114,7 @@ func (c DefenseEvasion) evaluateAPIs(ctx context.Context, q store.Query, w colle
 	aggs := map[string]*eventAgg{}
 	worst := map[string]*worstJudgement{}
 	tr := &originTracer{}
+	unread := &unreadDetail{}
 	for _, e := range evs {
 		if e.ErrorCode != "" {
 			continue
@@ -122,6 +123,7 @@ func (c DefenseEvasion) evaluateAPIs(ctx context.Context, q store.Query, w colle
 		if !ok {
 			continue
 		}
+		unread.add(api, e)
 		j := c.judge(api, e, audit, trailBuckets)
 		if j.sev == "" {
 			continue
@@ -149,7 +151,7 @@ func (c DefenseEvasion) evaluateAPIs(ctx context.Context, q store.Query, w colle
 	}
 	// 決定 (ADR 0081): OIDC で入ったセッションから先の操作に、1 段目の手がかりを付ける (判定には使わない)
 	if err := tr.load(ctx, q); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	obs := map[string]Observation{}
 	for k, a := range aggs {
@@ -171,7 +173,7 @@ func (c DefenseEvasion) evaluateAPIs(ctx context.Context, q store.Query, w colle
 		obs[k] = Observation{Check: c.Name(), Key: k, Severity: top.sev, Summary: summary, Data: a.data(),
 			Fingerprint: fingerprint(top.sev, a.ips, target, top.reason)}
 	}
-	return sortedObs(obs), nil
+	return sortedObs(obs), unread.notes(c.Name()), nil
 }
 
 type judgement struct {
