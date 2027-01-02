@@ -319,6 +319,18 @@
           "items": {
             "$ref": "#/$defs/ResetCount"
           }
+        },
+        "hours_suspect": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HourSuspect"
+          }
+        },
+        "hours_unjudged": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HourUnjudged"
+          }
         }
       },
       "required": [
@@ -548,6 +560,56 @@
         "match_rate",
         "expected",
         "bytes_scanned"
+      ]
+    },
+    "HourSuspect": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "hour": {
+          "type": "string"
+        },
+        "minutes": {
+          "type": "integer"
+        },
+        "ratio": {
+          "type": "number"
+        },
+        "basis": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "hour",
+        "minutes",
+        "ratio",
+        "basis"
+      ]
+    },
+    "HourUnjudged": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "hour": {
+          "type": "string"
+        },
+        "minutes": {
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "hour",
+        "minutes",
+        "reason"
       ]
     },
     "IPOrgsSource": {

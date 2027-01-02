@@ -126,6 +126,9 @@ func goldenMetrics(t *testing.T, name string, skip ...string) map[string]float64
 // wafHourOnly は時の単位で読むソースだけが作る値 (日の頭から読む同値のゴールデンには無い。ADR 0141。wafrulehours_test.go が確かめる)。
 var wafHourOnly = []string{MetricWAFRuleHour, MetricWAFRuleHoursRead}
 
+// hourOnly は、時の単位で読むソースだけが作る、読み終えた時ごとの行の数と切れた印 (ADR 0162。hourgap_test.go が確かめる)。
+var hourOnly = []string{MetricHourLines, MetricHourLinesTruncated}
+
 func skipMetric(key string, skip []string) bool {
 	parts := strings.SplitN(key, "|", 3)
 	return len(parts) < 2 || strIn(parts[1], skip)
@@ -200,7 +203,7 @@ func TestHTTPHourlyEquivalence(t *testing.T) {
 	c.Sleep = func(context.Context, time.Duration) error { return nil }
 	c.Parts = &memParts{}
 	got, sink := runHourly(t, c, now.Add(-24*time.Hour), []time.Time{now.Add(-28*time.Hour + 5*time.Minute), now.Add(-5*time.Hour + 35*time.Minute), now.Add(5 * time.Minute)})
-	if want := goldenMetrics(t, "equiv_http.golden"); !reflect.DeepEqual(got, want) {
+	if want := goldenMetrics(t, "equiv_http.golden"); !reflect.DeepEqual(dropMetrics(got, hourOnly...), want) {
 		t.Fatalf("hourly HTTP metrics differ from the daily golden:\n got %v\nwant %v", got, want)
 	}
 	// 時ごとの sign-in の失敗の和 (sign_in_failures_hourly)。日の和は sign_in_failures の日の和と同じ

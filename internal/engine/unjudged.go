@@ -198,3 +198,33 @@ func (e *Engine) warnVolumeUnjudged(profileName string, rows []report.SourceUnju
 	}
 	e.log.Warn("source_volume_drop cannot judge some sources: they have no daily line count and their IncomingLogEvents could not be read", attrs...)
 }
+
+// HourGapNote は、source_hour_gap (ADR 0162) の設定について config check が知らせる 1 行。Source は、ソース 1 つの話のときだけ。
+type HourGapNote struct {
+	Source  string
+	Message string
+}
+
+// HourGapNotes は、source_hour_gap がどれかのプロファイルで動く設定で、利用者が知っておく事を返す (設定だけで決まり、AWS にもストアにも繋がない):
+//   - sources: all が外したソース (部品ごとの数が残らないので判定できない。日の単位は source_volume_drop)
+//   - 見るソースが 1 つだけ (比べるソースが無いので、続く減りは high にならない。止まった時だけ high)
+func HourGapNotes(cfg *config.Config, reg *checks.Registry) []HourGapNote {
+	if len(cfg.Checks.SourceHourGap.Sources) == 0 {
+		return nil
+	}
+	runs := false
+	for _, prof := range cfg.Profiles {
+		runs = runs || slices.Contains(prof.ExpandChecks(reg.Defaults()), "source_hour_gap")
+	}
+	if !runs {
+		return nil
+	}
+	var out []HourGapNote
+	for _, id := range cfg.HourGapNoMaterial() {
+		out = append(out, HourGapNote{Source: id, Message: fmt.Sprintf("source_hour_gap does not judge %s (sources: all leaves it out: it is read once a day, so no per-hour counts remain; source_volume_drop judges its daily volume)", id)})
+	}
+	if s := cfg.Checks.SourceHourGap.Sources; len(s) == 1 {
+		out = append(out, HourGapNote{Source: s[0], Message: fmt.Sprintf("source_hour_gap watches one source (%s): with no other source to compare, a continuing drop stays medium (only a stop of 60 minutes is high)", s[0])})
+	}
+	return out
+}

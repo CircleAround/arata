@@ -27,6 +27,7 @@ profile daily (window 24h, max_catchup 7d)
   signin_session           daily    event  default-daily
   signup_burst             hourly   event  explicit
   signup_waf_risk          hourly   event  explicit
+  source_hour_gap          hourly   event  explicit
   source_volume_drop       daily    state  default-daily
   trap_hit                 hourly   event  explicit
   unknown_assume_role      hourly   event  explicit
@@ -310,6 +311,15 @@ profile daily (window 24h, max_catchup 7d)
   source_volume_drop.stop_ratio                        既定値   0.05
   source_volume_drop.min_lines                         既定値   1000
   source_volume_drop.rise_ratio                        既定値   0
+  source_hour_gap.sources                              既定値   []
+  source_hour_gap.baseline_days                        既定値   14
+  source_hour_gap.weekday_weeks                        既定値   4
+  source_hour_gap.min_weekday_points                   既定値   2
+  source_hour_gap.min_baseline_days                    既定値   7
+  source_hour_gap.drop_ratio                           既定値   0.3
+  source_hour_gap.stop_ratio                           既定値   0.05
+  source_hour_gap.min_lines                            既定値   200
+  source_hour_gap.high_after                           既定値   2h
 
 profile hourly (window 1h, max_catchup 7d, min_severity high)
   CHECK                CADENCE  MODE   VIA

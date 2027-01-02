@@ -246,3 +246,7 @@ write_repeat_ip_hours_read
 write_repeat_ip_dropped
 long_activity_ip_hours_read
 long_activity_ip_dropped
+activity_part_requests
+activity_part_truncated
+hour_lines
+hour_lines_truncated

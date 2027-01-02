@@ -563,6 +563,10 @@ func (c *Collector) collectActivity(ctx context.Context, w collect.Window, sink 
 	if err := c.emitActivity(ctx, from, to, sink); err != nil {
 		return err
 	}
+	// 部品ごとの要求の数 (ADR 0162 の 2 節)
+	if err := c.emitActivityParts(ctx, from, to, sink); err != nil {
+		return err
+	}
 	return c.markUserIPs(ctx, from, to, sink)
 }
 

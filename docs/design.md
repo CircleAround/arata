@@ -125,6 +125,12 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
   `lines_total` が残らないので、「完全に止まった日」と「収集していない日」を見分けるため。日の頭から読むソースは、その run の読んだ範囲 (終わりは今 − `ingest_delay`)
   が覆った時の数。時の単位で読むソース (ADR 0065) は、その日の部分のある時の数。`FORMAT_MISMATCH` で止めた日は出さない。読み終えた日は `lines_hours` が 24 の日で、
   そのとき `lines_total` が無ければ 0 行 (source_volume_drop が読む)。ADR 0090 の「収集した日」は変えない
+- 決定 (ADR 0162): 読んだ部品ごとの数も日の値に残す (`source_hour_gap` の材料。このための問い合わせは足さず、今ある部品の行から作る)。
+  時の単位で読むソース (`collect: hourly`) は、1 本目のクエリの 1 時間の部品ごとに `hour_lines` (key = `<時 00〜23>`。その時のログの行の数。行が無ければ 0。
+  wafv2 は同じ意味の `waf_rule_hours_read` があるので出さない)。行の上限で切れた部品は数を書かず、`hour_lines_truncated` (key = `<時>`。値 1。wafv2 も)。
+  利用者の動きのクエリ (A) の部品 (1 時間か 15 分) ごとに `activity_part_requests` (key = `<HH:MM>|<部品の分 60 か 15>`。利用者の番号のある行の要求の数の和。
+  番号の無い行を数えないのは、その行の有無が設定 (送り元の単位など) で変わるため)。切れた部品は `activity_part_truncated` (同じ key。値 1)。
+  どれも key に利用者も IP も無い。**部品は 1 度読むと読み直さない**ので、読んだ後に届いた行はこの数に入らない (欠けの指摘は、遅れて届いても消えない)
 - 決定 (ADR 0136): 日の行の数が残らないソース (窓が 24h 以下のどのプロファイルも形式を読まない。ADR 0135) は、`source_volume_drop` の走る run が、
   評価の前に CloudWatch の指標 `AWS/Logs` の `IncomingLogEvents` (ロググループに届いた行の数。1 日の Sum) を日の値 `incoming_events` (key なし) に書く。
   読むのは読み終えた日 (日の終わりから 3 時間後) だけ。点の無い日は、ロググループがその日の頭より前に作られたと確かめた日だけ 0。権限 (`cloudwatch:GetMetricData`) が無い・
@@ -2067,6 +2073,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | posture (決定: posture_* ではなく 1 チェックで項目ごとに finding) | weekly | posture_item | CloudTrail 有効・検証 ON、GuardDuty 有効、ルート MFA、S3 Public Access Block、パスワードポリシー、インターネット向けの ALB の WebACL | high (検証・パスワードポリシー・ALB の WebACL は medium) |
 | waf_review | weekly | waf_config (+ 保存済みの waf_action の日次集計) | WAF の修正提案の候補を report.json の `proposals` に (finding ではない)。決定: ADR 0023 | 正規の画面での多数の IP の BLOCK だけ low |
 | log_hygiene | weekly | log_hygiene (設定に書いた cloudwatch-logs のソース) | ログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。決定: ADR 0050・0114 | 秘密の値は high、署名付き URL と送信項目と URL のクエリの項目は medium、debug は low |
+| source_hour_gap | hourly | (ログを引かない。ほかのチェックや取得の回が読んだ部品から作った日の値 `waf_rule_hours_read`・`hour_lines`・`hour_lines_truncated`・`activity_part_requests`・`activity_part_truncated` を読む。設定の `sources` に書いた cloudwatch-logs のソース。`all` は、部品ごとの数の残りうるソース (`collect: hourly` か形式が `request_lines`) を全部) | 部品 (1 時間か 15 分) の数が、同じ時刻・同じ長さの部品の、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 30% 以下 (欠けた) か 5% 以下 (止まった)。欠けた部品の一続き (間の「分からない」は 12 時間まで) が合わせて 60 分以上で指摘。読んでいない・切れた・平常が 7 日に満たない・平常が `min_lines` 未満の部品は判定しない。欠けた部品は、重大度の下限に関係なく `coverage.hours_suspect` に、切れた部品は `coverage.hours_unjudged` に出す (判定は止めない)。決定: ADR 0162 | 止まった部品が 60 分以上か、ほかのソースが同じ時刻に欠けていなかった分が `high_after` (2h) 以上で high、ほかは medium |
 | source_volume_drop | daily | (ログを引かない。ほかのチェックの収集が残した `lines_total`・`lines_hours` を読む。設定の `sources` に書いた cloudwatch-logs のソース。`all` で全部。窓が 24h 以下のプロファイルが形式を読まないソースは CloudWatch の `IncomingLogEvents` (`incoming_events`) で見る。読めなければ `VOLUME_UNJUDGED`。ADR 0135・0136) | 読み終えた日の行の数が、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 5% 以下 (止まった) か 30% 以下 (大きく減った)。state 型で Key はソースの ID。判定できない日は開いている finding を保つ (ADR 0109)。`rise_ratio` を書けば、大きいほうの平常帯の倍率以上で急増 (Key は `rise:<ソース>`)。止まったには似た名前の新しいロググループ (`successor_candidates`) を添える (ADR 0138) | high (止まった) / medium |
 | allowlist_stale | quarterly (report) | principals | 90 日未観測の approved 主体 | info |
 
@@ -2118,6 +2125,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | user_watch | event | `<kind>:<id>\|<日>\|<requests・writes・foreign・action:<種類>>`、`*\|<日>\|total:<種類>` | 重大度だけ (数は入れない) | 材料は 2-12 の時の値。証拠は知らせた時 (`hours`) と国外の国 (`countries`)。`by_hour` に要求・書き込み・国ごとの送り元の数、操作の数 (`count`・`shared_source`・`other_users`)。送り元の値は出さない (ADR 0146) |
 | write_repeat | event | `one_subject\|<ソース>\|<利用者>\|<日>\|<口>`、`many_subjects\|<ソース>\|<日>\|<口>` | 重大度だけ (数は入れない) | 材料は 2-12 の時の値。証拠は知らせた時 (`hours`) と理由 (`reasons`)。`by_hour` に件数・異なる実パスの数・その比・ステータスの内訳、`baseline` に平常帯 (使っていなければ `none`)。同じ日の後の時で重大度が上がりうる (medium・low は ack できる)。利用者の単位では送り元の値は出さない (ADR 0151)。送り元の単位 (`subjects` の `ip`) の Key は `one_subject\|<ソース>\|ip:<送り元>\|<日>\|<口>`・`many_subjects\|<ソース>\|ip\|<日>\|<口>` で、data に `subject: ip` と `ip` を出し `user` は出さない (ADR 0154) |
 | long_activity | event | `<ソース>\|<利用者>\|<連続の始まりの時 (UTC。2006-01-02T15)>` | 重大度だけ | 材料は 2-12 の時の値。続きが伸びても Key は同じ。証拠は連続の終わり (`through`) で、片付けの後に伸びれば出直す。`by_hour` に時ごとの書き込みの数 (最後の 48 時間)。始まりは 31 日前までさかのぼり、超える連続は切って `start_truncated` (Key は日ごとに変わる)。利用者の単位では送り元の値は出さない (ADR 0152)。送り元の単位の Key は `<ソース>\|ip:<送り元>\|<連続の始まりの時>` で、さかのぼるのは 7 日まで (ADR 0154) |
+| source_hour_gap | event | `<ソース>\|<欠けの始まり (UTC。2006-01-02T15:04Z)>` | 重大度・最後の欠けた部品・部品の数 | 材料は上の部品ごとの数。続く欠けは Key が同じまま伸び、未対応の間は知らせずに data を置き換える。証拠は欠けた時 (`hours`)。始まりは評価する日の 7 日前の頭まで遡り、超えたら `start_truncated`。`by_part` は新しい側から 96 個 |
 | waf_label_spike | event | `<ラベル>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_label_hour`。証拠は超えた時 (`hours`)。ACFP のラベルで同じ日に signup_burst があれば `with_signup_burst` |
 | waf_rule_shift | event | `<ルール>\|<日>\|<rise か drop>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_rule_hour` と `waf_rule_hours_read`。証拠は超えた時 (`hours`)。`by_hour` に数・中央値・しきい値・action ごとの数・その時の行の数 |
 | waf_collateral | event | `<endpoint・label・session>\|<名前>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_collateral_*` と `waf_label_action_hour` (`exclude_rules` を書けば `waf_label_rule_hour`)。証拠は鳴らした時 (`hours`)。`by_hour` に止めた・出した・解いた・解けなかった数と終了ルール。送り元の値は出さない。session は `estimated: true` |

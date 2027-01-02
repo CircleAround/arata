@@ -293,7 +293,7 @@ func TestCheckParamsAndUnusedChecks(t *testing.T) {
 			warned = m
 		}
 	}
-	if warned == nil || warned["level"] != "WARN" || fmt.Sprint(warned["checks"]) != "[root_usage ecs_exec unknown_assume_role oidc_assume_role credential_hygiene guardduty_findings posture access_analyzer waf_review log_hygiene signup_burst endpoint_denied_spike endpoint_error_spike dest_fanout user_inactive_access user_multi_source client_mismatch trap_hit account_suspension waf_label_spike waf_rule_shift waf_collateral signup_waf_risk login_waf_risk user_watch write_repeat long_activity]" {
+	if warned == nil || warned["level"] != "WARN" || fmt.Sprint(warned["checks"]) != "[root_usage ecs_exec unknown_assume_role oidc_assume_role credential_hygiene guardduty_findings posture access_analyzer waf_review log_hygiene signup_burst endpoint_denied_spike endpoint_error_spike dest_fanout user_inactive_access user_multi_source client_mismatch trap_hit account_suspension waf_label_spike waf_rule_shift waf_collateral signup_waf_risk login_waf_risk user_watch write_repeat long_activity source_hour_gap]" {
 		t.Fatalf("CHECK_UNUSED: %v", warned)
 	}
 	if code := c.run("evaluate", "--config", c.cfg, "--profile", "daily"); code != 0 || !strings.Contains(strings.Join(c.codes(), ","), "CHECK_UNUSED") {

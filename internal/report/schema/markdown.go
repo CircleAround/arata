@@ -147,6 +147,19 @@ func (r *Report) Markdown() string {
 			fmt.Fprintf(&b, "  - %s: %s: %s\n", u.Check, u.Source, u.Reason)
 		}
 	}
+	// 欠けた部品・判定できなかった部品 (ADR 0162)。その時間は、ほかのチェックの 0 件が無事を意味しない
+	if len(r.Coverage.HoursSuspect) > 0 {
+		b.WriteString("- ログが欠けた可能性のある時間 (UTC。読んだ数が平常より大きく少ない。その時間は見えていない可能性がある):\n")
+		for _, h := range r.Coverage.HoursSuspect {
+			fmt.Fprintf(&b, "  - %s: %s から %d 分 (平常の %.0f%%。%s)\n", h.Source, h.Hour, h.Minutes, h.Ratio*100, h.Basis)
+		}
+	}
+	if len(r.Coverage.HoursUnjudged) > 0 {
+		b.WriteString("- 欠けたかを判定できなかった時間 (UTC):\n")
+		for _, h := range r.Coverage.HoursUnjudged {
+			fmt.Fprintf(&b, "  - %s: %s から %d 分 (%s)\n", h.Source, h.Hour, h.Minutes, h.Reason)
+		}
+	}
 	if len(r.Coverage.TruncatedDays) > 0 {
 		b.WriteString("- 行の上限に当たった日 (UTC。そのクエリから作る値は下限):\n")
 		for _, d := range r.Coverage.TruncatedDays {

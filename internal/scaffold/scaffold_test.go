@@ -112,6 +112,7 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	want.EndpointDeniedSpike.Statuses = []int{400, 401, 403, 422}                                                     // ADR 0112 の 7 節
 	want.DestFanout.StrongIPReasons, want.DestFanout.Anonymous = []string{"waf_block", "probe"}, true                 // ADR 0117 の 6 節
 	want.SourceVolumeDrop.Sources = config.VolumeSources{config.VolumeSourcesAll}                                     // ADR 0135 の 1 節
+	want.SourceHourGap.Sources = config.VolumeSources{config.VolumeSourcesAll}                                        // ADR 0162
 	want.LoginWAFRisk.AccountUpdateSeverity = "medium"                                                                // ADR 0140
 	want.UserWatch.Severity, want.UserWatch.ForeignSeverity = "high", "high"                                          // ADR 0144
 	want.SourceVolumeDrop.RiseRatio = 5                                                                               // ADR 0138
@@ -212,8 +213,9 @@ checks:
 		"unused_check user_watch |hourly, fast, daily",
 		"unused_check write_repeat |hourly, fast, daily",
 		"unused_check long_activity |hourly, fast, daily",
-		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch, write_repeat, long_activity",
-		"missing_profile profiles.fast |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch, write_repeat, long_activity",
+		"unused_check source_hour_gap |hourly, fast, daily",
+		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch, write_repeat, long_activity, source_hour_gap",
+		"missing_profile profiles.fast |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch, write_repeat, long_activity, source_hour_gap",
 		"missing_profile profiles.weekly |credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene",
 		"param_changed checks.login_bruteforce.min_count 30|20",
 		// 節のあるチェックで、書いていないパラメータ (missing_param)。節の無いチェック (secret_access など) は出さない
