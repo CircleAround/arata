@@ -32,6 +32,10 @@ type UserMultiSource struct {
 	HighHosting bool `yaml:"high_hosting" unset:"ホスティングの事業者を見ない" template:"true" desc:"high_wide 以上で、ホスティング (VPS・レンタルサーバー) の事業者の IP を 1 つでも含めば high に残す (arata に埋め込んだ AS 番号の一覧。high_countries・high_orgs と一緒のときだけ書ける)。消せば見ない"`
 	// OriginMaxAge は、組織と国の表 (ip_orgs) の月の 1 日と、ip_ranges の Tor の一覧を取った日からの期限。過ぎたら絞らない (今までの判定に戻す)
 	OriginMaxAge string `yaml:"origin_max_age" default:"@originMaxAgeDefault" pattern:"@duration" desc:"組織と国の表の月の 1 日 (と Tor の一覧を取った日) からの期限。過ぎたら絞らず、今までの判定 (high) に戻す。31d〜92d"`
+	// BenignUse は、正規の一括の作業の書き込みの口 (ADR 0186)。印が N だけ・重なりが会社の数だけの critical を、書き込みがこの口だけのときに high に下げる。
+	BenignUse []UseRow `yaml:"benign_writes" unset:"下げない" maxItems:"@MaxSimpleRows" desc:"正規の一括の作業の書き込みの口 (endpoints: か endpoint_groups: の名前。例 [schedule_create])。印が N だけで、重なりが会社の数だけの critical を、その日の通った書き込みがこの口だけのときに high に下げる。会話・決済など、乗っ取った人が使う口は書かない。sources は 1 つだけで、write_repeat・user_inactive_access.after_reset・high_hosting が要る。パスはふつうの語と :id だけ"`
+	// BenignWrites は BenignUse を、当てる口に開いた内部の形。
+	BenignWrites []BenignWrite `yaml:"-"`
 }
 
 // OriginEnabled は、組織と国で high を絞る判定を使うか (ADR 0129)。

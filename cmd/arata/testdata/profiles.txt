@@ -235,6 +235,7 @@ profile daily (window 24h, max_catchup 7d)
   user_multi_source.high_orgs                          既定値   0
   user_multi_source.high_hosting                       既定値   false
   user_multi_source.origin_max_age                     既定値   62d
+  user_multi_source.benign_writes                      既定値   []
   trap_hit.sources                                     既定値   []
   trap_hit.names                                       既定値   []
   trap_hit.waf_paths                                   既定値   []

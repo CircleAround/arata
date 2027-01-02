@@ -477,6 +477,10 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 			best[od][user] = best[od][user].Add(pick, ok && MultiNewID(created, st, newWithin))
 		}
 	}
+	writes, err := c.multiWriteParts(ctx, from, to, crit)
+	if err != nil {
+		return err
+	}
 	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
 		_, hours, err := c.Parts.Parts(ctx, c.src.ID, ActivityPartsQuery, d, d.AddDate(0, 0, 1))
 		if err != nil {
@@ -548,6 +552,9 @@ func (c *Collector) emitMulti(ctx context.Context, from, to time.Time, ms *multi
 		}
 		for _, user := range users {
 			if err := c.emitMultiUser(day, d, user, bd[user], wins[d][user], crit[d][user], g, ms, act[day], in, inactive, emit); err != nil {
+				return err
+			}
+			if err := c.emitMultiWrites(d, user, crit[d][user], writes, emit); err != nil {
 				return err
 			}
 		}

@@ -7232,6 +7232,25 @@
               "$ref": "#/$defs/unset_text"
             }
           ]
+        },
+        "benign_writes": {
+          "description": "正規の一括の作業の書き込みの口 (endpoints: か endpoint_groups: の名前。例 [schedule_create])。印が N だけで、重なりが会社の数だけの critical を、その日の通った書き込みがこの口だけのときに high に下げる。会話・決済など、乗っ取った人が使う口は書かない。sources は 1 つだけで、write_repeat・user_inactive_access.after_reset・high_hosting が要る。パスはふつうの語と :id だけ",
+          "x-arata-unset": "下げない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
+          },
+          "maxItems": 20
         }
       },
       "additionalProperties": false

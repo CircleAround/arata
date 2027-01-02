@@ -83,6 +83,7 @@ multi_source_marks
 multi_source_no_signup
 multi_source_states
 multi_source_wide
+multi_source_writes
 page_harvest_after
 page_harvest_at
 page_harvest_bots

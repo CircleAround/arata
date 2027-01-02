@@ -85,6 +85,7 @@ type multiUser struct {
 	requests, pass map[string]float64
 	marks          map[string]float64
 	states         map[string]bool
+	writes         map[string]float64 // benign_writes の材料 (cwlogs.MultiWrites…。書いたときだけ。ADR 0186)
 }
 
 func (c UserMultiSource) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
@@ -105,7 +106,7 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 	noSignup := map[string]bool{}
 	truncated := map[string]bool{} // <ソース>|<日> (A が行の上限に当たった)
 	for _, name := range []string{cwlogs.MetricMultiNoSignup, cwlogs.MetricMultiWide, cwlogs.MetricMultiDetail, cwlogs.MetricMultiIPs, cwlogs.MetricMultiIPRequests, cwlogs.MetricMultiIPPassed,
-		cwlogs.MetricMultiMarks, cwlogs.MetricMultiStates, cwlogs.MetricMultiDropped, cwlogs.MetricActivityTruncated} {
+		cwlogs.MetricMultiMarks, cwlogs.MetricMultiWrites, cwlogs.MetricMultiStates, cwlogs.MetricMultiDropped, cwlogs.MetricActivityTruncated} {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
 		if err != nil {
 			return nil, nil, err
@@ -173,6 +174,11 @@ func (c UserMultiSource) EvaluateWithNotes(ctx context.Context, q store.Query, w
 				v.pass[rest] = m.Value
 			case cwlogs.MetricMultiMarks:
 				v.marks[rest] = m.Value
+			case cwlogs.MetricMultiWrites:
+				if v.writes == nil {
+					v.writes = map[string]float64{}
+				}
+				v.writes[rest] = m.Value
 			case cwlogs.MetricMultiStates:
 				v.states[rest] = true
 			}
@@ -304,15 +310,19 @@ func (c UserMultiSource) mark(v *multiUser, n int, origin *originVerdict, change
 		out.floor = len(reasons) == 0
 	}
 	out.reasons = reasons
+	if out.benign = c.benign(v, out, origin); out.benign.lowered() {
+		out.reasons = nil
+	}
 	return out
 }
 
 // multiMark は利用者 1 人・1 つのソースの、印から決めたこと。
 type multiMark struct {
-	reasons  []string // critical の理由 (空なら critical でない)
-	signals  []string // 乗っ取りの印 (R・N・D)
-	overlaps []string // 印 N に重なった印の名前 (広い送り元が critical_wide に届いた N のときだけ。無ければ空の並び。それ以外は nil)
-	floor    bool     // N だけで重なりが無い: high が下限
+	reasons  []string       // critical の理由 (空なら critical でない)
+	signals  []string       // 乗っ取りの印 (R・N・D)
+	overlaps []string       // 印 N に重なった印の名前 (広い送り元が critical_wide に届いた N のときだけ。無ければ空の並び。それ以外は nil)
+	floor    bool           // N だけで重なりが無い: high が下限
+	benign   *benignVerdict // 正規の一括の作業として high に下げる判定 (していなければ nil)
 }
 
 // rank は 2 つのソースのどちらを先に採るか (critical、N だけの high、ほか)。
@@ -320,7 +330,7 @@ func (m multiMark) rank() int {
 	switch {
 	case len(m.reasons) > 0:
 		return 2
-	case m.floor:
+	case m.floor, m.benign.lowered():
 		return 1
 	}
 	return 0
@@ -405,7 +415,7 @@ func (c UserMultiSource) observe(user, date string, v *multiUser, n int, relay m
 	switch {
 	case len(reasons) > 0:
 		sev = Critical
-	case mark.floor:
+	case mark.floor, mark.benign.lowered():
 		sev = High
 	case origin != nil && origin.sev != "":
 		sev = origin.sev
@@ -456,6 +466,9 @@ func (c UserMultiSource) observe(user, date string, v *multiUser, n int, relay m
 	if mark.overlaps != nil {
 		data["corroboration"] = mark.overlaps
 	}
+	if mark.benign != nil {
+		data["benign_writes"] = mark.benign.data()
+	}
 	if t := v.marks["new_id"]; t > 0 && slices.Contains(reasons, "new_id") {
 		data["created_at"] = rfc3339(t)
 		if v.newHour > 0 && v.newHour != v.hour {
@@ -486,6 +499,9 @@ func (c UserMultiSource) observe(user, date string, v *multiUser, n int, relay m
 	}
 	if mark.floor {
 		summary += "。乗っ取りの印は N だけ (認証の行なしの復帰) で、重なる印が無いので critical にしない"
+	}
+	if mark.benign.lowered() {
+		summary += mark.benign.text()
 	}
 	if relay != nil {
 		summary += fmt.Sprintf("。中継の出口は事業者ごとに 1 つと数えた (まとめる前は %.0f)", v.wide)
