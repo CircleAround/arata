@@ -693,6 +693,10 @@
           "description": "long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152)",
           "$ref": "#/$defs/LongActivity"
         },
+        "login_followup": {
+          "description": "login_followup (ふだんと違うログインの成功の後に、アカウントの変更や送信・支払いなどの操作が続いた) の条件 (ADR 0163)",
+          "$ref": "#/$defs/LoginFollowup"
+        },
         "credential_hygiene": {
           "description": "credential_hygiene (認証情報の衛生) の閾値",
           "$ref": "#/$defs/CredentialHygiene"
@@ -1887,6 +1891,47 @@
       ],
       "additionalProperties": false
     },
+    "FollowupRow": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前。finding の操作の名前になる",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "min_count": {
+          "description": "ログインの後の窓の中の、この行の口への通った書き込みがこの数以上なら、軽い操作として数える",
+          "type": "integer",
+          "minimum": 1
+        },
+        "known_source": {
+          "description": "いつもの送り元 (new_source も foreign も付かないログイン) の後の扱い。count は数える、skip は数えない (正規の一括の片付けがよくある口)",
+          "type": "string",
+          "enum": [
+            "count",
+            "skip"
+          ]
+        }
+      },
+      "required": [
+        "use",
+        "min_count",
+        "known_source"
+      ],
+      "additionalProperties": false
+    },
     "IPList": {
       "type": [
         "object",
@@ -2330,6 +2375,200 @@
             "null"
           ],
           "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "LoginFollowup": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sources": {
+          "description": "ログインの成功と、その後の操作を読むソースの id。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources) で、request.user_id の user_state と request.auth の auth_kind・auth_id を取り出すもの。空なら数えない。集計条件",
+          "x-arata-unset": "数えない (チェックは skip)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "marks": {
+          "description": "ログインに付ける印。書いた物だけを見る。強: foreign (ふだんの国の外)。中: new_source (初めての回線の会社)・dormant (長く動きの無かった利用者)・after_failures (直前の失敗の続き)・leaked (漏れたパスワードの印)・shared_login (同じ IP から 10 分に 3 人以上のログイン)。弱: new_device (いつもの会社だが初めての端末の形)・hosting (クラウド・匿名の出口)。new_device は signup_waf の文を変え、ログインの POST を全部残す (行が増える。今ある行を先に残す並べ替えも足す)",
+          "x-arata-unset": "sources を書いたら誤り (必須)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "enum": [
+              "foreign",
+              "new_source",
+              "dormant",
+              "after_failures",
+              "leaked",
+              "shared_login",
+              "new_device",
+              "hosting"
+            ]
+          }
+        },
+        "countries": {
+          "description": "ふだんの国 (2 文字の大文字。例 [JP])。ログインの送り元の国がこれ以外で、その利用者のいつもの送り元でなければ foreign。国は ip_orgs の表で引く",
+          "x-arata-unset": "marks に foreign を書いたら誤り (必須)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "maxItems": 50
+        },
+        "follow_window": {
+          "description": "ログインの後の操作を見る窓 (分の単位で 1m〜24h)",
+          "default": "60m",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "known_after": {
+          "description": "送り元 (回線の会社と端末の形) を、最初に見てから「いつもの」と数えるまでの時間 (時の単位で、follow_window 以上)。乗っ取ったセッションがそのまま使われても、すぐには「いつもの」にしない",
+          "default": "24h",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "min_history_days": {
+          "description": "いつもの送り元の表の始まりからこの日数の間は、new_source・new_device を「分からない」とし、印に数えない (残りの日数を coverage.notes に出す)",
+          "default": 7,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "dormant_days": {
+          "description": "前の活動の日からこの日数以上あいた利用者のログインに dormant を付ける。retention.user_last_seen より長くできない",
+          "default": 30,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 365
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "min_failures": {
+          "description": "ログインの前の failure_window の中の、同じ利用者のログインの失敗がこの数以上なら after_failures",
+          "x-arata-unset": "marks に after_failures を書いたら誤り (必須)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "failure_window": {
+          "description": "after_failures が失敗を数える、ログインの前の時間 (分の単位で 1m〜24h)",
+          "x-arata-unset": "marks に after_failures を書いたら誤り (必須)",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "heavy": {
+          "description": "重い操作 (user_inactive_access.after_reset に書いた種類。例 [email_change, password_change, link_change, payout_change])。ログインの後の窓に 1 件でもあれば数える。集計条件",
+          "x-arata-unset": "重い操作を見ない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "enum": [
+              "outbound",
+              "email_change",
+              "password_change",
+              "link_change",
+              "account_update",
+              "payout_change",
+              "account_close"
+            ]
+          }
+        },
+        "light": {
+          "description": "軽い操作の行 (例 [{ use: order_cancel, min_count: 20, known_source: skip }])。口は endpoints: の名前で、write_repeat が集める口 (メソッドと形を整えたパス) に当てる。1 つの要求は上から最初に当たった 1 行だけ。集計条件",
+          "x-arata-unset": "軽い操作を見ない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/FollowupRow"
+          },
+          "maxItems": 20
+        },
+        "max_logins_per_day": {
+          "description": "1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件",
+          "default": 5000,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "max_sources_per_user": {
+          "description": "いつもの送り元の表に、利用者ごとに残す行 (会社と端末の形) の数の上限。超えたら最後に見たのが古い行から消す。消した利用者の、表に無い送り元は「初めて」と言わず「分からない」にする",
+          "default": 32,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 4,
+              "maximum": 256
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -3942,6 +4181,19 @@
         "suspension_open": {
           "description": "解除されていない凍結の状態。日の単位。最後の動きがこれより古い行は消す",
           "default": "400d",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "user_sources": {
+          "description": "いつもの送り元 (login_followup の、利用者ごとの回線の会社と端末の形)。日の単位。最後に見てからこれを過ぎた行は消す",
+          "default": "90d",
           "anyOf": [
             {
               "type": "string",

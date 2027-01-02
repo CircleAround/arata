@@ -209,7 +209,7 @@ func (c *Config) resolveEndpoints() error {
 	c.endpointUse, c.endpointRows = nil, nil
 	ch := &c.Checks
 	steps := []func() error{
-		c.resolveAbuse, c.resolveDenied, c.resolveErrorSpike, c.resolveWriteRepeat, c.resolveLongActivity, c.resolveSignup, c.resolveLogin,
+		c.resolveAbuse, c.resolveDenied, c.resolveErrorSpike, c.resolveWriteRepeat, c.resolveLongActivity, c.resolveLoginFollowup, c.resolveSignup, c.resolveLogin,
 		c.resolveLoginWAF, c.resolveUserWatch, c.resolveCollateral, c.resolveInactive,
 	}
 	_ = ch

@@ -88,6 +88,7 @@
 | [user_watch](#user_watch) | `checks.user_watch` | user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144) |
 | [write_repeat](#write_repeat) | `checks.write_repeat` | write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151) |
 | [long_activity](#long_activity) | `checks.long_activity` | long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152) |
+| [login_followup](#login_followup) | `checks.login_followup` | login_followup (ふだんと違うログインの成功の後に、アカウントの変更や送信・支払いなどの操作が続いた) の条件 (ADR 0163) |
 | [credential_hygiene](#credential_hygiene) | `checks.credential_hygiene` | credential_hygiene (認証情報の衛生) の閾値 |
 | [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
 | [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
@@ -198,6 +199,7 @@
 | `retention.ip_user_days` | 期間 | 既定 `15d` | IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠)。日の単位で 15d 以上 |
 | `retention.user_ip_days` | 期間 | 15 日。プロファイルの window・max_catchup に最大の ingest_delay を足して日に切り上げ、前の日の 1 日を足した日数 (signup_waf_risk は follow_days − 1 日も足す)のほうが長ければ、その日数 | 利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131) |
 | `retention.suspension_open` | 期間 | 既定 `400d` | 解除されていない凍結の状態。日の単位。最後の動きがこれより古い行は消す |
+| `retention.user_sources` | 期間 | 既定 `90d` | いつもの送り元 (login_followup の、利用者ごとの回線の会社と端末の形)。日の単位。最後に見てからこれを過ぎた行は消す |
 
 ## ip_list
 
@@ -978,6 +980,31 @@ long_activity (1 人の利用者の書き込みが、休みなく何時間も続
 | `exempt_users[].user` | 文字列 (形 `^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$`) | **必須** | 利用者 (&lt;種類&gt;:&lt;ID&gt;。例 user:42)。アプリの actor の行の kind と id |
 | `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |
 | `exempt_users[].expires` | 文字列 | **必須** | 除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える |
+
+## login_followup
+
+login_followup (ふだんと違うログインの成功の後に、アカウントの変更や送信・支払いなどの操作が続いた) の条件 (ADR 0163)。
+
+`checks.login_followup:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 数えない (チェックは skip) | ログインの成功と、その後の操作を読むソースの id。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources) で、request.user_id の user_state と request.auth の auth_kind・auth_id を取り出すもの。空なら数えない。集計条件 |
+| `marks` | `foreign` / `new_source` / `dormant` / `after_failures` / `leaked` / `shared_login` / `new_device` / `hosting` の並び | sources を書いたら誤り (必須) | ログインに付ける印。書いた物だけを見る。強: foreign (ふだんの国の外)。中: new_source (初めての回線の会社)・dormant (長く動きの無かった利用者)・after_failures (直前の失敗の続き)・leaked (漏れたパスワードの印)・shared_login (同じ IP から 10 分に 3 人以上のログイン)。弱: new_device (いつもの会社だが初めての端末の形)・hosting (クラウド・匿名の出口)。new_device は signup_waf の文を変え、ログインの POST を全部残す (行が増える。今ある行を先に残す並べ替えも足す) |
+| `countries` | 文字列 (形 `^[A-Z]{2}$`) の並び (50 個まで) | marks に foreign を書いたら誤り (必須) | ふだんの国 (2 文字の大文字。例 [JP])。ログインの送り元の国がこれ以外で、その利用者のいつもの送り元でなければ foreign。国は ip_orgs の表で引く |
+| `follow_window` | 期間 | 既定 `60m` | ログインの後の操作を見る窓 (分の単位で 1m〜24h) |
+| `known_after` | 期間 | 既定 `24h` | 送り元 (回線の会社と端末の形) を、最初に見てから「いつもの」と数えるまでの時間 (時の単位で、follow_window 以上)。乗っ取ったセッションがそのまま使われても、すぐには「いつもの」にしない |
+| `min_history_days` | 整数 (1〜90) | 既定 `7` | いつもの送り元の表の始まりからこの日数の間は、new_source・new_device を「分からない」とし、印に数えない (残りの日数を coverage.notes に出す) |
+| `dormant_days` | 整数 (1〜365) | 既定 `30` | 前の活動の日からこの日数以上あいた利用者のログインに dormant を付ける。retention.user_last_seen より長くできない |
+| `min_failures` | 整数 (1 以上) | marks に after_failures を書いたら誤り (必須) | ログインの前の failure_window の中の、同じ利用者のログインの失敗がこの数以上なら after_failures |
+| `failure_window` | 期間 | marks に after_failures を書いたら誤り (必須) | after_failures が失敗を数える、ログインの前の時間 (分の単位で 1m〜24h) |
+| `heavy` | `outbound` / `email_change` / `password_change` / `link_change` / `account_update` / `payout_change` / `account_close` の並び | 重い操作を見ない | 重い操作 (user_inactive_access.after_reset に書いた種類。例 [email_change, password_change, link_change, payout_change])。ログインの後の窓に 1 件でもあれば数える。集計条件 |
+| `light` | 節の並び (20 個まで) | 軽い操作を見ない | 軽い操作の行 (例 [{ use: order_cancel, min_count: 20, known_source: skip }])。口は endpoints: の名前で、write_repeat が集める口 (メソッドと形を整えたパス) に当てる。1 つの要求は上から最初に当たった 1 行だけ。集計条件 |
+| `light[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。finding の操作の名前になる |
+| `light[].min_count` | 整数 (1 以上) | **必須** | ログインの後の窓の中の、この行の口への通った書き込みがこの数以上なら、軽い操作として数える |
+| `light[].known_source` | `count` / `skip` | **必須** | いつもの送り元 (new_source も foreign も付かないログイン) の後の扱い。count は数える、skip は数えない (正規の一括の片付けがよくある口) |
+| `max_logins_per_day` | 整数 (1〜100000) | 既定 `5000` | 1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件 |
+| `max_sources_per_user` | 整数 (4〜256) | 既定 `32` | いつもの送り元の表に、利用者ごとに残す行 (会社と端末の形) の数の上限。超えたら最後に見たのが古い行から消す。消した利用者の、表に無い送り元は「初めて」と言わず「分からない」にする |
 
 ## credential_hygiene
 
