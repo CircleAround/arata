@@ -191,6 +191,7 @@ func TestUserIDEnumeration(t *testing.T) {
 	if o.Severity != High || !strings.Contains(strings.Join(o.Data["reasons"].([]string), ","), "success_amid_denied") {
 		t.Fatalf("user:42: %+v", o)
 	}
+	wantTrial(t, o, map[string]float64{"ids": 480, "ids_denied": 412, "app_band": 24, "templates_matched": 2})
 	tpls := o.Data["templates"].([]map[string]any)
 	if len(tpls) != 2 || tpls[0]["template"] != "/orders/:id" || tpls[0]["ids"] != 480.0 || tpls[0]["ids_ok"] != 6.0 || tpls[0]["ids_denied"] != 412.0 ||
 		tpls[0]["denied_redirects"] != 30.0 || tpls[0]["app_band"] != 24.0 || tpls[1]["template"] != "/users/:id/orders" {
@@ -225,6 +226,7 @@ func TestUserIDEnumerationWindow(t *testing.T) {
 	if !ok || o.Severity != Medium || !strings.Contains(strings.Join(o.Data["reasons"].([]string), ","), "window") {
 		t.Fatalf("obs: %+v", obs)
 	}
+	wantTrial(t, o, map[string]float64{"ids": 30, "ids_denied": 0, "templates_matched": 1, "window_sum": 180, "window_app_band": 120})
 	tpl := o.Data["templates"].([]map[string]any)[0]
 	if win := tpl["window"].(map[string]any); win["sum"] != 180.0 || win["app_band"] != 120.0 {
 		t.Fatalf("window: %+v", win)

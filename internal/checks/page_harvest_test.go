@@ -82,6 +82,8 @@ func TestPageHarvestLine(t *testing.T) {
 	if want := "web|198.51.100.4|2026-10-21 medium\nweb|198.51.100.5|2026-10-21 medium\nweb|198.51.100.1|2026-10-21 medium"; keys != want || notes != "" {
 		t.Fatalf("%s\n注記 %s", keys, notes)
 	}
+	wantTrial(t, obs[0], map[string]float64{"count": 1500, "line": 1000, "usual_max": 200, "baseline_days_read": 14})
+	wantTrial(t, obs[1], map[string]float64{"count": 700, "line": 600, "usual_max": 0, "baseline_days_read": 14})
 	d := obs[0].Data
 	if d["count"] != 1500.0 || d["line"] != 1000.0 || d["usual_max"] != 200.0 || d["window_from"] != "2026-10-21T05:30:00Z" || d["window_to"] != "2026-10-21T06:30:00Z" ||
 		d["last_ja4"] != "t13d311100_eeeeeeeeeeee_ffffffffffff" || d["ja4_kinds"] != 2.0 || d["baseline_days_read"] != 14 {

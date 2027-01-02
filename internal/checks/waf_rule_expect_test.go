@@ -91,6 +91,8 @@ func TestWAFRuleExpect(t *testing.T) {
 		t.Fatalf("%s %s", o.Summary, EvidenceOf(o).String())
 	}
 	p := got["pass=tool-a|2026-10-21"]
+	wantTrial(t, o, map[string]float64{"count": 5, "line": 5})
+	wantTrial(t, p, map[string]float64{"count": 3, "line": 3})
 	if y := p.Data["by_hour"].(map[string]expectHour)["04"]; p.Severity != Medium || y.Count != 3 || y.Expected != 9 || fmt.Sprint(p.Data["match"]) == "" || strings.Contains(p.Summary, "出した数") {
 		t.Fatalf("%+v", p)
 	}

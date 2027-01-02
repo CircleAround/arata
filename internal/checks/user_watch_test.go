@@ -73,6 +73,7 @@ func TestUserWatchForeign(t *testing.T) {
 	m.watch("old", watchStaff+"|03|US", 1)      // A を流していないソース
 	got, notes := runWatch(t, m, watchCheck())
 	key := watchAdmin + "|" + watchDay + "|foreign"
+	wantTrial(t, got[key], nil) // 国外は数の線が無い
 	if keysOf(got) != key {
 		t.Fatalf("%v", keysOf(got))
 	}
@@ -122,6 +123,8 @@ func TestUserWatchThresholds(t *testing.T) {
 		if o := got[req]; fmt.Sprint(o.Data["hours"]) != "[02]" || o.Data["max_requests"] != 100 {
 			t.Fatalf("%+v", o.Data)
 		}
+		wantTrial(t, got[req], map[string]float64{"count": 101, "line": 100})
+		wantTrial(t, got[wr], map[string]float64{"count": 6, "line": 5})
 		if h := got[req].Data["by_hour"].(map[string]watchHour)["02"]; h.Requests != 101 || h.Writes == nil || *h.Writes != 7 {
 			t.Fatalf("書き込みの件数も data に残す: %+v", h)
 		}
@@ -132,6 +135,8 @@ func TestUserWatchThresholds(t *testing.T) {
 	// max_writes: 0 は 1 件でも知らせる
 	c, zero := watchCheck(), 0
 	c.Config.Users[0].MaxWrites = &zero
+	most, _ := runWatch(t, m, c)
+	wantTrial(t, most[watchAdmin+"|"+watchDay+"|writes"], map[string]float64{"count": 90, "line": 0}) // 最も多い時
 	if got, _ := runWatch(t, m, c); fmt.Sprint(got[watchAdmin+"|"+watchDay+"|writes"].Data["hours"]) != "[01 02]" {
 		t.Fatalf("%v", got)
 	}

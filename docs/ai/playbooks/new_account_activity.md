@@ -3,7 +3,7 @@
 ## この指摘の意味
 
 ### 始め方 (まず試しの検査にする)
-ふつうの人が登録の後にどれだけ早く動くかは、サービスで違う。**設定に書いたら、プロファイルの `trial` にも書いて始める** (ADR 0168)。記録も通知もせず、数だけが報告の `deferred_items` (`trial: true`) と `summary.trial` に出る。
+ふつうの人が登録の後にどれだけ早く動くかは、サービスで違う。**設定に書いたら、プロファイルの `trial` にも書いて始める** (ADR 0168)。記録も通知もせず、数だけが報告の `deferred_items` (`trial: true`) と `summary.trial` に出る。行の `values` に、回数 (`count_min`・`count_max`)・線 (`line`)・登録から何分後か (`minutes_after_signup`)・集まりの人数 (`cluster_signups`) が付くので、`min_count` を上げるか `within` を短くした時に何行に減るかを数えられる。上限を超えた分のまとめの行 (`more`) には `more_findings` が付く。同じ Key は回ごとに出るので、最後の行だけを数える。無い項目は「分からない」(0 ではない)。
 1. 下の「設定の書き方」で `checks.new_account_activity` を書き、`arata config check` を通す
 2. `profiles.<名前>.checks` と `profiles.<名前>.trial` の両方に `new_account_activity` を書く
 3. 1〜2 週間見て、ふつうの人で鳴るなら `within` を短くするか `min_count` を上げ、`trial` から外す。外した後の最初の回は、前の日の分を拾うことがある
