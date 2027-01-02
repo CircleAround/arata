@@ -442,9 +442,9 @@ func FuzzFoldQueryIDs(f *testing.F) {
 			return map[string]string{"t": at, "ip": ip, "action": action, "method": method, "cp": "0", "tp": "0", "n": n, "q_message_new": flag, "qv_message_new": v}
 		}
 		plain := map[string]string{"t": at, "ip": "203.0.113.7", "action": "ALLOW", "method": "POST", "cp": "1", "tp": "0", "n": "1", "q_message_new": "0", followupOldCount: "1"}
-		const secret = "CANARY_0123456789"
-		out := foldQueryIDs(c, day21(10, 0, 0), []map[string]string{mk(value), mk(secret), plain}, truncated)
-		if s := fmt.Sprint(out); strings.Contains(s, secret) {
+		const marker = "CANARY-marker-value"
+		out := foldQueryIDs(c, day21(10, 0, 0), []map[string]string{mk(value), mk(marker), plain}, truncated)
+		if s := fmt.Sprint(out); strings.Contains(s, marker) {
 			t.Fatalf("値が残った: %s", s)
 		}
 		kept := false

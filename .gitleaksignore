@@ -1,3 +1,6 @@
 # テストの架空の送り元のまとまり (/16) が、文書用の範囲の外に見えた。値は次のコミットでプライベートの範囲に直した
 27d7112848f0089d07f5e6d7912f89e9bac787db:internal/checks/contention_others_test.go:public-ipv4:85
 27d7112848f0089d07f5e6d7912f89e9bac787db:internal/checks/contention_others_test.go:public-ipv4:107
+
+# テストの架空の目印の値 (ログに出ないことの確かめ用) が、鍵に見えた。名前と値は次のコミットで直した
+e7bc6f10e3afd316f8e8c737f3db665321d4c6ba:internal/collect/cwlogs/queryids_test.go:generic-api-key:445
