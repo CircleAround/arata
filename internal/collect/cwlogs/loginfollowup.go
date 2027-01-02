@@ -312,20 +312,25 @@ func followupWAFOld(labels []string, captures []string) (parse string, old strin
 	ls := append([]string(nil), labels...)
 	sort.Strings(ls)
 	parse = `| parse @message /"name":"(?<` + followupLabeled + `>(?:` + joinAlt(ls) + `))"/`
-	all := append(append([]string(nil), captures...), followupLabeled)
+	return parse, coalesceAll(append(append([]string(nil), captures...), followupLabeled))
+}
+
+// coalesceAll は、どれかの列の値 (1 つの関数の引数の上限を超えるときは重ねる)。
+func coalesceAll(all []string) string {
+	if len(all) == 1 {
+		return all[0]
+	}
 	var groups []string
 	for len(all) > 0 {
 		n := min(len(all), 10) // 1 つの関数の引数を 10 個までにする (Insights の上限)
 		groups = append(groups, "coalesce("+joinComma(all[:n])+")")
 		all = all[n:]
 	}
-	old = groups[0]
 	for len(groups) > 1 {
 		n := min(len(groups), 10)
 		groups = append([]string{"coalesce(" + joinComma(groups[:n]) + ")"}, groups[n:]...)
-		old = groups[0]
 	}
-	return parse, old
+	return groups[0]
 }
 
 func joinAlt(s []string) string {

@@ -27,13 +27,14 @@ type UnjudgedSource struct {
 }
 
 // profileReads は、プロファイル pname が引く記録の種類 (設定で組んだチェックの CollectKinds と records。engine.neededKinds と同じ判定)。
-func profileReads(cfg *config.Config, reg *checks.Registry, pname string) map[record.Kind]bool {
+// except は数えないチェック。
+func profileReads(cfg *config.Config, reg *checks.Registry, pname string, except ...string) map[record.Kind]bool {
 	out := map[record.Kind]bool{}
 	r := configuredRegistry(cfg, pname)
 	prof := cfg.Profiles[pname]
 	for _, name := range prof.ExpandChecks(reg.Defaults()) {
 		c, ok := r.Get(name)
-		if !ok {
+		if !ok || slices.Contains(except, name) {
 			continue
 		}
 		if d, ok := c.(checks.Disabler); ok && d.Disabled() != "" {
@@ -229,16 +230,52 @@ func HourGapNotes(cfg *config.Config, reg *checks.Registry) []HourGapNote {
 	return out
 }
 
-// UserIDHourNotice は、user_id_enumeration.hourly を書いたのに、24 時間より短い窓のプロファイルに入っていない設定を知らせる文 (無ければ空)。
-// 決定 (ADR 0164): 周期は daily のまま (default-hourly に入らない)。書いただけでは翌朝まで鳴らないので、config check が出す。誤りではない。
+// UserIDHourNotice は、user_id_enumeration の毎時の判定 (hourly・query_ids) を書いたのに、24 時間より短い窓のプロファイルに入っていない設定を知らせる文 (無ければ空)。
+// 決定 (ADR 0164・0169): 周期は daily のまま (default-hourly に入らない)。書いただけでは翌朝まで鳴らないので、config check が出す。誤りではない。
 func UserIDHourNotice(cfg *config.Config, reg *checks.Registry) string {
-	if !cfg.Checks.UserIDEnumeration.Hourly.Enabled() {
+	ue := cfg.Checks.UserIDEnumeration
+	if !ue.Hourly.Enabled() && !ue.CountsQueryIDs() || userIDInHourlyProfile(cfg, reg) {
 		return ""
 	}
-	for _, prof := range cfg.Profiles {
-		if prof.Window < 24*time.Hour && slices.Contains(prof.ExpandChecks(reg.Defaults()), "user_id_enumeration") {
-			return ""
+	item, more := "hourly", ""
+	if !ue.Hourly.Enabled() {
+		item = "query_ids"
+		if len(ue.Sources) > 0 {
+			more = " (sources も書いているので、hourly も合わせて書く。書かないと、毎時の回が日次の集計を日の頭から読み直す)"
 		}
 	}
-	return "checks.user_id_enumeration.hourly を書いているが、窓が 24 時間より短いプロファイルの checks に user_id_enumeration が無い (日次の回まで知らせない)。毎時のプロファイルの checks にも書く"
+	return "checks.user_id_enumeration." + item + " を書いているが、窓が 24 時間より短いプロファイルの checks に user_id_enumeration が無い (日次の回まで知らせない)。毎時のプロファイルの checks にも書く" + more
+}
+
+// userIDInHourlyProfile は、窓が 24 時間より短いプロファイルに user_id_enumeration が入っているか。
+func userIDInHourlyProfile(cfg *config.Config, reg *checks.Registry) bool {
+	for _, prof := range cfg.Profiles {
+		if prof.Window < 24*time.Hour && slices.Contains(prof.ExpandChecks(reg.Defaults()), "user_id_enumeration") {
+			return true
+		}
+	}
+	return false
+}
+
+// QueryIDNotices は、user_id_enumeration.query_ids (ADR 0169) が読む量を増やす設定を知らせる文 (設定だけで決まる。誤りではない)。
+//   - signup_waf を読む検査がほかに動いていない: WAF のログ 1 日分の読みが、query_ids のために始まる
+//   - 毎時のプロファイルに入れ、sources を書き、hourly を書いていない: 毎時の回が、日次の集計を日の頭から読み直す
+func QueryIDNotices(cfg *config.Config, reg *checks.Registry) []string {
+	ue := cfg.Checks.UserIDEnumeration
+	if !ue.CountsQueryIDs() {
+		return nil
+	}
+	runs, others := false, false
+	for pname := range cfg.Profiles {
+		runs = runs || slices.Contains(cfg.Profiles[pname].ExpandChecks(reg.Defaults()), "user_id_enumeration")
+		others = others || profileReads(cfg, reg, pname, "user_id_enumeration")[record.KindWAFSignup]
+	}
+	var out []string
+	if runs && !others {
+		out = append(out, "checks.user_id_enumeration.query_ids のために、クエリ signup_waf の読み (WAF のログ 1 日分) が始まる (このクエリを読む検査が、ほかにどのプロファイルでも動いていない)")
+	}
+	if len(ue.Sources) > 0 && !ue.Hourly.Enabled() && userIDInHourlyProfile(cfg, reg) {
+		out = append(out, "窓が 24 時間より短いプロファイルに user_id_enumeration があり、checks.user_id_enumeration に sources と query_ids があって hourly が無い。毎時の回が、アプリのログの日次の集計を日の頭から読み直す (hourly も書けば、時の部品を 1 回ずつ読む)")
+	}
+	return out
 }

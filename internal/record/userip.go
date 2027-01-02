@@ -19,6 +19,9 @@ var userIPMetrics = []string{
 	"write_repeat_ip_hour", "long_activity_ip_hour", "long_activity_ip_top",
 	// WAF が止めた・CAPTCHA や Challenge を解けなかった送り元 (ADR 0158)
 	"waf_collateral_session_stopped_ip", "waf_collateral_session_unsolved_ip",
+	// query の番号を数えた送り元と、その部品を読んだ印 (ADR 0169。番号は持たない)。印も同じ表に置く:
+	// 原本だけから作り直した時に、印だけが戻って「読んだが 0 件」に見えないようにする
+	"query_ids_part", "query_ids_part_read", "query_ids_part_cut",
 }
 
 // MetricUserIPRecorded は、ある (日, ソース, From) の組を記録し終えた印 (key なし。値 1)。組と同じ表に置き、同じ期限で消える。

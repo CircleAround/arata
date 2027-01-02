@@ -78,6 +78,10 @@ func (c *Config) checkSources() []CheckSources {
 	if ch.UserWatch.Enabled() {
 		watch.ids, watch.auto = c.UserWatchSources(), true
 	}
+	queryIDs := entry{check: "user_id_enumeration"}
+	if ch.UserIDEnumeration.CountsQueryIDs() {
+		queryIDs.ids, queryIDs.auto = ch.SignupWAF.Sources, true
+	}
 	var errorSpike []string
 	if len(ch.EndpointErrorSpike.ErrorStatuses) > 0 {
 		errorSpike = ch.EndpointDeniedSpike.Sources
@@ -105,7 +109,7 @@ func (c *Config) checkSources() []CheckSources {
 	out := []CheckSources{}
 	for _, e := range []entry{abuse, {"endpoint_denied_spike", ch.EndpointDeniedSpike.Sources, false}, {"endpoint_error_spike", errorSpike, false},
 		{"write_repeat", ch.WriteRepeat.Sources, false}, {"long_activity", ch.LongActivity.Sources, false}, {"login_followup", ch.LoginFollowup.Sources, false}, {"signup_burst", signup, false},
-		{"signup_waf", ch.SignupWAF.Sources, false}, login, loginWAF, collateral, {"user_inactive_access", ch.UserInactiveAccess.Sources, false}, watch} {
+		{"signup_waf", ch.SignupWAF.Sources, false}, login, loginWAF, collateral, {"user_inactive_access", ch.UserInactiveAccess.Sources, false}, watch, queryIDs} {
 		if len(e.ids) == 0 {
 			continue
 		}
@@ -199,6 +203,8 @@ func (c *Config) rowsAt(where string) reflect.Value {
 		rows = ch.LoginFollowup.Use
 	case "checks.user_watch.waf_actions":
 		rows = ch.UserWatch.WAFUse
+	case "checks.user_id_enumeration.query_ids":
+		rows = ch.UserIDEnumeration.QueryIDs
 	case "checks.waf_collateral.endpoints":
 		rows = ch.WAFCollateral.Use
 	case "checks.user_inactive_access.passed_exempt":

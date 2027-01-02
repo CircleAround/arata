@@ -3450,6 +3450,48 @@
       },
       "additionalProperties": false
     },
+    "QueryIDRow": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前。signup_waf の列の名前と指摘の Key になる (小文字・数字・_ の 1〜32 字)。WAF のログで見えるメソッドで当てる",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "param": {
+          "description": "番号の入る query の名前 (1 つ。大文字と小文字を区別する。例 recipient_id)。トークンやパスワードの入る名前は書かない (値が Logs Insights の結果に出て、AWS の側に残る)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "min_distinct": {
+          "description": "60 分の窓の、(送り元, 口) の異なる値の数の線。窓に掛かる部品の最大 (下限) か和 (上限) がこれ以上なら報告する",
+          "type": "number",
+          "minimum": 2
+        }
+      },
+      "required": [
+        "use",
+        "param",
+        "min_distinct"
+      ],
+      "additionalProperties": false
+    },
     "RateLimitedIP": {
       "type": [
         "object",
@@ -5801,6 +5843,25 @@
           "description": "(利用者, 型) の異なる ID の数を時の部品で読み、60 分の窓でも判定する (例 { min_distinct: 40 })。日次の U2 の代わりに流し、読む量は 1 日分 + 部品ごとの余白 (max_duration ÷ 部品の長さ。1 時間の部品で約 2%、15 分で約 7%)。書くと日の値は部品の和 (本当の数より大きくなりうる) になり、ゆっくりした試しに鈍くなる。書いた後 min_baseline_days の間は日の判定が止まる。毎時に知らせるには、毎時のプロファイルの checks にも user_id_enumeration を書く。空なら見ない。集計条件 (ADR 0164)",
           "x-arata-unset": "毎時の判定をしない (日次の U2 のまま)",
           "$ref": "#/$defs/UserIDHourly"
+        },
+        "query_ids": {
+          "description": "番号がパスでなく query にある口 (?recipient_id=42 など) を、WAF のログから送り元ごとに 60 分の窓で数える (例 [{ use: message_new, param: recipient_id, min_distinct: 20 }])。重大度は medium。signup_waf.sources が要る (その問い合わせに列を足すだけで、本数も範囲も増えない。ただし signup_waf を読む検査がほかに 1 つも動いていなければ、WAF のログ 1 日分の読みが始まる)。読むのは書いた口の、書いた名前の値だけで、値は保存も報告もしない。sources と hourly を書かなくても使える。毎時のプロファイルの checks にも user_id_enumeration を書く。集計条件 (ADR 0169)",
+          "x-arata-unset": "数えない (クエリ signup_waf の文も変わらない)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/QueryIDRow"
+              }
+            ]
+          },
+          "maxItems": 5
         },
         "baseline_days": {
           "description": "平常帯 = 直近 baseline_days 日の日の値の中央値",

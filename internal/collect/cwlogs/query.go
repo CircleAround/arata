@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/CircleAround/arata/internal/config"
+	"time"
 )
 
 // 集計の metric 名 (metrics.metric)。チェックはこの名前で metrics を引く。
@@ -42,6 +43,8 @@ type MergedQuery struct {
 	Def string
 	// misread は、前の定義の部品の行を今の番号で数えたときに書いた、値で決まる key の一覧 (読み直した後に 0 を書く。nil なら無い)。
 	misread func(rows []map[string]string) []string
+	// fold は、読んだ部品の行を部分の行に置く前に作り替える (nil なら何もしない。annotate の後)。値を数にして捨てる query の番号だけが使う (queryids.go。ADR 0169)。
+	fold func(start time.Time, rows []map[string]string, truncated bool) []map[string]string
 }
 
 // http_access のまとめた集計の名前 (保存しない。クエリの列名)。

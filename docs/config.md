@@ -514,6 +514,10 @@ user_id_enumeration (利用者ごとの ID の総当たり) の条件と閾値 (
 | `hourly.min_distinct` | 数 (1 以上) | hourly のほかの項目を書いたら誤り (必須) | 60 分の窓の、(利用者, 型) の異なる ID の数の線。窓に掛かる部品の最大 (下限) か和 (上限) がこれ以上なら報告する |
 | `hourly.new_user_min_distinct` | 数 (1 以上) | 新しい利用者にも min_distinct を当てる | 登録から new_user_within の中の利用者に当てる線 (min_distinct より小さい値)。sources のソースに request.signup があり、signup_burst.sources にも書いてあること (登録の時刻を貯まった値から読む) |
 | `hourly.new_user_within` | 期間 | new_user_min_distinct を書いたら誤り (必須) | 新しい利用者とみなす、登録からの長さ (日の単位で 1d〜14d)。長いほど retention.user_ip_days が要る |
+| `query_ids` | 文字列、または節の並び (5 個まで) | 数えない (クエリ signup_waf の文も変わらない) | 番号がパスでなく query にある口 (?recipient_id=42 など) を、WAF のログから送り元ごとに 60 分の窓で数える (例 [{ use: message_new, param: recipient_id, min_distinct: 20 }])。重大度は medium。signup_waf.sources が要る (その問い合わせに列を足すだけで、本数も範囲も増えない。ただし signup_waf を読む検査がほかに 1 つも動いていなければ、WAF のログ 1 日分の読みが始まる)。読むのは書いた口の、書いた名前の値だけで、値は保存も報告もしない。sources と hourly を書かなくても使える。毎時のプロファイルの checks にも user_id_enumeration を書く。集計条件 (ADR 0169) |
+| `query_ids[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。signup_waf の列の名前と指摘の Key になる (小文字・数字・\_ の 1〜32 字)。WAF のログで見えるメソッドで当てる |
+| `query_ids[].param` | 文字列 (形 `^[A-Za-z0-9_-]{1,64}$`) | **必須** | 番号の入る query の名前 (1 つ。大文字と小文字を区別する。例 recipient_id)。トークンやパスワードの入る名前は書かない (値が Logs Insights の結果に出て、AWS の側に残る) |
+| `query_ids[].min_distinct` | 数 (2 以上) | **必須** | 60 分の窓の、(送り元, 口) の異なる値の数の線。窓に掛かる部品の最大 (下限) か和 (上限) がこれ以上なら報告する |
 | `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = 直近 baseline_days 日の日の値の中央値 |
 | `min_baseline_days` | 整数 (1 以上) | 既定 `7` | アプリの記録のある日がこれに満たない間は判定しない |
 | `factor` | 数 (0 より大きい) | 既定 `3` | 本人の平常帯の倍率 |

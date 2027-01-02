@@ -1,0 +1,14 @@
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| parse path /(?i)^(?<sw_create>(?:\/users\/?|\/api\/signup\/?))([?#].*)?$/
+| parse path /(?i)^(?<sw_trap>(?:\/fake-admin\/?))([?#].*)?$/
+| fields concat(method, " ", path) as sw_mp
+| fields concat(method, " ", path, "?", coalesce(httpRequest.args, "")) as sw_mq
+| parse sw_mq /^(?<sw_q_message_new>(?i:GET \/messages\/new\/?))\?(?:.*&)?recipient_id=/
+| parse sw_mq /^(?i:GET \/messages\/new\/?)\?(?:.*&)?recipient_id=(?<sw_qv_message_new>[0-9A-Za-z_-]{1,64})(?:&|$)/
+| filter (method = "POST" and ispresent(sw_create)) or ispresent(sw_trap) or ispresent(sw_q_message_new)
+| parse sw_mp /(?i)^POST (?<sw_cpost>(?:\/users\/?|\/api\/signup\/?))(?:[?#].*)?$/
+| fields ispresent(sw_create) as cp, ispresent(sw_trap) as tp, ispresent(sw_q_message_new) as q_message_new, sw_qv_message_new as qv_message_new, strcontains(@message, '"name":"awswaf:managed:aws:acfp:risk_score:high"') as rf_1806d6d5c7c4, coalesce(sw_cpost, sw_trap) as sw_old
+| stats count(*) as n, sum(rf_1806d6d5c7c4) as rl_1806d6d5c7c4, count(sw_old) as so by bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp, q_message_new, qv_message_new
+| sort so desc
+| limit 10000

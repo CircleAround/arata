@@ -210,7 +210,7 @@ func (c *Config) resolveEndpoints() error {
 	ch := &c.Checks
 	steps := []func() error{
 		c.resolveAbuse, c.resolveDenied, c.resolveErrorSpike, c.resolveWriteRepeat, c.resolveLongActivity, c.resolveLoginFollowup, c.resolveSignup, c.resolveLogin,
-		c.resolveLoginWAF, c.resolveUserWatch, c.resolveCollateral, c.resolveInactive,
+		c.resolveLoginWAF, c.resolveUserWatch, c.resolveQueryIDs, c.resolveCollateral, c.resolveInactive,
 	}
 	_ = ch
 	for _, f := range steps {

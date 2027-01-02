@@ -37,6 +37,7 @@ import (
 //     user_id_enumeration は条件を満たした型を ids の多い順に 5 つまで添え、重大度はその中の最も重いもの
 //   - related は、同じ利用者・同じ日に条件を満たした、ほかの 2 つのチェックの名前 (そのチェックの sources が空なら見ない)
 //   - 複数のソースを sources に書けば、同じ利用者・型の値はソースをまたいで足す
+//   - user_id_enumeration の毎時の判定は user_id_hours.go、query の番号 (送り元ごと) は query_ids.go
 const (
 	reasonAboveUserBand     = "above_user_band"
 	reasonAboveAppBand      = "above_app_band"
@@ -89,7 +90,11 @@ func (UserPathBreadth) Mode() Mode       { return ModeEvent }
 func (UserDenied) Needs() []record.Kind { return []record.Kind{record.KindHTTPUser} }
 
 // Needs は、hourly (ADR 0164) を書けば時の部品の U2 だけ (毎時の run に、日の頭から読み直す U1 と形式の集計を流させない)。
+// query_ids (ADR 0169) だけを書いた設定では、WAF のログだけ (アプリのソースが無くても動く)。
 func (c UserIDEnumeration) Needs() []record.Kind {
+	if c.queryIDsOnly() {
+		return []record.Kind{record.KindWAFSignup}
+	}
 	if c.All.UserIDEnumeration.Hourly.Enabled() {
 		return []record.Kind{record.KindHTTPUserIDs}
 	}
@@ -120,8 +125,23 @@ func (c UserDenied) Disabled() string {
 	return ""
 }
 
+// queryIDsOnly は、アプリのソースを書かず query_ids だけを書いた設定か。
+func (c UserIDEnumeration) queryIDsOnly() bool {
+	return len(c.All.UserIDEnumeration.Sources) == 0 && c.All.UserIDEnumeration.CountsQueryIDs()
+}
+
+// OptionalNeeds は、アプリの判定と query_ids の両方を書いた設定の waf_signup (WAF のログを読めなくても、アプリの判定は止めない)。
+func (c UserIDEnumeration) OptionalNeeds() []record.Kind {
+	if c.All.UserIDEnumeration.CountsQueryIDs() && !c.queryIDsOnly() {
+		return []record.Kind{record.KindWAFSignup}
+	}
+	return nil
+}
+
 func (c UserIDEnumeration) Disabled() string {
 	switch {
+	case c.All.UserIDEnumeration.CountsQueryIDs():
+		return ""
 	case len(c.All.UserIDEnumeration.Sources) == 0:
 		return disabledSources(c.Name())
 	case len(c.pathSources(c.All.UserIDEnumeration.Sources)) == 0:
@@ -683,7 +703,17 @@ func (c UserDenied) EvaluateWithNotes(ctx context.Context, q store.Query, w coll
 	return sortedObs(out), notesFor(c.Name(), wait), nil
 }
 
-func (c UserIDEnumeration) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
+func (c UserIDEnumeration) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
+	obs, notes, err := c.evaluateQueryIDs(ctx, q, w, al)
+	if err != nil || len(c.pathSources(c.All.UserIDEnumeration.Sources)) == 0 {
+		return obs, notes, err
+	}
+	app, appNotes, err := c.evaluateUsers(ctx, q, w)
+	return append(app, obs...), append(appNotes, notes...), err
+}
+
+// evaluateUsers は利用者ごとの判定 (日・窓と、hourly の毎時)。
+func (c UserIDEnumeration) evaluateUsers(ctx context.Context, q store.Query, w collect.Window) ([]Observation, []string, error) {
 	hits, wait, err := c.enumHits(ctx, q, w)
 	if err != nil {
 		return nil, nil, err

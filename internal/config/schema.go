@@ -80,7 +80,7 @@ var schemaValues = func() map[string]any {
 		"originMaxAgeDefault": originMaxAgeDefault, "MaxWAFRuleShiftRules": MaxWAFRuleShiftRules, "WAFRuleShiftDirections": WAFRuleShiftDirections, "WAFRuleShiftSeverities": WAFRuleShiftSeverities, "ErrorSpikeSeverities": ErrorSpikeSeverities,
 		"MaxWAFCollateralEndpoints": MaxWAFCollateralEndpoints, "MaxWAFCollateralSignedInSources": MaxWAFCollateralSignedInSources, "MaxWAFCollateralLookbackDays": MaxWAFCollateralLookbackDays, "WAFCollateralAbsents": WAFCollateralAbsents, "MaxWAFCollateralLines": MaxWAFCollateralLines, "MaxWAFCollateralRules": MaxWAFCollateralRules, "MaxWAFCollateralExcludeRules": MaxWAFCollateralExcludeRules, "MaxWAFCollateralExcludePaths": MaxWAFCollateralExcludePaths, "DefaultCollateralExcludePaths": DefaultCollateralExcludePaths,
 		"MaxWAFCollateralCountries": MaxWAFCollateralCountries, "WAFCollateralSeverities": WAFCollateralSeverities, "WAFCollateralMatches": WAFCollateralMatches,
-		"MaxUserWatchUsers": MaxUserWatchUsers, "MaxUserWatchCountries": MaxUserWatchCountries, "MaxUserWatchWAFActions": MaxUserWatchWAFActions, "UserWatchSeverities": UserWatchSeverities,
+		"MaxQueryIDs": MaxQueryIDs, "MaxUserWatchUsers": MaxUserWatchUsers, "MaxUserWatchCountries": MaxUserWatchCountries, "MaxUserWatchWAFActions": MaxUserWatchWAFActions, "UserWatchSeverities": UserWatchSeverities,
 		"DefaultWriteRepeatSubjectMin": DefaultWriteRepeatSubjectMin, "DefaultWriteRepeatStoreMin": DefaultWriteRepeatStoreMin, "DefaultWriteRepeatBaselineDays": DefaultWriteRepeatBaselineDays,
 		"DefaultWriteRepeatMinBaselineDays": DefaultWriteRepeatMinBaselineDays, "DefaultWriteRepeatMinCount": DefaultWriteRepeatMinCount, "DefaultWriteRepeatHighCount": DefaultWriteRepeatHighCount,
 		"DefaultWriteRepeatFactor": DefaultWriteRepeatFactor, "DefaultWriteRepeatHighFactor": DefaultWriteRepeatHighFactor, "DefaultWriteRepeatScatterRatio": DefaultWriteRepeatScatterRatio,
@@ -92,7 +92,7 @@ var schemaValues = func() map[string]any {
 		"MaxLoginFollowupSourcesPerUser": MaxLoginFollowupSourcesPerUser, "WriteSubjects": WriteSubjects, "DefaultWriteSubjects": DefaultWriteSubjects, "WriteRepeatMethods": WriteRepeatMethods,
 	}
 	for name, re := range map[string]*regexp.Regexp{
-		"accountID": accountID, "bucketName": bucketName, "computeAPI": computeAPI, "apiNamePrefix": apiNamePrefix, "deniedGroupName": deniedGroupName,
+		"accountID": accountID, "bucketName": bucketName, "computeAPI": computeAPI, "apiNamePrefix": apiNamePrefix, "deniedGroupName": deniedGroupName, "queryParamName": queryParamName,
 		"destOpPattern": destOpPattern, "endpointName": endpointName, "exemptPath": exemptPath, "familyName": familyName,
 		"httpMethod": httpMethod, "hygieneParamField": hygieneParamField, "intendedPath": intendedPath, "logGroupGlob": logGroupGlob,
 		"orgID": orgID, "principalGlob": principalGlob, "requestLineName": requestLineName, "resourcePattern": resourcePattern,
@@ -128,7 +128,7 @@ func SchemaOptions() jsonschema.Options {
 	}, TextOr: map[reflect.Type]bool{
 		// 検査の行: 名前だけ (文字列) か、{use: …, 上書き…} (unmarshalRow)
 		reflect.TypeOf(UseRow{}): true, reflect.TypeOf(AbuseRow{}): true, reflect.TypeOf(ErrorRow{}): true, reflect.TypeOf(WriteRow{}): true,
-		reflect.TypeOf(LoginWAFRow{}): true, reflect.TypeOf(WatchActionRow{}): true, reflect.TypeOf(CollateralRow{}): true, reflect.TypeOf(ExemptRow{}): true,
+		reflect.TypeOf(LoginWAFRow{}): true, reflect.TypeOf(WatchActionRow{}): true, reflect.TypeOf(QueryIDRow{}): true, reflect.TypeOf(CollateralRow{}): true, reflect.TypeOf(ExemptRow{}): true,
 	}}
 }
 

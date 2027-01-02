@@ -222,10 +222,12 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `waf_listed_ips_total` / `_queried` / `waf_listed_block_share` / `_probe_share` / `waf_listed_coverage_low` | (空) | 同じ日の、アクティブな一覧の IP の数 (流した日の印) / 渡した IP の数 / 渡した IP が占める直近 N 日の waf_block・probe の件数の割合 (分母が 0 なら出さない) / 割合が `min_block_share` より低い日に 1 |
 | `waf_challenge_issued` / `_issued_ips` / `_solved_ips` | `<WebACL>\|<challenge\|captcha>\|<ルール>[/<グループの中のルール>]\|<method>\|<正規化パス>` | Challenge / CAPTCHA を出した件数 / 出した異なり IP / そのうち解いた異なり IP (ADR 0028)。日ごとに上位 `top_paths` |
 
-- 決定: ヘッダー・クエリ文字列・Cookie・User-Agent・本文は引かない。WebACL 名は `webaclId` の ARN から `parse` で取る。
-  例外は 2 つで、どちらも原文を結果に出さず、Insights の中で当てて当たったかの印だけを数える: client_mix の User-Agent (ADR 0100) と、
+- 決定: ヘッダー・クエリ文字列・Cookie・User-Agent・本文は引かない。例外は下の 3 つだけ。WebACL 名は `webaclId` の ARN から `parse` で取る。
+  初めの 2 つは、原文を結果に出さず、Insights の中で当てて当たったかの印だけを数える: client_mix の User-Agent (ADR 0100) と、
   waf_collateral の `session` を書いたときのセッションの Cookie (ADR 0142 の 4 節。Cookie のヘッダーに設定の名前があるか、Cookie のヘッダーがあるかの印 `wc_sess` だけを
   `waf_blocks`・`waf_challenges` の軸に足す。Cookie の値もほかの Cookie も、部品の行にも結果にも残さない)。
+  3 つ目は `signup_waf` の query の番号 (`user_id_enumeration.query_ids`。ADR 0169): **設定に書いた口の、書いた名前の値だけを、異なりを数えるために読む。値は保存も報告もしない。**
+  これだけは値が結果の行に出てメモリーに来るので、部分の行に置く前に 1 つの関数 (`foldQueryIDs`) が数にして捨てる (2-17)
   doctor の `waf_collateral` は、費用の実測の 1 本 (直近 24h。読みは増えない) に、Cookie のヘッダーのある行と名前の当たった行の数の列だけを足し、
   ヘッダーが 1 つも無い・ヘッダーはあるが `cookie_name` の名前に 1 度も当たらない (値を伏せたログ) を warn にする。`--no-measure-scan` は数えない
 - 決定: パスはクエリと `#` 以降を落とし、数字だけ・UUID の区間を `:id` にし、メールアドレスらしき文字列を伏せる。Insights に正規表現の置換が無いので Go 側で行う。
@@ -1117,6 +1119,12 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
 - 日の値 (登録の成功のすべて。From は `http_signup`): `signup_ids` (key = `<kind>:<id>|<送り元>`。値は最初の登録の時刻)・`signup_ids_dropped`。`signup_waf_risk.labels` を書いたときだけ、
   signup の行で数えるソースが出す。1 日 5000 件まで (早い順)。利用者の ID と送り元を持つので、`user_ip_metrics` に置き、`retention.user_ip_days` で消える (5-2・5-3。ADR 0131)
 - 日の値 (罠の入口の要求の JA4。From は `waf_signup`。trap_hit の related の材料): `signup_waf_trap_ja4` (key = `<送り元>|<分の頭の UNIX 秒>|<JA4>`。メソッドを問わない)・`signup_waf_trap_dropped`。
+- 決定 (query の番号。ADR 0169): `user_id_enumeration.query_ids` を書いたら、口ごとに、名前の在る印 (`q_<口>`) と値 (`qv_<口>`) の列を足す。書かなければ文は 1 文字も変わらない。問い合わせの本数も読む範囲も増えず、行だけが増える。
+  部分の行に置く前に、(送り元, 口) ごとの数に直して値を捨て、値で割れた行を足し戻す。置く行は `query_ids` を書かない時と同じで、別に、数の列 `n` を持たない行 (`qi_…`) を足す (今までの読み手は読み飛ばす)。
+  行の上限では、今までの行 → 足したログインの行 (0163) → query の番号の行、の順に残す。番号の行だけが落ちた時は、今までの読み手に「切れた」と伝えない。
+  日の値 (From は `waf_signup`): `query_ids_part` (key = `<送り元>|<HH:MM>|<分>|<n・rq・bad・stop・first・last>|<口>`。どれかの 60 分の窓の上限が線に届く送り元だけを、部品ごとに `store_top` まで)・
+  `query_ids_part_read` (key = `<HH:MM>|<分>|<口>`。0 = 読んだ、1 = 上限で切れた、2 = 今の口と名前で読んでいない)・`query_ids_part_cut` (落とした最大)・`query_id_requests` (key = `<口>|<all・malformed>`。その日の要求の数)。
+  前の 3 つは期限のある `user_ip_metrics` に置く
 - 決定 (ログイン。ADR 0140): `login_waf_risk` を書いたソースでは、同じ `signup_waf` のクエリに、印のラベルの付いたログインの POST と `waf_paths` の入口の行と列を足す (クエリの本数と読む範囲は増えない。書かなければ文は変わらない)。
   入口ごとにメソッドが違うので「<メソッド> <パス>」の 1 つの文字列に当てる。ラベルの無いログインの行は残さない (行の上限で作成の行を押し出さない)。文の上限 (9000 字) は config check・doctor も確かめる
 - 日の値 (From は `waf_signup`。login_waf_risk の材料): `login_waf_posts` (key = `<送り元>|<分の頭の UNIX 秒>`)・`login_waf_labels` (key = `<…>|<ラベル>`)・`login_waf_posts_dropped` (1 日 5000 組を超えた数)・
@@ -2075,7 +2083,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | probe_paths | daily | http_access | 機密パス探索の 403/404 が平常帯超え | low |
 | endpoint_abuse | daily | http_access (+ ログの総行数 `lines_total`) | 設定した画面 (会員登録・メッセージ送信など) への時間幅 (既定 10 分) ごとの異なり IP 数・件数がふだん (過去の幅の p99) 超え、「A の画面のあと B の画面」の連鎖がふだん超え。決定: ADR 0030 | medium / low |
 | user_denied | daily | http_user (`checks.user_denied.sources`) | ログインした利用者 1 人への拒否 (既定 401・403) の件数が、本人の平常帯 (14 日中央値 × 3) とアプリの平常帯 (日ごとの最多の利用者の中央値 × 2) の両方を超え (または 7 日の窓で超え)。決定: ADR 0071・0087 | medium |
-| user_id_enumeration | daily (`hourly` を書けば毎時のプロファイルにも入れる) | http_user (`hourly` を書けば http_user_ids) (+ `path_ids`) | ログインした利用者 1 人が ID を含む型で開いた異なる ID の数が、本人とアプリの平常帯を超え (または窓で超え)。拒否に混ざる成功は high。`hourly` を書けば 60 分の窓でも判定する。決定: ADR 0071・0087・0164 | high / medium |
+| user_id_enumeration | daily (`hourly` か `query_ids` を書けば毎時のプロファイルにも入れる) | http_user (`hourly` を書けば http_user_ids) (+ `path_ids`)。`query_ids` は waf_signup | ログインした利用者 1 人が ID を含む型で開いた異なる ID の数が、本人とアプリの平常帯を超え (または窓で超え)。拒否に混ざる成功は high。`hourly` を書けば 60 分の窓でも判定する。`query_ids` は、query の番号を替えた読みを WAF のログから送り元ごとに見る (medium)。決定: ADR 0071・0087・0164・0169 | high / medium |
 | user_path_breadth | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が触った型の異なりの数が、本人とアプリの平常帯を超え。決定: ADR 0071 | low |
 | rate_limited_ip | daily | http_access (+ `user_sources` を書けば http_user) | アプリの回数の制限 (既定 429) が 1 日に `min_count` (既定 20) 以上返った IP。同じ IP からログインできた利用者の数 (`ip_users`) を添える。平常帯は持たない。決定: ADR 0094 の 2 節 | low |
 | signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。同じ /24・/48 の束の集中 (`prefix_min_count`。2 つ以上の送り元) は medium、同じ日に方法の偏り・罠の当たりが重なれば high。方法 (`via`) ごとの時の数の平常帯超えは medium。`signup_waf` を書けば、平常で珍しい JA4 の作成の POST の集中も medium (束に重なれば束を high)。hourly と daily の両方に入る。決定: ADR 0098 の 3 節・0106 の 4 節 | high |
@@ -2145,6 +2153,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 |---|---|---|---|---|
 | user_denied / user_id_enumeration / user_path_breadth | event | `<kind>:<id>` | 重大度 + 理由 (user_id_enumeration は型ごとの理由) | 材料は 2-7 の日の値。1 日の値が下限以上で、本人の平常帯 (`baseline_days` 日の中央値 × `factor`) とアプリの平常帯 (記録のある日の、その日いちばん多かった利用者の値の中央値 × `app_factor`) を超える。user_denied と user_id_enumeration は窓 (`window` 日の和) でも判定する |
 | user_id_enumeration (`hourly`) | event | `hourly\|<ソース>\|<kind>:<id>\|<日>\|<型>` | 重大度 + 理由 | 60 分の窓に掛かる部品の、異なる ID の数の下限 (最大) と上限 (和) を `hourly.min_distinct` と比べる (ADR 0164)。日をまたぐ窓は始まりの部品の日。同じ日は 1 つにまとめ重いほう。毎時の重大度が日の判定の重大度以上なら、日の判定からその型を外す |
+| user_id_enumeration (`query_ids`) | event | `hourly\|<WAF のソース>\|<送り元>\|<日>\|<口>` | 重大度 + 理由 | WAF が通した要求の、query の番号の異なりの数を、同じ窓の下限と上限で `query_ids[].min_distinct` と比べる (ADR 0169)。medium だけ。止めた数と、その日の利用者の人数を添える。番号も利用者の ID も出さない |
 | signup_burst | event | `<ip>\|<日>`、`prefix\|<束>\|<日>`、`via=<方法>\|<日>`、`ja4=<JA4>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
 | endpoint_denied_spike | event | `<ソース>:<束>\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | 材料は 2-18 の日の値。日をまたぐ一続きは最初の窓の日の Key。超えた印は日の値から日の順に作り直す (finding・片付けに依らない。`retention.metrics` は 2 × `baseline_days` + 2 日以上を config check が確かめる)。件数だけの medium は同じ Key のまま high に上がる |
 | endpoint_error_spike | event | `<ソース>:<束>\|<日>`、まとめは `<ソース>:*\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | endpoint_denied_spike と同じ部品 (`internal/checks/endpoint_spike.go`)。まとめた窓に入った束の、その窓に続く (始まりの差が 60 分以内の) 窓と、同じ日の日の判定も、まとめに入れる |

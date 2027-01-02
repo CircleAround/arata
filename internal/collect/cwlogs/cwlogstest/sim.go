@@ -31,7 +31,7 @@ type Event struct {
 //     評価する位置は、最初の stats より後ろに filter があればその位置 (リクエスト単位の filter)、無ければ最初の stats の直前
 //   - `stats <集計>, ... [by <軸>, ...]` を何段でも (ADR 0051。2 段目以降は前の段の結果の行を集計する)。
 //     集計は count(*) / count(<f>) / sum(<f>) / min(<f>) / max(<f>) / earliest(<f>) / latest(<f>)。
-//     earliest / latest は、その項目の無い行を飛ばす。軸は `bin(<N><d|h|m>) as <name>` かフィールド。
+//     earliest / latest は、その項目の無い行を飛ばす。軸は `bin(<N><d|h|m>) as <name>` かフィールド (`<f> as <name>` も)。
 //     earliest / latest は最初の stats だけで受け付ける (本物は 2 段目以降で「Unknown symbols found in or after stats: @timestamp」の
 //     MalformedQueryException。行の時刻を暗に使うため。2026-11-28 に確かめた。max は 2 段目以降でも通り、値のある行が 1 つでもあれば値あり、無ければ値なしだった。
 //     ただし 2 段目以降の max に数でない値 ("GET 404") を渡すと値なしになったので、2 段目以降の min / max は数でない値で止める)
@@ -67,8 +67,9 @@ var (
 	coalesceIf  = regexp.MustCompile(`^fields coalesce\((\S+), if\((\S+) > 0, "([^"]*)", ""\)\) as (\S+)$`)
 	presentExpr = regexp.MustCompile(`^filter ispresent\((\S+)\)$`)
 	absentExpr  = regexp.MustCompile(`^filter not ispresent\((\S+)\)$`)
-	sortLine    = regexp.MustCompile(`^sort (\S+) desc$`)
-	inExpr      = regexp.MustCompile(`^filter (\S+) in \[("[^"\\]*"(?:, ?"[^"\\]*")*)\]$`)
+	// sortLine は降順の並べ替え。鍵は 2 つまで (2027-01-02 に本物で 2 つの鍵が通り、値の無い行が後ろに並ぶのを確かめた)
+	sortLine = regexp.MustCompile(`^sort (\S+) desc(?:, (\S+) desc)?$`)
+	inExpr   = regexp.MustCompile(`^filter (\S+) in \[("[^"\\]*"(?:, ?"[^"\\]*")*)\]$`)
 	// presentOrIn は「値がある、または、別の項目が並びのどれか」(クエリ A の、番号の無い書き込みも残す filter。ADR 0154)。
 	presentOrIn = regexp.MustCompile(`^filter ispresent\((\S+)\) or (\S+) in \[("[^"\\]*"(?:, ?"[^"\\]*")*)\]$`)
 	inItem      = regexp.MustCompile(`^"([^"\\]*)"$`)
@@ -137,7 +138,7 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 	}
 	firstStats, userFilter := -1, -1
 	limit := -1
-	sortBy, sortField := "", ""
+	sortBy, sortField, sortThen := "", "", ""
 	seenStats := 0
 	times := map[string]bool{} // 今の段の列のうち、時刻から作ったもの
 	for _, line := range lines {
@@ -224,7 +225,8 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 			ops = append(ops, keep(func(f map[string]string) bool { return f[name] == "" }))
 		case sortLine.MatchString(line) && seenStats == nStats && seenStats > 0:
 			// 最後の stats の後の sort は、その項目の降順 (書かなければ最後の stats の最初の集計の降順)
-			sortField = sortLine.FindStringSubmatch(line)[1]
+			m := sortLine.FindStringSubmatch(line)
+			sortField, sortThen = m[1], m[2]
 		case presentOrIn.MatchString(line):
 			m := presentOrIn.FindStringSubmatch(line)
 			present, name, set := m[1], m[2], inSet(m[3])
@@ -301,7 +303,12 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 		sortBy = sortField
 	}
 	if sortBy != "" {
-		sort.SliceStable(out, func(i, j int) bool { return num(out[i][sortBy]) > num(out[j][sortBy]) })
+		sort.SliceStable(out, func(i, j int) bool {
+			if a, b := num(out[i][sortBy]), num(out[j][sortBy]); a != b || sortThen == "" {
+				return a > b
+			}
+			return num(out[i][sortThen]) > num(out[j][sortThen])
+		})
 	}
 	if limit >= 0 && len(out) > limit {
 		out = out[:limit]
@@ -344,7 +351,7 @@ func statsOp(aggList, byList string, last, later bool, times map[string]bool, de
 			times[ag.name] = true
 		}
 	}
-	var groups []string
+	var groups, names []string // 軸の項目と、結果の列の名前 (`<項目> as <名前>`。書かなければ同じ)
 	var bin time.Duration
 	binName := ""
 	if byList != "" {
@@ -354,7 +361,13 @@ func statsOp(aggList, byList string, last, later bool, times map[string]bool, de
 				define(binName)
 				continue
 			}
-			groups = append(groups, g)
+			field, name, ok := strings.Cut(g, " as ")
+			if !ok {
+				name = field
+			} else {
+				define(name)
+			}
+			groups, names = append(groups, field), append(names, name)
 		}
 	}
 	type state struct {
@@ -379,10 +392,10 @@ func statsOp(aggList, byList string, last, later bool, times map[string]bool, de
 				row[binName] = r.t.UTC().Truncate(bin).Format(simTime)
 				key.WriteString(row[binName])
 			}
-			for _, g := range groups {
+			for i, g := range groups {
 				key.WriteString("\x00")
 				if v, ok := r.f[g]; ok && v != "" {
-					row[g] = v
+					row[names[i]] = v
 					key.WriteString(v)
 				}
 			}
