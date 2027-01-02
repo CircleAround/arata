@@ -63,8 +63,14 @@ func grownCases() []grownCase {
 			return WAFLabelSpike{}.observe("awswaf:example", "", shiftDay, "2026-01-01", mapHours(in, band), true)
 		}, "count", []string{"時 03・05", "計 300", "登録の集中"}},
 		{"signup_burst の方法", func(in map[string]float64) Observation {
-			return SignupBurst{}.observeVia("password", shiftDay, viaFinding{hours: slices.Sorted(maps.Keys(in)), byHour: mapHours(in, band)})
+			return SignupBurst{}.observeVia("password", shiftDay, viaFinding{hours: slices.Sorted(maps.Keys(in)), byHour: mapHours(in, band)}, nil)
 		}, "count", []string{"時 03・05"}},
+		{"signup_burst の全体", func(in map[string]float64) Observation {
+			c := SignupBurst{Config: config.SignupBurst{TotalSurge: &config.SignupSurge{Window: "1h", Factor: 3, MinCount: 30}}}
+			return c.observeTotal(totalFinding{"app", shiftDay, mapHours(in, func(n float64) totalHour {
+				return totalHour{Count: n, Baseline: 1, Threshold: 30, Start: shiftDay + "T03:00:00Z", DecidedBy: totalByMinCount, Days: 14, Via: map[string]totalVia{"form": {n, 1}}}
+			})}, nil)
+		}, "count", []string{"200 件の登録"}},
 		{"user_watch の要求", func(in map[string]float64) Observation {
 			return uw.observe(wu, shiftDay, "requests", mapHours(in, func(n float64) watchHour { return watchHour{Requests: n, Sources: 1} }))
 		}, "requests", []string{"時 03・05", "最も多い時 200 件、閾値 50"}},

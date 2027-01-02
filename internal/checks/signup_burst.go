@@ -77,15 +77,21 @@ type signupUse struct {
 }
 
 func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
+	obs, _, err := c.EvaluateWithNotes(ctx, q, w, al)
+	return obs, err
+}
+
+// EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記 (登録の全体の増えを判定しなかった窓) を添えて返す (Noter)。
+func (c SignupBurst) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
 	dates := hourlyDates(w) // hourly はいつも前の日も評価する (ADR 0147)
 	if len(dates) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	vals := map[string]map[string]*signupValue{} // 日 → 送り元 → 値
 	for _, name := range []string{cwlogs.MetricSignupWindowMax, cwlogs.MetricSignupWindowAt, cwlogs.MetricSignupCount} {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, m := range ms {
 			if !c.Config.Counts(m.Source) {
@@ -115,7 +121,7 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 	for _, name := range []string{cwlogs.MetricSignupWindowIDs, cwlogs.MetricSignupWindowVia, cwlogs.MetricSignupWindowUse} {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: dates[0], To: dates[len(dates)-1]})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, m := range ms {
 			ip, val, ok := strings.Cut(m.Key, "|")
@@ -154,15 +160,15 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 	}
 	marked, err := c.markedUsers(ctx, q, dates)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tools, err := clientIPsOn(ctx, q, dates)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	dests, err := destIPsOn(ctx, q, c.Dest, dates)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var obs []Observation
 	ipObs := map[string]map[string]bool{} // 日 → finding にした送り元 (束の related)
@@ -203,23 +209,42 @@ func (c SignupBurst) Evaluate(ctx context.Context, q store.Query, w collect.Wind
 	// 登録の方法の偏り・同じ JA4 の束ね・送り元の束 (ADR 0106 の 4 節)
 	vias, err := c.evaluateVia(ctx, q, dates)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	// 登録の全体の急な増え (ADR 0176)。方法の偏りとは、同じ日なら互いに Key で指す
+	totals, notes, err := c.evaluateTotal(ctx, q, dates, ownDates(w))
+	if err != nil {
+		return nil, nil, err
+	}
+	totalKeys := map[string][]string{}
+	for _, f := range totals {
+		totalKeys[f.date] = append(totalKeys[f.date], f.key())
 	}
 	for _, date := range dates {
 		for _, via := range sortedMapKeys(vias[date]) {
-			obs = append(obs, c.observeVia(via, date, vias[date][via]))
+			obs = append(obs, c.observeVia(via, date, vias[date][via], totalKeys[date]))
 		}
 	}
 	ja4Obs, ja4s, err := c.evaluateJA4(ctx, q, dates, al, ipObs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	obs = append(obs, ja4Obs...)
 	prefixes, err := c.evaluatePrefixes(ctx, q, dates, al, ipObs, vias, ja4s)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return append(obs, prefixes...), nil
+	obs = append(obs, prefixes...)
+	related := map[string][]string{}
+	for _, f := range totals {
+		if _, ok := related[f.date]; !ok {
+			related[f.date] = relatedKeys(obs, f.date)
+		}
+	}
+	for _, f := range totals {
+		obs = append(obs, c.observeTotal(f, related[f.date]))
+	}
+	return obs, notes, nil
 }
 
 func (c SignupBurst) observe(ip, date string, v signupValue, minCount float64, shared *allowlist.SharedSourceEntry) Observation {

@@ -106,14 +106,18 @@ func (c SignupBurst) evaluateVia(ctx context.Context, q store.Query, dates []str
 	return out, nil
 }
 
-func (c SignupBurst) observeVia(via, date string, f viaFinding) Observation {
+// observeVia は方法の偏りの観測。totals は同じ日の、登録の全体の急な増えの Key (ADR 0176)。
+func (c SignupBurst) observeVia(via, date string, f viaFinding, totals []string) Observation {
 	sort.Strings(f.hours)
 	data := map[string]any{"via": via, "date": date, "hours": f.hours, "by_hour": f.byHour, "factor": c.Config.ViaFactor, "min_count": c.Config.ViaMinCount,
 		"baseline_days": c.Config.ViaBaselineDays}
+	if len(totals) > 0 {
+		data["related_findings"] = totals
+	}
 	summary := fmt.Sprintf("登録の方法の偏り: %s に方法 %s の登録が時間帯の平常帯を超えた (時 %s)", date, via, strings.Join(f.hours, "・"))
 	return Observation{Check: signupBurstName, Key: signupViaKeyPrefix + via + "|" + date, Severity: Medium, Summary: summary, Fingerprint: fingerprint(Medium, nil, "via"), Data: data,
 		grow: growHours(f.byHour, nil, func(all map[string]hourBand) Observation {
-			return c.observeVia(via, date, viaFinding{hours: sortedHours(all), byHour: all})
+			return c.observeVia(via, date, viaFinding{hours: sortedHours(all), byHour: all}, totals)
 		})}
 }
 

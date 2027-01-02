@@ -252,6 +252,7 @@ hour_lines
 hour_lines_truncated
 login_ok_part
 signup_ok_part
+signup_ok_spread
 signup_ids_days
 user_ids_part
 user_ids_part_cut
