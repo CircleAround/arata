@@ -12,7 +12,10 @@ Parameters:
     MaxLength: 64
     Description: クラスターとリポジトリの名前 (例 arata)
   VpcId:
-    Type: AWS::EC2::VPC::Id
+    # EC2 の型を使わない。CloudFormation が流す人の資格で EC2 を読んで確かめ、断られると作る前に巻き戻る
+    Type: String
+    AllowedPattern: '^vpc-[0-9a-f]+$'
+    ConstraintDescription: must be a VPC ID (vpc-...)
     Description: task.yaml の SubnetIds がある VPC。外 (AWS の API と slack.com) へ HTTPS で出られること
   ImageKeepCount:
     Type: Number

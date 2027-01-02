@@ -1138,3 +1138,40 @@ func TestConfigSync(t *testing.T) {
 		}
 	}
 }
+
+// EC2 の型 (AWS::EC2::VPC::Id など) のパラメータを使わない。CloudFormation が、物を作る前に、流す人の資格で EC2 を読んで確かめる。
+// サービスロールなしで流すと、そこだけが断られてスタックが巻き戻るアカウントがあった。形は AllowedPattern で確かめる。
+func TestTemplatesDoNotUseEC2ParameterTypes(t *testing.T) {
+	for file, names := range map[string][]string{"base.yaml": {"VpcId"}, "task.yaml": {"SubnetIds", "SecurityGroupIds"}} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Parameters map[string]struct {
+				Type           string `yaml:"Type"`
+				AllowedPattern string `yaml:"AllowedPattern"`
+			} `yaml:"Parameters"`
+		}
+		if err := yaml.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for name, p := range doc.Parameters {
+			if strings.Contains(p.Type, "AWS::") {
+				t.Errorf("%s の %s: 型 %s", file, name, p.Type)
+			}
+		}
+		for _, name := range names {
+			re, err := regexp.Compile(doc.Parameters[name].AllowedPattern)
+			if err != nil || doc.Parameters[name].AllowedPattern == "" {
+				t.Fatalf("%s の %s に AllowedPattern が無い", file, name)
+			}
+			prefix := map[string]string{"VpcId": "vpc-", "SubnetIds": "subnet-", "SecurityGroupIds": "sg-"}[name]
+			for v, want := range map[string]bool{prefix + "0123abcd": true, prefix + "0123456789abcdef0": true, prefix: false, "": false, "x-0123abcd": false, prefix + "0123abcd ": false} {
+				if re.MatchString(v) != want {
+					t.Errorf("%s の %s: %q の合否が %v でない", file, name, v, want)
+				}
+			}
+		}
+	}
+}
