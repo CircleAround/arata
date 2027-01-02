@@ -500,6 +500,12 @@ type Noter interface {
 	EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error)
 }
 
+// Learner は、観測と注記のほかに、いつもの送り元の表 (user_sources) の変わった行も返すチェックが満たす (ADR 0163 の 2 節)。
+// engine は EvaluateWithNotes の代わりに呼び、観測を重大度の下限で捨てる回でも、行を表に書く (チェックはストアを読むだけ)。
+type Learner interface {
+	EvaluateLearning(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, []store.UserSource, error)
+}
+
 // ResetCounter は、1 件ずつ出さなかった再設定の数 (coverage.resets) も返すチェックが満たす (ADR 0150)。engine は EvaluateWithNotes の代わりに呼ぶ。
 type ResetCounter interface {
 	EvaluateWithResets(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, []schema.ResetCount, error)

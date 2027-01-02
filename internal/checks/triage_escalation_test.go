@@ -249,6 +249,17 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return loginKey, loginOne(t, loginCheck(), u), loginOne(t, loginCheck(), u, wafReq(loginIP, "email_confirm", 12, 1))
 		},
 	},
+	"login_followup": {
+		// 初めての会社 + 重い操作は medium。同じログインに 2 つ目の中の印 (漏れたパスワードの印) が結べれば、同じ Key のまま high
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			obs := func(seeds ...seed) Observation {
+				st := followStore(t, append([]seed{flogin(followUser, newIP, 0), heavyOp("email_change", 300)}, seeds...)...)
+				got, _, _ := followRun(t, followCheck(t), st, appWindow, noAllowlist(t))
+				return got[followKey]
+			}
+			return followKey, obs(), obs(leak(newIP))
+		},
+	},
 }
 
 func TestTriageEscalation(t *testing.T) {

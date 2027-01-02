@@ -64,6 +64,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"write_repeat":            "ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)",
 	"long_activity":           "1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)",
 	"source_hour_gap":         "cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)",
+	"login_followup":          "怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)",
 	"user_multi_source":       "同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)",
 	"client_mismatch":         "TLS の指紋 (JA4) と User-Agent の名乗りの食い違い (アプリ・ブラウザのふりをした道具)。sources と families が要る。WAF のログのクエリが 1 本増える (high / medium。ADR 0100)",
 	"log_hygiene":             "アプリのログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。sources と kinds が空なら何も読まない (high / medium / low)",
@@ -470,6 +471,7 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	cm("  suspension_open: "+r.SuspensionOpenRaw, "凍結の状態 (request.suspension の行から作る。対象の ID・種類・時刻だけ)。最後の動きがこれより古い行は消し、解除されないまま消した数を日の値に残す")
 	cm("  ip_user_days: "+r.IPUserDaysRaw, "IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠。IP と数だけ)。これより前の日の行は消す。15d より短くできない")
 	cm(fmt.Sprintf("  user_ip_days: %dd", config.DefaultUserIPDays), "利用者の ID と IP の組 (user_multi_source・user_inactive_access・signup_burst・trap_hit・signup_waf_risk・login_waf_risk・user_watch の waf_actions の材料)。これより前の日の行は run のたびに消す。プロファイルの window・max_catchup に最大の ingest_delay を足して日に切り上げ、前の日の 1 日を足した日数 (signup_waf_risk は follow_days − 1 日も足す)より短くできない")
+	cm("  user_sources: "+r.UserSourcesRaw, "いつもの送り元の表 (login_followup。利用者・回線の会社・端末の形の要約と、最初と最後に見た時刻。IP は持たない)。最後に見てからこれより古い行は消す。min_history_days と known_after の 2 倍より短くできない")
 	return []byte(b.String())
 }
 

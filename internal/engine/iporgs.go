@@ -39,7 +39,7 @@ func LoadIPOrgs(cfg *config.Config, now time.Time) (*iporgs.Table, error) {
 // loadOrgs は、プロファイルで組織と国の判定 (user_multi_source) か user_watch を使うときだけ表を読む (25MB あり、ほかに使うチェックは無い)。1 つの Engine で 1 度だけ。
 func (e *Engine) loadOrgs(profileName string) (*iporgs.Table, bool) {
 	c := e.cfg.ChecksFor(profileName)
-	if (!c.UserMultiSource.OriginEnabled() || len(c.UserMultiSource.Sources) == 0) && !c.UserWatch.Enabled() {
+	if (!c.UserMultiSource.OriginEnabled() || len(c.UserMultiSource.Sources) == 0) && !c.UserWatch.Enabled() && !c.LoginFollowup.Enabled() {
 		return nil, false
 	}
 	return e.orgsTable()

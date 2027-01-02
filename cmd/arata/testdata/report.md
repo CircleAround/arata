@@ -68,6 +68,7 @@
   - endpoint_denied_spike: checks.endpoint_denied_spike.sources, statuses or groups is empty (nothing to count; see `arata help ai playbook endpoint_denied_spike`)
   - endpoint_error_spike: checks.endpoint_error_spike.error_statuses is empty (nothing to count; see `arata help ai playbook endpoint_error_spike`)
   - login_bruteforce: checks.login_bruteforce.endpoints is empty (no sign-in endpoint to count; define it under the top-level endpoints: and list its name; see `arata help ai playbook login_bruteforce`)
+  - login_followup: checks.login_followup.sources is empty (see `arata help ai playbook login_followup`)
   - login_waf_risk: checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`)
   - long_activity: checks.long_activity.sources is empty (nothing to count; see `arata help ai playbook long_activity`)
   - probe_paths: no http_access source

@@ -423,3 +423,24 @@ func parseASN(s string) (uint32, bool) {
 	}
 	return uint32(n), true
 }
+
+// SourceKey は、送り元 ip を「回線の会社」の単位にまとめた鍵 (ADR 0163 の 2 節)。AS の分かる送り元は "as<番号>"、分からない送り元は
+// 塊 (IPv4 は /16、IPv6 は /32) の "net:<塊>"。引けない IP (ゾーン付きなど) と表の無いときは空。IP そのものは返さない。
+func (t *Table) SourceKey(ip netip.Addr) string {
+	if t == nil || !ip.IsValid() || ip.Zone() != "" {
+		return ""
+	}
+	ip = ip.Unmap()
+	if asn, _, _ := t.LookupASN(ip); asn != 0 {
+		return "as" + strconv.FormatUint(uint64(asn), 10)
+	}
+	bits := 32
+	if ip.Is4() {
+		bits = 16
+	}
+	p, err := ip.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return "net:" + p.String()
+}
