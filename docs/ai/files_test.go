@@ -16,7 +16,7 @@ var smallFiles = []struct {
 	min              int // 項目の数の下限
 }{
 	{"allowlist", "../allowlist.md", "arata config check", 60},
-	{"aratam-config", "../aratam-config.md", "aratam config check", 20},
+	{"aratam-config", "../aratam-config.md", "aratam config check", 19},
 }
 
 // 1 トピック 150 行に収まり、スキーマのどの項目も載る。
@@ -77,7 +77,7 @@ func TestFileRows(t *testing.T) {
 		{allow.Markdown(), "secrets_access[].bulk", "| `exempt` | 一括読み出しの数に数える |"},
 		{allow.Markdown(), "admin_users", "| 文字列の並び |"},
 		{aratam.Markdown(), "max_age", "| 期間 | **必須** |"},
-		{aratam.Markdown(), "slack.details", "| `inline` / `thread` | 既定 `inline` |"},
+		{aratam.Markdown(), "slack.format", "| `blocks` / `text` | **必須** |"},
 		{aratam.Markdown(), "llm.timeout", configTemplateLabel + "`120s`"},
 	} {
 		if r := row(t, tc.md, tc.key); !strings.Contains(r, tc.want) {

@@ -55,9 +55,9 @@ type LLMConfig struct {
 // トークンは秘密なので、設定ファイルには環境変数の名前だけを書く。チャンネル ID は秘密ではないので値を書く。
 type SlackConfig struct {
 	// BotTokenEnv は bot トークン (xoxb-...) を入れる環境変数の名前。
-	BotTokenEnv string `yaml:"bot_token_env" desc:"必須。bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない" unset:"誤り (必須)" template:"ARATAM_SLACK_BOT_TOKEN" pattern:"@envName"`
+	BotTokenEnv string `yaml:"bot_token_env" jsonschema:"required" desc:"必須。bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない" template:"ARATAM_SLACK_BOT_TOKEN" pattern:"@envName"`
 	// Channel / UrgentChannel は通常用・緊急用のチャンネル ID (名前ではない)。UrgentChannel が空なら Channel に送り、冒頭に UrgentMention を付ける。
-	Channel       string `yaml:"channel" desc:"必須。通常用のチャンネル ID (例 C0123456789。名前ではなく ID)" unset:"誤り (必須)" pattern:"@channelID"`
+	Channel       string `yaml:"channel" jsonschema:"required" desc:"必須。通常用のチャンネル ID (例 C0123456789。名前ではなく ID)" pattern:"@channelID"`
 	UrgentChannel string `yaml:"urgent_channel" desc:"緊急用のチャンネル ID。空にすると channel に送り、冒頭に urgent_mention を付ける" unset:"緊急の通知も channel に送り、冒頭に urgent_mention を付ける" pattern:"@channelID"`
 	UrgentMention string `yaml:"urgent_mention" desc:"緊急用を通常用に送るときのメンション (空なら付けない)" unset:"メンションを付けない" template:"<!channel>"`
 	// Format は通知の書式。blocks = Block Kit / text = mrkdwn の本文だけ (v0.3.0 までの書式)。ADR 0029

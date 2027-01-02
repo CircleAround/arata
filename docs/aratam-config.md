@@ -47,8 +47,8 @@
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `slack.bot_token_env` | 文字列 (形 `^[A-Za-z_][A-Za-z0-9_]*$`) | 誤り (必須) | 必須。bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `ARATAM_SLACK_BOT_TOKEN` |
-| `slack.channel` | 文字列 (形 `^[CGD][A-Z0-9]{8,20}$`) | 誤り (必須) | 必須。通常用のチャンネル ID (例 C0123456789。名前ではなく ID) |
+| `slack.bot_token_env` | 文字列 (形 `^[A-Za-z_][A-Za-z0-9_]*$`) | **必須** | 必須。bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `ARATAM_SLACK_BOT_TOKEN` |
+| `slack.channel` | 文字列 (形 `^[CGD][A-Z0-9]{8,20}$`) | **必須** | 必須。通常用のチャンネル ID (例 C0123456789。名前ではなく ID) |
 | `slack.urgent_channel` | 文字列 (形 `^[CGD][A-Z0-9]{8,20}$`) | 緊急の通知も channel に送り、冒頭に urgent_mention を付ける | 緊急用のチャンネル ID。空にすると channel に送り、冒頭に urgent_mention を付ける |
 | `slack.urgent_mention` | 文字列 | メンションを付けない | 緊急用を通常用に送るときのメンション (空なら付けない)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `<!channel>` |
 | `slack.format` | `blocks` / `text` | **必須** | blocks = Block Kit (見出し・件数・まず対応・まとめて確認) \| text = mrkdwn の本文だけ (v0.3.0 までの書式)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `blocks` |

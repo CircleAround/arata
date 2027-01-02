@@ -136,33 +136,17 @@
       "properties": {
         "bot_token_env": {
           "description": "必須。bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない",
-          "x-arata-unset": "誤り (必須)",
           "x-arata-template": "ARATAM_SLACK_BOT_TOKEN",
-          "anyOf": [
-            {
-              "type": [
-                "string",
-                "boolean"
-              ],
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-            },
-            {
-              "$ref": "#/$defs/unset_text"
-            }
-          ]
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
         },
         "channel": {
           "description": "必須。通常用のチャンネル ID (例 C0123456789。名前ではなく ID)",
-          "x-arata-unset": "誤り (必須)",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[CGD][A-Z0-9]{8,20}$"
-            },
-            {
-              "$ref": "#/$defs/unset_text"
-            }
-          ]
+          "type": "string",
+          "pattern": "^[CGD][A-Z0-9]{8,20}$"
         },
         "urgent_channel": {
           "description": "緊急用のチャンネル ID。空にすると channel に送り、冒頭に urgent_mention を付ける",
@@ -194,6 +178,8 @@
         }
       },
       "required": [
+        "bot_token_env",
+        "channel",
         "format"
       ],
       "additionalProperties": false

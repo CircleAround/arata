@@ -194,6 +194,9 @@ func TestLoadRejectsOldForms(t *testing.T) {
 	if _, err := LoadConfig(writeConfig(t, base+"details: thread\n")); err == nil || !strings.Contains(err.Error(), "field details not found") {
 		t.Errorf("outside slack: %v", err)
 	}
+	if _, err := LoadConfig(writeConfig(t, strings.Replace(base, "\nllm:\n", "\nllm:\n  details: thread\n", 1))); err == nil || strings.Contains(err.Error(), "slack.details") {
+		t.Errorf("in llm: %v", err)
+	}
 }
 
 func TestBotConfig(t *testing.T) {

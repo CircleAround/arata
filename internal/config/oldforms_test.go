@@ -55,4 +55,23 @@ func TestLoadRejectsOldForms(t *testing.T) {
 	if _, err := loadText(t, strings.Replace(ok, "regions: [eu-west-1]", `region: "x]\ny: 1"`, 1)); err == nil || strings.Contains(err.Error(), "y: 1") {
 		t.Errorf("値をそのまま出した: %v", err)
 	}
+	// 空の audit_account も、ほかの行と一緒に 1 度に出す
+	empty := strings.Replace(strings.Replace(ok, "regions: [eu-west-1]", "region: eu-west-1", 1), "audit_account: none", `audit_account: ""`, 1)
+	if _, err := loadText(t, empty); err == nil || !strings.Contains(err.Error(), "sources[].region") || !strings.Contains(err.Error(), "audit_account is required") {
+		t.Errorf("空の audit_account を一緒に出していない: %v", err)
+	}
+	// 行の番号の順 (表の順や種類の順ではない)
+	order := strings.Replace(ok, "regions: [eu-west-1]", "region: eu-west-1", 1) + "checks:\n  login_bruteforce:\n    methods: [POST]\n    paths: [/login]\n"
+	_, err := loadText(t, order)
+	if err == nil {
+		t.Fatal("誤りにならない")
+	}
+	at := -1
+	for _, w := range []string{"line 6: ", "line 10: ", "line 11: "} {
+		i := strings.Index(err.Error(), w)
+		if i <= at {
+			t.Errorf("%q が無いか、順が違う: %v", w, err)
+		}
+		at = i
+	}
 }
