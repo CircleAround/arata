@@ -44,10 +44,15 @@ Parameters:
     AllowedPattern: '^arn:aws[a-z-]*:ecs:[a-z0-9-]+:\d{12}:cluster/[A-Za-z0-9_-]+$'
     Description: 動かすクラスターの ARN
   SubnetIds:
-    Type: List<AWS::EC2::Subnet::Id>
+    # EC2 の型を使わない。CloudFormation が流す人の資格で EC2 を読んで確かめ、断られると作る前に巻き戻る
+    Type: CommaDelimitedList
+    AllowedPattern: '^subnet-[0-9a-f]+$'
+    ConstraintDescription: must be a comma-separated list of subnet IDs without spaces
     Description: 外 (AWS の API と slack.com) へ HTTPS で出られるサブネット
   SecurityGroupIds:
-    Type: List<AWS::EC2::SecurityGroup::Id>
+    Type: CommaDelimitedList
+    AllowedPattern: '^sg-[0-9a-f]+$'
+    ConstraintDescription: must be a comma-separated list of security group IDs without spaces
     Description: セキュリティグループ。受け口は要らない (出ていく 443 だけ。base.yaml が作る物でよい)
   AssignPublicIp:
     Type: String
