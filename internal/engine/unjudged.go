@@ -273,6 +273,15 @@ func PaymentProbeNotice(cfg *config.Config) string {
 		" (request.auth も request.trap も読まないので、クエリに最後の時刻の列が無い。部品の端まで続いたとみなすので、high になりにくく medium が増える)"
 }
 
+// WAFChangeNotice は、defense_evasion.waf の weakened だけを書き changed を書いていない設定を知らせる文 (ADR 0180)。空なら知らせない。
+// 比べられない変更 (要求の内容が落ちた・前の変更の記録が無い) は changed に入るので、書いていなければ注記にしか出ない。
+func WAFChangeNotice(cfg *config.Config) string {
+	if w := cfg.Checks.DefenseEvasion.WAF; w.Weakened == "" || w.Changed != "" {
+		return ""
+	}
+	return "checks.defense_evasion.waf に weakened はありますが changed がありません: 前と比べられない変更 (大きな WebACL で要求の内容が記録から落ちた・前の変更の記録が無い) は、報告の注記にしか出ません。changed: low を足すと指摘に出ます"
+}
+
 // QueryIDNotices は、user_id_enumeration.query_ids (ADR 0169) が読む量を増やす設定を知らせる文 (設定だけで決まる。誤りではない)。
 //   - signup_waf を読む検査がほかに動いていない: WAF のログ 1 日分の読みが、query_ids のために始まる
 //   - 毎時のプロファイルに入れ、sources を書き、hourly を書いていない: 毎時の回が、日次の集計を日の頭から読み直す

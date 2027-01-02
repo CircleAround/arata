@@ -247,6 +247,8 @@ type DefenseEvasion struct {
 	// ExpectedLogRetention は想定済みの短い保持期間の一覧 (ADR 0026 の追記)。ロググループ・主体・日数の下限が全部合う PutRetentionPolicy だけを
 	// low に下げる (消さない)。arata の監査対象のロググループは下げない。既定は空。判定のパラメータ。
 	ExpectedLogRetention []ExpectedLogRetention `yaml:"expected_log_retention" unset:"どれも下げない" maxItems:"@MaxExpectedLogRetention" desc:"想定済みの短い保持期間の一覧 (例 [{ log_group: /example-app/staging/*, principal: \"arn:aws:iam::123456789012:role/example-deploy\", min_days: 30 }])。作り直すたびに短い保持が付く試験環境など。3 つとも必須で、全部合う PutRetentionPolicy だけを low に下げる (消さない)。log_group は glob、principal は ARN か allowlist の arn_pattern と同じ形、min_days は想定する日数の下限 (min_log_retention_days より小さく)。arata の監査対象のロググループとほかの操作は下げない。理由はコメントに書く。100 件まで (ADR 0026 の追記)"`
+	// WAF は WAF の中身の変更 (ADR 0180)。書いた項目だけを見る。
+	WAF DefenseEvasionWAF `yaml:"waf" unset:"WAF の中身の変更を見ない" desc:"WAF の中身の変更を知らせる重大度 (ADR 0180)。書いた項目だけを見る。tags: [deploy] の主体は 1 段下がる"`
 }
 
 // PublicExposure は public_exposure (外部に開く設定変更) の設定 (ADR 0026)。
@@ -801,6 +803,9 @@ func (c *Checks) validate() error {
 	}
 	if c.DefenseEvasion.MinLogRetentionDays < 1 {
 		return fmt.Errorf("defense_evasion: min_log_retention_days >= 1")
+	}
+	if err := c.DefenseEvasion.WAF.validate(); err != nil {
+		return fmt.Errorf("defense_evasion: waf: %w", err)
 	}
 	if err := validateExpectedLogRetention(c.DefenseEvasion.ExpectedLogRetention, c.DefenseEvasion.MinLogRetentionDays); err != nil {
 		return fmt.Errorf("defense_evasion: %w", err)

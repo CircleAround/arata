@@ -19,6 +19,11 @@ CloudTrail・GuardDuty・Access Analyzer・CloudWatch Logs・VPC フローログ
 - GitHub の OIDC から来たセッション (`oidc_origins`。ADR 0081): 呼び出し側のセッションを 1 段目の `AssumeRoleWithWebIdentity` までキーの一致でたどれたら、1 段目の `repo`・`ref` / `environment`・`run_id`・`assumed_at`・`chain_depth` が付く (たどれない理由は `oidc_origin_unmatched`)。
   **手がかりであって証拠ではない**。`run_id` はふつう無い (今の configure-aws-credentials は userAgent に入れない)。実行は `repo` の Actions の一覧から `environment` / `ref` と `assumed_at` で人に探してもらう。読み方は `arata help ai playbook oidc_assume_role`
 
+- WAF の中身の変更 (ADR 0180。設定 `checks.defense_evasion.waf` に書いた種類だけ。重大度も設定の値): Key は `wafv2:<種類>|<主体>|<対象>|<日 (UTC)>` で 1 日 1 件。
+  `waf_kind` は `detached` (外した・消した)・`weakened` (前の変更と比べて弱めた)・`changed` (弱めたと言えない・分からない)・`ip_sets` (IP の一覧)。
+  data は `weakened`・`changes` (変更の文。20 まで。総数は `_total`)、`unknown` (比べられなかった理由と件数)、`restored` (弱める前より弱くない中身に、同じ日のうちに戻した)。
+  CloudFront の付け外し (`UpdateDistribution`) は**見えない**。サービスにリンクされたロールの変更と、`changed` を書いていない時の比べられない変更は、注記だけに出る
+
 ## まず確かめること
 
 1. 今も止まっているか (最優先。止まっている間は他の検知も効かない):
@@ -27,6 +32,8 @@ CloudTrail・GuardDuty・Access Analyzer・CloudWatch Logs・VPC フローログ
    - Access Analyzer: `aws accessanalyzer list-analyzers`、`aws accessanalyzer list-archive-rules --analyzer-name <名前>`
    - ログ: `aws logs describe-log-groups --log-group-name-prefix <名前>` (残っているか・`retentionInDays`)
    - Config: `aws configservice describe-configuration-recorder-status`。Security Hub: `aws securityhub get-enabled-standards`。WAF: `aws wafv2 get-logging-configuration --resource-arn <ARN>`
+   - WAF の中身: 今のルールを `aws wafv2 get-web-acl --name <名前> --scope <REGIONAL か CLOUDFRONT> --id <ID>` で見る (CLOUDFRONT は `--region us-east-1`)。付いている先は `aws wafv2 list-resources-for-web-acl --web-acl-arn <ARN>`。
+     正規表現の一覧 (`regex_pattern_set`) の変更は `aws wafv2 get-regex-pattern-set` で今の中身を見て、止めるルールがまだ当たるかを確かめる。弱めていた間に通った要求は、WAF のログの同じ時間帯で見る
 2. 操作した主体と送信元: `arata review --format json` で同じ主体の new_principal・unknown_assume_role・access_denied・iam_changes を探す。
    拒否の急増や IAM 変更の後の無効化は、侵害が進んでいる疑いが強い
 3. 中身を CloudTrail で見る: `aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=<操作> --start-time <first_time> --end-time <last_time> --region <リージョン>`
@@ -73,12 +80,14 @@ CloudTrail・GuardDuty・Access Analyzer・CloudWatch Logs・VPC フローログ
 | 重大度 | 上がる余地 | 許す操作 |
 |---|---|---|
 | critical・high・medium | なし | snooze・resolve |
+| low (`wafv2:`) | なし | snooze・resolve |
 | low | あり | ack・snooze・resolve |
 
-上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・Fingerprint の部分・最後の記録の時刻 (`through`)・日。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
+上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・Fingerprint の部分・最後の記録の時刻 (`through`)・日。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。WAF の中身の変更は Fingerprint を使わず、弱めた中身 (`weakened`) と `through` で出直す (`changed`・`ip_sets` は日だけで、同じ日には出直さない)。開いている間の同じ重大度での増加は通知しない。
 
 - resolve: 作業として確かめた 1 回の変更で、守りを元に戻した (または意図した設定だと確かめた) なら resolve。同じ操作がまた起きれば新規として報告される
 - snooze: 作業が続く間だけ、作業の終わりの日まで
+- WAF の中身の変更: 変更の記録 (PR・作業) と突き合わせて resolve する。毎日の正規の変更で出るなら、片付けを重ねず `changed`・`ip_sets` を設定から外すか low にする (人が決める)
 - ack: low (想定済みの保持期間) だけ。設定の項目が今も正しいと確かめたら ack する。同じ Key に、書いた下限より短い保持が来れば、重くなって出直す
 - 表で許さない ack は arata が止める (`ACK_REFUSED`)。終わった出来事だと確かめたうえでどうしても ack するなら、人が `--force --reason "<理由>"` を付ける (記録に force が残り、週次の報告に出る)。LLM は `--force` を提案しない
 
@@ -86,6 +95,7 @@ CloudTrail・GuardDuty・Access Analyzer・CloudWatch Logs・VPC フローログ
 
 - deploy タグの主体 (重大度が 1 段下がったもの) を「いつものデプロイ」として見逃さない。監査の無効化は IaC でも人が見る
 - 想定済み (`expected_retention`) の low でも、その主体のほかの指摘が同じ時間帯にあれば「想定済み」で閉じない
+- `unknown` (比べられなかった) を「弱めていない」と書かない。`restored: true` でも、弱めていた間に通った要求を見ずに閉じない
 - 「今は戻っている」ことを確かめずに ack しない。止まっていた間の操作を調べずに閉じない
 - LLM が証跡・GuardDuty・ログの設定を変えない。元に戻す操作も提案まで
 - 削除されたロググループ・止められた間のログが残っていると書かない (戻せないものは戻せないと伝える)

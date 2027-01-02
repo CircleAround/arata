@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -49,6 +50,8 @@ type Collector struct {
 	id      string
 	clients []RegionClient
 	Notable func(record.TrailEvent) bool
+	// WAFChanges は、変更の要約を付けて残す WAF の操作の名前 (config.DefenseEvasionWAF.EventNames。ADR 0180)。空なら残さない。
+	WAFChanges []string
 	// Limiter はリージョンをまたいで 1 つ共有する (同じアカウントの上限のため)。
 	Limiter Limiter
 	// Sleep はスロットル時の待ち。テストでは時計を進めるだけの関数に差し替える。
@@ -90,7 +93,7 @@ func (c *Collector) Yields() []record.Kind {
 // 決定 (ADR 0013): [w.ScanFrom, w.To) を引く。再走査の区間 [ScanFrom, From) のイベントは、注目イベントの出力と主体の初出・最終観測には使うが、
 // principal_seen の件数 (Count) には数えず RescanCount に分ける (前回の run で数え済みのものが二重に足されるため)。重なり区間でだけ見えた主体は Count 0 で出す。
 func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.RecordSink) error {
-	agg := newTrailAgg(c.id, c.Notable, w)
+	agg := newTrailAgg(c.id, c.Notable, c.WAFChanges, w)
 	var firstErr error
 	for _, rc := range c.clients {
 		if err := c.collectRegion(ctx, rc, w, sink, agg); err != nil {
@@ -110,15 +113,17 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 type trailAgg struct {
 	id      string
 	notable func(record.TrailEvent) bool
-	seen    map[string]*record.PrincipalSeen
-	act     activity
-	done    map[string]bool // 同じイベントが複数リージョン・重複配信で見えても 1 回だけ数える
+	// wafChanges は、要約 (record.WAFChange) を付けて残す WAF の変更の操作 (ADR 0180)。設定に書いた監査だけにある。
+	wafChanges []string
+	seen       map[string]*record.PrincipalSeen
+	act        activity
+	done       map[string]bool // 同じイベントが複数リージョン・重複配信で見えても 1 回だけ数える
 	// start は収集の始まり (再走査を含む)。始まりが途中の時の活動の集計は出さない (ADR 0064)。
 	start time.Time
 }
 
-func newTrailAgg(id string, notable func(record.TrailEvent) bool, w collect.Window) *trailAgg {
-	return &trailAgg{id: id, notable: notable, seen: map[string]*record.PrincipalSeen{}, act: activity{}, done: map[string]bool{}, start: w.Start()}
+func newTrailAgg(id string, notable func(record.TrailEvent) bool, wafChanges []string, w collect.Window) *trailAgg {
+	return &trailAgg{id: id, notable: notable, wafChanges: wafChanges, seen: map[string]*record.PrincipalSeen{}, act: activity{}, done: map[string]bool{}, start: w.Start()}
 }
 
 // add は正規化したイベント 1 件を数える。同じ event_id は 2 度目から何もしない (false)。
@@ -149,7 +154,15 @@ func (a *trailAgg) add(ctx context.Context, e record.TrailEvent, w collect.Windo
 			p.Region = e.Region
 		}
 	}
-	if a.notable(e) {
+	keep := a.notable(e)
+	if e.Data[record.WAFChangeKey] != nil {
+		if slices.Contains(a.wafChanges, e.Name) {
+			keep = true
+		} else {
+			delete(e.Data, record.WAFChangeKey) // root の記録は設定に依らず残るので、要約だけを落とす
+		}
+	}
+	if keep {
 		if err := sink.Emit(ctx, e); err != nil {
 			return true, err
 		}
@@ -456,6 +469,7 @@ func normalizeRaw(source string, r rawEvent, id string, t *time.Time) (record.Tr
 	ecsExecDetail(r, e.Data)
 	sessionKeyDetail(r, e.Data)
 	signinDetail(r, e.Data)
+	wafChangeDetail(r, e.Data)
 	return e, true
 }
 

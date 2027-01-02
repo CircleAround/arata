@@ -353,6 +353,23 @@ var evidenceSpecs = map[string]evidenceSpec{
 			setLevel(e, "write_through", t.Unix())
 		}
 	}},
+	// WAF の中身の変更 (ADR 0180) だけ、Fingerprint を使わない。弱めた・外した操作は最後の時刻 (through) と弱めた中身、
+	// ふつうの変更と IP の一覧は日だけ (片付けた後、同じ日には出直さない)。ほかの操作は既定のまま
+	"defense_evasion": {names: []string{"weakened"}, extra: func(d map[string]any, e *Evidence) {
+		kind := evStr(d, "waf_kind")
+		if kind == "" {
+			return
+		}
+		for k := range e.Sets {
+			if k != "dates" {
+				delete(e.Sets, k)
+			}
+		}
+		if kind == wafChanged || kind == wafIPSets {
+			delete(e.Levels, "through")
+		}
+		addSet(e, "weakened", evStrings(d["weakened"])...)
+	}},
 	// 最後の記録の時刻と成功の有無 (ADR 0103 の 4 節の線)。Fingerprint のセッションの要約は回の窓に依るので使わない
 	"ecs_exec": {names: []string{"through", "succeeded"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
 		succeeded := int64(1)

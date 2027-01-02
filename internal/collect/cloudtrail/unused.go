@@ -169,6 +169,7 @@ func (c *UnusedRegions) collectRegion(ctx context.Context, inner *Collector, rc 
 				continue
 			}
 			done[e.EventID] = true
+			delete(e.Data, record.WAFChangeKey) // defense_evasion はこのソースを見ない (ADR 0032)
 			if err := sink.Emit(ctx, e); err != nil {
 				return n, err
 			}
