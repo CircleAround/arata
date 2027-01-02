@@ -10,7 +10,8 @@ import (
 // 未対応 (open) のまま、同じ日に別の時が鳴ったときの data の足し方 (ADR 0159・0161)。
 //
 // 決定:
-//   - 足すのは、finding の data にまだ無い時だけ。前から在る時の数は、最初に知らせたときのまま変えない (後から届いた値で黙って変わると、知らせと報告の数が合わない)
+//   - 足すのは、finding の data にまだ無い時だけ。前から在る時の数は、最初に知らせたときのまま変えない (後から届いた値で黙って変わると、知らせと報告の数が合わない)。
+//     例外は、途中 (partial) で知らせた時 (ADR 0187)
 //   - 見出しと、時から作る値 (和・最大・国など) は、足した後の時の全部から作り直す。差分の分類 (still_open) と重大度は変えないので、知らせは増えない
 //   - 証拠 (evidence の hours) が覆っていても、data に無い時があれば足す (この決定より前の版が、時だけを証拠に足した行を直す)
 //   - ストアの data が読めない形なら、今回の観測で置き換える
@@ -47,8 +48,11 @@ func growHours[T any](over map[string]T, valid func(T) bool, rebuild func(map[st
 		}
 		added := false
 		for h, x := range over {
-			if _, in := all[h]; !in {
+			old, in := all[h]
+			if !in {
 				all[h], added = x, true
+			} else if n, ok := refreshHour(old, x); ok { // 途中だった時だけ (ADR 0187)
+				all[h], added = n, true
 			}
 		}
 		if !added {
@@ -71,6 +75,9 @@ func storedHours[T any](v any, valid func(T) bool) (map[string]T, bool) {
 	}
 	for h, x := range out {
 		if !validHour(h) || raw[h] == nil || !grownNumbers(raw[h]) || valid != nil && !valid(x) {
+			return nil, false
+		}
+		if p, ok := any(x).(partHour); ok && !p.readPart().valid() {
 			return nil, false
 		}
 	}

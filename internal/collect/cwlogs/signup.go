@@ -335,6 +335,19 @@ func (c *Collector) emitSignupDays(ctx context.Context, from, to time.Time, wind
 		if err := emitSignupPrefixes(day, prefixes[day], emit); err != nil {
 			return err
 		}
+		if extra != nil { // signup の行で数える形だけ (方法の偏りの材料。ADR 0187)
+			spans, err := c.Parts.PartSpans(ctx, c.src.ID, part, d, d.AddDate(0, 0, 1))
+			if err != nil {
+				return err
+			}
+			minutes := hourMinutes{}
+			for _, p := range spans {
+				minutes.add(p)
+			}
+			if err := minutes.emitDay(d, MinutesSignup, func(name, key string, v float64) error { return emit(day, name, key, v) }); err != nil {
+				return err
+			}
+		}
 		for _, k := range sortedKeys(viaHours[day]) {
 			if err := emit(day, MetricSignupViaHour, k, viaHours[day][k]); err != nil {
 				return err

@@ -71,13 +71,13 @@ func (c WriteRepeat) rule(subject, endpoint string) WriteRule {
 
 // writeUnit は、1 つの単位の日の値の名前。
 type writeUnit struct {
-	subject                                    string
-	peak, subjects, floor, hour, read, dropped string
+	subject                                             string
+	peak, subjects, floor, hour, read, dropped, minutes string
 }
 
 var writeUnits = map[string]writeUnit{
-	WriteSubjectUser: {WriteSubjectUser, cwlogs.MetricWriteRepeatPeak, cwlogs.MetricWriteRepeatSubjects, cwlogs.MetricWriteRepeatFloor, cwlogs.MetricWriteRepeatHour, cwlogs.MetricWriteRepeatHoursRead, cwlogs.MetricWriteRepeatDropped},
-	WriteSubjectIP:   {WriteSubjectIP, cwlogs.MetricWriteRepeatIPPeak, cwlogs.MetricWriteRepeatIPSubjects, cwlogs.MetricWriteRepeatIPFloor, cwlogs.MetricWriteRepeatIPHour, cwlogs.MetricWriteRepeatIPHoursRead, cwlogs.MetricWriteRepeatIPDropped},
+	WriteSubjectUser: {WriteSubjectUser, cwlogs.MetricWriteRepeatPeak, cwlogs.MetricWriteRepeatSubjects, cwlogs.MetricWriteRepeatFloor, cwlogs.MetricWriteRepeatHour, cwlogs.MetricWriteRepeatHoursRead, cwlogs.MetricWriteRepeatDropped, cwlogs.MinutesWrite},
+	WriteSubjectIP:   {WriteSubjectIP, cwlogs.MetricWriteRepeatIPPeak, cwlogs.MetricWriteRepeatIPSubjects, cwlogs.MetricWriteRepeatIPFloor, cwlogs.MetricWriteRepeatIPHour, cwlogs.MetricWriteRepeatIPHoursRead, cwlogs.MetricWriteRepeatIPDropped, cwlogs.MinutesWriteIP},
 }
 
 // UserIPNeeds は読む、期限のある日の値 (送り元の単位の、線に届きうる組。ADR 0154)。利用者の単位だけなら読まない。
@@ -137,6 +137,16 @@ type writeSource struct {
 	cells           map[writeCellKey]*writeCell
 	cut             map[string]map[string]bool // 日 → 時 → 行の上限で切れたか (ある時が、口を読んだ時)
 	dropped         map[string]bool            // 候補を上限で落とした日
+	minutes         minutesRead                // 15 分の部品で読んだ分 (ADR 0187)
+}
+
+// part は (日, 時) の途中の印。
+func (s *writeSource) part(date, hour string) hourPart {
+	m, out := s.minutes[date+"|"+hour], hourPart{}
+	for _, v := range m { // ソースは 1 つ
+		out = out.shorter(partOf(v))
+	}
+	return out
 }
 
 // maxWriteCount は日の値の上限 (ストアの値は信用しない。JSON に書ける範囲に収める)。
@@ -147,7 +157,7 @@ func (c WriteRepeat) load(ctx context.Context, q store.Query, u writeUnit, from,
 	src := func(id string) *writeSource {
 		if out[id] == nil {
 			out[id] = &writeSource{peaks: map[string]map[string]float64{}, subjects: map[string]map[string]float64{}, floorPeak: map[string]float64{}, floorSubjects: map[string]float64{},
-				cells: map[writeCellKey]*writeCell{}, cut: map[string]map[string]bool{}, dropped: map[string]bool{}}
+				cells: map[writeCellKey]*writeCell{}, cut: map[string]map[string]bool{}, dropped: map[string]bool{}, minutes: minutesRead{}}
 		}
 		return out[id]
 	}
@@ -207,6 +217,9 @@ func (c WriteRepeat) load(ctx context.Context, q store.Query, u writeUnit, from,
 			s.dropped[m.Date] = true
 		}
 	}); err != nil {
+		return nil, err
+	}
+	if err := get(cwlogs.MetricHourMinutes, func(s *writeSource, m record.Metric) { s.minutes.add(m, u.minutes) }); err != nil {
 		return nil, err
 	}
 	err := get(u.hour, func(s *writeSource, m record.Metric) {
@@ -299,6 +312,15 @@ type writeHour struct {
 	Severity    string  `json:"severity"`
 	LowerBound  bool    `json:"lower_bound,omitempty"` // A が行の上限で切れた時 (数は下限)
 	Scattered   bool    `json:"scattered,omitempty"`   // 対象が散っている (重大度を low にした)
+	hourPart
+}
+
+// keepFrom は、途中だった old を h で書き換えるときに、その時の重大度を下げない (知らせた重大度と食い違わないように)。
+func (h writeHour) keepFrom(old writeHour) writeHour {
+	if Severity(old.Severity).Rank() > Severity(h.Severity).Rank() {
+		h.Severity = old.Severity
+	}
+	return h
 }
 
 // writeManyHour は finding の by_hour の 1 つ (many_subjects)。
@@ -311,6 +333,7 @@ type writeManyHour struct {
 	Users      []string `json:"users,omitempty"` // 件数の多い順に maxWriteUsers まで (利用者の単位)
 	IPs        []string `json:"ips,omitempty"`   // 同じく、送り元の単位
 	LowerBound bool     `json:"lower_bound,omitempty"`
+	hourPart
 }
 
 func newWriteHour(v *writeCell) writeHour {
@@ -453,7 +476,7 @@ func (c WriteRepeat) evaluateUnit(ctx context.Context, q store.Query, u writeUni
 				if sc := cfg.Scatter(); sc > 0 && h.Count/h.Paths < sc {
 					sev, h.Scattered = Low, true
 				}
-				h.Severity, h.LowerBound = string(sev), s.cut[date][k.hour]
+				h.Severity, h.LowerBound, h.hourPart = string(sev), s.cut[date][k.hour], s.part(date, k.hour)
 				if shared != nil {
 					sharedOf[oneKey{k.user, k.endpoint}] = shared
 				}
@@ -499,7 +522,7 @@ func (c WriteRepeat) evaluateUnit(ctx context.Context, q store.Query, u writeUni
 					}
 					return cells[i].user < cells[j].user
 				})
-				h := writeManyHour{Subjects: len(cells), LowerBound: s.cut[date][mk.hour] || s.dropped[date]}
+				h := writeManyHour{Subjects: len(cells), LowerBound: s.cut[date][mk.hour] || s.dropped[date], hourPart: s.part(date, mk.hour)}
 				for i, ck := range cells {
 					x := newWriteHour(s.cells[ck])
 					h.Count, h.Paths, h.Status4xx, h.Status5xx = h.Count+x.Count, h.Paths+x.Paths, h.Status4xx+x.Status4xx, h.Status5xx+x.Status5xx
@@ -564,6 +587,7 @@ func (c WriteRepeat) observeOne(subject, src, date, user, ep string, by map[stri
 		summary += "。人の多い送信元 (shared_sources) の下限を超えた"
 		addShared(data, shared)
 	}
+	summary += partialText(by)
 	return Observation{Check: writeRepeatName, Key: writeReasonOne + "|" + src + "|" + writeSubjectKey(subject, user) + "|" + date + "|" + ep, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data,
 		grow: growHours(by, func(h writeHour) bool { return Severity(h.Severity).Rank() > 0 },
 			func(all map[string]writeHour) Observation {
@@ -594,7 +618,7 @@ func (c WriteRepeat) observeMany(subject, src, date, ep string, by map[string]wr
 		band = fmt.Sprintf("ふだんの最大 %.0f %s", b.max, unit)
 	}
 	summary := fmt.Sprintf("%s: %s の %s (%s。時 %s。最も多い時 %d %sが %d 回以上、合わせて %.0f 件、4xx %.0f・5xx %.0f。%s)",
-		who, date, ep, src, strings.Join(hours, "・"), most.Subjects, unit, cfg.SubjectMin, most.Count, most.Status4xx, most.Status5xx, band)
+		who, date, ep, src, strings.Join(hours, "・"), most.Subjects, unit, cfg.SubjectMin, most.Count, most.Status4xx, most.Status5xx, band) + partialText(by)
 	return Observation{Check: writeRepeatName, Key: key + "|" + date + "|" + ep, Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data,
 		grow: growHours(by, nil, func(all map[string]writeManyHour) Observation {
 			return c.observeMany(subject, src, date, ep, all, b, ready, o)

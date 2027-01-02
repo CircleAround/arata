@@ -201,6 +201,7 @@ type hourBand struct {
 	Count     float64 `json:"count"`
 	Median    float64 `json:"baseline_median"`
 	Threshold float64 `json:"threshold"`
+	hourPart
 }
 
 func (c AccountSuspension) band(vals []float64) (med, thr float64) {

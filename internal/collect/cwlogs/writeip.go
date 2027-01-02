@@ -301,6 +301,7 @@ func (c *Collector) emitWriteIP(ctx context.Context, from, to time.Time, spans [
 	}
 	first := DayStart(from)
 	read := map[time.Time]bool{} // 読んだ時 → 切れたか
+	minutes := hourMinutes{}
 	cells := map[writeSlot]*writeCount{}
 	writes := map[longSlot]float64{}
 	ops := map[writeSlot]float64{}
@@ -318,6 +319,7 @@ func (c *Collector) emitWriteIP(ctx context.Context, from, to time.Time, spans [
 			continue // 番号の無い書き込みを読んでいない旧い部品
 		}
 		read[h] = read[h] || cut
+		minutes.add(p)
 		for _, raw := range p.Rows {
 			r, ok := readIPWriteRow(raw)
 			if !ok || !r.hour.Equal(h) || plan.Counted != nil && !plan.Counted(r.ip, h) {
@@ -345,7 +347,7 @@ func (c *Collector) emitWriteIP(ctx context.Context, from, to time.Time, spans [
 		}
 	}
 	if rp := plan.Repeat; rp != nil {
-		if err := c.emitWriteCells(ctx, sink, writeIPNames, writeLines{rp.SubjectMin, rp.StoreMin, rp.CandidateMin}, first, to, read, cells); err != nil {
+		if err := c.emitWriteCells(ctx, sink, writeIPNames, writeLines{rp.SubjectMin, rp.StoreMin, rp.CandidateMin}, first, to, read, minutes, cells); err != nil {
 			return err
 		}
 	}
