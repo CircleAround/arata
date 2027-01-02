@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
 	"github.com/CircleAround/arata/internal/store"
 )
+
+var querySeconds = regexp.MustCompile(`"seconds":[0-9.e-]+,`)
 
 // login_signup_stop の段 1 (ADR 0148): 部品ごとの成功の数を残すだけで、クエリも報告も変わらない。値はすべて架空。実 AWS には接続しない。
 func TestLoginSignupStopKeepsCountsOnly(t *testing.T) {
@@ -36,6 +39,8 @@ func TestLoginSignupStopKeepsCountsOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// クエリの所要時間 (実時間) だけは run ごとに揺れるので、そろえてから比べる
+		b = querySeconds.ReplaceAll(b, []byte(`"seconds":0,`))
 		got = map[string]float64{}
 		for _, name := range []string{cwlogs.MetricLoginOKPart, cwlogs.MetricSignupOKPart} {
 			list, err := e.Store().Metrics(context.Background(), store.MetricFilter{Metric: name, From: "2026-10-20", To: "2026-10-22"})
