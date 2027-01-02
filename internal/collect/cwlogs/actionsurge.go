@@ -227,11 +227,21 @@ type surgeInput struct {
 	overflow bool
 }
 
-// readSurge は、始まりが [first, to) の部品 spans (足し戻す前の行) を読む。
-func readSurge(cfg config.ActionSurge, rejects bool, first, to time.Time, spans []store.PartSpan) *surgeInput {
-	in := &surgeInput{read: map[paymentPart]bool{}, cells: map[paymentPart]map[surgeKey]*SurgeCell{}}
+// writeAction は、名前の付いた口への、部品の行 1 本。passed は確かに通った数、unknown は通ったか分からない数。
+type writeAction struct {
+	at              paymentPart
+	name, user      string
+	passed, unknown float64
+	sure            []SurgeSpan
+	possible        SurgeSpan
+	signup          bool // 登録の要求の行
+}
+
+// eachWriteAction は、始まりが [first, to) の部品 spans (足し戻す前の行) の、actionOf が名前を返す口の行を fn に渡す。
+// 返すのは、口を読んだ部品 → 行の上限で切れたか。
+func eachWriteAction(actionOf func(endpoint string) string, rejects bool, first, to time.Time, spans []store.PartSpan, fn func(writeAction)) map[paymentPart]bool {
+	read := map[paymentPart]bool{}
 	names := map[string]string{} // 口 → 行の名前 (同じ口の行が多いので覚える)
-	rows := 0
 	for _, p := range spans {
 		if p.Start.Before(first) || !p.Start.Before(to) || p.Length != time.Hour && p.Length != store.PartQuarter {
 			continue
@@ -245,7 +255,7 @@ func readSurge(cfg config.ActionSurge, rejects bool, first, to time.Time, spans 
 			continue // 口の列の無い旧い部品 (write_repeat を書く前に読んだ時)
 		}
 		at := paymentPart{p.Start.UTC(), p.Length}
-		in.read[at] = in.read[at] || cut
+		read[at] = read[at] || cut
 		for _, raw := range p.Rows {
 			r, ok := readWriteRow(raw)
 			if !ok {
@@ -253,7 +263,7 @@ func readSurge(cfg config.ActionSurge, rejects bool, first, to time.Time, spans 
 			}
 			name, seen := names[r.endpoint]
 			if !seen {
-				name = cfg.ActionOf(r.endpoint)
+				name = actionOf(r.endpoint)
 				names[r.endpoint] = name
 			}
 			if name == "" {
@@ -267,24 +277,32 @@ func readSurge(cfg config.ActionSurge, rejects bool, first, to time.Time, spans 
 			if rejects {
 				unknown = 0 // 断りの転送と分けられないので「通っていない」と読む (payment_probe と同じ)
 			}
-			sure, possible, ok := surgeRow(raw, r.n, passed, unknown, at.start, at.length)
-			if !ok {
-				continue
+			if sure, possible, ok := surgeRow(raw, r.n, passed, unknown, at.start, at.length); ok {
+				fn(writeAction{at: at, name: name, user: r.user, passed: passed, unknown: unknown, sure: sure, possible: possible, signup: a.signup != ""})
 			}
-			if rows++; rows > maxActivityUsers {
-				in.overflow = true
-				continue
-			}
-			if in.cells[at] == nil {
-				in.cells[at] = map[surgeKey]*SurgeCell{}
-			}
-			k := surgeKey{name, r.user}
-			if in.cells[at][k] == nil {
-				in.cells[at][k] = &SurgeCell{User: r.user}
-			}
-			in.cells[at][k].add(sure, possible, passed)
 		}
 	}
+	return read
+}
+
+// readSurge は、始まりが [first, to) の部品 spans (足し戻す前の行) を読む。
+func readSurge(cfg config.ActionSurge, rejects bool, first, to time.Time, spans []store.PartSpan) *surgeInput {
+	in := &surgeInput{cells: map[paymentPart]map[surgeKey]*SurgeCell{}}
+	rows := 0
+	in.read = eachWriteAction(cfg.ActionOf, rejects, first, to, spans, func(a writeAction) {
+		if rows++; rows > maxActivityUsers {
+			in.overflow = true
+			return
+		}
+		if in.cells[a.at] == nil {
+			in.cells[a.at] = map[surgeKey]*SurgeCell{}
+		}
+		k := surgeKey{a.name, a.user}
+		if in.cells[a.at][k] == nil {
+			in.cells[a.at][k] = &SurgeCell{User: a.user}
+		}
+		in.cells[a.at][k].add(a.sure, a.possible, a.passed)
+	})
 	return in
 }
 

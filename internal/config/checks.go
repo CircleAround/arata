@@ -84,6 +84,8 @@ type Checks struct {
 	PaymentProbe PaymentProbe `yaml:"payment_probe" desc:"payment_probe (カードの登録をくり返して支払いの確定へ進まない・1 人が同じ支払いの口をくり返す動き) の条件 (ADR 0165)"`
 	// ActionSurge は、同じ重い操作をした利用者の数が増えた事を見る hourly のチェック (ADR 0170。actionsurge.go)。
 	ActionSurge ActionSurge `yaml:"action_surge" desc:"action_surge (同じ重い操作をした異なる利用者の数が、窓の中で平常より増えた) の条件 (ADR 0170)。窓・線・重大度に既定は無い"`
+	// NewAccountActivity は、登録したての利用者の早すぎる動きを見る hourly のチェック (ADR 0174。newaccount.go)。
+	NewAccountActivity NewAccountActivity `yaml:"new_account_activity" desc:"new_account_activity (登録したての利用者が、出金・送信・カードの登録などの操作を早すぎる時期にした) の条件 (ADR 0174)。時間・回数・重大度に既定は無い"`
 	// WatchlistSet は設定に watchlist: を書いたか (ADR 0166)。検査 watchlist・watchlist_unreadable が、書いていない設定で動かないために見る。
 	WatchlistSet bool `yaml:"-"`
 	// 以下は週次チェック (Step 3)。
@@ -685,6 +687,7 @@ func (c *Checks) applyDefaults() {
 	c.WriteRepeat.applyDefaults()
 	c.LongActivity.applyDefaults()
 	c.LoginFollowup.applyDefaults()
+	c.NewAccountActivity.applyDefaults()
 	c.PaymentProbe.applyDefaults()
 	c.EndpointErrorSpike.applyDefaults()
 	c.DestFanout.applyDefaults()
@@ -887,6 +890,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.LongActivity.validate(); err != nil {
 		return fmt.Errorf("long_activity: %w", err)
+	}
+	if err := c.NewAccountActivity.validate(); err != nil {
+		return fmt.Errorf("new_account_activity: %w", err)
 	}
 	if err := c.ActionSurge.validate(); err != nil {
 		return fmt.Errorf("action_surge: %w", err)

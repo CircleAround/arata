@@ -31,6 +31,7 @@ var userIPReaders = map[string]func(Checks) bool{
 	"login_waf_risk":       func(c Checks) bool { return c.LoginWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
 	"login_followup":       func(c Checks) bool { return c.LoginFollowup.Enabled() },
 	"user_watch":           func(c Checks) bool { return c.UserWatch.CountsWAF() && len(c.SignupWAF.Sources) > 0 },
+	"new_account_activity": func(c Checks) bool { return c.NewAccountActivity.Enabled() },
 	"action_surge":         func(c Checks) bool { return c.ActionSurge.Enabled() },
 	"user_id_enumeration": func(c Checks) bool {
 		return c.UserIDEnumeration.Hourly.ReadsSignups() || c.UserIDEnumeration.CountsQueryIDs()
@@ -88,6 +89,11 @@ func (c *Config) UserIPNeed() UserIPNeed {
 			if k == "action_surge" {
 				n.Days += ActionSurgeLookDays
 				n.Reason += fmt.Sprintf(" + action_surge %d days back", ActionSurgeLookDays)
+			}
+			// 前の日に届いた件の順は、そのさらに前の日の登録まで読まないと決まらない (ADR 0174)
+			if k == "new_account_activity" {
+				n.Days++
+				n.Reason += " + new_account_activity 1 day back"
 			}
 			if n.Days > out.Days {
 				out = n

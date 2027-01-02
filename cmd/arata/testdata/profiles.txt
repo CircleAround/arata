@@ -18,6 +18,7 @@ profile daily (window 24h, max_catchup 7d)
   login_followup           hourly   event  explicit
   login_waf_risk           hourly   event  explicit
   long_activity            hourly   event  explicit
+  new_account_activity     hourly   event  explicit
   new_principal            daily    state  default-daily
   oidc_assume_role         hourly   event  explicit
   payment_probe            hourly   event  explicit
@@ -337,6 +338,9 @@ profile daily (window 24h, max_catchup 7d)
   action_surge.min_baseline_days                       既定値   0
   action_surge.actions                                 既定値   []
   action_surge.exempt_users                            既定値   []
+  new_account_activity.sources                         既定値   []
+  new_account_activity.actions                         既定値   []
+  new_account_activity.max_findings_per_day            既定値   50
   source_volume_drop.sources                           既定値   []
   source_volume_drop.baseline_days                     既定値   14
   source_volume_drop.weekday_weeks                     既定値   4

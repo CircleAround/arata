@@ -200,6 +200,17 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
+      "message": "new_account_activity watches nothing (reports 0 findings without looking): checks.new_account_activity.sources is empty (nothing to watch; see `arata help ai playbook new_account_activity`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "new_account_activity",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
       "message": "payment_probe watches nothing (reports 0 findings without looking): checks.payment_probe.sources is empty (nothing to count; see `arata help ai playbook payment_probe`) (profile daily)",
       "code": "CHECK_IDLE",
       "check": "payment_probe",
