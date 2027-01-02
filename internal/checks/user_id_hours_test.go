@@ -145,6 +145,7 @@ func TestUserIDHourData(t *testing.T) {
 	s.part(idDay, "06:00", "user:42", 60, 5, 5, 0, 0, 20) // 線に届く窓に掛からない部品は data に載せない
 	obs, _ := evalProbe(t, userIDEnumerationName, idHourConfig(40), s.st)
 	o := obs[idKey]
+	wantTrial(t, o, map[string]float64{"ids_min": 45, "ids_max": 70, "line": 40, "ids_denied_min": 45, "high_min_denied": 10})
 	b, err := json.Marshal(o.Data)
 	if err != nil {
 		t.Fatal(err)

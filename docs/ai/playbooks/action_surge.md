@@ -3,7 +3,7 @@
 ## この指摘の意味
 
 ### 始め方 (まず試しの検査にする)
-線 (人数) がそのサービスに合うかは、動かしてみないと分からない。**設定に書いたら、プロファイルの `trial` にも書いて始める** (ADR 0168)。記録も通知もせず、数だけが報告の `deferred_items` (`trial: true`) と `summary.trial` に出る。
+線 (人数) がそのサービスに合うかは、動かしてみないと分からない。**設定に書いたら、プロファイルの `trial` にも書いて始める** (ADR 0168)。記録も通知もせず、数だけが報告の `deferred_items` (`trial: true`) と `summary.trial` に出る。行の `values` に、人数の下限と上限 (`users_min`・`users_max`)・線 (`line`)・平常帯 (`baseline_max_users`・`baseline_days`) が付くので、線をいくつに上げれば何行に減るかを数えられる。上限で行を落とした日は `day_peak_users` も付く。無い項目は「分からない」(0 ではない)。同じ Key は回ごとに出るので、最後の行だけを数える。線より下は出ないので、下げた時の数は分からない。
 1. 下の「設定の書き方」で `checks.action_surge` を書き、`arata config check` を通す
 2. `profiles.<名前>.checks` と `profiles.<名前>.trial` の両方に `action_surge` を書く
 3. 1〜2 週間見て、正規の集中 (月末・お知らせの後など) で鳴るなら線を上げ、`trial` から外す。外した後の最初の回は、前の日の分を拾うことがある

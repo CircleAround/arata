@@ -46,7 +46,7 @@ func TestTrialCheckIsCountedNotRecorded(t *testing.T) {
 	if d := rep.DeferredItems; len(d) != 2 || !d[0].Trial || d[0].Severity != "high" || !d[1].Trial || d[1].Severity != "medium" {
 		t.Fatalf("deferred_items: %+v", d)
 	}
-	if b, err := json.Marshal(rep.DeferredItems[0]); err != nil || strings.Contains(string(b), "marks") || strings.Contains(string(b), "alone") {
+	if b, err := json.Marshal(rep.DeferredItems[0]); err != nil || strings.Contains(string(b), "marks") || strings.Contains(string(b), "alone") || strings.Contains(string(b), "values") {
 		t.Fatalf("印を持たない検査の行に項目が増えた: %s (%v)", b, err)
 	}
 	if md := rep.Markdown(); !strings.Contains(md, "試しの検査") || !strings.Contains(md, "`ecs_exec`") || strings.Contains(md, rep.DeferredItems[0].Key) {

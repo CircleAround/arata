@@ -160,6 +160,7 @@ func TestNewAccountDailyLimit(t *testing.T) {
 		t.Fatalf("Key: %s", keys)
 	}
 	more := obs[len(obs)-1]
+	wantTrial(t, more, map[string]float64{"more_findings": 6, "max_findings_per_day": 3})
 	if more.Data["more_findings"] != 6 || more.Data["more_users"] != 4 || !reflect.DeepEqual(more.Data["more_actions"], map[string]int{"payout": 2, "send": 4}) ||
 		!strings.Contains(more.Summary, "ほかに 6 件 (4 人)") || !strings.Contains(notes, "high で届いた件は 1 日の上限 (3 件) を超えた。ほかに 6 件 (4 人)") || strings.Contains(fmt.Sprint(more), "user:") {
 		t.Errorf("まとめの 1 件: %s\n%v\n%s", more.Summary, more.Data, notes)
@@ -322,6 +323,8 @@ func TestNewAccountCluster(t *testing.T) {
 		}
 	}
 	a, b := obs[0], obs[1]
+	wantTrial(t, a, map[string]float64{"count_min": 3, "count_max": 3, "line": 2, "minutes_after_signup": 30, "cluster_signups": 4})
+	wantTrial(t, obs[2], map[string]float64{"count_min": 5, "count_max": 5, "line": 5, "minutes_after_signup": 20})
 	if a.Data["cluster_source"] != "10.0.0.1" || a.Data["cluster_signups"] != 4 || a.Data["cluster_at"] != "2026-10-21T05:30:00.000Z" || a.Data["min_count"] != 5 || a.Data["min_count_reached_at"] != nil ||
 		b.Data["cluster_source"] != "2001:db8:0:1::/64" || b.Data["min_count_reached_at"] != "2026-10-21T05:40:00.000Z" || obs[2].Data["cluster_at"] != nil {
 		t.Errorf("%v\n%v", a.Data, b.Data)

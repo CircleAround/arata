@@ -8,6 +8,7 @@
 - 数えるのは、WAF が通した (ALLOW) GET だけ。同じ画面を何度読んでも 1 回ずつ数える
 - 毎時のクエリは足さない。今ある材料で「線に届きうる」と分かった時間だけ、WAF のログを 1 時間分引き直す (1 日に `max_lookups` 回まで)
 - Key は `<ソース>|<送り元>|<日 (UTC)>`。日をまたぐ動きは始まった日の 1 件
+- 試しの検査 (`trial`。ADR 0168) の行の `values` には、`count`・`line`・`usual_max`・`baseline_days_read` が付く。同じ Key は回ごとに出るので、最後の行だけを数える。無い項目は「分からない」(0 ではない)
 - data: `ip`、`count` (窓の中の数。**少なくとも**)、`line` (線)、`window_from`・`window_to` (いちばん多い窓)、`usual_max` (過去の日の最大。0 は、線に関わる多さの記録が無い)、`baseline_days_read` (平常を読めた日数)、
   `last_ja4`・`ja4_kinds` (最後の端末の形と、その時間の種類の数)、`excluded_requests_in_source` (その日に `exclude_waf_labels` で外した要求の数)、`shared` (`shared_sources` の送り元だけ)
 - **1 つずつは少ない送り元の群れは見えない。** 多くの送り元に分けた集め方は、この指摘に出ない (ADR 0183)
