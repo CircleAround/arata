@@ -11,6 +11,9 @@ const (
 	WAFKindRuleGroup = "rule_group"
 	WAFKindIPSet     = "ip_set"
 	WAFKindRegexSet  = "regex_pattern_set"
+	// CloudFront の配信と配信テナント (ADR 0184)。Name は配信の ID、WebACL は変更の後に付いている物、Lock は ifMatch、Next は eTag。
+	WAFKindDistribution = "distribution"
+	WAFKindTenant       = "distribution_tenant"
 )
 
 // WAFChange は、WAF の変更の記録 1 件の要約 (ADR 0180)。
@@ -23,6 +26,8 @@ type WAFChange struct {
 	// Resource は WebACL を付けた・外した資源の ARN、WebACL は付けた WebACL の ARN。
 	Resource string `json:"resource,omitempty"`
 	WebACL   string `json:"web_acl,omitempty"`
+	// ACLRead は、変更の後の WebACL を読めたか (CloudFront だけ)。true で WebACL が空なら、付いていない。
+	ACLRead bool `json:"acl_read,omitempty"`
 	// Omitted は、要求の内容が記録に無い (CloudTrail は 100 KB を超える内容を丸ごと落とす)。
 	Omitted bool `json:"omitted,omitempty"`
 	// RulesRead は、ルールの全部を読めたか。false なら Rules は空で、比べない。

@@ -2303,6 +2303,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | ec2: DeleteFlowLogs / config: Stop・DeleteConfigurationRecorder・DeleteDeliveryChannel / securityhub: DisableSecurityHub・BatchDisableStandards / wafv2: DeleteLoggingConfiguration | 常に | high |
 | wafv2: PutLoggingConfiguration | LoggingFilter がある (記録を減らせる) | high |
 | wafv2: WebACL・ルールグループ・IP の一覧・正規表現の一覧の変更 | `waf` に書いた種類だけ (ADR 0180。Key は `wafv2:<種類>\|<主体>\|<対象>\|<日>`) | 設定の値 |
+| cloudfront: 配信の WebACL の付け外し (UpdateDistribution・Associate / DisassociateDistributionWebACL など) | `waf.detached` (外れた)・`waf.changed` (付けた・替えた) を書いた時だけ (ADR 0184。Key は `wafv2:<種類>\|<主体>\|distribution/<ID>\|<日>`) | 設定の値 |
 | s3: DeleteBucketPolicy / PutBucketLifecycle | 証跡の宛先バケット (設定の `trail_buckets` と保存済みの CreateTrail / UpdateTrail の宛先) だけ | high |
 
 - 決定: CloudTrail には前の値が残らないので、「弱めた」かは要求の内容だけで判断し、判断できない変更は報告しない (状態は weekly の posture が見る)。保持期間は前の値の代わりに下限と比べる
@@ -2311,6 +2312,8 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 - 決定 (ADR 0182): 成功した記録で、API が必ず送らせる値 (対象の名前や ID) を読めなければ、操作ごとの件数を `coverage.notes` に出す (記録の鍵の形が想定と違うおそれ)。要求の内容が空の記録 (`request_empty`) は別の文にする。指摘と通知は変えない
 - 決定 (ADR 0180): WAF の中身の変更は `checks.defense_evasion.waf` に書いた種類 (`detached`・`weakened`・`changed`・`ip_sets`) だけを見る。既定は無く、変更の要約 (`data.waf_change`) を events に残すのも書いた監査だけ。
   前の変更は lockToken のハッシュでたどり、ルールの要約の差で弱めたかを決める。比べられなければ `changed` (書いていなければ注記に件数)。1 日 1 件で、その日の分は窓に依らず全部を数える
+- 決定 (ADR 0184): CloudFront の配信の WebACL は、前の変更を版の印 (返事の `eTag` = 次の要求の `ifMatch`) のハッシュでたどる。つながらなければ 90 日の最後に読めた記録と比べ、間の変更かもしれないと添える。
+  「付いていない」と言うのは配信の設定を読めた時だけで、読めない・前の記録が無い・同じ秒の順が決まらない時は注記に件数を出す
 - 決定: 監査対象のロググループは cloudwatch-logs のソースの log_group から自動で作る (`Config.AuditLogGroups`。checks: のパラメータにしない。Registry に `SetAuditLogGroups` で渡す)
 - 決定: allowlist で `tags: [deploy]` の承認済み主体なら 1 段下げる (critical → high、high → medium)。info にはしない。Data に `known_deploy_principal`
 - 決定 (ADR 0026 の追記): 想定済みの短い保持期間は `checks.defense_evasion.expected_log_retention` (`[{ log_group, principal, min_days }]`。既定は空) に書く。3 つとも必須で、全部合う PutRetentionPolicy だけを

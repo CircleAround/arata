@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,7 +96,11 @@ func (c DefenseEvasion) EvaluateWithNotes(ctx context.Context, q store.Query, w 
 	if err != nil {
 		return nil, nil, err
 	}
-	return sortedObs(obsMap(append(obs, waf...))), append(unread, notes...), nil
+	cf, cfNotes, err := c.evaluateCloudFront(ctx, q, w, al)
+	if err != nil {
+		return nil, nil, err
+	}
+	return sortedObs(obsMap(slices.Concat(obs, waf, cf))), slices.Concat(unread, notes, cfNotes), nil
 }
 
 func (c DefenseEvasion) evaluateAPIs(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
