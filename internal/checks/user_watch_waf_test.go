@@ -105,6 +105,8 @@ func TestUserWatchActions(t *testing.T) {
 	if !strings.Contains(o.Summary, "deletes") || !strings.Contains(o.Summary, "4 件") || !strings.Contains(o.Summary, "閾値 3") {
 		t.Fatalf("%s", o.Summary)
 	}
+	wantTrial(t, o, map[string]float64{"count": 4, "line": 3})
+	wantTrial(t, got[exp], map[string]float64{"count": 1, "line": 0})
 	if h := actionHours(t, got[exp])["02"]; h.Count != 1 {
 		t.Fatalf("0 は 1 件から: %+v", h)
 	}
@@ -191,6 +193,7 @@ func TestUserWatchActionsTotal(t *testing.T) {
 	if !ok || len(got) != 1 || o.Severity != Medium || o.Data["max_total"] != 0 || o.Data["action"] != "bulk" {
 		t.Fatalf("%v", got)
 	}
+	wantTrial(t, o, map[string]float64{"count": 3, "line": 0})
 	if h := o.Data["by_hour"].(map[string]watchTotal)["03"]; h.Count != 3 || h.LowerBound {
 		t.Fatalf("%+v", h)
 	}

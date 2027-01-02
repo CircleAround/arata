@@ -13,6 +13,7 @@
 - data: `user` (`kind`・`id`)、`day` (UTC)、`templates` (条件を満たした型を異なる ID の多い順に 5 つ。各々 `ids`・`ids_ok`・`ids_denied`・`methods`・`app_band`・`user_band`・
   `denied_redirects` (3xx で拒否に数えた ID の数。`denied_statuses` に 3xx を書いたときだけ)・`window`)、`templates_matched`、`related` (同じ日に条件を満たしたほかの利用者ごとのチェック)
 - 異なる ID の数は**その日の正確な異なり**。窓の値は日ごとの値の和で、日をまたいで同じ ID を開けば重ねて数える
+- 試しの検査 (`trial`。ADR 0168) の行の `values` には、1 日の判定なら、ID の最も多い型の `ids`・`ids_denied`・`app_band`・`user_band` と型の数 `templates_matched` (数日の窓で当たった時は `window_sum`・`window_app_band`・`window_user_band`)、60 分の窓なら `ids_min`・`ids_max`・`line`・`ids_denied_min`・`high_min_denied` が付く。同じ Key は回ごとに出るので、最後の行だけを数える。無い項目は「分からない」(0 ではない)
 - **毎時の判定** (`hourly` を書いたとき。ADR 0164): Key は `hourly|<ソース>|<利用者>|<日>|<型>`。60 分の窓に掛かる部品 (1 時間か 15 分) から、異なる ID の数の**下限** (部品の最大) と**上限** (和) を出す。
   high は、下限が線 (`min_distinct`) 以上・拒否のあった ID の下限が `high_min_denied` 以上・成功が 1 つ以上。上限だけで届いたか、拒否の条件に届かなければ medium。
   理由は `above_hourly_line`・`new_user_line` (登録から `new_user_within` の中の利用者の低い線)・`success_amid_denied`・`success_only`。

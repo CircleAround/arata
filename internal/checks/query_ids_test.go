@@ -124,6 +124,7 @@ func TestQueryIDsData(t *testing.T) {
 	s.part(idDay, "04:00", qIP, 10, 0, 0, 20)
 	obs, _ := evalQueryIDs(t, queryIDConfig(20), s.st, nil)
 	o := obs[qKey]
+	wantTrial(t, o, map[string]float64{"ids_min": 25, "ids_max": 35, "line": 20})
 	b, err := json.Marshal(o.Data)
 	if err != nil {
 		t.Fatal(err)
