@@ -69,6 +69,15 @@
         "medium",
         "low"
       ]
+    },
+    "deferred_items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DeferredItem"
+      }
+    },
+    "deferred_items_dropped": {
+      "type": "integer"
     }
   },
   "required": [
@@ -327,6 +336,32 @@
         "checks_run",
         "checks_skipped",
         "formats"
+      ]
+    },
+    "DeferredItem": {
+      "type": "object",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "info"
+          ]
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "check",
+        "severity",
+        "key"
       ]
     },
     "Evidence": {

@@ -1062,6 +1062,8 @@ type EvalResult struct {
 	Inputs []report.CheckInput
 	// Deferred はプロファイルの重大度の下限 (min_severity) より下で、差分判定に渡さずに捨てた観測の数 (ADR 0082)。
 	Deferred int
+	// DeferredItems は捨てた観測の検査・重大度・Key (ADR 0163 の 5 節。report.json の deferred_items)。ストアには書かない。
+	DeferredItems []schema.DeferredItem
 	// SourcesUnjudged は走ったチェックが判定できないソース (ADR 0135。report.json の coverage.sources_unjudged)。
 	SourcesUnjudged []report.SourceUnjudged
 }
@@ -1159,9 +1161,12 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		}
 		// 決定 (ADR 0082): 下限より下の観測は差分判定に渡さない。findings に書かず (first_seen も reported_at も付かない)、報告にも出さない。
 		// 次の下限なしの run (daily) が同じ観測を新規として報告する。ack / snooze の状態も触らない
-		var deferred int
-		obs, deferred = belowMinSeverity(obs, prof.MinSeverity)
-		res.Deferred += deferred
+		var below []checks.Observation
+		obs, below = splitMinSeverity(obs, prof.MinSeverity)
+		res.Deferred += len(below)
+		for _, o := range below {
+			res.DeferredItems = append(res.DeferredItems, schema.DeferredItem{Check: name, Severity: string(o.Severity), Key: o.Key})
+		}
 		dw := w
 		if !e.diffFrom.IsZero() {
 			dw.From = e.diffFrom
@@ -1235,19 +1240,20 @@ func (e *Engine) warnIdleChecks(profileName string, skipped []report.SkippedChec
 		"hint", "see coverage.checks_skipped in report.json or `arata doctor`; fill the setting, add a source, or remove them from the profile")
 }
 
-// belowMinSeverity は min (空なら下限なし) より下の観測を除いた観測と、除いた数を返す (ADR 0082)。
-func belowMinSeverity(obs []checks.Observation, min string) ([]checks.Observation, int) {
+// splitMinSeverity は観測を、min (空なら下限なし) 以上と、それより下に分ける (ADR 0082)。
+func splitMinSeverity(obs []checks.Observation, min string) (kept, below []checks.Observation) {
 	if min == "" {
-		return obs, 0
+		return obs, nil
 	}
 	floor := checks.Severity(min).Rank()
-	kept := obs[:0:0]
 	for _, o := range obs {
 		if o.Severity.Rank() >= floor {
 			kept = append(kept, o)
+		} else {
+			below = append(below, o)
 		}
 	}
-	return kept, len(obs) - len(kept)
+	return kept, below
 }
 
 // queryFor はチェックに渡す Query。決定 (ADR 0032): ふだん使わないリージョンのイベント (cloudtrail-unused-regions のソース) は
@@ -1899,7 +1905,7 @@ func (e *Engine) buildReport(profileName, runID string, w collect.Window, now ti
 		Results: ev.Results, CollectErrors: cr.Errors, SourcesOK: cr.SourcesOK, Formats: cr.Formats,
 		ChecksRun: ev.ChecksRun, ChecksSkipped: ev.ChecksSkipped, Inputs: ev.Inputs, Proposals: ev.Proposals,
 		Triage:      triageOf, // review と同じ許す操作 (ADR 0068 の 4 節)
-		MinSeverity: e.cfg.Profiles[profileName].MinSeverity, Deferred: ev.Deferred,
+		MinSeverity: e.cfg.Profiles[profileName].MinSeverity, Deferred: ev.Deferred, DeferredItems: ev.DeferredItems,
 	})
 	// 決定 (ADR 0055): チェックが判定しなかった記録 (以前の版で集めた記録など) は、黙って捨てずに coverage.notes に出す
 	rep.Coverage.Notes = append(rep.Coverage.Notes, ev.CoverageNotes...)

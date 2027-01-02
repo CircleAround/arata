@@ -61,6 +61,8 @@ type Input struct {
 	// MinSeverity と Deferred はプロファイルの重大度の下限と、下限より下で次へ回した観測の数 (ADR 0082)。
 	MinSeverity string
 	Deferred    int
+	// DeferredItems は捨てた観測の中身 (ADR 0163 の 5 節)。
+	DeferredItems []schema.DeferredItem
 }
 
 // Build は差分判定の結果からレポートを組み立てる。
@@ -98,6 +100,7 @@ func Build(in Input) *Report {
 		MinSeverity: in.MinSeverity,
 	}
 	r.Summary.Deferred = in.Deferred
+	r.DeferredItems, r.DeferredItemsDropped = deferredItems(in.DeferredItems)
 	var sevs []checks.Severity
 	for _, res := range in.Results {
 		f := toFinding(res.Finding)
@@ -157,6 +160,30 @@ func failures(errs []CollectError) []SourceFailure {
 		out = append(out, SourceFailure{Source: e.Source, Code: e.Code, Action: e.Action, Partial: e.Partial, CoveredFrom: e.CoveredFrom, CoveredUntil: e.CoveredUntil, EvaluatedUntil: e.EvaluatedUntil})
 	}
 	return out
+}
+
+// deferredItems は捨てた観測を、重い順 (同じなら検査・Key の順) に schema.MaxDeferredItems 件まで返す。Key のメール形式の値は finding と同じく伏せる。
+func deferredItems(in []schema.DeferredItem) ([]schema.DeferredItem, int) {
+	if len(in) == 0 {
+		return nil, 0
+	}
+	out := make([]schema.DeferredItem, len(in))
+	for i, d := range in {
+		d.Key = record.MaskIdentity(d.Key)
+		out[i] = d
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if x, y := checks.Severity(a.Severity).Rank(), checks.Severity(b.Severity).Rank(); x != y {
+			return x > y
+		}
+		if a.Check != b.Check {
+			return a.Check < b.Check
+		}
+		return a.Key < b.Key
+	})
+	n := min(len(out), schema.MaxDeferredItems)
+	return out[:n:n], len(out) - n
 }
 
 func toFinding(f store.Finding) Finding {
