@@ -124,7 +124,7 @@ docker push 123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/arata:v0.84.0     
 aws ecs run-task --cluster <クラスター> --task-definition <TaskDefinitionArn> --launch-type FARGATE --network-configuration '<サブネットなど>'
 ```
 
-ログ (`/arata/<対象>`) で見る物: 全部のプロファイルが `exit=0` か `3`、`メモリの最大` (`Memory` を余裕を持って決める)、`時間` (全プロファイルを続けて流した時間。`TimeLimitSeconds` に収まるか)。
+ログ (`/arata/<対象>`) で見る物: 全部のプロファイルが `exit=0` か `3`、`メモリの最大` (`Memory` を余裕を持って決める。`不明` なら読めていない)、`時間` (全プロファイルを続けて流した時間。`TimeLimitSeconds` に収まるか)。
 「先に動いている回があるかを調べられない」が出ていたら、重なりの判定が効いていません (権限かクラスターの ARN を確かめます)。
 
 手で流した試しも「先に動いている回」に数えるので、その間に来た定時の回は飛びます (次の回が拾います)。逆に、定時の回が動いている間に流した試しも飛びます。
