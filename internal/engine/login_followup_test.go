@@ -1,0 +1,338 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CircleAround/arata/internal/collect/cwlogs"
+	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
+	"github.com/CircleAround/arata/internal/report"
+	"github.com/CircleAround/arata/internal/store"
+)
+
+// login_followup (ADR 0163): クエリ A の部品の行だけで、怪しいログインと後の重い操作を結ぶ (収集 → 日の値・いつもの送り元の表 → 判定)。
+// クエリの本数も文も、このチェックを書かないときと同じ。値はすべて架空。実 AWS には接続しない。
+// 会社と国の表は writeOrgs (10.<n>.0.0/16 が会社 n。5 は US、ほかは JP)。
+
+const followupChecks = `  login_followup:
+    sources: [web]
+    marks: [foreign, new_source]
+    countries: [JP]
+    heavy: [email_change]
+ip_orgs: ip-orgs.tsv
+`
+
+const followupAuth = `      auth:
+        regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?$'
+      signup:
+`
+
+func at(hh, mm, ss int) string {
+	return fmt.Sprint(time.Date(2026, 10, 21, hh, mm, ss, 0, time.UTC).UnixMilli())
+}
+
+// followupRows は、user:70 が 02:10:05 に国の外 (10.5.0.9) からログインし、03:05:30 にメールアドレスを変えた行。user:71 は国内 (10.1.0.9) で同じ事をする。
+func followupRows() []map[string]string {
+	email := cwlogs.AfterCol("email_change")
+	login := func(hour string, t, ip, id string) map[string]string {
+		return cwlogstest.Rows("t", hour, "a_t", t, "a_t2", t, "ip", ip, "a_n", "1", "a_akind", "user", "a_aid", id, "a_avia", "password")
+	}
+	write := func(hour string, t, ip, id string) map[string]string {
+		return cwlogstest.Rows("t", hour, "a_t", t, "a_t2", t, "ip", ip, "a_n", "1", "a_n_ok", "1", "user_kind", "user", "user_id", id, email, "1")
+	}
+	return []map[string]string{
+		login("2026-10-21 02:00:00.000", at(2, 10, 5), "10.5.0.9", "70"),
+		write("2026-10-21 03:00:00.000", at(3, 5, 30), "10.5.0.9", "70"),
+		login("2026-10-21 02:00:00.000", at(2, 20, 0), "10.1.0.9", "71"),
+		write("2026-10-21 02:00:00.000", at(2, 25, 0), "10.1.0.9", "71"),
+	}
+}
+
+func followupHarness(t *testing.T, checks string, parts string) *harness {
+	t.Helper()
+	src := strings.Replace(activitySource, "      signup:\n", followupAuth, 1)
+	if parts != "" {
+		src = strings.Replace(src, "    kind: cloudwatch-logs\n", "    kind: cloudwatch-logs\n    parts: "+parts+"\n", 1)
+	}
+	profiles := strings.ReplaceAll(activityProfiles, "user_inactive_access]", "user_inactive_access, login_followup]")
+	profiles = strings.Replace(profiles, "    ignore_states: [unconfirmed]\n", "    ignore_states: [unconfirmed]\n    after_reset: { email_change: [email] }\n", 1)
+	profiles = withEndpoints(profiles, "  email: [{ methods: [PATCH], paths: [/account/email] }]\n")
+	h := newHarnessWith(t, src, profiles+checks)
+	if checks != "" {
+		writeOrgs(t, h, "2026-10")
+	}
+	h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "2", "rl_user_lines", "1", "rl_kind_user", "1000")))
+	h.logs.On("as a_n,", cwlogstest.Response{Rows: followupRows()})
+	return h
+}
+
+func followupFindings(r *RunResult) map[string]string {
+	got := map[string]string{}
+	for k, class := range classes(r.Report) {
+		if rest, ok := strings.CutPrefix(k, "login_followup/"); ok {
+			got[rest] = class
+		}
+	}
+	for _, f := range r.Report.Findings.New {
+		if f.Check == "login_followup" {
+			got[f.Key] = "new:" + f.Severity
+		}
+	}
+	return got
+}
+
+// userSourceRows は元のストアの、いつもの送り元の表の行 (<利用者>|<会社>|<first_seen>|<止めか>)。
+func userSourceRows(t *testing.T, h *harness) []string {
+	t.Helper()
+	rows, err := h.sql(t).Query(`SELECT user, org, first_seen, clean_from FROM user_sources ORDER BY user, org, device`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var user, org string
+		var first, clean int64
+		if err := rows.Scan(&user, &org, &first, &clean); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fmt.Sprintf("%s|%s|%d|%v", user, org, first, clean == store.UserSourceHeld))
+	}
+	return out
+}
+
+func TestLoginFollowupEndToEnd(t *testing.T) {
+	run := func(checks string) (map[string]string, []string, *RunResult, *harness) {
+		h := followupHarness(t, checks, "")
+		r, err := h.open(t).Run(context.Background(), "sdaily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return followupFindings(r), h.logs.Queries(), r, h
+	}
+	without, before, r, _ := run("")
+	skipped := false
+	for _, s := range r.Report.Coverage.ChecksSkipped {
+		skipped = skipped || s.Check == "login_followup" && strings.Contains(s.Reason, "sources is empty")
+	}
+	if len(without) != 0 || !skipped {
+		t.Fatalf("設定に無いのに出た・skip の理由が無い: %v %+v", without, r.Report.Coverage.ChecksSkipped)
+	}
+	got, after, r, h := run(followupChecks)
+	// user:70 は国の外 + 重い操作で high。user:71 は国内の初めての会社だが、表が始まったばかりなので「初めて」と言えない (出さない)
+	if fmt.Sprint(got) != "map[user:70|2026-10-21:new:high]" {
+		t.Fatalf("%v\n%+v", got, r.Report.Coverage)
+	}
+	for _, f := range r.Report.Findings.New {
+		if f.Check == "login_followup" && (f.Data["login_at"] != "2026-10-21T02:10:05Z" || fmt.Sprint(f.Data["marks"]) != "[foreign]" || fmt.Sprint(f.Data["actions"]) != "[email_change]" || f.Data["source_org"] != "as64505") {
+			t.Fatalf("data: %v", f.Data)
+		}
+	}
+	// クエリの本数も文も、書かないときと同じ
+	if strings.Join(after, "\n---\n") != strings.Join(before, "\n---\n") {
+		t.Fatalf("クエリが変わった: %d → %d", len(before), len(after))
+	}
+	// 表: 指摘にした user:70 の会社は止め。user:71 の会社は、ログイン中の要求の時から覚えている
+	rows := strings.Join(userSourceRows(t, h), " ")
+	if !strings.Contains(rows, "user:70|as64505|0|true") || !strings.Contains(rows, fmt.Sprintf("user:71|as64501|%d|false", time.Date(2026, 10, 21, 2, 20, 0, 0, time.UTC).Unix())) {
+		t.Fatalf("表: %s", rows)
+	}
+}
+
+// --dry-run は、元のストアのいつもの送り元の表を変えない (判定は出す)。
+func TestLoginFollowupDryRun(t *testing.T) {
+	h := followupHarness(t, followupChecks, "")
+	// 03:30 の本番の回: 02 時の部品 (ログイン) は読んだが、user:70 の操作 (03:05) はまだ読んでいない。表には、ログイン中の要求の行だけがある
+	h.now = time.Date(2026, 10, 21, 3, 30, 0, 0, time.UTC)
+	h.scheduled(t, "hourly")
+	before := userSourceRows(t, h)
+	if len(before) == 0 || strings.Contains(strings.Join(before, " "), "true") {
+		t.Fatalf("比べになっていない (止めた行がある・行が無い): %v", before)
+	}
+	// 09:00 の試しの実行: 操作まで読んで指摘にする (写しの表では user:70 の会社を止める)。元の表は変わらない
+	h.now = time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+	r := h.dryRun(t, "sdaily", 24*time.Hour)
+	if got := followupFindings(r); fmt.Sprint(got) != "map[user:70|2026-10-21:new:high]" {
+		t.Fatalf("%v", got)
+	}
+	if after := userSourceRows(t, h); strings.Join(after, " ") != strings.Join(before, " ") {
+		t.Fatalf("試しの実行が、元の表を変えた:\n%v\n%v", before, after)
+	}
+}
+
+// 重大度の下限で観測を捨てる回でも、表は進める (知らせるかと、覚えるかは別)。捨てた観測は deferred_items に載る。
+func TestLoginFollowupLearnsBelowMinSeverity(t *testing.T) {
+	h := followupHarness(t, followupChecks, "")
+	p := h.cfg.Profiles["hourly"]
+	p.MinSeverity = "critical"
+	h.cfg.Profiles["hourly"] = p
+	h.now = time.Date(2026, 10, 21, 4, 30, 0, 0, time.UTC)
+	r, err := h.open(t).Run(context.Background(), "hourly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := followupFindings(r); len(got) != 0 {
+		t.Fatalf("下限より下なのに出た: %v", got)
+	}
+	found := false
+	for _, d := range r.Report.DeferredItems {
+		found = found || d.Check == "login_followup" && d.Key == "user:70|2026-10-21" && d.Severity == "high"
+	}
+	if rows := strings.Join(userSourceRows(t, h), " "); !found || !strings.Contains(rows, "user:70|as64505|0|true") {
+		t.Fatalf("deferred_items: %+v\n表: %s", r.Report.DeferredItems, rows)
+	}
+}
+
+// 回し方を変えても、答えは同じ (Issue の受け入れの条件 b・c)。1 日を 1 回で読む回・毎時の回・同じ時を 2 度・部品が 15 分のソース。
+// 指摘は 1 度だけ新規になり、後の回では未対応のまま (二度知らせない)。表の行も同じ。
+func TestLoginFollowupAnyCadence(t *testing.T) {
+	ctx := context.Background()
+	type outcome struct {
+		news []string
+		rows string
+	}
+	play := func(parts string, steps ...string) outcome {
+		t.Helper()
+		h := followupHarness(t, followupChecks, parts)
+		e := h.open(t)
+		var out outcome
+		for _, step := range steps {
+			profile, clock, _ := strings.Cut(step, "@")
+			at, err := time.Parse("15:04", clock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.now = time.Date(2026, 10, 21, at.Hour(), at.Minute(), 0, 0, time.UTC)
+			r, err := e.Run(ctx, profile)
+			if err != nil {
+				t.Fatalf("%s: %v", step, err)
+			}
+			for k, class := range followupFindings(r) {
+				if strings.HasPrefix(class, "new") {
+					out.news = append(out.news, k+"="+class)
+				}
+			}
+		}
+		sort.Strings(out.news)
+		out.rows = strings.Join(userSourceRows(t, h), " ")
+		return out
+	}
+	want := play("", "sdaily@09:00")
+	if fmt.Sprint(want.news) != "[user:70|2026-10-21=new:high]" {
+		t.Fatalf("1 回で読む回: %+v", want)
+	}
+	for name, got := range map[string]outcome{
+		"毎時":               play("", "hourly@02:30", "hourly@03:30", "hourly@04:30", "hourly@05:30", "sdaily@09:00"),
+		"同じ時を 2 度":         play("", "hourly@03:30", "hourly@03:30", "hourly@04:30", "hourly@04:30", "sdaily@09:00", "sdaily@09:00"),
+		"数時間をまとめて":         play("", "hourly@06:30", "sdaily@09:00"),
+		"部品が 15 分":         play("15m", "sdaily@09:00"),
+		"部品が 15 分で 15 分ごと": play("15m", "hourly@02:20", "hourly@02:35", "hourly@03:05", "hourly@03:20", "hourly@03:35", "hourly@04:20", "sdaily@09:00"),
+	} {
+		if fmt.Sprint(got.news) != fmt.Sprint(want.news) || got.rows != want.rows {
+			t.Errorf("%s: %+v\nwant %+v", name, got, want)
+		}
+	}
+}
+
+// 部品が 15 分のソースで、時の途中に判定した後に操作が増えた時 (Issue #387 の形)。
+// login_followup の data は時ごとの数を持たず、操作ごとの数 (counts の min・max) を持つ。指摘が開いている間に数だけが増えても、
+// 重大度・印・操作の名前 (証拠) は変わらないので、出直さない。
+func TestLoginFollowupMidHourJudgement(t *testing.T) {
+	ctx := context.Background()
+	h := followupHarness(t, followupChecks, "15m")
+	email := cwlogs.AfterCol("email_change")
+	row := func(quarter string, t string, extra ...string) map[string]string {
+		return cwlogstest.Rows(append([]string{"t", quarter, "a_t", t, "a_t2", t, "ip", "10.5.0.9", "a_n", "1"}, extra...)...)
+	}
+	h.logs.On("as a_n,", cwlogstest.Response{Rows: []map[string]string{
+		row("2026-10-21 02:00:00.000", at(2, 10, 5), "a_akind", "user", "a_aid", "70", "a_avia", "password"),
+		row("2026-10-21 02:15:00.000", at(2, 20, 0), "a_n_ok", "1", "user_kind", "user", "user_id", "70", email, "1"),
+		row("2026-10-21 02:30:00.000", at(2, 40, 0), "a_n_ok", "1", "user_kind", "user", "user_id", "70", email, "1"),
+	}})
+	e := h.open(t)
+	counts := func(clock time.Time, profile string) (string, string) {
+		t.Helper()
+		h.now = clock
+		r, err := e.Run(ctx, profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for class, fs := range map[string][]report.Finding{"new": r.Report.Findings.New, "changed": r.Report.Findings.Changed, "still_open": r.Report.Findings.StillOpen, "already_reported": r.Report.AlreadyReported} {
+			for _, f := range fs {
+				if f.Check == "login_followup" {
+					return class, fmt.Sprint(f.Data["counts"], f.Data["unknown"])
+				}
+			}
+		}
+		return "", ""
+	}
+	// 02:37: 02:00 と 02:15 の部品まで読んだ。操作は 1 回。後の窓はまだ読み終えていない
+	const partial = "map[email_change:map[max:1 min:1]] map[follow_unread:true marks:[new_source]]"
+	if class, got := counts(time.Date(2026, 10, 21, 2, 37, 0, 0, time.UTC), "hourly"); class != "new" || got != partial {
+		t.Fatalf("途中の判定: %s %s", class, got)
+	}
+	// 02:52: 02:30 の部品で操作が 2 回に増えた。重大度・印・操作の名前は同じなので出直さない (二度知らせない)。
+	// 今の作り (Issue #387): 開いている指摘の data は、最初に知らせた時のまま残る。数 (1 回) も follow_unread も、途中の値のまま。
+	// 直すのは #387。直した時は、ここの期待を「数が 2 回・follow_unread なし」に変える
+	for _, step := range []struct {
+		at      time.Time
+		profile string
+	}{{time.Date(2026, 10, 21, 2, 52, 0, 0, time.UTC), "hourly"}, {time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC), "sdaily"}} {
+		if class, got := counts(step.at, step.profile); class != "already_reported" || got != partial {
+			t.Fatalf("%s の回: %s %s (Issue #387 を直したなら、期待を変える)", step.profile, class, got)
+		}
+	}
+}
+
+// login_waf_risk と同じ出来事を 2 件にしない (ADR 0163 の 1 節)。抑えるのは、その回のプロファイルで login_waf_risk が走る時だけ。
+// 設定に書いてあっても、プロファイルに無ければ login_followup が出す (どちらも出ない事にしない)。
+func TestLoginFollowupAndLoginWAFRisk(t *testing.T) {
+	run := func(profile string) map[string]string {
+		src := strings.Replace(activitySource, "      signup:\n", followupAuth, 1) + wafSources
+		profiles := strings.Replace(activityProfiles, "checks: [root_usage, signup_burst, user_inactive_access]", "checks: [root_usage, signup_burst, user_inactive_access, login_followup]", 1)
+		profiles = strings.Replace(profiles, "checks: [default-daily, signup_burst, user_inactive_access]", "checks: [default-daily, signup_burst, user_inactive_access, login_followup, login_waf_risk]", 1)
+		profiles = strings.Replace(profiles, "    ignore_states: [unconfirmed]\n", "    ignore_states: [unconfirmed]\n    after_reset: { email_change: [email] }\n", 1)
+		profiles = withEndpoints(profiles, "  email: [{ methods: [PATCH], paths: [/account/email] }]\n  signup: [{ methods: [POST], paths: [/users] }]\n  login: [{ methods: [POST], paths: [/login] }]\n")
+		h := newHarnessWith(t, src, profiles+`  signup_waf:
+    sources: [waf]
+    endpoints: [signup]
+  login_waf_risk:
+    endpoints: [login]
+    labels: ["awswaf:managed:aws:atp:signal:credential_compromised"]
+    account_update_severity: medium
+  login_followup:
+    sources: [web]
+    marks: [foreign, leaked]
+    countries: [JP]
+    heavy: [email_change]
+ip_orgs: ip-orgs.tsv
+`)
+		writeOrgs(t, h, "2026-10")
+		h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "2", "rl_user_lines", "1", "rl_kind_user", "1000")))
+		h.logs.On("as a_n,", cwlogstest.Response{Rows: followupRows()[:2]})
+		h.logs.On("(?<sw_create>", cwlogstest.Response{Rows: []map[string]string{
+			cwlogstest.Rows("t", "2026-10-21 02:10:00.000", "ip", "10.5.0.9", "action", "ALLOW", "method", "POST", "cp", "0", "tp", "0", "lp", "1", "n", "1", "rl_ac3b06c0309f", "1"),
+		}})
+		r, err := h.open(t).Run(context.Background(), profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, f := range r.Report.Findings.New {
+			if f.Key == "user:70|2026-10-21" {
+				got[f.Check] = f.Severity + fmt.Sprint(f.Data["marks"])
+			}
+		}
+		return got
+	}
+	if got := run("sdaily"); fmt.Sprint(got) != "map[login_waf_risk:high<nil>]" {
+		t.Errorf("両方が走る回: %v", got)
+	}
+	if got := run("hourly"); fmt.Sprint(got) != "map[login_followup:high[foreign leaked]]" {
+		t.Errorf("login_followup だけの回: %v", got)
+	}
+}

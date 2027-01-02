@@ -156,6 +156,17 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
+      "message": "login_followup watches nothing (reports 0 findings without looking): checks.login_followup.sources is empty (see `arata help ai playbook login_followup`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "login_followup",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
       "message": "login_waf_risk watches nothing (reports 0 findings without looking): checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`) (profile daily)",
       "code": "CHECK_IDLE",
       "check": "login_waf_risk",

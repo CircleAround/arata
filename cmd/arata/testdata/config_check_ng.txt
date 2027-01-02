@@ -12,6 +12,7 @@ warn  <dir>/config.yaml: endpoint_error_spike watches nothing (reports 0 finding
 warn  <dir>/config.yaml: guardduty_findings watches nothing (reports 0 findings without looking): no guardduty source (profile weekly)
 warn  <dir>/config.yaml: log_hygiene watches nothing (reports 0 findings without looking): checks.log_hygiene.sources is empty (nothing to read; see `arata help ai playbook log_hygiene`) (profile weekly)
 warn  <dir>/config.yaml: login_bruteforce watches nothing (reports 0 findings without looking): checks.login_bruteforce.endpoints is empty (no sign-in endpoint to count; define it under the top-level endpoints: and list its name; see `arata help ai playbook login_bruteforce`) (profile daily)
+warn  <dir>/config.yaml: login_followup watches nothing (reports 0 findings without looking): checks.login_followup.sources is empty (see `arata help ai playbook login_followup`) (profile daily)
 warn  <dir>/config.yaml: login_waf_risk watches nothing (reports 0 findings without looking): checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`) (profile daily)
 warn  <dir>/config.yaml: long_activity watches nothing (reports 0 findings without looking): checks.long_activity.sources is empty (nothing to count; see `arata help ai playbook long_activity`) (profile daily)
 warn  <dir>/config.yaml: posture watches nothing (reports 0 findings without looking): no posture_item source (profile weekly)

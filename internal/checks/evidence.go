@@ -264,6 +264,11 @@ var evidenceSpecs = map[string]evidenceSpec{
 	}},
 	// 長い連続は、連続の終わり (through。data の last_time) だけ (ADR 0152)。利用者と始まりは Key に入る。伸びた連続は新しい証拠になる
 	"long_activity": {},
+	// 怪しいログインの後の操作は、印と操作の名前 (ADR 0163)。利用者とログインの日は Key に入る。件数と送り元は data にだけ置く
+	"login_followup": {names: []string{"marks", "actions"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "marks", evStrings(d["marks"])...)
+		addSet(e, "actions", evStrings(d["actions"])...)
+	}},
 	// 入口の拒否の急増は平常帯を超えた窓の始まりと理由 (ADR 0112 の 4 節)。件数と送り元の数は data にだけ置く
 	"endpoint_denied_spike": {names: []string{"hours", "reasons"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)

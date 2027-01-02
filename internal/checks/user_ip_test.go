@@ -13,7 +13,7 @@ import (
 
 // 組を読むチェックは、すべて UserIPReader を満たす (材料の無い日を黙って「該当なし」にしない。ADR 0131)。
 func TestUserIPReaders(t *testing.T) {
-	want := map[string]bool{"user_multi_source": true, "user_inactive_access": true, "signup_burst": true, "trap_hit": true, "client_mismatch": true, "signup_waf_risk": true, "login_waf_risk": true, "user_watch": true,
+	want := map[string]bool{"user_multi_source": true, "user_inactive_access": true, "signup_burst": true, "trap_hit": true, "client_mismatch": true, "signup_waf_risk": true, "login_waf_risk": true, "user_watch": true, "login_followup": true,
 		"write_repeat": true, "long_activity": true} // この 2 つは、送り元の単位を選んだときだけ読む (ADR 0154)
 	r := NewRegistry()
 	for _, n := range r.Names() {

@@ -130,7 +130,8 @@ func NewRegistryFor(c config.Checks) *Registry {
 		WAFRuleShift{Config: c.WAFRuleShift}, WAFCollateral{Config: c.WAFCollateral},
 		SignupWAFRisk{Config: c.SignupWAFRisk, WAF: c.SignupWAF, Signup: c.SignupBurst, Inactive: legacyInactive(c)},
 		LoginWAFRisk{Config: c.LoginWAFRisk, WAF: c.SignupWAF, After: c.UserInactiveAccess.AfterReset, Activity: c.ActivitySource, Inactive: c.UserInactiveAccess.Covers},
-		UserWatch{Config: c.UserWatch, Activity: c.ActivitySource, WAF: c.SignupWAF.Enabled}, WriteRepeat{Config: c.WriteRepeat}, LongActivity{Config: c.LongActivity}} {
+		UserWatch{Config: c.UserWatch, Activity: c.ActivitySource, WAF: c.SignupWAF.Enabled}, WriteRepeat{Config: c.WriteRepeat}, LongActivity{Config: c.LongActivity},
+		LoginFollowup{Config: c.LoginFollowup, Risk: c.LoginWAFRisk, WAF: c.SignupWAF}} {
 		r.Register(ch)
 	}
 	return r
