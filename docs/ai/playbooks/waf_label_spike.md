@@ -12,7 +12,7 @@ WAF のマネージドのルールグループ (ATP・ACFP など) が要求に�
 - 平常帯に数える日は、ソースを読んだ日のうち、そのソースが時の値を書き始めた日以後で、かつラベルの名前空間 (`atp`・`acfp`) のどれかのラベルが初めて付いた日 (`baseline_start`) 以後
   (ルールグループを入れる前の 0 で平常を下げない)。数えた日が `min_baseline_days` (既定 7) に満たない間は判定せず、`coverage.notes` に残りの日数を出す
 - data: `label`・`namespace`・`date`・`hours` (平常帯を超えた時)・`by_hour` (時ごとの `count`・`baseline_median`・`threshold`)・`baseline_start`・
-  `related: [signup_burst]` (同じ日に登録の集中があるとき)・`with_signup_burst` (ACFP のラベルで、同じ日に登録の集中があるとき)。未対応のまま同じ日の別の時が増えると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えず、前から在る時の数は変わらない。ADR 0161)
+  `related: [signup_burst]` (同じ日に登録の集中があるとき)・`with_signup_burst` (ACFP のラベルで、同じ日に登録の集中があるとき)。未対応のまま同じ日の別の時が増えると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えず、前から在る時の数は変わらない。ADR 0161)。ソースに `parts: 15m` を書いた時は、読み終えていない時に `partial` と読んだ分 `minutes` が付き、見出しに「途中」と出る。その数は、読み終えるまで新しくなる (ADR 0187・0190)
 - ACFP のラベルは登録のページの GET にも作成の POST にも付く。急増は「登録の数」ではない。`signal:registration_page`・`signal:creation_page` の数で、どちらの要求かを読む
 - **Web だけが見える**。アプリの登録はふつう ACFP の範囲の外で、ラベルが付かない。アプリの登録は signup_burst の登録の方法 (`via=app`) で見る
 

@@ -32,7 +32,7 @@ WAF が、止めてはいけないと設定に書いた要求を止めた (`BLOC
   Logs Insights の本数と範囲は変わらない (`session` を書くと、`waf_blocks`・`waf_challenges` に印の列が 1 つ増える)
 - data: `kind`・`name`・`date`・`hours` (鳴らした時)・`by_hour` (時ごとの `count` (判定に使った数)・`blocked`・`blocked_ips`・`issued`・`issued_ips`・`solved_ips`・`unsolved_ips`・`solved_later_ips`・`ips` (session)・`actions`・`rules` (終了ルール)・`challenge_pending`・`lower_bound` (行数の上限で切れた時。数は下限)・`solved_elsewhere_ips`・`excluded_ips` (session)・`excluded` (label は `exclude_rules`、session は `exclude_paths` で除いた数。`count` には入っていない))。
   `endpoint` は `methods`・`path`、`label` は `counted: issued` と、`exclude_rules` を書いたときは `exclude_rules`・`excluded` (鳴らした時に除いた数の和)、`session` は `estimated: true`・`match`・`countries`・`exclude_paths`・`excluded`・`signed_in` (設定)・`rules`・`min_count`・`min_ips`。送り元の値は出さない (件数だけ)
-- 未対応のまま同じ日の別の時が鳴ると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えない。ADR 0159)。前から在る時の数は、最初に知らせたときのまま変わらない (`challenge_pending` や `unknown_ips` も)
+- 未対応のまま同じ日の別の時が鳴ると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えない。ADR 0159)。前から在る時の数は、最初に知らせたときのまま変わらない (`challenge_pending` や `unknown_ips` も)。ソースに `parts: 15m` を書いた時は、読み終えていない時に `partial` と読んだ分 `minutes` が付き、見出しに「途中」と出る。その数は、読み終えるまで新しくなる (ADR 0187・0190)
 - `session` の見方 (`match`):
   - `cookie_name`: 要求の Cookie のヘッダーに `<cookie>=` があるか。ログイン中らしい要求の推定
   - `cookie_header`: Cookie のヘッダーがあるかだけ。WAF のログの設定で Cookie の値を伏せているログ用 (値を伏せても項目は残る)。「前に来たことのあるブラウザーらしい」という**弱い推定**で、ログイン中とは言えない

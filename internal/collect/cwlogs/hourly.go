@@ -196,19 +196,36 @@ func (c *Collector) fetchHours(ctx context.Context, q MergedQuery, from, to time
 
 // fetchHour は q を 1 時間 [h, h+1h) に流し、部分の行として残す。redo は読み直した部品の印の値 (空なら付けない)。
 func (c *Collector) fetchHour(ctx context.Context, q MergedQuery, h time.Time, redo string) error {
-	r, truncated, err := c.queryHour(ctx, q, h)
+	early, extra, done, err := c.finishEarly(ctx, q, h)
 	if err != nil {
 		return err
 	}
-	var extra []map[string]string
-	if truncated {
-		extra = append(extra, truncatedMarker(60))
+	r := early.rows
+	if done {
+		// 切れていなくても書く (4 つを合わせた行は上限の数を超えうるので、行数から切れたと読ませない)
+		extra = append(extra, truncatedMarker(ceilMinutes(early.cut)))
+		if early.cut > 0 {
+			for _, m := range q.Metrics {
+				c.stats.AddTruncated(m)
+			}
+		}
+	} else {
+		var truncated bool
+		if r, truncated, err = c.queryHour(ctx, q, h); err != nil {
+			return err
+		}
+		if truncated {
+			extra = append(extra, truncatedMarker(60))
+		}
 	}
 	if stamp := q.stampRow(h, redo); stamp != nil {
 		extra = append(extra, stamp)
 	}
 	// 流した時の外の行 (時の軸が読めない・別の時) は捨てる (Insights の結果は信用できない入力。ADR 0037)
-	return c.putHours(ctx, q.Name, r, h, h.Add(time.Hour), extra...)
+	if err := c.putHours(ctx, q.Name, r, h, h.Add(time.Hour), extra...); err != nil || !done {
+		return err
+	}
+	return c.dropEarly(ctx, q, h)
 }
 
 // queryHour は q を 1 時間 [h, h+1h) に流す。
@@ -265,24 +282,29 @@ func (c *Collector) putHours(ctx context.Context, name string, rows []map[string
 		h := t.Truncate(time.Hour)
 		byHour[h] = append(byHour[h], r)
 	}
-	days := c.PartRetentionDays
-	if days == 0 {
-		days = DefaultPartRetentionDays
-	}
 	for h := from; h.Before(to); h = h.Add(time.Hour) {
-		// 決定 (実データで直した): 1 回の収集で読んでいる範囲 (その日の頭から) の部分の行は消さない。日の値はその日の全部の時の行から作るので、
-		// 部分の行を残す日数より長い範囲を 1 回で読むと (collect --window 8d・追いつき)、後の時を書くときに前の日の行が消え、その日の値が空になった
-		keep := days
-		if !c.readFrom.IsZero() {
-			if n := int(DayStart(h).Sub(c.readFrom)/(24*time.Hour)) + 1; n > keep {
-				keep = n
-			}
-		}
-		if err := c.Parts.PutParts(ctx, c.src.ID, name, h, append(byHour[h], extra...), keep); err != nil {
+		if err := c.Parts.PutParts(ctx, c.src.ID, name, h, append(byHour[h], extra...), c.keepDays(h)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// keepDays は、h の部分の行を書くときに残す日数。
+//
+// 決定 (実データで直した): 1 回の収集で読んでいる範囲 (その日の頭から) の部分の行は消さない。日の値はその日の全部の時の行から作るので、
+// 部分の行を残す日数より長い範囲を 1 回で読むと (collect --window 8d・追いつき)、後の時を書くときに前の日の行が消え、その日の値が空になった
+func (c *Collector) keepDays(h time.Time) int {
+	days := c.PartRetentionDays
+	if days == 0 {
+		days = DefaultPartRetentionDays
+	}
+	if !c.readFrom.IsZero() {
+		if n := int(DayStart(h).Sub(c.readFrom)/(24*time.Hour)) + 1; n > days {
+			days = n
+		}
+	}
+	return days
 }
 
 // rowTime は行の時の軸 (集計の "day" = bin(1h)、endpoint の "t" = 時間幅) を読む。

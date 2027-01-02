@@ -77,13 +77,20 @@ func firstWidth(prev []store.PartSpan) time.Duration {
 // fetchSubHours は q を [from, to) の時ごとに、時の中を分けて流し、1 時間の部品にまとめて残す。
 func (c *Collector) fetchSubHours(ctx context.Context, q MergedQuery, from, to time.Time) error {
 	for h := from; h.Before(to); h = h.Add(time.Hour) {
-		prev, err := c.Parts.PartSpans(ctx, c.src.ID, q.Name, h.Add(-time.Hour), h)
+		early, extra, done, err := c.finishEarly(ctx, q, h)
 		if err != nil {
 			return err
 		}
-		rows, cut, err := c.querySubHour(ctx, q, h, firstWidth(prev))
-		if err != nil {
-			return err
+		rows, read, cut := early.rows, early.read, early.cut
+		if !done {
+			prev, err := c.Parts.PartSpans(ctx, c.src.ID, q.Name, h.Add(-time.Hour), h)
+			if err != nil {
+				return err
+			}
+			if rows, cut, err = c.querySubHour(ctx, q, h, firstWidth(prev)); err != nil {
+				return err
+			}
+			read = len(rows)
 		}
 		if cut > 0 {
 			for _, m := range q.Metrics {
@@ -91,8 +98,13 @@ func (c *Collector) fetchSubHours(ctx context.Context, q MergedQuery, from, to t
 			}
 		}
 		// 流した時の外の行 (時の軸が読めない・別の時) は putHours が捨てる (Insights の結果は信用できない入力。ADR 0037)
-		if err := c.putHours(ctx, q.Name, c.compactHour(q.Name, rows), h, h.Add(time.Hour), hourMarker(cut, len(rows))); err != nil {
+		if err := c.putHours(ctx, q.Name, c.compactHour(q.Name, rows), h, h.Add(time.Hour), append(extra, hourMarker(cut, read))...); err != nil {
 			return err
+		}
+		if done {
+			if err := c.dropEarly(ctx, q, h); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -100,8 +112,15 @@ func (c *Collector) fetchSubHours(ctx context.Context, q MergedQuery, from, to t
 
 // querySubHour は q を 1 時間 [h, h+1h) に、width ずつ流す。cut は上限に当たったまま使った範囲の長さ。
 func (c *Collector) querySubHour(ctx context.Context, q MergedQuery, h time.Time, width time.Duration) (rows []map[string]string, cut time.Duration, err error) {
-	end := h.Add(time.Hour)
-	if width >= time.Hour {
+	return c.querySpan(ctx, q, h, h.Add(time.Hour), width, subHourReread)
+}
+
+// querySpan は q を [h, end) に、width ずつ流す (1 時間か、先に読む 15 分)。budget は引き直す範囲の合計の上限。
+func (c *Collector) querySpan(ctx context.Context, q MergedQuery, h, end time.Time, width, budget time.Duration) (rows []map[string]string, cut time.Duration, err error) {
+	if end.Sub(h) < time.Hour && width > widthNarrow {
+		width = time.Hour // 15 分は 10 分で割り切れない。行が多くない時は 1 本で読む
+	}
+	if width >= end.Sub(h) {
 		rows, err = c.queryWindow(ctx, q, h, end)
 		if err != nil {
 			return nil, 0, err
@@ -113,13 +132,16 @@ func (c *Collector) querySubHour(ctx context.Context, q MergedQuery, h time.Time
 		// 前の時が少なく、この時だけ増えた。半分ずつ割るより、10 分ずつの方が読み直しが 1 回で済む
 		c.reread(q, h, end)
 		rows, width = nil, widthMiddle
+		if end.Sub(h) < time.Hour {
+			width = widthNarrow
+		}
 	}
 	var queue []readSpan
 	for t := h; t.Before(end); t = t.Add(width) {
 		queue = append(queue, readSpan{t, t.Add(width)})
 	}
 	// 割った半分は列の後ろに足す。広い区間を先に全部割る方が、1 つの区間を細かく割り続けるより、同じ予算で多くの行を救える
-	for budget := subHourReread; len(queue) > 0; queue = queue[1:] {
+	for ; len(queue) > 0; queue = queue[1:] {
 		w := queue[0]
 		r, err := c.queryWindow(ctx, q, w.from, w.to)
 		if err != nil {

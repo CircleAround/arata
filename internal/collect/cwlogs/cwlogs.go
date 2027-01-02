@@ -524,6 +524,9 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 		if err := c.collectFormat(ctx, w, sink); err != nil {
 			return err
 		}
+		if err := c.collectEarly(ctx, w, sink); err != nil {
+			return err
+		}
 	}
 	// 決定 (ADR 0098 の 5 節): signup_burst の B は、ソースの読み方に依らず時の単位で続きから読む (signup.go)。
 	// endpoint_denied_spike の束の拒否も同じ B の行から作る (ADR 0112 の 2 節。denied.go)
@@ -713,6 +716,9 @@ func (c *Collector) emitFormat(ctx context.Context, qs []MergedQuery, lines dayC
 		return err
 	}
 	if err := c.emitWAFExpect(ctx, qs[0].Name, linesRows, from, to, sink); err != nil {
+		return err
+	}
+	if err := c.emitEarlyDone(ctx, qs[0], from, to, sink); err != nil {
 		return err
 	}
 	// 読み終えた時ごとの行の数と、切れた印 (ADR 0162 の 2 節)

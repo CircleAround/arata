@@ -134,6 +134,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzWriteRepeatRows` | クエリ A の行 (write_repeat の材料。ADR 0151) | 足し戻しは件数の和を変えず、口の列を残さない。日の値は形に合う key だけで、値は 0 以上の有限の数。異なる実パスの数・4xx・5xx は件数を超えない。IP を残さない |
 | | `FuzzLongActivityRows` | クエリ A の行 (long_activity の材料。ADR 0152) | 日の値は形に合う key だけ (`<種類>:<ID>\|<時>` か `<時>`)。値は有限の数で、線に届かない時を残さない。IP を残さない |
 | | `FuzzActivityPartCounts` | クエリ A の部品の行 (source_hour_gap の材料。ADR 0162) | 日の値の key は `<HH:MM>\|<60 か 15>` だけ。値は上限までの有限の数。切れた部品は数を出さず印だけ。利用者の番号の無い行・時の軸の読めない行を数えない |
+| | `FuzzEarlyParts` | 先に読んだ 15 分の部品の印の行 (ADR 0190) | 使うのは今の文の印のある部品だけ。切れた長さは 0〜15 分。印の行は数える行に混ざらない |
 | | `FuzzIngestLag` | Insights の結果の遅れの列と、日の値 `ingest_lag_max` の key・値 | 遅れは 0 以上・14 日以下の有限の値だけ。列は行に残らない。出した値は読み直せて同じになる。形の違う key は読まない (ADR 0189) |
 | | `FuzzFollowupRows` | クエリ A の行と signup_waf の行 (login_followup の材料。ADR 0163) | 日の値は形に合う key だけ (利用者・10 桁の秒・設定に書いた操作の名前)。利用者と IP の両方を持つ key は期限のある表の名前だけ。表に当てる行は利用者と会社の鍵だけで IP を持たない。端末の形は 16 桁の要約だけ (JA4 を残さない) |
 | | `FuzzPaymentRows` | クエリ A の行 (payment_probe の材料。ADR 0165) | 最初と最後は部品の中で、逆転しない。1 <= 下限 <= 上限 <= 件数。確定が必ず在る範囲は、在りうる範囲の中で、通った要求が 1 つ以上の時だけ在る |

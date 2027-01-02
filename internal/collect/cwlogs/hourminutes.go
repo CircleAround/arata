@@ -20,7 +20,7 @@ const (
 	MinutesWatch    = "user_watch"      // A の部品
 	MinutesWatchWAF = "user_watch_waf"  // signup_waf の部品
 	MinutesSignup   = "signup_via"      // 登録の行を読んだ A の部品
-	// 決定 (#384): WAF の 2 つは、まだ収集が出さない (チェックの側だけ先に読めるようにした)
+	// WAF の 2 つは、終わっていない時を先に読んだ時だけ (early.go。ADR 0190)
 	MinutesWAFLines  = "waf_lines"  // waf_lines の部品 (waf_rule_shift・waf_rule_expect・waf_label_spike・waf_collateral のラベル)
 	MinutesWAFBlocks = "waf_blocks" // waf_blocks の部品 (waf_collateral の入口と session)
 )

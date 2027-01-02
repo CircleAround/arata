@@ -11,6 +11,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // waf_rule_expect (ADR 0178) の材料。条件 (may_stop・match) に当たった要求の数の列を、全行を読む waf_lines に足す。
@@ -350,13 +351,21 @@ func expectColumn(mark string) string { return "xe_" + mark }
 
 // emitWAFExpect は waf_lines の行 rows (解釈率を通った、[from の日の頭, to) の部品の行) から、条件の時の値と、読み終えた時の印を出す。
 func (c *Collector) emitWAFExpect(ctx context.Context, name string, rows []map[string]string, from, to time.Time, sink collect.RecordSink) error {
-	marks := c.expectMarks()
-	if len(marks) == 0 || !c.hourly() {
+	if len(c.expectMarks()) == 0 || !c.hourly() {
 		return nil
 	}
 	spans, err := c.Parts.PartSpans(ctx, c.src.ID, name, DayStart(from), to)
 	if err != nil {
 		return err
+	}
+	return c.emitWAFExpectSpans(ctx, spans, rows, sink)
+}
+
+// emitWAFExpectSpans は、部品 spans の印を見て、行 rows から時の値を出す。
+func (c *Collector) emitWAFExpectSpans(ctx context.Context, spans []store.PartSpan, rows []map[string]string, sink collect.RecordSink) error {
+	marks := c.expectMarks()
+	if len(marks) == 0 {
+		return nil
 	}
 	// 印の列を足して読んだ時 (日 → <印>|<時>)
 	with, read := map[string]map[string]bool{}, dayCounts{}

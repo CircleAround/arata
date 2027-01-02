@@ -1361,6 +1361,8 @@ sources:
 決定 (ADR 0101 の 1 節): 時の部品の長さ `sources[].parts` (`15m` か `1h`。書かなければ `1h`。cloudwatch-logs だけ)。
 
 - 当たるのは時の部品で読むクエリ (A・B・client_mix。2-10・2-11・2-13)。形式の集計 (`collect: hourly`) は 1 時間のまま
+  - 決定 (ADR 0190): wafv2 のソースでは、終わっていない時の `waf_lines` と、`waf_collateral` に入口か session を書いた時の `waf_blocks` を、15 分ずつ先に読む。
+    別の名前 (`<クエリ>_early`) の部品に置き、時が終わったら足りない 15 分だけを読んで 1 時間の部品 1 つにまとめる。先に出すのは時の値と `hour_minutes` だけ
 - 部品の始まり P (UTC の 0・15・30・45 分) ごとに `[P, P + 15m + max_duration)` を問い合わせ、部品の中で始まった要求だけを残す。A と client_mix の時の軸は部品の長さで bin する
   (`bin(15m)`)。日の値は今までどおり時の単位で作る (行の時刻を時に切り捨てて足す)。client_mix の `client_mix_ips` は部品ごとの異なりの最大になる (概数のまま、少なめ)
 - `*_hours` (`signup_hours`・`activity_hours`・`client_mix_hours`) は「部品を読んだ時の数」(15 分の部品が 1 つでもあれば 1)
@@ -1644,7 +1646,7 @@ type Observation struct {
   - 決定 (ADR 0187): 15 分の部品で読んだ、終わっていない時は、`by_hour` に `partial` と読んだ分 `minutes` を付ける (write_repeat・user_watch・signup_burst の方法の偏り)。
     前が `partial` で、今回が同じか長く読めた時だけ書き換え、60 分で固定する。材料は日の値 `hour_minutes` (key = `<材料>|<時>`。15 分の部品の時だけ。2 つ以上のソースは最も読めていないもの)。1 時間の部品では印も行も付かない
   - 決定 (#384。ADR 0187 の続き): WAF の時の値のチェック (waf_rule_shift の増え・waf_rule_expect・waf_label_spike・waf_collateral) も同じ印を読む。材料は `waf_lines` と `waf_blocks` (waf_collateral の入口と session)。
-    減り・解けなかった CAPTCHA と Challenge は、1 時間を読み終えるまで判定しない。この 2 つの材料は、収集がまだ出さない
+    減り・解けなかった CAPTCHA と Challenge は、1 時間を読み終えるまで判定しない
   - event 型の open: 重大度が上がれば changed。覆われない観測は、記録の日が前の証拠の日にもその前の日にも無ければ recurred、それ以外は still_open に
     `evidence_grown` を付ける (通知しない)。同じ重大度の Fingerprint の変化では changed にしない (data を書き直すのは Fingerprint が変わったときだけ。重大度は重い側を保つ。`waf_collateral`・`waf_rule_shift`・`waf_rule_expect`・`waf_label_spike`・`user_watch`・`write_repeat` と `signup_burst` の方法の偏りは、data に無い時の数だけを足す。ADR 0159・0161)
   - 決定: recurred を記録の日で決める (前回の窓の始まりで決めると、窓の短い hourly だけが同じ日に再発を出す)。前の証拠か観測に日が無い (移行の前の行、日の分からない観測) ときは下の last_seen の境界
