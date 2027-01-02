@@ -75,6 +75,7 @@
             "USER_IP_PURGE_DIFFERS",
             "USER_IP_PURGE_FAILED",
             "USER_IP_BACKUP_OVERDUE",
+            "STORE_LARGE",
             "ROLE_POLICY_LARGE",
             "REPO_SET_DIFFERS",
             "REPO_NOTIFY_MISMATCH",

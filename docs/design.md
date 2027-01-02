@@ -356,6 +356,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `REBUILD_WARNING` / `REBUILT_FROM_SCRATCH` | 決定 (ADR 0054): rebuild の警告 (読み飛ばした行など) / raw だけから作り直した。次の run で未解決の指摘がすべて new として再報告される (影響が別なので code を分ける。警告) |
 | `REBUILD_BACKUP_EXPIRED` | 決定 (ADR 0131): rebuild の残した `audit.sqlite.bak` を、`retention.user_ip_days` の日数を過ぎたので run / evaluate / collect が消した (INFO。`path`)。消せなければ警告 |
 | `USER_IP_PURGE_DIFFERS` / `USER_IP_PURGE_FAILED` / `USER_IP_BACKUP_OVERDUE` | 決定 (ADR 0131): `purge-user-ip` で、消した後の判定が消す前と違う (何も消していない。`--apply` なら終了コード 2、数えるだけなら警告) / 消す・戻すのを断った、または途中で止まった (終了コード 2) / 控えが消す日を過ぎて残っている・途中で止まった控えがある (警告。run / evaluate / collect と doctor が `path` と `delete_after`) |
+| `STORE_LARGE` | S3 のストアの SQLite (展開後) が、開ける上限 (8 GB) の半分を超えた (警告。run / evaluate / collect が `database_bytes` と `limit_bytes`)。上限を超えると `STORE_CORRUPT` で止まる |
 | `REPO_SET_DIFFERS` / `REPO_NOTIFY_MISMATCH` / `REPO_FLASH_PROFILE` | 決定 (ADR 0060): `repo check` のファイルの検査。一式がこの版の一式と揃っていない (生成物の違い・残りもの・ワークフローの使う秘密・アカウントの設定が無い) / `aratam.yaml` が、ワークフローの渡す秘密 (bot トークン) で送る設定でない / 決定 (ADR 0082・0101): `--flash` の一式なのに、`arata.yaml` の `profiles.hourly` (15 分の取得では `profiles.fast`) に `min_severity` が無い |
 | `REPO_ENVIRONMENT_MISSING` / `REPO_ENVIRONMENT_OPEN` / `REPO_ENVIRONMENT_PROTECTED` | 決定 (ADR 0060): `repo check --github`。environment が無い / デプロイできるブランチが既定のブランチだけでない / レビュー担当か待ち時間が付いている (警告) |
 | `REPO_SECRET_MISSING` / `REPO_SECRET_UNUSED` / `REPO_SECRET_OUTSIDE_ENVIRONMENT` | 決定 (ADR 0060): `repo check --github`。使う秘密が environment に無い / 使わない秘密が残っている (警告) / リポジトリの (environment でない) 秘密が残っている (この一式の名前なら ng、ほかは警告) |
@@ -1617,6 +1618,9 @@ retention:
 
 **まだ消えないもの**: `raw_jsonl`・`events`・`metrics`・`findings`・`runs`。これらを期限で消す `prune` は**まだ無い** (設定の値は読むだけで、何も消さない。`docs/roadmap.md`)。
 
+**大きさの見方**: `arata store stats` が、複製の上で、表と値の名前 (metrics の metric、時の部品のクエリ) ごとの行の数・大きさ・最も古い日を出す。行の中身 (key・ID・IP・ソースの名前) は出さず、決まった形でない名前は `(other)` にまとめる。
+値の名前ごとの大きさは、表の大きさ (索引を含む) を行の文字の量で分けた概算。S3 のストアは展開後 8 GB を超えると開けないので、半分を超えたら run が `STORE_LARGE` を警告する。
+
 決定 (ADR 0131): `user_ip_days` は、要る日数より短くできない (設定の誤り)。要る日数は、組を読むチェックのあるプロファイルの max(`window`, `max_catchup`) に最大の `ingest_delay` を足して日に切り上げ、前の日の 1 日を足した日数 (hourly のチェックはいつも前の日も読む。ADR 0147)。`signup_waf_risk` は `follow_days` − 1 日も足す。
 書かなければ 15d で、要る日数がそれより長ければ、その日数まで延ばす (延ばしたときは `config check` と doctor が、実際の日数と、決めたプロファイルと値を warn で出す)。残すのは「今日 − N 日」の日から。
 消した行の中身がファイルの空いた所に残らないように、SQLite は `secure_delete` で開く。クエリ A の時の部品 (`user_activity`。生の行に組が入る) は、設定から外したソースの分も同じ期限で消す
@@ -2514,6 +2518,7 @@ arata help ai [report|approve|runtime|onboarding|logs|playbook [check]|threats [
 arata schema [名前]            # 機械が読む出力の JSON Schema (引数なしで名前の一覧。arata help schema も同じ。ADR 0054)
 # arata prune   [--dry-run]    まだ無い (5-3)
 arata rebuild   [--from-scratch [--baseline]] [--format text|json]   # raw JSONL から SQLite を再構築 (5-4、ADR 0033)
+arata store stats [--format text|json]   # ストアの SQLite の大きさを、表と値の名前ごとに出す (読むだけ。行の中身は出さない。5-3)
 arata purge-user-ip [--apply] [--restore <控え>] [--format text|json]   # 前の版が溜めた利用者の ID と IP の組を数える / 消す / 控えから戻す (既定は何も書かない。5-3、ADR 0131)
 arata iporgs build --asn dbip-asn-lite-YYYY-MM.csv.gz --country dbip-country-lite-YYYY-MM.csv.gz --out FILE [--force]
                                # 手元に取った DB-IP Lite の 2 つの一覧を、設定の ip_orgs が読む 1 つの表にまとめて確かめる (2-12、ADR 0129。取りには行かない)
@@ -2529,7 +2534,7 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   - 最上位に `schema` (名前) と `schema_version` (整数) を出す。項目を足すのは互換 (版はそのまま)。消す・名前や型や意味を変える・閉じた語彙 (`enum`) に値を足すときは
     版を上げ、Release の本文に書く。スキーマは開いた形 (`additionalProperties` を縛らない) で、古いスキーマで新しい出力を確かめても足した項目では落ちない
   - 読む側の決まり: 知らない項目は無視する。`enum` のある項目で知らない値を見たら止める。`schema_version` が知る版より大きければ止める
-  - スキーマで固定している出力 (`arata schema` の一覧): `report`・`report-period` (report.json)、`doctor`・`profiles`・`rebuild`・`purge-user-ip`・`help-ai`・`arata-config-check`・
+  - スキーマで固定している出力 (`arata schema` の一覧): `report`・`report-period` (report.json)、`doctor`・`profiles`・`rebuild`・`purge-user-ip`・`store-stats`・`help-ai`・`arata-config-check`・
     `review`・`config-diff`・`repo-diff` (arata のそれぞれの `--format json`)、`aratam-config-check`・`aratam-doctor`・`aratam-dry-run` (aratam)、`log` (ログの行)。
     `--format json` を持つ出力は、これで全部
   - 決定 (ADR 0137): `config` は出力でなく、設定ファイル (arata.yaml) のスキーマ (`schemas/config.schema.json`)。項目の説明・既定値・範囲は設定の型のタグに書き、雛形のコメントも同じ説明から作る。

@@ -44,6 +44,7 @@ Available Commands:
   run           collect → evaluate → report を実行する
   schema        機械が読む出力 (--format json、report.json) の JSON Schema を出す (引数なしで名前の一覧)
   snooze        finding を期日まで沈黙させる (--until。期日以降の再観測で new として再報告)
+  store         ストアの大きさを、表と値の名前ごとに出す (store stats。読むだけ)
 
 Flags:
   -c, --config string   設定ファイル (YAML)。省略時は環境変数 ARATA_CONFIG、無ければ ./arata.yaml
