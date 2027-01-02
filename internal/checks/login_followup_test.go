@@ -367,6 +367,46 @@ func TestLoginFollowupWindow(t *testing.T) {
 			t.Errorf("%s: unknown = %v", x.name, o.Data["unknown"])
 		}
 	}
+	// 同じ部品・同じ送り元の 2 回のログインは 1 行にまとまる (最初と最後の秒)。最後のログインの後の窓も数える
+	twice := func(first, last int) seed {
+		return func(m metricSeed) {
+			fput(m, sec(first), "app", cwlogs.MetricFollowupLogins, fmt.Sprintf("%s|%s|%d", followUser, foreignIP, sec(first)), float64(sec(last)))
+		}
+	}
+	short := c
+	short.Config.FollowWindow = "10m"
+	for _, x := range []struct {
+		name  string
+		c     LoginFollowup
+		login seed
+		op    seed
+		want  Severity
+		min   float64
+	}{
+		{"10:01 と 10:59 にログインし、11:30 に変えた (2 回目の 31 分後)", c, twice(60, 3540), heavyOp("email_change", 5400), High, 1},
+		{"最後のログインの窓の終わりの秒まで数える", c, twice(60, 3540), heavyOp("email_change", 3540+3600), High, 1},
+		{"最後のログインの窓を過ぎた操作は数えない", c, twice(60, 3540), heavyOp("email_change", 3540+3601), "", 0},
+		{"窓が部品より短い: 最初のログインの窓の中", short, twice(60, 3000), heavyOp("email_change", 300), High, 1},
+		{"窓が部品より短い: 最後のログインの窓の中", short, twice(60, 3000), heavyOp("email_change", 3300), High, 1},
+		{"窓が部品より短い: 2 つの窓の間 (途中のログインの後かもしれない)", short, twice(60, 3000), heavyOp("email_change", 1800), Medium, 0},
+		{"窓が部品より短い: 行の幅の両端が別々の窓に入る (どちらの端も確か)", short, twice(60, 3000), fop(cwlogs.MetricFollowupHeavy, followUser, "email_change", 300, 3300, 3), High, 2},
+		{"ログインが 1 回の行は、間を作らない", short, twice(60, 60), heavyOp("email_change", 1800), "", 0},
+	} {
+		obs, _, _ := followRun(t, x.c, followStore(t, x.login, x.op), appWindow, noAllowlist(t))
+		o := obs[followKey]
+		if o.Severity != x.want {
+			t.Errorf("%s: %q, want %q", x.name, o.Severity, x.want)
+			continue
+		}
+		if x.want == "" {
+			continue
+		}
+		counts, _ := o.Data["counts"].(map[string]any)
+		got, _ := counts["email_change"].(map[string]any)
+		if unknown, _ := o.Data["unknown"].(map[string]any); got["min"] != x.min || (unknown["order"] == true) != (x.want == Medium) {
+			t.Errorf("%s: counts = %v, unknown = %v", x.name, o.Data["counts"], o.Data["unknown"])
+		}
+	}
 	// 日をまたぐ窓: 23:50 のログインの後、次の日の 00:20 の操作。Key はログインの日
 	late := 13*3600 + 50*60
 	st := followStore(t, flogin(followUser, foreignIP, late), heavyOp("email_change", late+1800), fparts("app", cwlogs.MetricFollowupParts, 23), func(m metricSeed) {

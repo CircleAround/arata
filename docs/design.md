@@ -938,7 +938,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   **ログインに由来する行** (止める・外す・端末の形) は、チェックが変わった行を返し、engine が評価の後に書く (`checks.Learner`。チェックはストアを読むだけ。観測を `min_severity` で捨てる回でも書く。`--dry-run` は写しに書く)。
   表の始まりは `meta` の `user_sources_since:<ソース>`。期限は `retention.user_sources` (最後に見てから)。利用者ごとに `max_sources_per_user` 行まで (古い物から消し、消した印の行 `*` を残す)。ストアの版は 17
 - 決定 (端末の形の材料): `marks` に `new_device` を書いた時だけ、`signup_waf` のクエリがログインの POST を印のラベルの有無によらず残す。今までも残していた行 (登録・罠・印の付いたログイン・WAF で数える入口・見張る操作) に印 `sw_old` を付け、
-  その数 `so` の多い順に並べてから行の上限を当てる (落ちるのは足した行から)。足した行 (`so` が 0) が結果に 1 つでも残っていれば、今までの行は全部残っているので、今までの読み手向けの切れた印 (`sw_trunc`) は付けず、`sw_lcut` だけを付ける。
+  その数 `so` の多い順に並べてから行の上限を当てる (落ちるのは足した行から)。足した行 (`so` の列が無い。Logs Insights は数が 0 の `count(列)` を返さない) が結果に 1 つでも残っていれば、今までの行は全部残っているので、今までの読み手向けの切れた印 (`sw_trunc`) は付けず、`sw_lcut` だけを付ける。
   書かない設定の文は 1 文字も変わらない。日の値は `followup_waf_ja4` (key = `<送り元>|<分>|<端末の形>`。ALLOW だけ。日に 50,000 組まで)・`followup_waf_parts`・`followup_waf_cut`・`followup_waf_dropped`。
   利用者・送り元・秒を持つ値 (`followup_logins`・`_heavy`・`_light`・`_fails`・`_waf_ja4`) は期限のある表 (`retention.user_ip_days`) に置く
 - 決定 (送り元の単位。ADR 0154): `write_repeat`・`long_activity` の `subjects` に `ip` を書いたソースだけ、**利用者の番号の無い書き込み**を送り元 (IPv4 はアドレス、IPv6 は /64) で数える。

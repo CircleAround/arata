@@ -185,7 +185,7 @@ func (c *Collector) collectSignupWAF(ctx context.Context, w collect.Window, sink
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 	}
 	var truncated bool
-	first, to, err := c.readPartHours(ctx, w, q, &truncated, annotateSignupWAF)
+	first, to, err := c.readPartHours(ctx, w, q, &truncated, annotateSignupWAF(followupDevice(c.checks)))
 	if err != nil || first.IsZero() {
 		return err
 	}
@@ -193,26 +193,30 @@ func (c *Collector) collectSignupWAF(ctx context.Context, w collect.Window, sink
 	return c.emitSignupWAF(ctx, DayStart(first).AddDate(0, 0, -1), to, sink)
 }
 
-func annotateSignupWAF(_ context.Context, _ time.Time, rows []map[string]string, truncated bool) error {
-	if !truncated {
+// annotateSignupWAF は、行の上限に当たった部品の行に、切れた印を付ける関数を返す。device は、端末の形を読む文 (login_followup の new_device) を流す設定か。
+//
+// その文は、今までも残していた行を先に並べてある (sort so desc)。足したログインの行が 1 つでも残っていれば、今までの行は全部残っている。
+// 落ちたのは足した行だけなので、今までの読み手には「切れた」と伝えず、端末の形だけを「分からない」にする (ADR 0163 の 2 節)。
+//
+// 決定: 足した行かは、列 so の値でなく「1 以上でない」で決める。Logs Insights は、数が 0 の count(列) を結果の行に返さない (列そのものが無い)。
+// 列の有無で文を見分けると、足した行を「この文の行でない」と読み違えるので、どの文を流したかは設定から渡す。書かない設定は今までどおり
+func annotateSignupWAF(device bool) func(context.Context, time.Time, []map[string]string, bool) error {
+	return func(_ context.Context, _ time.Time, rows []map[string]string, truncated bool) error {
+		if !truncated {
+			return nil
+		}
+		name := wafSignupTrunc
+		if device && slices.ContainsFunc(rows, func(r map[string]string) bool { return !(num(r[followupOldCount]) >= 1) }) {
+			name = wafLoginCut
+		}
+		for _, r := range rows {
+			r[name] = "1"
+			if device {
+				r[wafLoginCut] = "1" // 今までの行も落ちた時は、足した行は全部落ちている
+			}
+		}
 		return nil
 	}
-	// 端末の形を読む設定 (login_followup の new_device) の行は、今までも残していた行を先に並べてある。足したログインの行 (so が 0) が 1 つでも
-	// 残っていれば、今までの行は全部残っている。落ちたのは足した行だけなので、今までの読み手には「切れた」と伝えない (ADR 0163 の 2 節)
-	name := wafSignupTrunc
-	for _, r := range rows {
-		if v, ok := r[followupOldCount]; ok && !(num(v) >= 1) {
-			name = wafLoginCut
-			break
-		}
-	}
-	for _, r := range rows {
-		r[name] = "1"
-		if _, ok := r[followupOldCount]; ok && name == wafSignupTrunc {
-			r[wafLoginCut] = "1" // 今までの行も落ちた時は、足した行は全部落ちている
-		}
-	}
-	return nil
 }
 
 // signupWAFRow は signup_waf の結果の 1 行を読んだもの。

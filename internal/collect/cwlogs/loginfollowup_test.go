@@ -132,29 +132,38 @@ func TestFollowupWAFTruncation(t *testing.T) {
 		r[followupOldCount] = "1"
 		return r
 	}
+	// 足したログインの行には、列 so そのものが無い。Logs Insights は、数が 0 の count(列) を結果の行に返さない ("0" を返すと読むと、足した行を見落とす)
 	added := func() map[string]string {
-		r := lwRow("2026-10-21 10:01:00.000", "198.51.100.8", "POST", "ALLOW", loginPostColumn, "", 1)
-		r[followupOldCount] = "0"
-		return r
+		return lwRow("2026-10-21 10:01:00.000", "198.51.100.8", "POST", "ALLOW", loginPostColumn, "", 1)
 	}
 	for _, x := range []struct {
 		name      string
 		rows      []map[string]string
+		device    bool
 		truncated bool
 		want      string
 	}{
-		{"上限に当たっていない", []map[string]string{old(), added()}, false, ""},
-		{"足した行だけが落ちた", []map[string]string{old(), added()}, true, wafLoginCut},
-		{"今までの行も落ちた", []map[string]string{old(), old()}, true, wafSignupTrunc + "," + wafLoginCut},
-		{"new_device を書かない設定の行 (今までどおり)", []map[string]string{lwRow("2026-10-21 10:00:00.000", "198.51.100.7", "POST", "ALLOW", loginPostColumn, "", 1, compromised)}, true, wafSignupTrunc},
+		{"上限に当たっていない", []map[string]string{old(), added()}, true, false, ""},
+		{"列の無い行が残っている (足した行だけが落ちた)", []map[string]string{old(), added()}, true, true, wafLoginCut},
+		{"残ったのが足した行だけ", []map[string]string{added(), added()}, true, true, wafLoginCut},
+		{"全部の行に 1 以上の so がある (今までの行も落ちた)", []map[string]string{old(), old()}, true, true, wafSignupTrunc + "," + wafLoginCut},
+		{"new_device を書かない設定の行 (今までどおり)", []map[string]string{lwRow("2026-10-21 10:00:00.000", "198.51.100.7", "POST", "ALLOW", loginPostColumn, "", 1, compromised)}, false, true, wafSignupTrunc},
 	} {
-		if err := annotateSignupWAF(t.Context(), time.Time{}, x.rows, x.truncated); err != nil {
+		if err := annotateSignupWAF(x.device)(t.Context(), time.Time{}, x.rows, x.truncated); err != nil {
 			t.Fatal(err)
 		}
 		var got []string
 		for _, name := range []string{wafSignupTrunc, wafLoginCut} {
-			if x.rows[0][name] == "1" {
+			n := 0
+			for _, r := range x.rows {
+				if r[name] == "1" {
+					n++
+				}
+			}
+			if n == len(x.rows) {
 				got = append(got, name)
+			} else if n != 0 {
+				t.Errorf("%s: 印 %s が一部の行にだけ付いた (%d/%d)", x.name, name, n, len(x.rows))
 			}
 		}
 		if strings.Join(got, ",") != x.want {
@@ -179,7 +188,7 @@ func TestFollowupWAFTruncation(t *testing.T) {
 		cut = append(cut, c)
 	}
 	cut = append(cut, added())
-	if err := annotateSignupWAF(t.Context(), time.Time{}, cut, true); err != nil {
+	if err := annotateSignupWAF(true)(t.Context(), time.Time{}, cut, true); err != nil {
 		t.Fatal(err)
 	}
 	got := putWAFParts(t, with, cut)

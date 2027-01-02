@@ -52,7 +52,7 @@ func followupRows() []map[string]string {
 	}
 }
 
-func followupHarness(t *testing.T, checks string, parts string) *harness {
+func followupHarness(t *testing.T, checks string, parts string, extra ...map[string]string) *harness {
 	t.Helper()
 	src := strings.Replace(activitySource, "      signup:\n", followupAuth, 1)
 	if parts != "" {
@@ -66,7 +66,7 @@ func followupHarness(t *testing.T, checks string, parts string) *harness {
 		writeOrgs(t, h, "2026-10")
 	}
 	h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "2", "rl_user_lines", "1", "rl_kind_user", "1000")))
-	h.logs.On("as a_n,", cwlogstest.Response{Rows: followupRows()})
+	h.logs.On("as a_n,", cwlogstest.Response{Rows: append(followupRows(), extra...)})
 	return h
 }
 
@@ -195,9 +195,15 @@ func TestLoginFollowupAnyCadence(t *testing.T) {
 		news []string
 		rows string
 	}
+	// 同じ時に同じ送り元から 2 回ログインした利用者 (行は 1 つ。最初 04:01、最後 04:59) が、最後のログインの 31 分後 (05:30) にメールを変える。
+	// 最初のログインの窓 (05:01 まで) には入らず、最後のログインの窓で数える (ADR 0163 の 3 節)
+	twice := []map[string]string{
+		cwlogstest.Rows("t", "2026-10-21 04:00:00.000", "a_t", at(4, 1, 0), "a_t2", at(4, 59, 0), "ip", "10.5.0.9", "a_n", "2", "a_akind", "user", "a_aid", "72", "a_avia", "password"),
+		cwlogstest.Rows("t", "2026-10-21 05:00:00.000", "a_t", at(5, 30, 0), "a_t2", at(5, 30, 0), "ip", "10.5.0.9", "a_n", "1", "a_n_ok", "1", "user_kind", "user", "user_id", "72", cwlogs.AfterCol("email_change"), "1"),
+	}
 	play := func(parts string, steps ...string) outcome {
 		t.Helper()
-		h := followupHarness(t, followupChecks, parts)
+		h := followupHarness(t, followupChecks, parts, twice...)
 		e := h.open(t)
 		var out outcome
 		for _, step := range steps {
@@ -222,7 +228,7 @@ func TestLoginFollowupAnyCadence(t *testing.T) {
 		return out
 	}
 	want := play("", "sdaily@09:00")
-	if fmt.Sprint(want.news) != "[user:70|2026-10-21=new:high]" {
+	if fmt.Sprint(want.news) != "[user:70|2026-10-21=new:high user:72|2026-10-21=new:high]" {
 		t.Fatalf("1 回で読む回: %+v", want)
 	}
 	for name, got := range map[string]outcome{
@@ -230,7 +236,7 @@ func TestLoginFollowupAnyCadence(t *testing.T) {
 		"同じ時を 2 度":         play("", "hourly@03:30", "hourly@03:30", "hourly@04:30", "hourly@04:30", "sdaily@09:00", "sdaily@09:00"),
 		"数時間をまとめて":         play("", "hourly@06:30", "sdaily@09:00"),
 		"部品が 15 分":         play("15m", "sdaily@09:00"),
-		"部品が 15 分で 15 分ごと": play("15m", "hourly@02:20", "hourly@02:35", "hourly@03:05", "hourly@03:20", "hourly@03:35", "hourly@04:20", "sdaily@09:00"),
+		"部品が 15 分で 15 分ごと": play("15m", "hourly@02:20", "hourly@02:35", "hourly@03:05", "hourly@03:20", "hourly@03:35", "hourly@04:20", "hourly@05:05", "hourly@05:50", "sdaily@09:00"),
 	} {
 		if fmt.Sprint(got.news) != fmt.Sprint(want.news) || got.rows != want.rows {
 			t.Errorf("%s: %+v\nwant %+v", name, got, want)

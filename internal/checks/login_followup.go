@@ -26,14 +26,14 @@ import (
 //
 // 決定:
 //   - ログインの成功に付いた印 (強・中・弱) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは指摘にしない
-//   - 時刻は秒。ログインの時 T は、その行の最初の要求の秒。操作の行は最初と最後の秒を持つので、窓 [T, T + follow_window] に確かに入る数 (下限) と、
+//   - 時刻は秒。ログインの時 T は、その行の最初の要求の秒。操作の行は最初と最後の秒を持つので、窓 (行の最初と最後のログインのそれぞれから follow_window) に確かに入る数 (下限) と、
 //     入りうる数 (上限) を出す。high は下限で決まる時だけ。上限でしか決まらない時は medium まで
 //   - 時刻の窓だけで決め、どの回が読んだかに依らない (間隔を変えても、同じ時を 2 度読んでも、答えは同じ)。ログインは時刻の順に通す
 //   - 「いつもの送り元」は表 user_sources (利用者 × 回線の会社 × 端末の形)。いつもの = first_seen が T − known_after 以前。
 //     表を書くのは engine (EvaluateLearning が変わった行を返す)。チェックは読むだけ
 //   - この検査が指摘にする組のログイン (下限で捨てる時・二重で出さない時も同じ) は、その会社の、まだいつものでない行を「止め」にする。
 //     止めた行は、ログイン中の要求では育たない。外すのは、後の、指摘にならないログインだけ (攻撃者が居座って「いつもの」にならない)
-//   - 表を変えるのは、そのログインの材料 (A は T + follow_window まで、WAF は T ± join_window) を読み終えてから。判定と知らせは待たない
+//   - 表を変えるのは、そのログインの材料 (A は行の最後のログイン + follow_window まで、WAF は T ± join_window) を読み終えてから。判定と知らせは待たない
 //   - 分からない事 (表の始まりから min_history_days の間、材料の無い印、読んでいない時・行の上限) は印にせず、data の unknown に書く
 //   - login_waf_risk が、この回に、同じ Key で同じかそれより重い観測を出す時は出さない (同じ出来事を 2 件にしない)。表の更新はする
 //   - allowlist の source_ips の送り元からのログインは指摘にしない (表は育てる)
@@ -448,8 +448,16 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 		_, anon := c.Ranges.LookupAnonymous(ip)
 		set(config.MarkHosting, cloud || anon || asn != 0 && c.Hosting.Has(asn), true)
 	}
-	// 操作: 窓 [T, T + follow_window] に確かに入る数 (下限) と、入りうる数 (上限)
-	end := at + window
+	// 操作: 窓に確かに入る数 (下限) と、入りうる数 (上限)。
+	// 決定 (ADR 0163 の 3 節): ログインの行は (部品, 利用者, 送り元) でまとまり、最初と最後のログインの秒を持つ。どちらも確かに在ったログインなので、
+	// 窓は [最初, 最初 + follow_window] と [最後, 最後 + follow_window] の 2 つ。どちらかに確かに入る操作を下限に数える。
+	// 2 つの窓の間 (最初 + W, 最後) にだけ入る操作は、途中のログインの後かもしれないので上限だけ。上限の端は 最後 + W。ログインが 1 回の行は窓が 1 つ
+	end := l.to + window
+	inside := func(x int64) bool { return x >= at && x <= at+window || x >= l.to && x <= end }
+	// whole は、幅 [from, to] の全部が窓の中か (2 つの窓の間をまたがない)
+	whole := func(from, to int64) bool {
+		return inside(from) && inside(to) && (at+window >= l.to || to <= at+window || from >= l.to)
+	}
 	tally := func(ops []followOp) map[string][2]float64 {
 		out := map[string][2]float64{}
 		for _, o := range ops {
@@ -458,12 +466,18 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 			}
 			v := out[o.name]
 			switch {
-			case o.from >= at && o.to <= end:
+			case whole(o.from, o.to):
 				v[0] += o.n
-			case o.n > 1 && (o.from >= at || o.to <= end):
-				v[0]++ // 片方の端だけが窓の中。その端の 1 回は確か
-			case o.n == 1 && o.from >= at && o.from <= end:
+			case o.n == 1 && inside(o.from):
 				v[0]++
+			case o.n > 1:
+				// 端の要求は、その秒に確かに在る。窓の中の端の数だけが確か
+				if inside(o.from) {
+					v[0]++
+				}
+				if inside(o.to) {
+					v[0]++
+				}
 			}
 			v[1] += o.n
 			out[o.name] = v
