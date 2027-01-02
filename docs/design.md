@@ -2304,6 +2304,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 - 決定: CloudTrail には前の値が残らないので、「弱めた」かは要求の内容だけで判断し、判断できない変更は報告しない (状態は weekly の posture が見る)。保持期間は前の値の代わりに下限と比べる
 - 決定 (#423): wafv2 の記録の鍵は小文字始まり (`loggingConfiguration`・`resourceArn`)。API の文書の綴り (大文字始まり) でも読む。前の版は大文字だけを読み、フィルタの設定を見つけられなかった。
   保存済みの行は読み直さない (同じ記録は最初に集めた行を残す)。直した後に初めて集めた記録から効く。鍵の突き合わせは `docs/cloudtrail-event-names.md`
+- 決定 (ADR 0182): 成功した記録で、API が必ず送らせる値 (対象の名前や ID) を読めなければ、操作ごとの件数を `coverage.notes` に出す (記録の鍵の形が想定と違うおそれ)。要求の内容が空の記録 (`request_empty`) は別の文にする。指摘と通知は変えない
 - 決定 (ADR 0180): WAF の中身の変更は `checks.defense_evasion.waf` に書いた種類 (`detached`・`weakened`・`changed`・`ip_sets`) だけを見る。既定は無く、変更の要約 (`data.waf_change`) を events に残すのも書いた監査だけ。
   前の変更は lockToken のハッシュでたどり、ルールの要約の差で弱めたかを決める。比べられなければ `changed` (書いていなければ注記に件数)。1 日 1 件で、その日の分は窓に依らず全部を数える
 - 決定: 監査対象のロググループは cloudwatch-logs のソースの log_group から自動で作る (`Config.AuditLogGroups`。checks: のパラメータにしない。Registry に `SetAuditLogGroups` で渡す)

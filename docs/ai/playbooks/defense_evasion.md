@@ -24,6 +24,8 @@ CloudTrail・GuardDuty・Access Analyzer・CloudWatch Logs・VPC フローログ
   data は `weakened`・`changes` (変更の文。20 まで。総数は `_total`)、`unknown` (比べられなかった理由と件数)、`restored` (弱める前より弱くない中身に、同じ日のうちに戻した)。
   CloudFront の付け外し (`UpdateDistribution`) は**見えない**。サービスにリンクされたロールの変更と、`changed` を書いていない時の比べられない変更は、注記だけに出る
 
+報告の注記に「必ず送られる値を読めませんでした」とあれば、その操作は判定できていない。記録の鍵の形が想定と違うおそれがあるので、`aws cloudtrail lookup-events` で同じ操作の記録を 1 件見て、`requestParameters` の鍵の**名前だけ**を arata の Issue に書く (ADR 0182)。
+
 ## まず確かめること
 
 1. 今も止まっているか (最優先。止まっている間は他の検知も効かない):

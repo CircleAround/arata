@@ -41,9 +41,15 @@ var publicExposureAPIs = concatAPIs(
 func PublicExposureAPIs() []API { return append([]API(nil), publicExposureAPIs...) }
 
 func (c PublicExposure) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
+	obs, _, err := c.EvaluateWithNotes(ctx, q, w, al)
+	return obs, err
+}
+
+// EvaluateWithNotes の注記は、必ず送られる値を読めなかった記録 (ADR 0182)。
+func (c PublicExposure) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
 	evs, err := windowEvents(ctx, q, w, store.EventFilter{EventSources: apiSources(publicExposureAPIs), WriteOnly: true})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sensitive := map[int]bool{}
 	for _, p := range c.Config.SensitivePorts {
@@ -53,9 +59,10 @@ func (c PublicExposure) Evaluate(ctx context.Context, q store.Query, w collect.W
 	sev := map[string]Severity{}
 	principals := map[string]map[string]bool{}
 	tr := &originTracer{}
+	unread := &unreadDetail{}
 	hist, err := loadPABHistory(ctx, q, w, evs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, e := range evs {
 		if e.ErrorCode != "" {
@@ -65,6 +72,7 @@ func (c PublicExposure) Evaluate(ctx context.Context, q store.Query, w collect.W
 		if !ok {
 			continue
 		}
+		unread.add(api, e)
 		x := exposureOf(api, e, sensitive, hist)
 		if x.sev == "" {
 			continue
@@ -97,7 +105,7 @@ func (c PublicExposure) Evaluate(ctx context.Context, q store.Query, w collect.W
 	}
 	// 決定 (ADR 0081): OIDC で入ったセッションから先の操作に、1 段目の手がかりを付ける (判定には使わない)
 	if err := tr.load(ctx, q); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	obs := map[string]Observation{}
 	for k, a := range aggs {
@@ -112,7 +120,7 @@ func (c PublicExposure) Evaluate(ctx context.Context, q store.Query, w collect.W
 		obs[k] = Observation{Check: c.Name(), Key: k, Severity: sev[k], Summary: summary, Data: a.data(),
 			Fingerprint: fingerprint(sev[k], a.ips, a.extra["target"], a.extra["exposure"])}
 	}
-	return sortedObs(obs), nil
+	return sortedObs(obs), unread.notes(c.Name()), nil
 }
 
 type exposure struct {
