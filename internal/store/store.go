@@ -124,7 +124,9 @@ type FindingAction struct {
 	SnoozeUntil  time.Time // snooze のときの期日
 	// Evidence は操作したときの証拠の和 (ADR 0103 の 9 節)。schema 12 より前の操作と、証拠の無い finding では空。
 	Evidence string
-	At       time.Time
+	// Summary は操作したときの見出し (#435)。schema 20 より前の操作では空。
+	Summary string
+	At      time.Time
 }
 
 // FindingEvent は finding の状態遷移 1 件 (finding_events)。Severity / Summary / Data はその時点の値。

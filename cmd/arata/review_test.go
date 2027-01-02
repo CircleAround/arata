@@ -14,6 +14,7 @@ import (
 	"github.com/CircleAround/arata/internal/engine"
 	"github.com/CircleAround/arata/internal/jsonschema/schematest"
 	"github.com/CircleAround/arata/internal/report/schema"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 const saas = "111122223333"
@@ -393,6 +394,74 @@ func TestTriageRecordsReasonAndBy(t *testing.T) {
 		t.Fatalf("a rejected resolve must not change the finding: %+v", s)
 	}
 	c.assertCodesInVocabulary()
+}
+
+// 片付けた時の見出しが last_action.summary に残り、後で増えた今の見出し (summary) と並べて見られる (#435)。
+func TestReviewShowsSummaryAtAction(t *testing.T) {
+	c := newCLI(t)
+	ids := map[string]string{} // 操作 → finding の ID
+	before := map[string]string{}
+	for k, it := range seedFindings(t, c) {
+		before[it.ID] = it.Summary
+		switch {
+		case k == "root_usage|arn:aws:iam::"+acct+":root|198.51.100.8":
+			ids["resolve"] = it.ID
+		case k == "new_principal|arn:aws:iam::"+acct+":user/mallory":
+			ids["snooze"] = it.ID
+		case k == "new_principal|arn:aws:iam::"+saas+":root":
+			ids["approve"] = it.ID
+		case strings.HasPrefix(k, "unknown_assume_role|arn:aws:iam::"+acct+":user/mallory"):
+			ids["ack"] = it.ID
+		}
+	}
+	for name, args := range map[string][]string{"ack": {"--force", "--reason", "known"}, "snooze": {"--until", "2026-11-01"}, "resolve": nil, "approve": {"--note", "known SaaS"}} {
+		if ids[name] == "" {
+			t.Fatalf("%s: finding が無い", name)
+		}
+		if code := c.run(append(append([]string{name, "-c", c.cfg}, args...), ids[name])...); code != 0 {
+			t.Fatalf("%s exit %d: %s%s", name, code, c.stdout, c.stderr)
+		}
+	}
+	st, err := store.Open(filepath.Join(c.dir, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		f, err := st.Finding(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Summary = "40 件に増えた"
+		if err := st.UpsertFinding(t.Context(), *f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	if code := c.run("review", "-c", c.cfg, "--format", "json", "--status", "open,acked,snoozed,resolved"); code != 0 {
+		t.Fatalf("review exit %d: %s", code, c.stderr)
+	}
+	schematest.Conforms(t, engine.ReviewSchema, c.stdout.Bytes(), &[]engine.ReviewItem{})
+	var items []engine.ReviewItem
+	if err := json.Unmarshal(c.stdout.Bytes(), &items); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, it := range items {
+		if it.LastAction == nil || ids[it.LastAction.Action] != it.ID {
+			continue
+		}
+		seen[it.LastAction.Action] = true
+		if it.Summary != "40 件に増えた" || it.LastAction.Summary != before[it.ID] || before[it.ID] == "" {
+			t.Errorf("%s: 今 %q、片付けた時 %q (期待 %q)", it.LastAction.Action, it.Summary, it.LastAction.Summary, before[it.ID])
+		}
+	}
+	if len(seen) != 4 {
+		t.Errorf("見た操作: %v", seen)
+	}
+	// 人向けの表には出さない
+	if code := c.run("review", "-c", c.cfg, "--status", "acked"); code != 0 || strings.Contains(c.stdout.String(), before[ids["ack"]]) || !strings.Contains(c.stdout.String(), "40 件に増えた") {
+		t.Errorf("表: exit %d\n%s", code, c.stdout)
+	}
 }
 
 // 重大度が high・critical の finding は ack を受け付けない。案内と playbook の場所を出し、ACK_REFUSED で止める。

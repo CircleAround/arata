@@ -59,6 +59,9 @@
             "info"
           ]
         },
+        "summary": {
+          "type": "string"
+        },
         "at": {
           "type": "string"
         },

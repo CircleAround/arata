@@ -80,6 +80,8 @@ type LastAction struct {
 	Forced bool `json:"forced"`
 	// Severity は操作したときの重大度。
 	Severity string `json:"severity" jsonschema:"enum=critical|high|medium|low|info"`
+	// Summary は操作したときの見出し。今の見出し (最上位の summary) と比べると、片付けた後に増えたことが分かる。記録が無ければ省く (ストアの schema 20 より前の操作)。
+	Summary string `json:"summary,omitempty"`
 	// At は操作した時刻 (RFC3339、UTC)。
 	At string `json:"at"`
 	// SnoozeUntil は snooze の期日 (RFC3339、UTC)。
@@ -87,7 +89,7 @@ type LastAction struct {
 }
 
 func lastActionOf(a store.FindingAction) *LastAction {
-	out := &LastAction{Action: a.Action, By: a.By, Reason: a.Reason, Forced: a.Forced, Severity: a.Severity, At: a.At.UTC().Format(time.RFC3339)}
+	out := &LastAction{Action: a.Action, By: a.By, Reason: a.Reason, Forced: a.Forced, Severity: a.Severity, Summary: a.Summary, At: a.At.UTC().Format(time.RFC3339)}
 	if !a.SnoozeUntil.IsZero() {
 		out.SnoozeUntil = a.SnoozeUntil.UTC().Format(time.RFC3339)
 	}
