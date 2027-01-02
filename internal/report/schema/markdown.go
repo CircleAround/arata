@@ -23,6 +23,14 @@ func (r *Report) Markdown() string {
 		}
 		b.WriteString("\n")
 	}
+	if len(r.TrialChecks) > 0 {
+		// 決定 (ADR 0168): 名前と数だけを出す。Key は出さない (deferred_items と同じ)
+		names := make([]string, len(r.TrialChecks))
+		for i, n := range r.TrialChecks {
+			names[i] = "`" + inline(n) + "`"
+		}
+		fmt.Fprintf(&b, "- 試しの検査: %s は判定だけをして、記録も通知もしていません (この回は %d 件)\n", strings.Join(names, "・"), r.Summary.Trial)
+	}
 	fmt.Fprintf(&b, "- 新規 %d / 変化 %d / 再発 %d / 解消 %d / 未対応 %d", r.Summary.New, r.Summary.Changed, r.Summary.Recurred, r.Summary.Resolved, r.Summary.StillOpen)
 	if r.Summary.MaxSeverity != "" {
 		fmt.Fprintf(&b, " / 最大重大度 **%s**", r.Summary.MaxSeverity)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -957,7 +958,7 @@ func (d *doctor) pathIDs(ctx context.Context, src config.Source, c *cwlogs.Colle
 // checks は各プロファイルのチェックのうち、設定のせいで何も見ないもの (設定が空・必要なレコードを出すソースが無い) を警告する。
 // 決定 (ADR 0118): 判定は run・config check と同じ IdleChecks。行に CHECK_IDLE の code を付ける。
 func (d *doctor) checks() {
-	for _, u := range append(UnknownChecks(d.cfg, d.deps.Registry), MinSeverityStateChecks(d.cfg, d.deps.Registry)...) {
+	for _, u := range slices.Concat(UnknownChecks(d.cfg, d.deps.Registry), MinSeverityStateChecks(d.cfg, d.deps.Registry), TrialProblems(d.cfg, d.deps.Registry)) {
 		d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "check", Status: DoctorNG, Code: CodeConfigInvalid, Detail: u})
 	}
 	if unused := UnusedChecks(d.cfg, d.deps.Registry); len(unused) > 0 {
@@ -1077,6 +1078,34 @@ func MinSeverityStateChecks(cfg *config.Config, reg *checks.Registry) []string {
 			if c, ok := reg.Get(name); ok && c.Mode() != checks.ModeEvent {
 				out = append(out, fmt.Sprintf("profile %s: min_severity: state check %q (only event checks can be used with min_severity)", pname, name))
 			}
+		}
+	}
+	return out
+}
+
+// TrialProblems は、試しの検査 (profiles.<名前>.trial。ADR 0168) に書けない物。run・doctor・config check が同じ規則で使う。
+func TrialProblems(cfg *config.Config, reg *checks.Registry) []string {
+	var out []string
+	for _, name := range cfg.ProfileNames() {
+		out = append(out, trialProblems(name, cfg.Profiles[name], reg)...)
+	}
+	return out
+}
+
+func trialProblems(profile string, p config.Profile, reg *checks.Registry) []string {
+	var out []string
+	in := p.ExpandChecks(reg.Defaults())
+	for i, name := range p.Trial {
+		bad := func(reason string) { out = append(out, fmt.Sprintf("profile %s: trial: %q %s", profile, name, reason)) }
+		c, ok := reg.Get(name)
+		switch {
+		case !ok || !slices.Contains(in, name):
+			bad("is not in checks of this profile (write the name in both)")
+		case slices.Contains(p.Trial[:i], name):
+			bad("is written twice")
+		case c.Mode() != checks.ModeEvent:
+			// 観測を渡さないと、前からの指摘を解消してしまう (min_severity と同じ。ADR 0082)
+			bad("is a state check (only event checks can be on trial)")
 		}
 	}
 	return out

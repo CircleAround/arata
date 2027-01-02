@@ -1072,6 +1072,9 @@ type EvalResult struct {
 	Inputs []report.CheckInput
 	// Deferred はプロファイルの重大度の下限 (min_severity) より下で、差分判定に渡さずに捨てた観測の数 (ADR 0082)。
 	Deferred int
+	// Trial は試しの検査 (profiles.<名前>.trial。ADR 0168) の観測の数。TrialChecks は走った試しの検査。
+	Trial       int
+	TrialChecks []string
 	// DeferredItems は捨てた観測の検査・重大度・Key (ADR 0163 の 5 節。report.json の deferred_items)。ストアには書かない。
 	DeferredItems []schema.DeferredItem
 	// SourcesUnjudged は走ったチェックが判定できないソース (ADR 0135。report.json の coverage.sources_unjudged)。
@@ -1084,6 +1087,9 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 	prof, ok := e.cfg.Profiles[profileName]
 	if !ok {
 		return EvalResult{}, e.configErr(fmt.Errorf("profile %q is not defined", profileName))
+	}
+	if ps := trialProblems(profileName, prof, e.registry(profileName)); len(ps) > 0 {
+		return EvalResult{}, e.configErr(errors.New(ps[0]))
 	}
 	if err := e.syncPrincipalStatus(ctx, w.To); err != nil {
 		return EvalResult{}, err
@@ -1148,7 +1154,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 			obs, notes, resets, err = n.EvaluateWithResets(ctx, q, w, e.al)
 			res.CoverageNotes = append(res.CoverageNotes, notes...)
 			// 決定 (ADR 0150): 件数の側は日次に出す。重大度の下限のあるプロファイル (hourly) は、下限より下の観測と同じく次の下限なしの run に任せる
-			if prof.MinSeverity == "" {
+			if prof.MinSeverity == "" && !slices.Contains(prof.Trial, name) {
 				res.Resets = append(res.Resets, resets...)
 				for _, r := range resets {
 					res.CoverageNotes = append(res.CoverageNotes, r.Summary())
@@ -1189,6 +1195,14 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		}
 		if e.observe != nil {
 			e.observe(name, obs)
+		}
+		// 決定 (ADR 0168): 試しの検査の観測は、重大度によらず差分判定に渡さない。下限より下の観測と違い、次の run でも報告しない
+		if slices.Contains(prof.Trial, name) {
+			for _, o := range obs {
+				res.DeferredItems = append(res.DeferredItems, schema.DeferredItem{Check: name, Severity: string(o.Severity), Key: o.Key, Trial: true})
+			}
+			res.Trial, obs = res.Trial+len(obs), nil
+			res.TrialChecks = append(res.TrialChecks, name)
 		}
 		// 決定 (ADR 0082): 下限より下の観測は差分判定に渡さない。findings に書かず (first_seen も reported_at も付かない)、報告にも出さない。
 		// 次の下限なしの run (daily) が同じ観測を新規として報告する。ack / snooze の状態も触らない
@@ -1942,6 +1956,7 @@ func (e *Engine) buildReport(profileName, runID string, w collect.Window, now ti
 		ChecksRun: ev.ChecksRun, ChecksSkipped: ev.ChecksSkipped, Inputs: ev.Inputs, Proposals: ev.Proposals,
 		Triage:      triageOf, // review と同じ許す操作 (ADR 0068 の 4 節)
 		MinSeverity: e.cfg.Profiles[profileName].MinSeverity, Deferred: ev.Deferred, DeferredItems: ev.DeferredItems,
+		Trial: ev.Trial, TrialChecks: ev.TrialChecks,
 	})
 	// 決定 (ADR 0055): チェックが判定しなかった記録 (以前の版で集めた記録など) は、黙って捨てずに coverage.notes に出す
 	rep.Coverage.Notes = append(rep.Coverage.Notes, ev.CoverageNotes...)

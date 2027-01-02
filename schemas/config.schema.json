@@ -3378,6 +3378,17 @@
             "$ref": "#/$defs/text"
           }
         },
+        "trial": {
+          "description": "試しの検査の名前。checks にも書く。判定はするが、指摘の記録・報告・通知をせず、report.json の deferred_items に trial の印を付けて数えるだけにする。新しい検査の数を見てから知らせ始めるときに使う。event 型の検査だけに書ける (ADR 0168)",
+          "x-arata-unset": "試しの検査なし",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
         "records": {
           "description": "チェックが必要としなくても、この run で引く記録の種類 (ADR 0075)",
           "x-arata-unset": "チェックが必要とする種類だけを引く",

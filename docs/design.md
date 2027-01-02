@@ -2691,6 +2691,10 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   報告には `min_severity` と `summary.deferred` (捨てた観測の数) を足し、report.md の冒頭に 1 行を出す (中身は出さない)。
   捨てた観測の検査・重大度・Key は、report.json の `deferred_items` にだけ出す (重い順に 500 件まで、落とした数は `deferred_items_dropped`。Key に利用者の ID と IP が入りうるので、aratam は LLM にも通知にも渡さない。ADR 0163 の 5 節)。書かない報告は今までと 1 バイトも変わらない。
   窓の追いつき (遅れ・飛び・`max_catchup`) は今の規則のまま。`max_catchup` を超えた分は hourly で評価しないが、記録もしないので daily が新規として報告する
+- 決定 (ADR 0168): プロファイルに `trial: [<検査>]` (試しの検査。`checks` にも書く) を書いたときだけ、その検査の観測を、重大度によらず差分判定に渡さない。記録も報告も通知もせず、次の run でも出ない。
+  報告には `trial_checks` (走った試しの検査)・`summary.trial` (観測の数) と、`deferred_items` の `trial: true` の行 (検査・重大度・Key) を足し、report.md の冒頭に名前と数の 1 行を出す。`summary.deferred` には入れない。
+  検査が持つ表 (`user_sources`) は試しの間も育つ。`coverage` (読めなかった所・欠けた部品) は試しの検査の分もふだんどおり出す。
+  書けるのは、そのプロファイルで走る event 型の検査だけ (`checks` に無い名前・2 度書いた名前・state 型は、`run` が `CONFIG_INVALID`、`config check` と `doctor` が ng)。書かない報告は今までと 1 バイトも変わらない
 - `coverage.checks_run` を追加し、実際に走ったチェック名を出す。
 - 決定 (Step 3): `coverage.sources_failed` / `summary.collect_errors` に `action` (不足した IAM action) と `partial` (一部の項目だけ取れず、取れた項目で評価した) を足す。
 - 決定 (ADR 0023): `proposals` (WAF の修正提案の候補と observation。waf_review が走った run だけ。無ければ節ごと出さない) を足す。1 件は `kind` / `stage` / `web_acl` / `scope` / `region` /
