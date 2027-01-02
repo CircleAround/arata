@@ -17,7 +17,8 @@
 | `previous` | 前に読めた内容で、それぞれの期限まで見ている。**新しく足した行は効いていない** |
 | `none` | 前に読めた内容も無く、何も見ていない |
 
-- 行の誤りの種類: `missing_field`・`unknown_field`・`invalid_id`・`duplicate_id`・`invalid_target`・`unknown_type`・`invalid_type`・`unknown_operation`・`invalid_time`・`invalid_period` (31 日を超える・逆順)・`invalid_ref`・`invalid_row`・`except_not_supported` (例外はまだ使えない)・`no_material` (書いた語のどれにも、材料を出すソースが設定に無い)
+- 行の誤りの種類: `missing_field`・`unknown_field`・`invalid_id`・`duplicate_id`・`invalid_target`・`unknown_type`・`invalid_type`・`unknown_operation`・`invalid_time`・`invalid_period` (見張り 31 日・例外 14 日を超える・逆順)・`invalid_ref`・`invalid_row`・`no_material` (書いた語のどれにも、材料を出すソースが設定に無い)。例外の行は、ほかに `invalid_check` (例外を受けない検査)・`unknown_use` (その検査が数えない名前)・`target_mismatch` (その検査では当たりようの無い対象)・`check_not_run` (どのプロファイルにも無い検査)
+- **例外 (`except`) は、ファイルを読めない回には 1 つも効かない** (外していた指摘が出直す)。見張りの行に誤りがあれば、同じ対象の例外だけを止める
 - Key はいつも 1 つ。**誤りの種類が変わった時だけ**もう一度知らせる (行の番号や数が動いても知らせない)
 - 対象と `ref` の値は、この指摘にもログにも出さない
 - 空の一覧 (`watch: []`) は正しい状態で、鳴らない

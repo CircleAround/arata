@@ -30,6 +30,7 @@ import (
 //     挟めば min_hours に届く利用者の数を coverage.notes に出す (黙って途切れにしない)。切れた時でも、残った数が線以上なら稼働した時 (下限でも超えている)
 //   - 日の値に IP は無い。finding にも出さない
 type LongActivity struct {
+	except *exceptRun // 見張りの一覧の例外 (ApplyExceptions。ADR 0166)
 	Config config.LongActivity
 	// Subjects は見る単位 (空なら Config の subjects。それも無ければ利用者だけ。ADR 0154)。送り元の単位は、番号の無い書き込みだけを数えた日の値を読む。
 	Subjects []string
@@ -367,6 +368,7 @@ func (c LongActivity) evaluateUnit(ctx context.Context, q store.Query, u longUni
 				}
 			}
 			sort.Slice(starts, func(i, j int) bool { return starts[i].Before(starts[j]) })
+			kept := c.except.exceptHours(writeSubjectKey(u.subject, user), hours, s.ops[user], float64(cfg.ActiveWrites))
 			reported := map[time.Time]bool{} // 知らせた連続の始まり
 			ends := map[time.Time]time.Time{}
 			for _, start := range starts {
@@ -390,7 +392,12 @@ func (c LongActivity) evaluateUnit(ctx context.Context, q store.Query, u longUni
 						continue
 					}
 				}
-				obs = append(obs, c.observe(u, src, user, start, end, hours, s.read, topEndpoints(s.ops[user], start, end), start.Equal(from) && !from.After(limit)))
+				// 例外を除いた残り: 元の連続 1 つに 1 件のまま、Key も元の始まりのまま (割れた時は一番長い残りを見出しにする)
+				a, b, left := longestRun(kept, start, end)
+				if left < cfg.MinHours {
+					continue
+				}
+				obs = append(obs, c.observe(u, src, user, longRun{start, end}, a, b, kept, s.read, topEndpoints(s.ops[user], a, b), start.Equal(from) && !from.After(limit)))
 			}
 			// 分からない時を挟めば線に届く連続 (どれも知らせていないもの) があるか
 			for i := 0; i < len(starts); i++ {
@@ -425,7 +432,11 @@ func (c LongActivity) evaluateUnit(ctx context.Context, q store.Query, u longUni
 	return obs, notes, nil
 }
 
-func (c LongActivity) observe(u longUnit, src, user string, start, end time.Time, hours map[time.Time]float64, read map[time.Time]bool, top []longEndpoint, truncated bool) Observation {
+// longRun は元の連続 (例外を除く前) の、最初と最後の稼働した時。
+type longRun struct{ start, end time.Time }
+
+// observe は 1 つの連続 [start, end] の指摘。run は例外を除く前の連続で、Key はその始まり。
+func (c LongActivity) observe(u longUnit, src, user string, run longRun, start, end time.Time, hours map[time.Time]float64, read map[time.Time]bool, top []longEndpoint, truncated bool) Observation {
 	n := int(end.Sub(start)/time.Hour) + 1
 	var by []longHour
 	total := 0.0
@@ -441,6 +452,10 @@ func (c LongActivity) observe(u longUnit, src, user string, start, end time.Time
 	if truncated {
 		data["start_truncated"] = true
 		cutNote = fmt.Sprintf("。始まりは %d 日より前 (さかのぼる上限で切った)", u.lookback)
+	}
+	if whole := int(run.end.Sub(run.start)/time.Hour) + 1; whole != n {
+		data["run_start"], data["run_end"], data["excepted_hours"] = run.start.Format(time.RFC3339), run.end.Add(time.Hour-time.Second).Format(time.RFC3339), whole-n
+		cutNote += exceptNote(run.start, run.end, whole-n)
 	}
 	topNote := ""
 	if len(top) > 0 {
@@ -460,5 +475,5 @@ func (c LongActivity) observe(u longUnit, src, user string, start, end time.Time
 	}
 	summary := fmt.Sprintf("%s、休みなく %d 時間続いた: %s の %s が %s から (UTC。1 時間に %d 回以上の書き込みが続いた。合わせて %.0f 回%s%s)",
 		who, n, src, user, start.Format(longHourLayout), c.Config.ActiveWrites, total, topNote, cutNote)
-	return Observation{Check: longActivityName, Key: src + "|" + writeSubjectKey(u.subject, user) + "|" + start.Format(longHourLayout), Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data}
+	return Observation{Check: longActivityName, Key: src + "|" + writeSubjectKey(u.subject, user) + "|" + run.start.Format(longHourLayout), Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data}
 }

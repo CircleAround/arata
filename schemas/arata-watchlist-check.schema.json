@@ -32,6 +32,10 @@
       "description": "正しい行の数",
       "type": "integer"
     },
+    "excepts": {
+      "description": "正しい例外 (except) の行の数",
+      "type": "integer"
+    },
     "problems": {
       "description": "誤りの行 (行の順)",
       "type": "array",
@@ -58,6 +62,7 @@
     "path",
     "config_checked",
     "rows",
+    "excepts",
     "problems"
   ],
   "$defs": {
@@ -101,6 +106,26 @@
           "items": {
             "$ref": "#/$defs/watchChangeRow"
           }
+        },
+        "excepts_added": {
+          "description": "足した例外の id。その操作は知らせなくなる",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "excepts_removed": {
+          "description": "外した例外の id",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "excepts_changed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/watchChangeRow"
+          }
         }
       },
       "required": [
@@ -109,7 +134,10 @@
         "added",
         "removed",
         "removed_active",
-        "changed"
+        "changed",
+        "excepts_added",
+        "excepts_removed",
+        "excepts_changed"
       ]
     },
     "watchChangeRow": {
@@ -119,7 +147,7 @@
           "type": "string"
         },
         "fields": {
-          "description": "変わった項目の名前 (target・type・operations・severity・from・expires・ref)。値は出さない",
+          "description": "変わった項目の名前 (target・type・operations・severity・from・expires・ref。例外では type の代わりに check・use)。値は出さない",
           "type": "array",
           "items": {
             "type": "string"

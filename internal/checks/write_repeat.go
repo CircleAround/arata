@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/CircleAround/arata/internal/allowlist"
 	"github.com/CircleAround/arata/internal/collect"
@@ -32,6 +33,7 @@ import (
 //     成り立つので、endpoints の行に min_subjects を書いた口だけ判定し、残りの日数を coverage.notes に出す
 //   - Key は one_subject|<ソース>|<利用者>|<日>|<口> と many_subjects|<ソース>|<日>|<口>。同じ日の時は 1 つにまとめる。IP は読まない・書かない (日の値に無い)
 type WriteRepeat struct {
+	except *exceptRun // 見張りの一覧の例外 (ApplyExceptions。ADR 0166)
 	Config config.WriteRepeat
 	// Subjects は見る単位 (空なら Config の subjects と行から。それも無ければ利用者だけ。ADR 0154)。
 	Subjects []string
@@ -357,6 +359,20 @@ func (c WriteRepeat) evaluateUnit(ctx context.Context, q store.Query, u writeUni
 	word, lead := writeSubjectWord(u.subject), ""
 	if ip {
 		lead = "送り元の単位: "
+	}
+	if c.except != nil {
+		for _, s := range in {
+			for k, v := range s.cells {
+				day, err := time.Parse(record.DateLayout, k.date)
+				if err != nil {
+					continue
+				}
+				first, last := hourMillis(day.Add(time.Duration(int(k.hour[0]-'0')*10+int(k.hour[1]-'0')) * time.Hour))
+				if c.except.drop(writeSubjectKey(u.subject, k.user), c.except.endpoint(k.endpoint), first, last, v.n) {
+					delete(s.cells, k)
+				}
+			}
+		}
 	}
 	var obs []Observation
 	var notes []string

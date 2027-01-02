@@ -93,6 +93,13 @@ func putWatch(t *testing.T, h *harness, body string) {
 	}
 }
 
+func removeWatch(t *testing.T, h *harness) {
+	t.Helper()
+	if err := os.Remove(watchPath(h)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // watchRun は回して、知らせた (new・changed・recurred) 指摘を Key ごとに並べる。
 func listRun(t *testing.T, h *harness, profile string, from, to time.Time, step time.Duration) (string, *RunResult) {
 	t.Helper()
@@ -251,9 +258,7 @@ func TestWatchlistBrokenThenFixed(t *testing.T) {
 	if b, _ := json.Marshal(r.Report.Findings.StillOpen); strings.Contains(string(b), "user:42") || strings.Contains(string(b), "case-77") {
 		t.Errorf("中身が出た: %s", b)
 	}
-	if err := os.Remove(watchPath(h)); err != nil {
-		t.Fatal(err)
-	}
+	removeWatch(t, h)
 	if _, r = listRun(t, h, "w1h", day(21, 5, 30), day(21, 5, 30), time.Hour); fmt.Sprint(unreadable(r)) != "[changed]" {
 		t.Fatalf("別の誤り: %v", unreadable(r))
 	}
@@ -275,12 +280,12 @@ func TestWatchlistBrokenThenFixed(t *testing.T) {
 	}
 }
 
-// 一部の行だけの誤り: 正しい行は使う。例外 (except) はまだ使えず、材料を出すソースの無い行も誤り。前の内容も無ければ「見ていない」。
+// 一部の行だけの誤り: 正しい行は使う。例外 (except) の知らない名前も、材料を出すソースの無い行も誤り。前の内容も無ければ「見ていない」。
 func TestWatchlistPartlyWrong(t *testing.T) {
 	bad := watchFile + `  - { id: w-3, target: "user:*", type: any_write, from: 2026-10-20T00:00:00Z, expires: 2026-10-23T00:00:00Z }
   - { id: w-4, target: "user:45", type: marks, from: 2026-10-20T00:00:00Z, expires: 2026-10-23T00:00:00Z }
 except:
-  - { id: e-1, target: "user:46", check: write_repeat, use: bulk_cancel, from: 2026-10-20T00:00:00Z, expires: 2026-10-23T00:00:00Z }
+  - { id: e-1, target: "user:46", check: write_repeat, use: nothing, from: 2026-10-20T00:00:00Z, expires: 2026-10-23T00:00:00Z }
 `
 	bad = strings.Replace(bad, "watch:\n", "  marks: { any_of: [foreign], severity: high }\nwatch:\n", 1)
 	h := listHarness(t, "", bad)
@@ -293,7 +298,7 @@ except:
 			continue
 		}
 		b, _ := json.Marshal(f)
-		for _, want := range []string{"invalid_target", "except_not_supported", "no_material", `"line":8`} {
+		for _, want := range []string{"invalid_target", "unknown_use", "no_material", `"line":8`} {
 			if !strings.Contains(string(b), want) {
 				t.Errorf("%s が無い: %s", want, b)
 			}

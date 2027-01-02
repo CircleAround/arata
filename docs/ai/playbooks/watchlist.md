@@ -61,13 +61,30 @@ types:
 watch:
   - { id: w-001, target: "user:1001", type: after_leak, from: 2026-10-20T00:00:00Z, expires: 2026-10-23T00:00:00Z, ref: "case-12" }
   - { id: w-002, target: "ip:203.0.113.7", type: any_write, from: 2026-10-20T00:00:00Z, expires: 2026-10-27T00:00:00Z }
+except:                                # 確かめた操作を、しばらく数えない (14 日まで)
+  - { id: e-001, target: "user:1002", check: write_repeat, use: bulk_cancel, from: 2026-10-20T00:00:00Z, expires: 2026-10-23T00:00:00Z, ref: "case-14" }
 ```
 
 - 置く前に `arata watchlist check <ファイル> -c arata.yaml --against <今のファイル>` を通す。誤りの行と、消える行・変わる行が `id` で出る
 - **すぐ知りたい型は `severity: high` にする。** プロファイルに `min_severity: high` があると、`medium`・`low` の見張りは、その回では報告の `deferred_items` に載るだけで、知らせは下限の無い次の回 (ふつうは日次) になる。日次のプロファイルの `checks` にも `watchlist` と `watchlist_unreadable` を入れる。入れないと、どこからも知らせが出ない
-- 対象は 1 つの利用者 (`<種類>:<ID>`) か 1 つの IP。範囲は書けない。`ref` は記録の番号だけ (名前や経緯を書かない)。例外 (`except`) はまだ使えない (書いた行は誤りになる)
+- 対象は 1 つの利用者 (`<種類>:<ID>`) か 1 つの IP。範囲は書けない。`ref` は記録の番号だけ (名前や経緯を書かない)
 - 送り元 (`ip:`) の行は、`write_repeat` か `long_activity` の `subjects` に `ip` が在れば、番号の無い書き込みも見る。無ければログイン中の要求だけ (`unseen` に `no_anonymous`)
 - ログを読む量は増えない (クエリの文も本数も同じ)。一覧は利用者の番号を含むので、公開の場所や設定のリポジトリに置かない
+
+### 例外 (`except`)
+書いた対象の、書いた検査が数える、書いた名前の操作だけを、期間の中で数えない。**足すと知らせが減る**ので、確かめてから人が書く。残りの操作で判定し直すので、ほかの操作・ほかの人・ほかの検査は今までどおり鳴る。
+
+| `check` | `use` に書ける名前 | 対象 |
+|---|---|---|
+| `write_repeat`・`long_activity` | `endpoints:`・`endpoint_groups:` の、書き込みの口 | 利用者。`subjects` に `ip` が在れば送り元も (番号の無い書き込みだけ) |
+| `login_followup` | `heavy` の種類か `light` の名前 (印は外せない) | 利用者 |
+| `payment_probe` | `flows` の `register`・`repeats` の名前 / `direct` の名前 | 利用者 / 送り元 |
+
+- 何を外したかは、報告の `watchlist.excepted` に `id` ごとに出る: `operations` (外した数。前の日の頭からなので、回をまたいで足さない)・`findings` (消えたか軽くなった指摘)・`unknown_hours` (`long_activity` で引けなかったかもしれない時)
+- 期間の端は時に合わせる。**境をまたぐ数は外さない** (`write_repeat`・`long_activity` は 1 時間の全部が期間に入る時だけ。ほかは、集めた行の最初と最後の要求が両方入る時だけ)
+- **見張りが勝つ**: 同じ対象の見張りが同じ操作を見ている間は効かない (`overridden: watch`)。同じ対象の見張りの行に誤りがあれば、その対象の例外は全部効かない (`bad_watch_row`)
+- 取り消すか、ファイルが読めなくなると、外していた指摘が前の日の頭から出直す。**直しても、出た指摘は自動では閉じない** (4 つとも event 型。確かめて resolve する)
+- 平常帯といつもの送り元の表には、外した分も入る。IPv6 の送り元は /64 でまとめて数えるので、例外には書けない
 
 ## 片付け
 

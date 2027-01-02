@@ -27,7 +27,10 @@ import (
 //     範囲の先の部品を読んだのに、そこだけ穴・切れなら、もう待っても決まらないので「在るかもしれない」。部品がもう来ない時も、paymentHold で同じに決める
 //   - repeats は、確かに超えた時だけ知らせる (上限だけの人は数を注記する)
 //   - hourly はいつも前の日も評価する (ADR 0147)。日をまたぐ窓は、始まりの日の指摘にする。同じ日は 1 つ
-type PaymentProbe struct{ Config config.PaymentProbe }
+type PaymentProbe struct {
+	Config config.PaymentProbe
+	except *exceptRun // 見張りの一覧の例外 (ApplyExceptions。ADR 0166)
+}
 
 const (
 	paymentProbeName       = "payment_probe"
@@ -178,6 +181,10 @@ func (c PaymentProbe) loadPayment(ctx context.Context, q store.Query, from, to s
 		}
 		s := cwlogs.PaymentSpan{First: int64(v["first"]), Last: int64(v["last"]), N: v["n"], Low: v["low"], High: v["high"]}
 		if 1 <= s.Low && s.Low <= s.High && s.High <= s.N && s.N <= maxWriteCount {
+			// 例外は、部品を残して数だけを 0 にする。部品を除くと窓の幅が変わり、確定 (complete) が窓から外れて新しい指摘になりうる
+			if c.except.drop(k.user, c.except.name(k.name), s.First, s.Last, s.N) {
+				s.N, s.Low, s.High = 0, 0, 0
+			}
 			out.cells[k.paymentKey] = append(out.cells[k.paymentKey], s)
 		}
 	}

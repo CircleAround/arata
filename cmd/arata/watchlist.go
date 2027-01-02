@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CircleAround/arata/internal/checks"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/engine"
 	"github.com/CircleAround/arata/internal/subcmd"
@@ -29,6 +30,7 @@ type watchlistCheckOutput struct {
 	ConfigChecked bool              `json:"config_checked" desc:"設定を読み、any_of の名前と、材料を出すソースが在るかまで確かめた。false なら形だけ"`
 	Reason        string            `json:"reason,omitempty" desc:"ファイル全体の誤りの種類 (この時は 1 行も使わない)。開いた語彙"`
 	Rows          int               `json:"rows" desc:"正しい行の数"`
+	Excepts       int               `json:"excepts" desc:"正しい例外 (except) の行の数"`
 	Problems      []watchProblemRow `json:"problems" desc:"誤りの行 (行の順)"`
 	Unchecked     []string          `json:"unchecked_operations,omitempty" desc:"設定が無いので確かめていない any_of の語"`
 	Against       *watchAgainst     `json:"against,omitempty" desc:"--against を付けた時だけ"`
@@ -48,11 +50,15 @@ type watchAgainst struct {
 	Removed       []string         `json:"removed" desc:"外した行の id (期限を過ぎていた物)"`
 	RemovedActive []string         `json:"removed_active" desc:"期限の前に消える行の id。誤って正しくない行になった物も入る"`
 	Changed       []watchChangeRow `json:"changed"`
+	// 例外の違いは、見張りと分けて出す (足すと知らせが減る)。
+	ExceptsAdded   []string         `json:"excepts_added" desc:"足した例外の id。その操作は知らせなくなる"`
+	ExceptsRemoved []string         `json:"excepts_removed" desc:"外した例外の id"`
+	ExceptsChanged []watchChangeRow `json:"excepts_changed"`
 }
 
 type watchChangeRow struct {
 	ID     string   `json:"id"`
-	Fields []string `json:"fields" desc:"変わった項目の名前 (target・type・operations・severity・from・expires・ref)。値は出さない"`
+	Fields []string `json:"fields" desc:"変わった項目の名前 (target・type・operations・severity・from・expires・ref。例外では type の代わりに check・use)。値は出さない"`
 }
 
 func newWatchlistCmd(d *Deps, g *globalFlags) *subcmd.Command {
@@ -113,10 +119,17 @@ func newWatchlistCheckCmd(d *Deps, g *globalFlags) *subcmd.Command {
 					file.Problems = append(file.Problems, watchlist.Problem{Line: r.Line, Reason: watchlist.ReasonNoMaterial})
 					return true
 				})
+				file.Excepts = slices.DeleteFunc(file.Excepts, func(x watchlist.Except) bool {
+					if engine.ExceptCheckRuns(cfg, checks.NewRegistryFor(cfg.Checks), x) {
+						return false
+					}
+					file.Problems = append(file.Problems, watchlist.Problem{Line: x.Line, Reason: watchlist.ReasonCheckNotRun})
+					return true
+				})
 				slices.SortStableFunc(file.Problems, func(a, b watchlist.Problem) int { return a.Line - b.Line })
 			}
 			out := watchlistCheckOutput{Schema: watchlistCheckSchema, SchemaVersion: watchlistCheckSchemaVersion, Path: displayPath(args[0]), ConfigChecked: cfg != nil,
-				Reason: file.Reason, Rows: len(file.Rows), Problems: []watchProblemRow{}, Unchecked: file.Unchecked, OK: file.Reason == "" && len(file.Problems) == 0}
+				Reason: file.Reason, Rows: len(file.Rows), Excepts: len(file.Excepts), Problems: []watchProblemRow{}, Unchecked: file.Unchecked, OK: file.Reason == "" && len(file.Problems) == 0}
 			for _, p := range file.Problems {
 				out.Problems = append(out.Problems, watchProblemRow{p.Line, p.Reason})
 			}
@@ -154,7 +167,8 @@ func (d *Deps) now() time.Time {
 }
 
 func compareWatch(path string, old, next watchlist.File, now time.Time) *watchAgainst {
-	a := &watchAgainst{Path: path, Reason: old.Reason, BadRows: len(old.Problems), Added: []string{}, Removed: []string{}, RemovedActive: []string{}, Changed: []watchChangeRow{}}
+	a := &watchAgainst{Path: path, Reason: old.Reason, BadRows: len(old.Problems), Added: []string{}, Removed: []string{}, RemovedActive: []string{}, Changed: []watchChangeRow{},
+		ExceptsAdded: []string{}, ExceptsRemoved: []string{}, ExceptsChanged: []watchChangeRow{}}
 	// 新しいファイルが全体の誤りなら、1 行も使わない。消えたとは言わない
 	if old.Reason != "" || next.Reason != "" {
 		return a
@@ -163,6 +177,10 @@ func compareWatch(path string, old, next watchlist.File, now time.Time) *watchAg
 	a.Added, a.Removed, a.RemovedActive = append(a.Added, diff.Added...), append(a.Removed, diff.Removed...), append(a.RemovedActive, diff.RemovedActive...)
 	for _, c := range diff.Changed {
 		a.Changed = append(a.Changed, watchChangeRow{c.ID, c.Fields})
+	}
+	a.ExceptsAdded, a.ExceptsRemoved = append(a.ExceptsAdded, diff.ExceptsAdded...), append(a.ExceptsRemoved, diff.ExceptsRemoved...)
+	for _, c := range diff.ExceptsChanged {
+		a.ExceptsChanged = append(a.ExceptsChanged, watchChangeRow{c.ID, c.Fields})
 	}
 	return a
 }
@@ -176,9 +194,9 @@ func writeWatchCheck(d *Deps, out watchlistCheckOutput) {
 		p("ng    %s:%d: %s", out.Path, x.Line, x.Reason)
 	}
 	if out.OK {
-		p("ok    %s: %d 行", out.Path, out.Rows)
+		p("ok    %s: %d 行 (ほかに例外 %d)", out.Path, out.Rows, out.Excepts)
 	} else if out.Reason == "" {
-		p("      正しい行は %d", out.Rows)
+		p("      正しい行は %d (ほかに例外 %d)", out.Rows, out.Excepts)
 	}
 	if !out.ConfigChecked {
 		p("skip  設定が無いので、形だけを確かめた (-c で設定を渡すと、口の名前と材料のソースも確かめる)")
@@ -200,7 +218,7 @@ func writeWatchCheck(d *Deps, out watchlistCheckOutput) {
 			p("  %s %d: %s", label, len(l), strings.Join(l, ", "))
 		}
 	}
-	if len(a.Added)+len(a.Removed)+len(a.RemovedActive)+len(a.Changed) == 0 {
+	if len(a.Added)+len(a.Removed)+len(a.RemovedActive)+len(a.Changed)+len(a.ExceptsAdded)+len(a.ExceptsRemoved)+len(a.ExceptsChanged) == 0 {
 		p("  なし")
 	}
 	ids("足した", a.Added)
@@ -209,6 +227,14 @@ func writeWatchCheck(d *Deps, out watchlistCheckOutput) {
 	if len(a.Changed) > 0 {
 		p("  変わった %d:", len(a.Changed))
 		for _, c := range a.Changed {
+			p("    %s: %s", c.ID, strings.Join(c.Fields, ", "))
+		}
+	}
+	ids("足した例外 (知らせが減る)", a.ExceptsAdded)
+	ids("外した例外", a.ExceptsRemoved)
+	if len(a.ExceptsChanged) > 0 {
+		p("  変わった例外 %d:", len(a.ExceptsChanged))
+		for _, c := range a.ExceptsChanged {
 			p("    %s: %s", c.ID, strings.Join(c.Fields, ", "))
 		}
 	}
