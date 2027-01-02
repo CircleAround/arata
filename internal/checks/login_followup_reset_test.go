@@ -187,3 +187,21 @@ func TestLoginFollowupResetRules(t *testing.T) {
 		}
 	}
 }
+
+// shared_login: 再設定の起点では、同じ送り元のログインの人も再設定の人も数える。ログインの起点では、再設定の人を数えない (reset を書いても答えが変わらない)。
+func TestLoginFollowupResetShared(t *testing.T) {
+	c := resetCheck(t, config.MarkSharedLogin)
+	var others []seed
+	for i := 1; i < config.LoginFollowupSharedUsers; i++ {
+		others = append(others, freset(fmt.Sprintf("user:%d", 50+i), newIP, -60*i))
+	}
+	heavy := heavyOp("email_change", 240)
+	obs, _, _ := followRun(t, c, followStore(t, append([]seed{freset(followUser, newIP, 0), heavy}, others...)...), appWindow, noAllowlist(t))
+	if o := obs[resetKey]; fmt.Sprint(o.Data["marks"]) != "[shared_login]" {
+		t.Errorf("再設定の起点: %v", obs)
+	}
+	obs, _, _ = followRun(t, c, followStore(t, append([]seed{flogin(followUser, newIP, 0), heavy}, others...)...), appWindow, noAllowlist(t))
+	if len(obs) != 0 {
+		t.Errorf("ログインの起点に、再設定の人を数えた: %v", obs)
+	}
+}
