@@ -413,3 +413,53 @@ func TestLoginFollowupDormantUnrecorded(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// 印だけの組 (ADR 0171): 操作の前に 1 件、操作が始まればもう 1 件。まとめて読む回は、操作の方だけ。操作の無いログインは、どの回し方でも同じ 1 件。
+func TestLoginFollowupAloneAnyCadence(t *testing.T) {
+	only := cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "a_t", at(2, 30, 0), "a_t2", at(2, 30, 0), "ip", "10.5.0.9", "a_n", "1", "a_akind", "user", "a_aid", "73", "a_avia", "password")
+	use := cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "a_t", at(2, 30, 1), "a_t2", at(2, 30, 1), "ip", "10.5.0.9", "a_n", "1", "a_n_ok", "1", "user_kind", "user", "user_id", "73")
+	// user:70 の、ログインの直後の閲覧 (前の活動の日は、利用の行から決まる)
+	view := cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "a_t", at(2, 10, 6), "a_t2", at(2, 10, 6), "ip", "10.5.0.9", "a_n", "1", "a_n_ok", "1", "user_kind", "user", "user_id", "70")
+	checks := strings.Replace(followupChecks, "[foreign, new_source]", "[foreign, dormant]\n    alone: [{ marks: [dormant, foreign], severity: high }]", 1)
+	// user:71 は国内で、記録の無い人の重い操作 (操作との組の medium。組は 1 つ欠ける)
+	const early, acted, domestic, quiet = "user:70|2026-10-21|alone=high", "user:70|2026-10-21=high", "user:71|2026-10-21=medium", "user:73|2026-10-21|alone=high"
+	for _, x := range []struct {
+		name, parts, want string
+		steps             []string
+	}{
+		{"1 日に 1 回", "", fmt.Sprint([]string{acted, domestic, quiet}), []string{"sdaily@09:00"}},
+		{"毎時", "", fmt.Sprint([]string{acted, early, domestic, quiet}), []string{"hourly@03:02", "hourly@04:02", "hourly@05:02", "sdaily@09:00"}},
+		{"15 分ごと", "15m", fmt.Sprint([]string{acted, early, domestic, quiet}), []string{"hourly@02:20", "hourly@02:35", "hourly@02:50", "hourly@03:05", "hourly@03:20", "hourly@04:20", "sdaily@09:00"}},
+	} {
+		rows := []map[string]string{view, only, use}
+		h := followupHarness(t, checks, x.parts, rows...)
+		e := h.open(t)
+		if _, _, err := e.st.TouchUsers(t.Context(), "web", "2026-01-01", []string{"user:1"}, ""); err != nil {
+			t.Fatal(err)
+		}
+		var news []string
+		for _, step := range x.steps {
+			profile, clock, _ := strings.Cut(step, "@")
+			c, err := time.Parse("15:04", clock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.now = time.Date(2026, 10, 21, c.Hour(), c.Minute(), 0, 0, time.UTC)
+			r, err := e.Run(t.Context(), profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, class := range followupFindings(r) {
+				if sev, ok := strings.CutPrefix(class, "new:"); ok {
+					news = append(news, k+"="+sev)
+				} else if class != "still_open" {
+					t.Errorf("%s %s: %s が %s", x.name, step, k, class)
+				}
+			}
+		}
+		sort.Strings(news)
+		if fmt.Sprint(news) != x.want {
+			t.Errorf("%s: %v\nwant %s", x.name, news, x.want)
+		}
+	}
+}

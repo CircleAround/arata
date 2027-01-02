@@ -100,6 +100,12 @@ func TestLoginFollowupErrors(t *testing.T) {
 		{"定義の無いソース", followAfter + "  login_followup: { sources: [nope], marks: [new_source], heavy: [email_change] }\n", "not defined"},
 		{"窓の形", followAfter + base + "    marks: [new_source]\n    follow_window: 90s\n" + heavy, "follow_window"},
 		{"いつものと数えるまでが窓より短い", followAfter + base + "    marks: [new_source]\n    follow_window: 120m\n    known_after: 1h\n" + heavy, "known_after"},
+		{"印だけの組: 印が 1 つ", followAfter + base + "    marks: [new_source, hosting]\n    alone: [{ marks: [new_source], severity: medium }]\n" + heavy, "two or more"},
+		{"印だけの組: marks に無い印", followAfter + base + "    marks: [new_source, hosting]\n    alone: [{ marks: [new_source, dormant], severity: medium }]\n" + heavy, "must be listed"},
+		{"印だけの組: 同じ印", followAfter + base + "    marks: [new_source, hosting]\n    alone: [{ marks: [new_source, new_source], severity: medium }]\n" + heavy, "twice"},
+		{"印だけの組: 同じ組", followAfter + base + "    marks: [new_source, hosting]\n    alone: [{ marks: [new_source, hosting], severity: medium }, { marks: [hosting, new_source], severity: high }]\n" + heavy, "twice"},
+		{"印だけの組: 失敗の印の無い min_failures", followAfter + base + "    marks: [new_source, hosting]\n    alone: [{ marks: [new_source, hosting], min_failures: 1, severity: medium }]\n" + heavy, "min_failures"},
+		{"印だけの組: 重大度は既定を持たない", followAfter + base + "    marks: [new_source, hosting]\n    alone: [{ marks: [new_source, hosting] }]\n" + heavy, "severity"},
 		{"表の行の上限", followAfter + base + "    marks: [new_source]\n    max_sources_per_user: 2\n" + heavy, "max_sources_per_user"},
 	} {
 		if _, err := followConfig(t, x.checks); err == nil || !strings.Contains(err.Error(), x.want) || !strings.Contains(err.Error(), "login_followup") {

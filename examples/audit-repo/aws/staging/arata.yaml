@@ -659,6 +659,7 @@ checks:
     failure_window: ""                           # after_failures が失敗を数える、ログインの前の時間 (分の単位で 1m〜24h)
     heavy: []                                    # 重い操作 (user_inactive_access.after_reset に書いた種類。例 [email_change, password_change, link_change, payout_change])。ログインの後の窓に 1 件でもあれば数える。集計条件
     light: []                                    # 軽い操作の行 (例 [{ use: order_cancel, min_count: 20, known_source: skip }])。口は endpoints: の名前で、write_repeat が集める口 (メソッドと形を整えたパス) に当てる。1 つの要求は上から最初に当たった 1 行だけ。集計条件
+    alone: []                                    # 操作が無くても知らせる、印の組の行 (例 [{ marks: [leaked, dormant], severity: medium }])。組の印が全部付いたログインだけを、操作との組とは別の指摘で出す。印が 1 つだけの行は書けない
     max_logins_per_day: 5000                     # 1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件
     max_sources_per_user: 32                     # いつもの送り元の表に、利用者ごとに残す行 (会社と端末の形) の数の上限。超えたら最後に見たのが古い行から消す。消した利用者の、表に無い送り元は「初めて」と言わず「分からない」にする
   payment_probe:

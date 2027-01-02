@@ -33,9 +33,29 @@ type LoginFollowup struct {
 	Heavy []string             `yaml:"heavy" unset:"重い操作を見ない" jsonschema:"enum=@AfterResetKinds" desc:"重い操作 (user_inactive_access.after_reset に書いた種類。例 [email_change, password_change, link_change, payout_change])。ログインの後の窓に 1 件でもあれば数える。集計条件"`
 	Light []LoginFollowupLight `yaml:"-"`
 	// Use は軽い操作の行 (ADR 0153)。読み込みが Light に開く。
-	Use               []FollowupRow `yaml:"light" unset:"軽い操作を見ない" maxItems:"@MaxSimpleRows" desc:"軽い操作の行 (例 [{ use: order_cancel, min_count: 20, known_source: skip }])。口は endpoints: の名前で、write_repeat が集める口 (メソッドと形を整えたパス) に当てる。1 つの要求は上から最初に当たった 1 行だけ。集計条件"`
-	MaxLoginsPerDay   int           `yaml:"max_logins_per_day" default:"5000" minimum:"1" maximum:"@MaxLoginsPerDayLimit" desc:"1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件"`
-	MaxSourcesPerUser int           `yaml:"max_sources_per_user" default:"@DefaultLoginFollowupSourcesPerUser" minimum:"4" maximum:"@MaxLoginFollowupSourcesPerUser" desc:"いつもの送り元の表に、利用者ごとに残す行 (会社と端末の形) の数の上限。超えたら最後に見たのが古い行から消す。消した利用者の、表に無い送り元は「初めて」と言わず「分からない」にする"`
+	Use []FollowupRow `yaml:"light" unset:"軽い操作を見ない" maxItems:"@MaxSimpleRows" desc:"軽い操作の行 (例 [{ use: order_cancel, min_count: 20, known_source: skip }])。口は endpoints: の名前で、write_repeat が集める口 (メソッドと形を整えたパス) に当てる。1 つの要求は上から最初に当たった 1 行だけ。集計条件"`
+	// Alone は、操作が無くても知らせる印の組 (ADR 0171)。
+	Alone             []FollowupAlone `yaml:"alone" unset:"操作が続いた時だけ知らせる" maxItems:"@MaxFollowupAlone" desc:"操作が無くても知らせる、印の組の行 (例 [{ marks: [leaked, dormant], severity: medium }])。組の印が全部付いたログインだけを、操作との組とは別の指摘で出す。印が 1 つだけの行は書けない"`
+	MaxLoginsPerDay   int             `yaml:"max_logins_per_day" default:"5000" minimum:"1" maximum:"@MaxLoginsPerDayLimit" desc:"1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件"`
+	MaxSourcesPerUser int             `yaml:"max_sources_per_user" default:"@DefaultLoginFollowupSourcesPerUser" minimum:"4" maximum:"@MaxLoginFollowupSourcesPerUser" desc:"いつもの送り元の表に、利用者ごとに残す行 (会社と端末の形) の数の上限。超えたら最後に見たのが古い行から消す。消した利用者の、表に無い送り元は「初めて」と言わず「分からない」にする"`
+}
+
+// FollowupAlone は login_followup.alone の行。
+type FollowupAlone struct {
+	Marks       []string `yaml:"marks" json:"marks" jsonschema:"required,enum=@LoginFollowupMarks" desc:"全部付いたら知らせる印 (2 つ以上。login_followup.marks に書いた物だけ)"`
+	MinFailures int      `yaml:"min_failures,omitempty" json:"min_failures,omitempty" unset:"login_followup.min_failures と同じ" minimum:"1" desc:"この行の after_failures を、失敗が何回から付けるか。操作との組の判定は変えない"`
+	Severity    string   `yaml:"severity" json:"severity" jsonschema:"required,enum=@UserWatchSeverities" desc:"報告の重大度 (medium・high)"`
+}
+
+// Name は組の名前 (印を LoginFollowupMarks の順に + でつなぐ)。data と証拠に使う。
+func (a FollowupAlone) Name() string {
+	var out []string
+	for _, m := range LoginFollowupMarks {
+		if slices.Contains(a.Marks, m) {
+			out = append(out, m)
+		}
+	}
+	return strings.Join(out, "+")
 }
 
 // FollowupRow は login_followup.light の行。
@@ -89,6 +109,8 @@ const (
 	LoginFollowupSharedUsers  = 3
 	// MaxFollowupLight は light の行を開いた口の数の上限。
 	MaxFollowupLight = 64
+	// MaxFollowupAlone は alone の行の数の上限。
+	MaxFollowupAlone = 16
 )
 
 // Enabled は数えるソースが書いてあるか。
@@ -158,6 +180,31 @@ func (l *LoginFollowup) applyDefaults() {
 	setInt(&l.DormantDays, 30)
 	setInt(&l.MaxLoginsPerDay, 5000)
 	setInt(&l.MaxSourcesPerUser, DefaultLoginFollowupSourcesPerUser)
+}
+
+// validate は行を確かめる。marks は login_followup.marks に書いた印。
+func (a FollowupAlone) validate(marks map[string]bool) error {
+	seen := map[string]bool{}
+	for _, m := range a.Marks {
+		switch {
+		case !marks[m]:
+			return fmt.Errorf("marks: %q must be listed in login_followup.marks", m)
+		case seen[m]:
+			return fmt.Errorf("marks: %q is listed twice", m)
+		}
+		seen[m] = true
+	}
+	switch {
+	case len(a.Marks) < 2:
+		return fmt.Errorf("marks: list two or more marks (one mark alone is common for legitimate users)")
+	case a.MinFailures < 0:
+		return fmt.Errorf("min_failures must be 1 or more (got %d)", a.MinFailures)
+	case a.MinFailures > 0 && !seen[MarkAfterFailures]:
+		return fmt.Errorf("min_failures needs after_failures in the marks of the same row")
+	case !containsString(UserWatchSeverities, a.Severity):
+		return fmt.Errorf("severity %q must be one of %s", a.Severity, strings.Join(UserWatchSeverities, ", "))
+	}
+	return nil
 }
 
 func (l LoginFollowup) validate() error {
@@ -241,6 +288,19 @@ func (l LoginFollowup) validate() error {
 		if o.MinCount < 1 {
 			return fmt.Errorf("light: %s: min_count is required (1 or more)", o.Name)
 		}
+	}
+	if len(l.Alone) > MaxFollowupAlone {
+		return fmt.Errorf("alone: up to %d rows (got %d)", MaxFollowupAlone, len(l.Alone))
+	}
+	groups := map[string]bool{}
+	for i, a := range l.Alone {
+		if err := a.validate(marks); err != nil {
+			return fmt.Errorf("alone[%d]: %w", i, err)
+		}
+		if groups[a.Name()] {
+			return fmt.Errorf("alone[%d]: the marks %s are listed twice", i, a.Name())
+		}
+		groups[a.Name()] = true
 	}
 	if !l.Enabled() {
 		return nil

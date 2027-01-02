@@ -269,7 +269,12 @@ var evidenceSpecs = map[string]evidenceSpec{
 		addSet(e, "hours", evStrings(d["hours"])...)
 	}},
 	// 怪しいログインの後の操作は、印と操作の名前 (ADR 0163)。利用者とログインの日は Key に入る。件数と送り元は data にだけ置く
-	"login_followup": {names: []string{"marks", "actions"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
+	// 印だけの指摘 (ADR 0171。Key の末尾が |alone) は、当たった組だけ。操作は、もう一方の指摘が持つ
+	"login_followup": {names: []string{"marks", "actions", "alone"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
+		if groups := evStrings(d["alone"]); len(groups) > 0 {
+			addSet(e, "alone", groups...)
+			return
+		}
 		addSet(e, "marks", evStrings(d["marks"])...)
 		addSet(e, "actions", evStrings(d["actions"])...)
 	}},

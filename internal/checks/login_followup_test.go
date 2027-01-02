@@ -786,7 +786,7 @@ func FuzzLoginFollowup(f *testing.F) {
 	f.Add("user:42|192.0.2.9|1792576800", float64(1792580000), "user:42|cancel|1792576000|1792590000", 50.0, "user:42|0|-1", -3.0)
 	f.Add("a|b|c", 0.0, "|||", 1e300, "user:42|x|y", 1.0)
 	f.Add("user:42|bad ip|1792576800", float64(1), "user:42|email_change|1792577100", 1.0, "", 0.0)
-	c := followCheck(f)
+	c := aloneCheck(f, config.FollowupAlone{Marks: []string{config.MarkNewSource, config.MarkAfterFailures}, MinFailures: 1, Severity: "medium"})
 	al := noAllowlist(f)
 	f.Fuzz(func(t *testing.T, login string, last float64, op string, n float64, fail string, fn float64) {
 		st, err := store.Open(t.TempDir())
@@ -816,7 +816,7 @@ func FuzzLoginFollowup(f *testing.F) {
 			t.Fatal(err)
 		}
 		for _, o := range obs {
-			user, date, ok := strings.Cut(o.Key, "|")
+			user, date, ok := strings.Cut(strings.TrimSuffix(o.Key, "|alone"), "|")
 			if !ok || !validUserKey(user) || date != "2026-10-21" || o.Severity != Medium && o.Severity != High {
 				t.Fatalf("観測の形: %+v", o)
 			}

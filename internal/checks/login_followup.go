@@ -242,6 +242,18 @@ type followJudged struct {
 	complete bool
 	// unrecorded は、dormant を「前の活動の記録が無い」だけで付けた (登録の日を残し始めてから日が浅く、新しい人かもしれない)
 	unrecorded bool
+	// alone は、全部そろった印の組 (login_followup.alone の行)。undecided は、残りの印が分からないために決まらない組。操作との組の判定には使わない (ADR 0171)
+	alone     []config.FollowupAlone
+	undecided []string
+	acted     bool // 後の窓に操作があった (重大度に届かない物も)
+}
+
+// followAlone は、ある利用者・ある日の、印だけの指摘 (ADR 0171)。
+type followAlone struct {
+	j      *followJudged // いちばん重い組に当たった、最初のログイン
+	sev    Severity
+	groups map[string]bool // その日に当たった組の全部
+	logins int
 }
 
 // EvaluateLearning は判定と注記と、表の変わった行を返す (engine が、下限で観測を捨てる回でも書く)。
@@ -294,19 +306,29 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 	best := map[string]*followJudged{}
 	count := map[string]int{}
 	late := map[string]int{}
+	alone, undecided := map[string]*followAlone{}, map[string]int{}
 	for _, l := range d.logins {
 		if l.date < first || l.date > last {
 			continue
 		}
 		t := tables[l.source]
 		j := c.judge(l, d, t, al)
-		flagged := j.sev != "" && !al.SourceIPAllowed(l.ip)
+		allowed := al.SourceIPAllowed(l.ip)
+		flagged := j.sev != "" && !allowed
+		if !allowed {
+			c.addAlone(alone, j)
+			if own[l.date] {
+				for _, g := range j.undecided {
+					undecided[g]++
+				}
+			}
+		}
 		shown := j
 		if seen != d {
 			shown = c.judge(l, seen, t, al) // 表を変える前に、同じ印で判定する
 		}
 		if j.complete && j.org != "" {
-			if flagged {
+			if flagged || len(j.alone) > 0 && !allowed {
 				t.hold(l.user, j.org, l.from, after)
 			} else {
 				t.learn(l.user, j.org, "", l.from)
@@ -331,6 +353,9 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 	for _, src := range sortedMapKeys(late) {
 		notes = append(notes, fmt.Sprintf("%s: %s の %s のログイン %d 件は、後の材料をまだ読み終えていない (いつもの送り元の表に入れていない。読み終えないまま日が変われば、入らない)", loginFollowupName, src, first, late[src]))
 	}
+	for _, g := range sortedMapKeys(undecided) {
+		notes = append(notes, fmt.Sprintf("%s: alone の %s は、残りの印が分からず決められないログインが %d 件ある (そろったとは読んでいない)", loginFollowupName, g, undecided[g]))
+	}
 	twin := map[string]Severity{}
 	if c.Twin != nil && c.Twin.Disabled() == "" {
 		other, _, err := c.Twin.EvaluateWithNotes(ctx, q, w, al)
@@ -349,6 +374,14 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		}
 		obs = append(obs, c.observe(key, j, count[key]))
 	}
+	for _, key := range sortedMapKeys(alone) {
+		a := alone[key]
+		// 操作との組か login_waf_risk が、同じかそれより重い指摘を出す時は出さない (先に出ていた物は、開いたまま残る)
+		if b := best[key]; b != nil && b.sev.Rank() >= a.sev.Rank() || twin[key].Rank() >= a.sev.Rank() {
+			continue
+		}
+		obs = append(obs, c.observeAlone(key, a))
+	}
 	var rows []store.UserSource
 	for _, src := range sortedMapKeys(tables) {
 		t := tables[src]
@@ -357,6 +390,53 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		}
 	}
 	return obs, notes, rows, nil
+}
+
+// addAlone は、ログイン j に当たった印の組を、その利用者・その日の指摘にまとめる。
+func (c LoginFollowup) addAlone(alone map[string]*followAlone, j *followJudged) {
+	if len(j.alone) == 0 {
+		return
+	}
+	key := j.l.user + "|" + j.l.date
+	a := alone[key]
+	if a == nil {
+		a = &followAlone{groups: map[string]bool{}}
+		alone[key] = a
+	}
+	a.logins++
+	for _, g := range j.alone {
+		a.groups[g.Name()] = true
+		if s := Severity(g.Severity); s.Rank() > a.sev.Rank() {
+			a.sev, a.j = s, j
+		}
+	}
+}
+
+// matchAlone は、印だけの組を当てる。failures はログインの前の失敗の数 (行ごとの min_failures に使う)。
+func (c LoginFollowup) matchAlone(j *followJudged, failures float64) {
+	for _, g := range c.Config.Alone {
+		missing, unknown := 0, 0
+		for _, m := range g.Marks {
+			on := j.marks[m]
+			if m == config.MarkAfterFailures && g.MinFailures > 0 {
+				on = failures >= float64(g.MinFailures)
+			}
+			switch {
+			case on:
+			case j.unknown[m]:
+				unknown++
+			default:
+				missing++
+			}
+		}
+		switch {
+		case missing > 0:
+		case unknown == 0:
+			j.alone = append(j.alone, g)
+		case unknown < len(g.Marks):
+			j.undecided = append(j.undecided, g.Name())
+		}
+	}
 }
 
 // exceptOps は、例外の操作を除いた物。
@@ -456,9 +536,9 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 		set(config.MarkDormant, none || long(prev), none || ok && prev > 0)
 		j.unrecorded = none && !long(s[1])
 	}
+	n := 0.0 // ログインの前の失敗の数
 	if cfg.Has(config.MarkAfterFailures) {
 		fw := int64(cfg.FailureWindowDuration() / time.Second)
-		n := 0.0
 		for _, f := range d.fails[l.user] {
 			switch {
 			case f.from < at-fw || f.from > at:
@@ -491,6 +571,7 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 		_, anon := c.Ranges.LookupAnonymous(ip)
 		set(config.MarkHosting, cloud || anon || asn != 0 && c.Hosting.Has(asn), true)
 	}
+	c.matchAlone(j, n)
 	// 操作: 窓に確かに入る数 (下限) と、入りうる数 (上限)。
 	// 決定 (ADR 0163 の 3 節): ログインの行は (部品, 利用者, 送り元) でまとまり、最初と最後のログインの秒を持つ。どちらも確かに在ったログインなので、
 	// 窓は [最初, 最初 + follow_window] と [最後, 最後 + follow_window] の 2 つ。どちらかに確かに入る操作を下限に数える。
@@ -566,6 +647,7 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 		j.stage = 3
 		j.sev, _ = followSeverity(heavyMax, heavyMax, Medium)
 	}
+	j.acted = len(j.actions) > 0
 	if j.sev == "" {
 		j.actions = map[string][2]float64{}
 	}
@@ -606,27 +688,26 @@ func sharedLogins(ls []followLogin, at int64) int {
 	return best
 }
 
-func (c LoginFollowup) observe(key string, j *followJudged, logins int) Observation {
-	marks, actions := []string{}, sortedMapKeys(j.actions)
+// markNames は付いた印の名前 (LoginFollowupMarks の順)。
+func (j *followJudged) markNames() []string {
+	marks := []string{}
 	for _, m := range config.LoginFollowupMarks {
 		if j.marks[m] {
 			marks = append(marks, m)
 		}
 	}
-	counts := map[string]any{}
-	for name, v := range j.actions {
-		counts[name] = map[string]any{"min": v[0], "max": v[1]}
-	}
-	data := map[string]any{"user": j.l.user, "date": j.l.date, "ip": j.l.ip, "login_at": time.Unix(j.l.from, 0).UTC().Format(time.RFC3339),
-		"marks": marks, "actions": actions, "counts": counts, "stage": j.stage, "logins": logins,
-		"follow_window": c.Config.FollowWindow, "known_after": c.Config.KnownAfter}
+	return marks
+}
+
+// addLogin は、どちらの指摘にも出すログインの事を data に足し、続ける文を返す。
+func (j *followJudged) addLogin(data map[string]any) string {
 	if j.org != "" {
 		data["source_org"] = j.org
 	}
 	if j.country != "" {
 		data["country"] = j.country
 	}
-	summary := fmt.Sprintf("怪しいログインの後の重い操作: %s (%s から %s。印: %s。操作: %s)", j.l.user, j.l.ip, data["login_at"], strings.Join(marks, ", "), strings.Join(actions, ", "))
+	summary := ""
 	if j.unrecorded {
 		data["dormant_unrecorded"] = true
 		summary += "。dormant は、前の活動の記録が無いために付けた (登録しただけの新しい人かもしれない)"
@@ -644,12 +725,44 @@ func (c LoginFollowup) observe(key string, j *followJudged, logins int) Observat
 		unknown["truncated"] = true
 		summary += "。行の上限で切れた時があり、操作が欠けうる"
 	}
-	if j.upper {
-		unknown["order"] = true
-		summary += "。操作がログインの後かを、行の幅からは決められない (軽く出している)"
-	}
 	if len(unknown) > 0 {
 		data["unknown"] = unknown
+	}
+	return summary
+}
+
+// observeAlone は、操作が無くても知らせる印の組の指摘 (ADR 0171)。Key は操作との組とは別 (後で操作が始まれば、もう 1 件で知らせる)。
+func (c LoginFollowup) observeAlone(key string, a *followAlone) Observation {
+	j, groups := a.j, sortedKeys(a.groups)
+	data := map[string]any{"user": j.l.user, "date": j.l.date, "ip": j.l.ip, "login_at": time.Unix(j.l.from, 0).UTC().Format(time.RFC3339),
+		"marks": j.markNames(), "alone": groups, "actions_seen": j.acted, "logins": a.logins, "follow_window": c.Config.FollowWindow, "known_after": c.Config.KnownAfter}
+	seen := "重い操作はまだ見えていない"
+	if j.acted {
+		seen = "後の操作もある (この指摘の重さには数えていない)"
+	}
+	summary := fmt.Sprintf("怪しいログイン: %s (%s から %s。そろった印の組: %s)。%s", j.l.user, j.l.ip, data["login_at"], strings.Join(groups, ", "), seen) + j.addLogin(data)
+	return Observation{Check: loginFollowupName, Key: key + "|alone", Severity: a.sev, Summary: summary,
+		Fingerprint: fingerprint(a.sev, nil, strings.Join(groups, ",")), Data: data}
+}
+
+func (c LoginFollowup) observe(key string, j *followJudged, logins int) Observation {
+	marks, actions := j.markNames(), sortedMapKeys(j.actions)
+	counts := map[string]any{}
+	for name, v := range j.actions {
+		counts[name] = map[string]any{"min": v[0], "max": v[1]}
+	}
+	data := map[string]any{"user": j.l.user, "date": j.l.date, "ip": j.l.ip, "login_at": time.Unix(j.l.from, 0).UTC().Format(time.RFC3339),
+		"marks": marks, "actions": actions, "counts": counts, "stage": j.stage, "logins": logins,
+		"follow_window": c.Config.FollowWindow, "known_after": c.Config.KnownAfter}
+	summary := fmt.Sprintf("怪しいログインの後の重い操作: %s (%s から %s。印: %s。操作: %s)", j.l.user, j.l.ip, data["login_at"], strings.Join(marks, ", "), strings.Join(actions, ", ")) + j.addLogin(data)
+	if j.upper {
+		unknown, _ := data["unknown"].(map[string]any)
+		if unknown == nil {
+			unknown = map[string]any{}
+			data["unknown"] = unknown
+		}
+		unknown["order"] = true
+		summary += "。操作がログインの後かを、行の幅からは決められない (軽く出している)"
 	}
 	return Observation{Check: loginFollowupName, Key: key, Severity: j.sev, Summary: summary,
 		Fingerprint: fingerprint(j.sev, nil, strings.Join(marks, ","), strings.Join(actions, ",")), Data: data}

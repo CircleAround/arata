@@ -321,6 +321,7 @@ profile daily (window 24h, max_catchup 7d)
   login_followup.failure_window                        既定値   (書いていない。既定は無い)
   login_followup.heavy                                 既定値   []
   login_followup.light                                 既定値   []
+  login_followup.alone                                 既定値   []
   login_followup.max_logins_per_day                    既定値   5000
   login_followup.max_sources_per_user                  既定値   32
   payment_probe.sources                                既定値   []
