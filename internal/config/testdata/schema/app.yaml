@@ -76,7 +76,7 @@ checks:
   waf_block_trend: { top_n: 5, min_count: 10, new_rule_min_count: 1, baseline_days: 14, min_baseline_days: 7 }
   waf_review: { top_paths: 50, rate_path_groups: [/login], trusted_cidrs: [198.51.100.0/24], expected_high_rate_paths: [/checkout/], intended_block_rules: [ExampleGroup/ExampleRule], intended_block_paths: [{ rule: ExampleRule, path: /old/:id, method: GET }], days: 7, min_distinct_ips: 10, finding_distinct_ips: 50, min_count: 10, rate_factor: 10, rate_margin: 3, rate_floor: 100, rate_loose_factor: 10, unused_days: 30, max_proposals: 20, challenge_min_distinct_ips: 10, challenge_solve_ratio: 0.5, challenge_top_rules: 10 }
   access_denied: { error_codes: [AccessDenied], min_distinct_apis: 5, high_distinct_apis: 20, baseline_days: 14, factor: 3, min_count: 50, min_baseline_days: 7 }
-  defense_evasion: { min_log_retention_days: 90, trail_buckets: [example-trail-logs], expected_log_retention: [{ log_group: /example-app/staging/*, principal: "arn:aws:iam::123456789012:role/example-deploy", min_days: 30 }] }
+  defense_evasion: { min_log_retention_days: 90, trail_buckets: [example-trail-logs], expected_log_retention: [{ log_group: /example-app/staging/*, principal: "arn:aws:iam::123456789012:role/example-deploy", min_days: 30 }], waf: { detached: high, weakened: high, changed: low, ip_sets: low } }
   public_exposure: { sensitive_ports: [22, 3389] }
   principal_new_source: { baseline_days: 30, min_baseline_days: 15, min_writes: 5 }
   secret_access: { baseline_days: 14, min_baseline_days: 7, factor: 3, min_distinct: 10, bulk_exempt_within: 2m }

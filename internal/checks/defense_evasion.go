@@ -31,6 +31,8 @@ type DefenseEvasion struct {
 	// LogBaselineDays はログから作る平常帯の日数 (login_bruteforce / probe_paths の baseline_days の大きい方)。
 	// 監査対象のロググループの保持期間がこれより短いと、init で平常帯を作り直せない。
 	LogBaselineDays int
+	// WAFGlobalUnread は、WAF の変更を見る設定なのに us-east-1 を読むソースが無い (config.Config.WAFGlobalUnread)。注記にだけ使う。
+	WAFGlobalUnread bool
 }
 
 func (DefenseEvasion) Name() string         { return "defense_evasion" }
@@ -79,6 +81,24 @@ func concatAPIs(ls ...[]API) []API {
 }
 
 func (c DefenseEvasion) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
+	obs, _, err := c.EvaluateWithNotes(ctx, q, w, al)
+	return obs, err
+}
+
+// EvaluateWithNotes は、操作ごとの判定に、WAF の中身の変更 (ADR 0180) を足す。注記は WAF の変更の物だけ。
+func (c DefenseEvasion) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
+	obs, err := c.evaluateAPIs(ctx, q, w, al)
+	if err != nil {
+		return nil, nil, err
+	}
+	waf, notes, err := c.evaluateWAF(ctx, q, w, al)
+	if err != nil {
+		return nil, nil, err
+	}
+	return sortedObs(obsMap(append(obs, waf...))), notes, nil
+}
+
+func (c DefenseEvasion) evaluateAPIs(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
 	evs, err := windowEvents(ctx, q, w, store.EventFilter{EventSources: apiSources(defenseEvasionAPIs), WriteOnly: true})
 	if err != nil {
 		return nil, err

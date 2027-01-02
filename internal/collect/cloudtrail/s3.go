@@ -78,6 +78,8 @@ type S3Collector struct {
 	loc     TrailLocation
 	api     S3API
 	Notable func(record.TrailEvent) bool
+	// WAFChanges は、変更の要約を付けて残す WAF の操作の名前 (config.DefenseEvasionWAF.EventNames。ADR 0180)。空なら残さない。
+	WAFChanges []string
 	// Delay は配信の余裕 (ingest_delay)。窓の終わりからこの分あとに配信されたファイルまで読む。
 	Delay    time.Duration
 	MaxBytes int64
@@ -106,7 +108,7 @@ type s3Stats struct {
 
 // Collect は窓の分のファイルを読み、LookupEvents の collector と同じレコードを出す。
 func (c *S3Collector) Collect(ctx context.Context, w collect.Window, sink collect.RecordSink) error {
-	agg := newTrailAgg(c.id, c.Notable, w)
+	agg := newTrailAgg(c.id, c.Notable, c.WAFChanges, w)
 	var firstErr error
 	for _, region := range c.loc.Regions {
 		if err := c.collectRegion(ctx, region, w, sink, agg); err != nil {

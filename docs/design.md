@@ -2295,11 +2295,14 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | logs: DeleteLogStream | 監査対象のロググループだけ (アプリのストリームの整理はノイズ) | critical |
 | ec2: DeleteFlowLogs / config: Stop・DeleteConfigurationRecorder・DeleteDeliveryChannel / securityhub: DisableSecurityHub・BatchDisableStandards / wafv2: DeleteLoggingConfiguration | 常に | high |
 | wafv2: PutLoggingConfiguration | LoggingFilter がある (記録を減らせる) | high |
+| wafv2: WebACL・ルールグループ・IP の一覧の変更 | `waf` に書いた種類だけ (ADR 0180。Key は `wafv2:<種類>\|<主体>\|<対象>\|<日>`) | 設定の値 |
 | s3: DeleteBucketPolicy / PutBucketLifecycle | 証跡の宛先バケット (設定の `trail_buckets` と保存済みの CreateTrail / UpdateTrail の宛先) だけ | high |
 
 - 決定: CloudTrail には前の値が残らないので、「弱めた」かは要求の内容だけで判断し、判断できない変更は報告しない (状態は weekly の posture が見る)。保持期間は前の値の代わりに下限と比べる
 - 決定 (#423): wafv2 の記録の鍵は小文字始まり (`loggingConfiguration`・`resourceArn`)。API の文書の綴り (大文字始まり) でも読む。前の版は大文字だけを読み、フィルタの設定を見つけられなかった。
   保存済みの行は読み直さない (同じ記録は最初に集めた行を残す)。直した後に初めて集めた記録から効く。鍵の突き合わせは `docs/cloudtrail-event-names.md`
+- 決定 (ADR 0180): WAF の中身の変更は `checks.defense_evasion.waf` に書いた種類 (`detached`・`weakened`・`changed`・`ip_sets`) だけを見る。既定は無く、変更の要約 (`data.waf_change`) を events に残すのも書いた監査だけ。
+  前の変更は lockToken のハッシュでたどり、ルールの要約の差で弱めたかを決める。比べられなければ `changed` (書いていなければ注記に件数)。1 日 1 件で、その日の分は窓に依らず全部を数える
 - 決定: 監査対象のロググループは cloudwatch-logs のソースの log_group から自動で作る (`Config.AuditLogGroups`。checks: のパラメータにしない。Registry に `SetAuditLogGroups` で渡す)
 - 決定: allowlist で `tags: [deploy]` の承認済み主体なら 1 段下げる (critical → high、high → medium)。info にはしない。Data に `known_deploy_principal`
 - 決定 (ADR 0026 の追記): 想定済みの短い保持期間は `checks.defense_evasion.expected_log_retention` (`[{ log_group, principal, min_days }]`。既定は空) に書く。3 つとも必須で、全部合う PutRetentionPolicy だけを

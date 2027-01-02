@@ -320,6 +320,7 @@ func (d *Deps) fill(cfg *config.Config) {
 	if d.Registry == nil {
 		d.Registry = checks.NewRegistryFor(cfg.Checks)
 		d.Registry.SetAuditLogGroups(cfg.AuditLogGroups())
+		d.Registry.SetWAFGlobalUnread(cfg.WAFGlobalUnread())
 		d.Registry.SetUnusedRegionSources(cfg.UnusedRegionSources())
 		d.Registry.SetPathIDSources(cfg.PathIDSources())
 		d.Registry.SetHourlyWAFSources(cfg.HourlyWAFSources())
@@ -1022,6 +1023,7 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 		c := cloudtrail.New(src.ID, clients...)
 		// 拒否された呼び出しを events に残すコードは設定に従う (access_denied。ADR 0021)
 		c.Notable = cloudtrail.NotableWith(e.cfg.Checks.AccessDenied.ErrorCodes)
+		c.WAFChanges = e.cfg.Checks.DefenseEvasion.WAF.EventNames()
 		c.Limiter = e.deps.Limiter
 		c.Logger = e.log
 		if e.deps.Sleep != nil {
@@ -1036,6 +1038,7 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 		c := cloudtrail.NewS3(src.ID, cloudtrail.TrailLocation{Bucket: src.Bucket, Prefix: src.Prefix, OrganizationID: src.OrganizationID,
 			AccountID: src.AccountID, Regions: src.Regions}, api)
 		c.Notable = cloudtrail.NotableWith(e.cfg.Checks.AccessDenied.ErrorCodes)
+		c.WAFChanges = e.cfg.Checks.DefenseEvasion.WAF.EventNames()
 		c.Delay = src.IngestDelay
 		c.Logger = e.log
 		return c, nil
@@ -1369,6 +1372,7 @@ func (q excludeSources) Events(ctx context.Context, from, to time.Time, f store.
 func (e *Engine) registry(profileName string) *checks.Registry {
 	r := checks.NewRegistryFor(e.cfg.ChecksFor(profileName))
 	r.SetAuditLogGroups(e.cfg.AuditLogGroups())
+	r.SetWAFGlobalUnread(e.cfg.WAFGlobalUnread())
 	r.SetUnusedRegionSources(e.cfg.UnusedRegionSources())
 	r.SetPathIDSources(e.cfg.PathIDSources())
 	r.SetHourlyWAFSources(e.cfg.HourlyWAFSources())

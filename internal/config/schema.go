@@ -60,7 +60,7 @@ var schemaValues = func() map[string]any {
 		"methodViews": MethodViews, "MaxAbuseRows": MaxAbuseRows, "MaxSimpleRows": MaxSimpleRows, "MaxEndpointDefs": MaxEndpointDefs, "MaxEndpointDefMethods": MaxEndpointDefMethods,
 		"MaxEndpointDefPaths": MaxEndpointDefPaths, "MaxEndpointGroupNames": MaxEndpointGroupNames,
 		"userIDFrom": []string{UserIDFromNone, UserIDFromAppLine, UserIDFromDebugSQL}, "familyKinds": []string{FamilyApp, FamilyBrowser}, "hygieneKinds": hygieneKinds,
-		"ipListReasons": ipListReasonNames, "MinSeverities": MinSeverities, "ProfileRecords": ProfileRecords, "ReloginVia": ReloginVia,
+		"ipListReasons": ipListReasonNames, "WAFChangeSeverities": WAFChangeSeverities, "MinSeverities": MinSeverities, "ProfileRecords": ProfileRecords, "ReloginVia": ReloginVia,
 		"DefaultComputeAPIs": DefaultComputeAPIs, "DefaultDeniedErrorCodes": DefaultDeniedErrorCodes, "DefaultExpectedCompleteRate": DefaultExpectedCompleteRate, "DefaultExpectedMatchRate": DefaultExpectedMatchRate,
 		"DefaultIgnoreEventSources": DefaultIgnoreEventSources, "DefaultProbePathPrefix": DefaultProbePathPrefix, "DefaultProbeStatuses": DefaultProbeStatuses, "DefaultRateLimitedStatuses": DefaultRateLimitedStatuses,
 		"DefaultRatePathGroups": DefaultRatePathGroups, "DefaultRegion": DefaultRegion, "DefaultSensitivePorts": DefaultSensitivePorts, "DefaultSignInFailures": DefaultSignInFailures,

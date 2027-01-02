@@ -102,6 +102,7 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	want.SigninSession.SessionLookback = "3d" // 既定を持たない値は、雛形に案の値を書く (noDefaultParams)
 	// sign-in の口は既定を持たない。雛形が、口の定義と行を書く (ADR 0153)
 	want.LoginBruteforce.Use, want.LoginBruteforce.Paths, want.LoginBruteforce.Methods = []config.UseRow{{Use: config.Names{"login"}}}, TemplateLoginPaths, []string{"POST"}
+	want.DefenseEvasion.WAF = config.DefenseEvasionWAF{Detached: "high", Weakened: "high", Changed: "low", IPSets: "low"} // ADR 0180
 	want.UserInactiveAccess.States = []string{"withdrawn", "suspended", "deleted"}
 	want.UserInactiveAccess.SuspectIPReasons, want.UserInactiveAccess.CloudRanges = []string{"waf_block", "probe", "sign_in_failure"}, true
 	want.UserInactiveAccess.RelayRanges, want.UserMultiSource.RelayRanges = true, true                                // ADR 0104
@@ -239,11 +240,12 @@ checks:
 		"missing_param checks.probe_paths.min_count |10",
 		"missing_param checks.probe_paths.min_baseline_days |7",
 		"missing_param checks.probe_paths.top_ip_min_count |5",
-		"missing_param checks.signin_session.session_lookback |3d",                                        // 既定が無いので節ごと無くても出す (ADR 0092)
-		"missing_param checks.signin_session.near_prefix |false",                                          // 書くまで使わない (ADR 0126)
-		"missing_param checks.unused_region_activity.service_linked_read_prefixes |[List, Describe, Get]", // 書くまで下げない (ADR 0149)
-		"missing_param checks.source_volume_drop.sources |all",                                            // 書くまで skip (ADR 0135 の 1 節)
-		"missing_param checks.source_volume_drop.rise_ratio |5",                                           // 書くまで急増を見ない (ADR 0138)
+		"missing_param checks.defense_evasion.waf |{detached: high, weakened: high, changed: low, ip_sets: low}", // 書くまで見ない (ADR 0180)
+		"missing_param checks.signin_session.session_lookback |3d",                                               // 既定が無いので節ごと無くても出す (ADR 0092)
+		"missing_param checks.signin_session.near_prefix |false",                                                 // 書くまで使わない (ADR 0126)
+		"missing_param checks.unused_region_activity.service_linked_read_prefixes |[List, Describe, Get]",        // 書くまで下げない (ADR 0149)
+		"missing_param checks.source_volume_drop.sources |all",                                                   // 書くまで skip (ADR 0135 の 1 節)
+		"missing_param checks.source_volume_drop.rise_ratio |5",                                                  // 書くまで急増を見ない (ADR 0138)
 		"missing_key audit_account |\"<12 桁のアカウント ID>\" か none",
 		"missing_key ip_list |active: 7d, reasons: waf_block / probe / sign_in_failure",
 		"missing_key retention.user_ip_days |15d",

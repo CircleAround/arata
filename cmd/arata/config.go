@@ -337,6 +337,9 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 			for _, s := range engine.QueryIDNotices(cfg, reg) {
 				row("warn", "check", abs, 0, s) // ADR 0169
 			}
+			if s := engine.WAFChangeNotice(cfg); s != "" {
+				row("warn", "check", abs, 0, s) // ADR 0180
+			}
 			if s := engine.PaymentProbeNotice(cfg); s != "" {
 				row("warn", "check", abs, 0, s) // ADR 0165
 			}

@@ -39,6 +39,7 @@ type IdleCheck struct {
 func configuredRegistry(cfg *config.Config, profile string) *checks.Registry {
 	r := checks.NewRegistryFor(cfg.ChecksFor(profile))
 	r.SetAuditLogGroups(cfg.AuditLogGroups())
+	r.SetWAFGlobalUnread(cfg.WAFGlobalUnread())
 	r.SetUnusedRegionSources(cfg.UnusedRegionSources())
 	r.SetPathIDSources(cfg.PathIDSources())
 	r.SetHourlyWAFSources(cfg.HourlyWAFSources())

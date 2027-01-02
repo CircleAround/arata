@@ -62,7 +62,8 @@ func keyRow(prefix string, allowed []string, sevs ...Severity) TriageRow {
 var triageTable = map[string][]TriageRow{
 	"root_usage": {row(false, noAck, Critical)},
 	// low は想定済みの保持期間 (expected_log_retention。ADR 0026 の追記)。同じ Key のまま、書いた下限より短い保持が来れば high に上がるので ack できる
-	"defense_evasion":      {row(false, noAck, Critical, High, Medium), row(true, withAck, Low)},
+	// WAF の中身の変更 (ADR 0180) の low は上がる余地が無い (重大度は設定の値のまま)
+	"defense_evasion":      {row(false, noAck, Critical, High, Medium), keyRow(wafKeyPrefix, noAck, Low), row(true, withAck, Low)},
 	"ecs_exec":             {row(false, noAck, High), row(true, noAck, Medium, Low)},
 	"unknown_assume_role":  {row(false, apNoAck, High, Info), row(true, apNoAck, Medium)},
 	"oidc_assume_role":     {row(false, noAck, High, Medium), row(true, withAck, Low), row(false, noAck, Info)},

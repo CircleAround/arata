@@ -103,6 +103,7 @@ var paramComments = config.ParamDescs()
 var noDefaultParams = func() map[string]any {
 	m := config.TemplateParams()
 	m["login_bruteforce.endpoints"] = []config.UseRow{{Use: config.Names{TemplateLoginName}}}
+	m["defense_evasion.waf"] = config.TemplateDefenseEvasionWAF() // 節ごと 1 つのパラメータなので、中の template をまとめて書く (ADR 0180)
 	return m
 }()
 
@@ -113,7 +114,7 @@ var RecommendedWAFLabels = config.RecommendedWAFLabels
 var noDefaultOptional = map[string]bool{"signin_session.near_prefix": true, "user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": true, "user_multi_source.high_orgs": true, "user_multi_source.high_hosting": true,
 	"user_inactive_access.strong_ip_reasons": true, "user_inactive_access.anonymous": true,
-	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true, "source_volume_drop.rise_ratio": true, "unused_region_activity.service_linked_read_prefixes": true}
+	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true, "source_volume_drop.rise_ratio": true, "unused_region_activity.service_linked_read_prefixes": true, "defense_evasion.waf": true}
 
 // 雛形が書く sign-in の口 (ADR 0153)。既定ではない: 設定に書いてあるから数える (ADR 0014)。パスは、よくある sign-in の送信先。
 const TemplateLoginName = "login"

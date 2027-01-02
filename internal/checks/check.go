@@ -148,6 +148,14 @@ func (r *Registry) SetAuditLogGroups(groups []string) {
 	}
 }
 
+// SetWAFGlobalUnread は defense_evasion に、WAF の変更を見る設定なのに us-east-1 を読まないこと (config.Config.WAFGlobalUnread) を渡す。
+func (r *Registry) SetWAFGlobalUnread(unread bool) {
+	if c, ok := r.byName["defense_evasion"].(DefenseEvasion); ok {
+		c.WAFGlobalUnread = unread
+		r.byName[c.Name()] = c
+	}
+}
+
 // SetUnusedRegionSources は unused_region_activity に cloudtrail-unused-regions のソースの ID (config.Config.UnusedRegionSources) を渡す。
 func (r *Registry) SetUnusedRegionSources(ids []string) {
 	if c, ok := r.byName["unused_region_activity"].(UnusedRegionActivity); ok {

@@ -86,6 +86,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (時ごとの数) | `FuzzGrownHours` | ストアから読み戻した data の `by_hour` (`waf_rule_shift`・`waf_rule_expect`・`waf_label_spike`・`signup_burst`・`user_watch`・`write_repeat`。ADR 0161) | 今回の観測の時は data に必ず在る。時は 00〜23 の 2 桁、数は 0 以上の有限の数だけ。見出しにストアの文字をそのまま出さない。重大度は変えない |
 | `internal/checks` (waf_review) | `FuzzLabelMatches` | WAF の設定のラベル・ルール名・LabelMatchStatement の鍵 | 前の名前空間を省いた鍵は、マネージドのグループのラベルにも WebACL の外のラベルにも一致しない (ADR 0070) |
 | `internal/checks` (waf_review) | `FuzzIntendedBlockPath` | 設定の `intended_block_paths` の項目と、日の値の key のルール・メソッド・パス (ログ由来。ADR 0084 の追記) | 設定が空なら当たらない。当たるのは完全一致だけ (パスの前後に足す・削ると当たらない、別のルール・別のメソッドに当たらない)。グループの項目は中のルールに当たり、中のルールの項目はほかに当たらない。検証を通ったパスは候補のパスの形 (`NormalizePath` で変わらない) |
+| `internal/checks` (defense_evasion の waf) | `FuzzCompareWAF` | 前と後の WAF の変更の要約 (ストアの値。ADR 0180) | 読めない側があれば「分からない」だけを返し、弱めたとも変えたとも言わない。同じ中身どうしは、弱めたと言わない |
 | `internal/checks` (defense_evasion) | `FuzzExpectedLogRetention` | 設定の `expected_log_retention` の項目と、CloudTrail の記録のロググループ・主体・日数 (ADR 0026 の追記) | 一覧が空なら判定は決まった規則のまま。監査対象のロググループは必ず critical。low になるのは群・主体・日数が全部合うときだけで、ほかの操作は一覧で変わらない。key の重大度は中の最も重い物 (順番によらない) で、日数・理由・印はその重大度の 1 件の物 |
 | | `FuzzQueryLiterals` | 設定の glob・接頭辞・正規表現 | Insights の `/.../` と `"..."` を抜け出さない。Go の regexp でも同じ意味 |
 | | `FuzzParseValues` | Insights の結果の値 | 時刻・日・件数 (有限で負でない)・IP の範囲 |
@@ -154,7 +155,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/pathids` | `FuzzQueryMatchesNormalize` `FuzzTemplateAny` | ログ由来のパス (path_ids。ADR 0071・0087) | Insights の中の組み立て (偽の Insights) と Go の正規化が同じ型・同じ対象 ID になる。型は印・伏せた区間・置いてよい区間だけで、`:id` の数と対象 ID の数が同じ。`:any` の位置の値は型にも対象 ID にも現れない。拡張子は一覧のものだけを最後の区間の末尾から外し、`/` を足さない・消さない |
 | | `FuzzSanitize` | Insights の結果の型 | 置いてよい形 (印・`:x`・32 バイト以下で個人に結び付かない区間) にしかならない。区間の数は `max_segments` まで。`/` で始まらない値は空 |
 | | `FuzzCompile` | 設定の `segments`・`templates`・`formats` | 検証を通れば、組み立てた文の段の数は規則の数だけで決まり (`/.../` と `"..."` を抜け出さない)、Go の正規化と同じ結果になる |
-| `internal/collect/cloudtrail` | `FuzzNormalizeEvent` `FuzzWAFLoggingDetail` `FuzzRoleARNFromSession` `FuzzReadTrailFile` | イベントの本文 (JSON)、ARN、trail の S3 のファイル (gzip の JSON) | 取り出す値の型と上限。WAF のログの設定は鍵の綴り (小文字始まり・大文字始まり) で結果が変わらず、フィルタの中身を残さない。セッション名を主体に残さない。キーのハッシュは決まった記録 (発行の 3 種類と AssumedRole の記録) にだけ付き、キーそのものは残さない (ADR 0076・0081)。ファイルの誤りは中身の誤りだけで、解いた大きさの上限を超えて読まず、管理イベント以外を管理イベントにしない |
+| `internal/collect/cloudtrail` | `FuzzNormalizeEvent` `FuzzWAFLoggingDetail` `FuzzWAFChange` `FuzzRoleARNFromSession` `FuzzReadTrailFile` | イベントの本文 (JSON)、ARN、trail の S3 のファイル (gzip の JSON) | 取り出す値の型と上限。WAF のログの設定は鍵の綴り (小文字始まり・大文字始まり) で結果が変わらず、フィルタの中身を残さない。WAF の変更の要約は、名前と ARN が決まった形だけで、ルールは全部読めたか 1 つも無いか (ADR 0180)。セッション名を主体に残さない。キーのハッシュは決まった記録 (発行の 3 種類と AssumedRole の記録) にだけ付き、キーそのものは残さない (ADR 0076・0081)。ファイルの誤りは中身の誤りだけで、解いた大きさの上限を超えて読まず、管理イベント以外を管理イベントにしない |
 | | `FuzzPublicStatements` | バケットポリシー、CIDR | 公開の判定が見逃す側に倒れない (条件を外す・公開のステートメントを足す・広い CIDR・否定の演算子) |
 | `internal/record` `internal/report` | `FuzzMask` `FuzzFindingMasksIdentity` | 任意の文字列の間に置いたメールアドレス・セッション名 | レポートに元の形で残らない。冪等 |
 | `internal/record` | `FuzzSourceWidePrefix` | 平常帯の送信元 (ストアの集計のキー。元はログの IP) とログの IP (signin_session の `near_prefix`。ADR 0126) | 通すのは `SourcePrefix` の形 (端数の無い /24・/48) だけ。出す帯は /16・/32 で元の範囲を含み、それより広げない。IP として読める値は必ず広い帯にでき、その IP を含む |
