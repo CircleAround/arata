@@ -946,6 +946,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   行の上限で数える行が落ちえた部品には印の行 `!` (値 1) を足す。利用者の番号と IP は残さない。文は変えず、この項目だけでは判定しない (値を貯めるだけ)。読む側は `cwlogs.ReadOKParts` を使う
 - 決定 (登録の全体の急な増え。ADR 0176): `signup_burst.total_surge` を書けば、上の `signup_ok_part` を窓で足して平常と比べる。送り元の散り具合 `signup_ok_spread` (key = `<ips か top>|<HH:MM>|<分>`。
   異なる送り元の数と、いちばん多い送り元の登録の数。0 も書く) を足すが、数だけで IP は残さない。文もクエリの本数も変えない
+- 決定 (登録の国外の割合。ADR 0179): `signup_burst.total_surge.countries` を書けば、増えた窓の登録を `signup_ids` の送り元と時刻で数え、判定の時に `ip_orgs` で国を引いて、国外・国内・分からない数を指摘に添える。新しい日の値もクエリも足さない。線・Key・重大度・証拠は変えない
 - 決定 (カード・支払いの試し。ADR 0165): `payment_probe.sources` に書いたソースの、A の部品の行 (口の軸を足し戻す**前**の行) から、部品ごとの件数の幅を作る。A の文もクエリの本数も変えない。
   `payment_probe_cell` (key = `<flows か repeats か done>|<名前>|<利用者>|<HH:MM>|<分>|<欄>`) に、件数 `n`・窓 1 つに入る最大の下限 `low` と上限 `high`・最初 `first` と最後 `last` (UNIX ミリ秒) を、
   確定 (`done`) は通った数 `ok`・在りうる範囲 `first`〜`last`・必ず 1 つは在る範囲 `from`〜`to` を残す。残すのは、どれかの窓の上限が線を超える人と、その人の確定だけ (1 回に 2000 組まで。超えた数は `payment_probe_dropped`)。

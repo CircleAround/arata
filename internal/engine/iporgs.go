@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/CircleAround/arata/internal/checks"
@@ -36,13 +37,18 @@ func LoadIPOrgs(cfg *config.Config, now time.Time) (*iporgs.Table, error) {
 	return t, nil
 }
 
-// loadOrgs は、プロファイルで組織と国の判定 (user_multi_source) か user_watch を使うときだけ表を読む (25MB あり、ほかに使うチェックは無い)。1 つの Engine で 1 度だけ。
+// loadOrgs は、プロファイルで組織と国の判定 (user_multi_source) ・user_watch・login_followup・signup_burst.total_surge.countries を使うときだけ表を読む (25MB ある)。1 つの Engine で 1 度だけ。
 func (e *Engine) loadOrgs(profileName string) (*iporgs.Table, bool) {
 	c := e.cfg.ChecksFor(profileName)
-	if (!c.UserMultiSource.OriginEnabled() || len(c.UserMultiSource.Sources) == 0) && !c.UserWatch.Enabled() && !c.LoginFollowup.Enabled() {
+	if (!c.UserMultiSource.OriginEnabled() || len(c.UserMultiSource.Sources) == 0) && !c.UserWatch.Enabled() && !c.LoginFollowup.Enabled() && !surgeCountries(c) {
 		return nil, false
 	}
 	return e.orgsTable()
+}
+
+// surgeCountries は、登録の全体の増えに国外の割合を添えるか (ADR 0179)。
+func surgeCountries(c config.Checks) bool {
+	return c.SignupBurst.TotalSurge != nil && len(c.SignupBurst.TotalSurge.Countries) > 0
 }
 
 // orgsTable は組織と国の表を 1 度だけ読む (書いていなければ nil)。
@@ -54,7 +60,7 @@ func (e *Engine) orgsTable() (*iporgs.Table, bool) {
 		t, err := LoadIPOrgs(e.cfg, e.deps.Now())
 		if err != nil {
 			e.orgsUnreadable = true
-			e.log.Warn("cannot read ip_orgs; user_multi_source keeps its previous severity (high is not narrowed by company and country), and user_watch cannot tell foreign sources", "code", CodeIPOrgsUnreadable, "path", e.cfg.IPOrgs, "error", err.Error())
+			e.log.Warn("cannot read ip_orgs; user_multi_source keeps its previous severity (high is not narrowed by company and country), and user_watch and signup_burst.total_surge cannot tell foreign sources", "code", CodeIPOrgsUnreadable, "path", e.cfg.IPOrgs, "error", err.Error())
 			return
 		}
 		e.orgs = t
@@ -134,10 +140,17 @@ func (d *doctor) ipOrgs() {
 	}
 	age := checks.OriginAgeDays(t.Month(), d.now)
 	month := "DB-IP Lite " + t.Month().Format("2006-01")
-	if !used && d.cfg.Checks.UserWatch.Enabled() {
-		// user_watch だけが使う表に期限は無い (古くても国を引く。判定を緩める向きの使い方ではない)
+	var readers []string
+	if d.cfg.Checks.UserWatch.Enabled() {
+		readers = append(readers, "user_watch")
+	}
+	if surgeCountries(d.cfg.Checks) {
+		readers = append(readers, "signup_burst")
+	}
+	if !used && len(readers) > 0 {
+		// 国だけを引く使い方に期限は無い (古くても国を引く。判定を緩める向きの使い方ではない)
 		if age > checks.OriginWarnDays {
-			row(DoctorWarn, "", fmt.Sprintf("%s は %d 日たっている。user_watch が送り元の国を誤りうる。新しい版を取り込む (arata help ai ip_orgs)", month, age))
+			row(DoctorWarn, "", fmt.Sprintf("%s は %d 日たっている。%s が送り元の国を誤りうる。新しい版を取り込む (arata help ai ip_orgs)", month, age, strings.Join(readers, "・")))
 		} else {
 			row(DoctorOK, "", month)
 		}

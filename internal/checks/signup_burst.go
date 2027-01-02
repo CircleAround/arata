@@ -11,6 +11,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/iporgs"
 	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
@@ -37,6 +38,8 @@ type SignupBurst struct {
 	WAF config.SignupWAF
 	// Dest は dest_fanout の設定 (同じ日の同じ送り元の宛先の数を related で指す。ADR 0117 の 8 節)。sources が空なら見ない。
 	Dest config.DestFanout
+	// Orgs は国の表 (Registry.SetOrgs。total_surge.countries の材料。ADR 0179)。nil なら国外の割合は分からない。
+	Orgs *iporgs.Table
 }
 
 const signupBurstName = "signup_burst"
@@ -216,6 +219,7 @@ func (c SignupBurst) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 	if err != nil {
 		return nil, nil, err
 	}
+	notes = append(notes, c.originNotes(w)...)
 	totalKeys := map[string][]string{}
 	for _, f := range totals {
 		totalKeys[f.date] = append(totalKeys[f.date], f.key())

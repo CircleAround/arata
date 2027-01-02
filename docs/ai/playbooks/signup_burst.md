@@ -49,6 +49,8 @@
   - data: `source`・`date`・`window_start`・`count`・`baseline`・`threshold`・`hours` (超えた窓の始まりの時)・`by_hour` (時ごとに、最初に超えた窓。同じ時のもっと多い窓は出さない)・`via` (方法ごとの `count` と `baseline`。`-` は方法の無い登録)・
     `decided_by` (`factor` は倍率、`min_count` は平常が小さく下限だけで決まった)・`truncated` (行の上限で切れた。数は少なくともこれだけ)・`related_findings` (同じ日の、このチェックのほかの指摘の Key。最大 10)
   - `sources_min`・`sources_max`: 異なる送り元の数は、少なくとも・多くてもこれだけ (窓が読む単位をまたぐと、正確な数は分からない)。`top_source_min`: いちばん多い送り元の登録は、少なくともこれだけ。IP は残していない
+  - `origin` (`countries` を書いた時だけ。ADR 0179): 国外 (`foreign`)・国内 (`domestic`)・分からない (`unknown`) 登録の数と、国の分かった中の国外の割合 (`foreign_share`)。知らせるかどうかには使わない。
+    出せない時は `origin_unknown` に理由 (`no_signup_ids`・`day_truncated`・`no_records`・`no_ip_orgs`・`no_country`)。回線の国なので、VPN や踏み台では本当の場所と違う
   - 同じ大きさの増えが毎日続くと、8 日目から平常になって鳴らない。片付けても原因が続いていないかを確かめる
 
 ## まず確かめること
@@ -66,7 +68,7 @@
    同じ日の束・ACFP のラベルの急増 (waf_label_spike) と並ぶかを見る
 
 7. 全体の急な増え (`total=…`) なら、**まず、その時刻に告知・広告・メールの配信・紹介の記事が無かったか**を運用者に確かめる。無ければ、`via` で増えた方法、`sources_max` と `count` の近さ (1 件ずつ送り元を変えている)、
-   `related_findings` を見て、その時間に作られたアカウントの共通の形をアプリの管理者に確かめてもらう
+   `origin` の国外の割合がふだんと違わないか (`unknown` が多ければ頼らない)、`related_findings` を見て、その時間に作られたアカウントの共通の形をアプリの管理者に確かめてもらう
 
 ## 判断の分かれ目
 

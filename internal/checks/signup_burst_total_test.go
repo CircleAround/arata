@@ -326,10 +326,10 @@ func TestSignupTotalSurgeRelated(t *testing.T) {
 }
 
 // 守る規則: 乱数の日の値 (壊れた key も混ぜる) で、全体の増えの指摘は、Key が `total=<ソース>|<日>`、どの時も数が下限以上で平常の倍率を超え、
-// 送り元の「少なくとも」は「多くても」以下。部品が後から増えても、前に超えた時は消えない。
+// 送り元の「少なくとも」は「多くても」以下。国外の数は、数か理由のどちらか 1 つで、足せば窓の数以上、割合は 0〜1。部品が後から増えても、前に超えた時は消えない。
 func checkTotalRules(t *testing.T, seed int64, key string, value float64, window uint8) {
 	r := rand.New(rand.NewSource(seed))
-	c := totalCheck(fmt.Sprintf("%dh", 1+window%5))
+	c := surgeOriginCheck(t, fmt.Sprintf("%dh", 1+window%5))
 	m := newTotalMem()
 	for d := -7; d < 21; d++ {
 		for h := 0; h < 24; h++ {
@@ -338,13 +338,14 @@ func checkTotalRules(t *testing.T, seed int64, key string, value float64, window
 			}
 		}
 	}
-	for _, name := range []string{cwlogs.MetricSignupOKPart, cwlogs.MetricSignupOKSpread} {
+	for _, name := range []string{cwlogs.MetricSignupOKPart, cwlogs.MetricSignupOKSpread, cwlogs.MetricSignupIDs, cwlogs.MetricSignupIDsDropped} {
 		m.put(name, "2026-10-21", key, value)
 	}
 	before := map[string]bool{}
 	for h := 0; h < 12; h++ {
 		n := float64(r.Intn(60))
 		m.part(21, h, 0, 60, n, "form", int(n))
+		m.ids(signupAt(21, h, r.Intn(60)), r.Intn(int(n)+1), []string{"192.0.2.9", "198.51.100.9", "10.64.0.9"}[r.Intn(3)])
 		if n > 0 {
 			m.spread(21, h, 0, 60, 1+float64(r.Intn(int(n))), 1)
 		}
@@ -357,6 +358,12 @@ func checkTotalRules(t *testing.T, seed int64, key string, value float64, window
 			for hh, x := range o.Data["by_hour"].(map[string]totalHour) {
 				if !validHour(hh) || !validTotalHour(x) || x.Count < 30 || !(x.Count > x.Baseline*3) || x.SourcesMin > x.SourcesMax || x.Days < 7 || x.Weeks == 1 {
 					t.Fatalf("%s %s: %+v", k, hh, x)
+				}
+				if (x.Origin == nil) == (x.OriginUnknown == "") {
+					t.Fatalf("%s %s: 国外の数と理由のどちらか 1 つ: %+v", k, hh, x)
+				}
+				if g := x.Origin; g != nil && !(g.Foreign >= 0 && g.Domestic >= 0 && g.Unknown >= 0 && g.Foreign+g.Domestic > 0 && g.Foreign+g.Domestic+g.Unknown >= x.Count && g.Share >= 0 && g.Share <= 1) {
+					t.Fatalf("%s %s: %+v", k, hh, g)
 				}
 				now[k+hh] = true
 			}
@@ -382,6 +389,7 @@ func FuzzSignupTotalRules(f *testing.F) {
 	f.Add(int64(1), "", 0.0, uint8(0))
 	f.Add(int64(2), "x|y|03:00|60", 1e300, uint8(1))
 	f.Add(int64(3), "ips|03:00|60", math.Inf(1), uint8(2))
+	f.Add(int64(5), "user:42|192.0.2.9", 1792548000.0, uint8(0))
 	f.Add(int64(4), "*|03:00|15", -5.0, uint8(3))
 	f.Fuzz(func(t *testing.T, seed int64, key string, value float64, window uint8) {
 		checkTotalRules(t, seed, key, value, window)
