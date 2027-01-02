@@ -64,6 +64,7 @@ watch:
 ```
 
 - 置く前に `arata watchlist check <ファイル> -c arata.yaml --against <今のファイル>` を通す。誤りの行と、消える行・変わる行が `id` で出る
+- **すぐ知りたい型は `severity: high` にする。** プロファイルに `min_severity: high` があると、`medium`・`low` の見張りは、その回では報告の `deferred_items` に載るだけで、知らせは下限の無い次の回 (ふつうは日次) になる。日次のプロファイルの `checks` にも `watchlist` と `watchlist_unreadable` を入れる。入れないと、どこからも知らせが出ない
 - 対象は 1 つの利用者 (`<種類>:<ID>`) か 1 つの IP。範囲は書けない。`ref` は記録の番号だけ (名前や経緯を書かない)。例外 (`except`) はまだ使えない (書いた行は誤りになる)
 - 送り元 (`ip:`) の行は、`write_repeat` か `long_activity` の `subjects` に `ip` が在れば、番号の無い書き込みも見る。無ければログイン中の要求だけ (`unseen` に `no_anonymous`)
 - ログを読む量は増えない (クエリの文も本数も同じ)。一覧は利用者の番号を含むので、公開の場所や設定のリポジトリに置かない

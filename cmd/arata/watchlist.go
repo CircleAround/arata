@@ -71,8 +71,8 @@ func newWatchlistCheckCmd(d *Deps, g *globalFlags) *subcmd.Command {
 		Short: "見張りの一覧の形をオフラインで検査する (AWS にもストアにも繋がない。誤りがあれば終了コード 2)",
 		Long: `手元の見張りの一覧 (watchlist.yaml。ADR 0166) を、run と同じ規則で読む。AWS にもストアにも繋がず、どこにも置かない。
 
-設定 (-c、ARATA_CONFIG、./arata.yaml) が在れば、any_of に書いた口の名前と、材料を出すソースが在るかまで確かめる。無ければ形だけを確かめ、
-確かめていない語を並べる。
+設定 (-c、ARATA_CONFIG、./arata.yaml) が在れば、any_of に書いた口の名前と、材料を出すソースが在るかまで確かめる。どれも無ければ形だけを確かめ、
+確かめていない語を並べる。指した設定が無い・設定が壊れている時は誤り (終了コード 2)。
 
 --against <今のファイル> を付けると、足した・外した・変わった行の数と id を出す。意図しない行の消えを、置く前に見るため。
 期限の前の見張りが消える時は、別の行に分けて出す。違いがあっても終了コードは変わらない。
@@ -86,9 +86,11 @@ func newWatchlistCheckCmd(d *Deps, g *globalFlags) *subcmd.Command {
 			}
 			var cfg *config.Config
 			vocab := watchlist.Vocabulary{Operations: config.AfterResetKinds, Marks: config.LoginFollowupMarks, Open: true}
-			if path, err := configPath(d, g); err == nil {
-				if cfg, err = config.Load(path); err != nil {
-					return configErr(d, err)
+			// 設定の無い手元でも形は確かめられる。指した設定が無い・壊れている時は誤り (黙って形だけにしない)
+			if !noConfig(d, g) {
+				var err error
+				if cfg, err = loadConfig(d, g); err != nil {
+					return err
 				}
 				vocab = cfg.WatchVocabulary()
 			}

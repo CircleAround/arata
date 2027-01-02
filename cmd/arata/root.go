@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -140,6 +141,15 @@ func configPath(d *Deps, g *globalFlags) (string, error) {
 		return defaultConfigFile, nil
 	}
 	return "", configErr(d, fmt.Errorf("config file not found: tried -c/--config (not given), $%s (not set), ./%s (not found)", envConfig, defaultConfigFile))
+}
+
+// noConfig は、設定を指していず (-c も ARATA_CONFIG も無い)、./arata.yaml も無いか。在るか分からない時 (権限など) は false にし、読む側で誤りにする。
+func noConfig(d *Deps, g *globalFlags) bool {
+	if g.config != "" || d.Getenv(envConfig) != "" {
+		return false
+	}
+	_, err := os.Stat(defaultConfigFile)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // loadConfig は設定を読む。設定エラーは CONFIG_INVALID (exit 2)。

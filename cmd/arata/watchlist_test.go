@@ -109,3 +109,31 @@ func TestWatchlistCheckProblems(t *testing.T) {
 		t.Errorf("無いファイル: exit %d", code)
 	}
 }
+
+// 設定を指していず、./arata.yaml も無い時だけ、静かに形だけを確かめる。指した設定が無い・在るのに壊れている時は誤り (黙って形だけにしない)。
+func TestWatchlistCheckWithoutConfig(t *testing.T) {
+	c := newCLI(t)
+	c.offline()
+	t.Chdir(t.TempDir())
+	file, none, broken := c.file("w.yaml", watchNow), filepath.Join(t.TempDir(), "none.yaml"), c.file("broken.yaml", "version: [\n")
+	if code := c.run("watchlist", "check", file); code != 0 || c.stderr.Len() != 0 || !strings.Contains(c.stdout.String(), "形だけ") {
+		t.Errorf("設定なし: exit %d\n%s%s", code, c.stdout, c.stderr)
+	}
+	bad := func(name string, args ...string) {
+		t.Helper()
+		if code := c.run(append([]string{"watchlist", "check", file}, args...)...); code != 2 || !strings.Contains(c.stderr.String(), "CONFIG_INVALID") || strings.Contains(c.stdout.String(), "形だけ") {
+			t.Errorf("%s: exit %d\n%s%s", name, code, c.stdout, c.stderr)
+		}
+	}
+	bad("-c の先が無い", "-c", none)
+	bad("-c の先が壊れている", "-c", broken)
+	for _, p := range []string{none, broken} {
+		c.env["ARATA_CONFIG"] = p
+		bad("ARATA_CONFIG=" + filepath.Base(p))
+	}
+	delete(c.env, "ARATA_CONFIG")
+	if err := os.WriteFile("arata.yaml", []byte("version: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bad("./arata.yaml が壊れている")
+}
