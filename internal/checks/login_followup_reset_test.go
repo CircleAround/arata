@@ -159,7 +159,7 @@ func TestLoginFollowupResetTwin(t *testing.T) {
 // reset を書いても、ログインの側の観測は 1 つも変わらない。材料が増えても、再設定の指摘は (ログインの指摘に代わる時のほかは) 消えず、軽くならない。
 func TestLoginFollowupResetRules(t *testing.T) {
 	with, without := resetCheck(t), followCheck(t)
-	for n := int64(1); n <= 30; n++ {
+	for n := int64(1); n <= 60; n++ {
 		r := rand.New(rand.NewSource(n))
 		ips := []string{homeIP, newIP, foreignIP, newHostingIP}
 		ip := ips[r.Intn(4)]

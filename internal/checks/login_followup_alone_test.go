@@ -155,7 +155,7 @@ func TestLoginFollowupAloneRules(t *testing.T) {
 		{Marks: []string{config.MarkLeaked, config.MarkAfterFailures}, MinFailures: 1, Severity: "high"},
 		{Marks: []string{config.MarkNewSource, config.MarkSharedLogin}, Severity: "medium"}}
 	with, without := aloneCheck(t, rows...), aloneCheck(t)
-	for n := int64(1); n <= 40; n++ {
+	for n := int64(1); n <= 60; n++ {
 		r := rand.New(rand.NewSource(n))
 		ip := []string{homeIP, newIP, foreignIP, homeHostingIP}[r.Intn(4)]
 		prev := []seed{fprev(1), fprev(45), fprev(0), fprev(-1)}[r.Intn(4)]
