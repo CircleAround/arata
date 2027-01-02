@@ -46,6 +46,31 @@ func TestWAFHours(t *testing.T) {
 	}
 }
 
+// waf_blocks を 1 時間の部品で読んだソースは、読み終えた印で見る。
+func TestWAFHoursBlocks(t *testing.T) {
+	m := metricSeed{newStore(t), t}
+	m.readMinutes("a", cwlogs.MinutesWAFBlocks, "03", 60)
+	m.readMinutes("a", cwlogs.MinutesWAFBlocks, "04", 60)
+	m.hoursRead("b", shiftDay, 3, 3)
+	m.read("b", 21, 21, "04") // waf_lines の印は使わない
+	w, err := loadWAFHours(t.Context(), m.st, cwlogs.MinutesWAFBlocks, shiftDay, shiftDay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, q := w.of(shiftDay, "03", []string{"a", "b"}), w.of(shiftDay, "04", []string{"a", "b"}); p != (hourPart{}) || q != partOf(0) {
+		t.Errorf("%+v %+v", p, q)
+	}
+}
+
+// ストアの途中の印が範囲の外なら、その data は信用せず、今回の観測で置き換える。
+func TestPartialCollateralBadMinutes(t *testing.T) {
+	for _, raw := range []hourPart{{true, 75}, {true, -1}, {false, 15}} {
+		if _, ok := collHours(map[string]collHour{"03": {Count: 1, hourPart: raw}}); ok {
+			t.Errorf("%+v を受けた", raw)
+		}
+	}
+}
+
 // 増えは途中でも鳴らし、減りは 1 時間を読み終えるまで鳴らさない。
 func TestPartialRuleShift(t *testing.T) {
 	for _, minutes := range []float64{0, 15, 60} {
