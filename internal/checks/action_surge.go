@@ -29,6 +29,8 @@ import (
 //   - hourly はいつも前の日も評価する (ADR 0147)
 type ActionSurge struct {
 	Config config.ActionSurge
+	// Followup は、数えた人を怪しいログインの有無で分けるのに使う login_followup (Registry.SetSurgeFollowup。ADR 0173)。
+	Followup LoginFollowup
 }
 
 const (
@@ -175,7 +177,7 @@ func (d *surgeData) cutReached(k surgeKey, day string, line func(day string) int
 }
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記を添えて返す (Noter)。
-func (c ActionSurge) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
+func (c ActionSurge) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
 	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || c.Disabled() != "" {
 		return nil, nil, nil
@@ -232,6 +234,12 @@ func (c ActionSurge) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 				}
 				if hit != nil {
 					o := c.observe(k, row, day, hit, band(day), len(in.exempt[dk]), cut)
+					marks, err := c.marksOf(ctx, q, al, src, hit, in, k, row.Window)
+					if err != nil {
+						return nil, nil, err
+					}
+					marks.put(o.Data)
+					o.Summary += marks.line()
 					out[o.Key] = o
 				}
 				if !own[day] {

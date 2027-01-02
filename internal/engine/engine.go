@@ -1127,6 +1127,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 	}
 	reg := e.registry(profileName)
 	reg.SetWatchlist(watch)
+	reg.SetSurgeFollowup()
 	// login_waf_risk が試しの検査 (ADR 0168) なら、二重にならない (知らせないので、login_followup が出す)
 	reg.SetFollowupTwin(slices.Contains(prof.ExpandChecks(reg.Defaults()), "login_waf_risk") && !slices.Contains(prof.Trial, "login_waf_risk"))
 	reg.SetFollowupResetTwin(slices.Contains(prof.ExpandChecks(reg.Defaults()), "user_inactive_access") && !slices.Contains(prof.Trial, "user_inactive_access"))
