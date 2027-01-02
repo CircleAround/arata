@@ -246,3 +246,12 @@ write_repeat_ip_hours_read
 write_repeat_ip_dropped
 long_activity_ip_hours_read
 long_activity_ip_dropped
+# login_followup (ADR 0163): 数と読んだ部品。利用者だけ (前の活動の日) は IP を持たない
+followup_logins_dropped
+followup_prev
+followup_hours
+followup_parts
+followup_truncated
+followup_waf_dropped
+followup_waf_parts
+followup_waf_cut

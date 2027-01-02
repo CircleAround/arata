@@ -92,7 +92,8 @@ func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
 // signupWAFQueryText は signup_waf の文 (長さは確かめない)。login_waf_risk を書いたときは、その列も足す (ADR 0140。loginwaf.go)。
 func signupWAFQueryText(p Profile, c config.Checks) string {
 	paths := c.SignupWAF.CreationPaths
-	login := loginWAFQueryParts(c.LoginWAFRisk)
+	device := followupDevice(c)
+	login := loginWAFQueryParts(c.LoginWAFRisk, device)
 	// user_watch.waf_actions の列は login_waf_risk の後ろに足す (書かなければ何も足さない。ADR 0146。userwatchwaf.go)
 	watch := watchWAFQueryParts(c.UserWatch, len(login.parse) > 0)
 	login.parse = append(login.parse, watch.parse...)
@@ -136,8 +137,27 @@ func signupWAFQueryText(p Profile, c config.Checks) string {
 		flags = append(flags, `strcontains(@message, '"name":"`+l+`"') as `+signupWAFField(col))
 		sums = append(sums, "sum("+signupWAFField(col)+") as "+col)
 	}
+	if device {
+		// 今までも残していた行を先に残す (行の上限で落ちるのを、足したログインの行だけにする。loginfollowup.go)
+		captures := []string{"sw_create"}
+		if trap {
+			captures = append(captures, "sw_trap")
+		}
+		for _, cond := range login.filter {
+			if name, ok := strings.CutPrefix(cond, "ispresent("); ok && strings.HasSuffix(name, ")") && name != "sw_login)" {
+				captures = append(captures, strings.TrimSuffix(name, ")"))
+			}
+		}
+		parse, old := followupWAFOld(c.LoginWAFRisk.Labels, captures)
+		b.WriteString("\n" + parse)
+		flags = append(flags, old+" as "+followupOld)
+		sums = append(sums, "count("+followupOld+") as "+followupOldCount)
+	}
 	b.WriteString("\n| fields " + strings.Join(flags, ", "))
 	b.WriteString("\n| stats " + strings.Join(sums, ", ") + " by " + strings.Join(group, ", "))
+	if device {
+		b.WriteString("\n| sort " + followupOldCount + " desc")
+	}
 	b.WriteString("\n| limit " + fmt.Sprint(MaxRows))
 	return b.String()
 }
@@ -174,9 +194,22 @@ func (c *Collector) collectSignupWAF(ctx context.Context, w collect.Window, sink
 }
 
 func annotateSignupWAF(_ context.Context, _ time.Time, rows []map[string]string, truncated bool) error {
-	if truncated {
-		for _, r := range rows {
-			r[wafSignupTrunc] = "1"
+	if !truncated {
+		return nil
+	}
+	// 端末の形を読む設定 (login_followup の new_device) の行は、今までも残していた行を先に並べてある。足したログインの行 (so が 0) が 1 つでも
+	// 残っていれば、今までの行は全部残っている。落ちたのは足した行だけなので、今までの読み手には「切れた」と伝えない (ADR 0163 の 2 節)
+	name := wafSignupTrunc
+	for _, r := range rows {
+		if v, ok := r[followupOldCount]; ok && !(num(v) >= 1) {
+			name = wafLoginCut
+			break
+		}
+	}
+	for _, r := range rows {
+		r[name] = "1"
+		if _, ok := r[followupOldCount]; ok && name == wafSignupTrunc {
+			r[wafLoginCut] = "1" // 今までの行も落ちた時は、足した行は全部落ちている
 		}
 	}
 	return nil
@@ -342,6 +375,10 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 		logins, wafWrites, pathUsers = loginWAFDays(rows, riskLabelColumns(l.Labels))
 	}
 	watch := watchWAFDays(rows, c.checks.UserWatch)
+	var devices map[string]map[string]float64
+	if followupDevice(c.checks) {
+		devices = followupWAFDays(rows)
+	}
 	emit := func(day, name, key string, v float64) error {
 		return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindWAFSignup, Metric: name, Key: key, Value: v})
 	}
@@ -383,6 +420,9 @@ func (c *Collector) emitSignupWAF(ctx context.Context, from, to time.Time, sink 
 			return err
 		}
 		if err := c.emitWatchWAF(ctx, d, watch[day], emit); err != nil {
+			return err
+		}
+		if err := c.emitFollowupWAF(ctx, d, devices[day], emit); err != nil {
 			return err
 		}
 		if err := c.emitSignupWAFTrap(ctx, day, trap[day], sink); err != nil {
