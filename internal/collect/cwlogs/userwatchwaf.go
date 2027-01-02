@@ -114,6 +114,7 @@ func (c *Collector) emitWatchWAF(ctx context.Context, day time.Time, counts map[
 		return err
 	}
 	hours := map[int]bool{} // 読んだ時 → 切れたか
+	minutes := hourMinutes{}
 	for _, p := range spans {
 		h := p.Start.UTC()
 		if h.Before(day) || !h.Before(day.AddDate(0, 0, 1)) {
@@ -124,8 +125,12 @@ func (c *Collector) emitWatchWAF(ctx context.Context, day time.Time, counts map[
 			cut = cut || r[wafSignupTrunc] == "1"
 		}
 		hours[h.Hour()] = cut
+		minutes.add(p)
 	}
 	d := day.Format(record.DateLayout)
+	if err := minutes.emitDay(day, MinutesWatchWAF, func(name, key string, v float64) error { return emit(d, name, key, v) }); err != nil {
+		return err
+	}
 	for h := 0; h < 24; h++ {
 		cut, read := hours[h]
 		if !read {

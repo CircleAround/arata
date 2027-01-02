@@ -45,12 +45,14 @@ type watchAction struct {
 	SharedSource string  `json:"shared_source"`
 	OtherUsers   float64 `json:"other_users"`
 	LowerBound   bool    `json:"lower_bound,omitempty"` // A か signup_waf が行の上限で切れた時 (数は下限)
+	hourPart
 }
 
 // watchTotal は種類 1 つの、時 1 つの全体の数。
 type watchTotal struct {
 	Count      float64 `json:"count"`
 	LowerBound bool    `json:"lower_bound,omitempty"` // signup_waf が行の上限で切れた時
+	hourPart
 }
 
 type watchHourKey struct{ date, hour string }
@@ -60,6 +62,7 @@ type watchWAFData struct {
 	waf     map[watchHourKey]map[string]map[string]float64 // (日, 時) → 送り元 → 種類 → 数
 	wafRead map[string]map[string]bool                     // 日 → 読んだ時 → 切れたか
 	ips     map[watchKey]map[string]float64                // (利用者, 日, 時) → 送り元 → ほかの利用者の数
+	parts   watchParts
 }
 
 // OptionalNeeds は、waf_actions を書いたときの waf_signup (signup_waf を流させる。取れなくても要求の数・国外の判定は止めない)。
@@ -81,7 +84,7 @@ func (c UserWatch) UserIPNeeds(w collect.Window) []UserIPNeed {
 }
 
 func (c UserWatch) loadWAF(ctx context.Context, q store.Query, dates []string) (*watchWAFData, error) {
-	d := &watchWAFData{waf: map[watchHourKey]map[string]map[string]float64{}, wafRead: map[string]map[string]bool{}, ips: map[watchKey]map[string]float64{}}
+	d := &watchWAFData{waf: map[watchHourKey]map[string]map[string]float64{}, wafRead: map[string]map[string]bool{}, ips: map[watchKey]map[string]float64{}, parts: newWatchParts()}
 	if !c.Config.CountsWAF() {
 		return d, nil
 	}
@@ -110,7 +113,11 @@ func (c UserWatch) loadWAF(ctx context.Context, q store.Query, dates []string) (
 			d.wafRead[m.Date] = map[string]bool{}
 		}
 		d.wafRead[m.Date][p[0]] = d.wafRead[m.Date][p[0]] || m.Value > 0
+		d.parts.mark(m, p[0])
 	}); err != nil {
+		return nil, err
+	}
+	if err := get(cwlogs.MetricHourMinutes, c.WAF, func(m record.Metric, _ []string) { d.parts.minutes.add(m, cwlogs.MinutesWatchWAF) }); err != nil {
 		return nil, err
 	}
 	if err := get(cwlogs.MetricUserWatchWAF, c.WAF, func(m record.Metric, p []string) {
@@ -202,7 +209,7 @@ func (c UserWatch) evaluateActions(d *watchData, w *watchWAFData, dates []string
 					if limit == nil {
 						continue // 数えるだけ
 					}
-					h := watchAction{SharedSource: sharedNo, LowerBound: aCut || wCut}
+					h := watchAction{SharedSource: sharedNo, LowerBound: aCut || wCut, hourPart: d.parts.of(date, hh).shorter(w.parts.of(date, hh))}
 					for ip, others := range ips {
 						n := w.waf[watchHourKey{date, hh}][ip][a.Name]
 						if n == 0 {
@@ -242,7 +249,7 @@ func (c UserWatch) evaluateActions(d *watchData, w *watchWAFData, dates []string
 				if !read {
 					continue
 				}
-				h := watchTotal{LowerBound: cut}
+				h := watchTotal{LowerBound: cut, hourPart: w.parts.of(date, hh)}
 				for _, kinds := range w.waf[watchHourKey{date, hh}] {
 					h.Count = min(h.Count+kinds[a.Name], maxWatchCount)
 				}
@@ -307,6 +314,7 @@ func (c UserWatch) observeAction(u config.UserWatchUser, date, name string, over
 	case sharedUnknown:
 		summary += "。同じ送り元にほかの利用者がいたかは分からない (user_activity が切れた時)"
 	}
+	summary += partialText(over)
 	return Observation{Check: userWatchName, Key: u.User + "|" + date + "|action:" + name, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data,
 		grow: growHours(over, func(h watchAction) bool {
 			return slices.Contains([]string{sharedYes, sharedNo, sharedUnknown}, h.SharedSource)
@@ -323,7 +331,7 @@ func (c UserWatch) observeTotal(date string, a config.UserWatchWAFAction, over m
 	sev := Severity(c.Config.Severity)
 	data := map[string]any{"date": date, "kind": "total", "action": a.Name, "hours": hours, "by_hour": over, "max_total": *a.MaxTotal}
 	summary := fmt.Sprintf("操作 %s の全体の数が閾値を超えた: %s (時 %s。最も多い時 %.0f 件、閾値 %d。見張る利用者と結んでいない数)",
-		a.Name, date, strings.Join(hours, "・"), most, *a.MaxTotal)
+		a.Name, date, strings.Join(hours, "・"), most, *a.MaxTotal) + partialText(over)
 	return Observation{Check: userWatchName, Key: "*|" + date + "|total:" + a.Name, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data,
 		grow: growHours(over, nil, func(all map[string]watchTotal) Observation { return c.observeTotal(date, a, all) })}
 }

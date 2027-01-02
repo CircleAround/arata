@@ -71,6 +71,7 @@ type watchHour struct {
 	UnknownSources float64            `json:"unknown_sources"`
 	Countries      map[string]float64 `json:"countries,omitempty"`
 	LowerBound     bool               `json:"lower_bound,omitempty"` // A が行の上限で切れた時 (数は下限)
+	hourPart
 }
 
 // watchKey は利用者 1 人の (日, 時)。
@@ -82,10 +83,30 @@ const maxWatchCount = 1e15
 type watchData struct {
 	hours map[watchKey]*watchHour
 	read  map[string]map[string]bool // 日 → 読んだ時 → 切れたか
+	parts watchParts
+}
+
+// watchParts は、時ごとの途中の印の材料 (ADR 0187)。
+type watchParts struct {
+	minutes minutesRead
+	sources map[string]bool // 読んだことのあるソース
+	marks   map[string]bool // <ソース>|<日>|<時> (読んだ時の印)
+}
+
+func newWatchParts() watchParts {
+	return watchParts{minutes: minutesRead{}, sources: map[string]bool{}, marks: map[string]bool{}}
+}
+
+func (p watchParts) mark(m record.Metric, hour string) {
+	p.sources[m.Source], p.marks[m.Source+"|"+m.Date+"|"+hour] = true, true
+}
+
+func (p watchParts) of(date, hour string) hourPart {
+	return p.minutes.of(date, hour, p.sources, func(src string) bool { return p.marks[src+"|"+date+"|"+hour] })
 }
 
 func (c UserWatch) load(ctx context.Context, q store.Query, dates []string) (*watchData, error) {
-	d := &watchData{hours: map[watchKey]*watchHour{}, read: map[string]map[string]bool{}}
+	d := &watchData{hours: map[watchKey]*watchHour{}, read: map[string]map[string]bool{}, parts: newWatchParts()}
 	watched := map[string]bool{}
 	for _, u := range c.Config.Users {
 		watched[u.User] = true
@@ -121,7 +142,11 @@ func (c UserWatch) load(ctx context.Context, q store.Query, dates []string) (*wa
 			d.read[m.Date] = map[string]bool{}
 		}
 		d.read[m.Date][p[0]] = d.read[m.Date][p[0]] || m.Value > 0
+		d.parts.mark(m, p[0])
 	}); err != nil {
+		return nil, err
+	}
+	if err := get(cwlogs.MetricHourMinutes, func(m record.Metric, _ []string) { d.parts.minutes.add(m, cwlogs.MinutesWatch) }); err != nil {
 		return nil, err
 	}
 	if err := get(cwlogs.MetricUserWatchHour, func(m record.Metric, p []string) {
@@ -158,7 +183,7 @@ func (c UserWatch) load(ctx context.Context, q store.Query, dates []string) (*wa
 		return nil, err
 	}
 	for k, h := range d.hours {
-		h.LowerBound = d.read[k.date][k.hour]
+		h.LowerBound, h.hourPart = d.read[k.date][k.hour], d.parts.of(k.date, k.hour)
 	}
 	return d, nil
 }
@@ -279,6 +304,7 @@ func (c UserWatch) observe(u config.UserWatchUser, date, kind string, over map[s
 		data["max_requests"] = u.MaxRequests
 		summary = fmt.Sprintf("見張る利用者の要求の数が閾値を超えた: %s。最も多い時 %.0f 件、閾値 %d)", at, most, u.MaxRequests)
 	}
+	summary += partialText(over)
 	return Observation{Check: userWatchName, Key: u.User + "|" + date + "|" + kind, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil), Data: data,
 		grow: growHours(over, func(h watchHour) bool { return validWatchHour(kind, h) }, func(all map[string]watchHour) Observation { return c.observe(u, date, kind, all) })}
 }
