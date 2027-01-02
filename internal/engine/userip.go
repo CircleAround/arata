@@ -35,6 +35,7 @@ func (e *Engine) prepareUserIPs(ctx context.Context, now time.Time) error {
 		return fmt.Errorf("user ID x IP pairs: %w", err)
 	}
 	e.sweepUserIPFiles(now)
+	e.warnStoreSize(ctx)
 	return nil
 }
 

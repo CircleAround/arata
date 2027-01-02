@@ -453,3 +453,34 @@ func TestRunnerTemplateBedrock(t *testing.T) {
 		t.Errorf("推論プロファイルと基盤モデルの両方の文が要る")
 	}
 }
+
+// SQLite の古い版だけを短く消す規則は、key を書いたときだけ付く。全体の規則 (原本・ほかのファイル) は変えない。
+func TestRunnerTemplateDatabaseExpiry(t *testing.T) {
+	tpl, _ := loadRunnerTemplate(t)
+	_, bucket := runnerResource(t, tpl, "AWS::S3::Bucket")
+	rules := dig(t, bucket, "Properties", "LifecycleConfiguration", "Rules").([]any)
+	if len(rules) != 2 || dig(t, rules[0], "Id") != "expire-noncurrent-versions" || dig(t, rules[0], "NoncurrentVersionExpiration", "NoncurrentDays") != "NoncurrentVersionDays" {
+		t.Fatalf("全体の規則が変わった: %v", rules)
+	}
+	cond := rules[1].([]any)
+	if len(cond) != 3 || cond[0] != "HasStoreDatabaseKey" || cond[2] != "AWS::NoValue" {
+		t.Fatalf("key が空でも規則が付く: %v", cond)
+	}
+	if dig(t, cond[1], "Prefix") != "StoreDatabaseKey" || dig(t, cond[1], "NoncurrentVersionExpiration", "NoncurrentDays") != "StoreDatabaseNoncurrentDays" {
+		t.Errorf("%v", cond[1])
+	}
+	if _, ok := cond[1].(map[string]any)["ExpirationInDays"]; ok {
+		t.Error("今の版を消す規則がある")
+	}
+	p := dig(t, tpl, "Parameters", "StoreDatabaseKey").(map[string]any)
+	if p["Default"] != "" {
+		t.Errorf("既定で古い版を消す: %v", p["Default"])
+	}
+	re := regexp.MustCompile(p["AllowedPattern"].(string))
+	for v, want := range map[string]bool{"": true, "audit.sqlite.gz": true, "prod/audit.sqlite.gz": true, "a/b/audit.sqlite.gz": true,
+		"/prod/audit.sqlite.gz": false, "prod/": false, "raw/": false, "prod/raw": false, "prod/audit.sqlite": false, "prod/*": false, "x-audit.sqlite.gz": false} {
+		if re.MatchString(v) != want {
+			t.Errorf("%q: %v", v, !want)
+		}
+	}
+}

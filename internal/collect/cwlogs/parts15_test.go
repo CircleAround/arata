@@ -172,12 +172,16 @@ func TestCollectActivityQuarterPartsSameDayValues(t *testing.T) {
 		t.Fatal("日の値が無い")
 	}
 	for k, v := range hour {
+		// 部品ごとの数 (ADR 0162) は部品の長さごとの key になる (時ごとの和が同じことは TestActivityPartRequestsQuarter)
+		if partFormMetric(k) {
+			continue
+		}
 		if quarter[k] != v {
 			t.Errorf("%s = %v, want %v (1 時間の部品と同じ)", k, quarter[k], v)
 		}
 	}
 	for k := range quarter {
-		if _, ok := hour[k]; !ok {
+		if _, ok := hour[k]; !ok && !partFormMetric(k) {
 			t.Errorf("15 分の部品だけに %s がある", k)
 		}
 	}

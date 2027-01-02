@@ -255,6 +255,17 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
+      "message": "source_hour_gap watches nothing (reports 0 findings without looking): checks.source_hour_gap.sources is empty (nothing to read; see `arata help ai playbook source_hour_gap`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "source_hour_gap",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
       "message": "source_volume_drop watches nothing (reports 0 findings without looking): checks.source_volume_drop.sources is empty (nothing to read; see `arata help ai playbook source_volume_drop`) (profile daily)",
       "code": "CHECK_IDLE",
       "check": "source_volume_drop",

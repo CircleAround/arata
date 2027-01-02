@@ -63,6 +63,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"user_watch":              "決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)",
 	"write_repeat":            "ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)",
 	"long_activity":           "1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)",
+	"source_hour_gap":         "cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)",
 	"login_followup":          "怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)",
 	"user_multi_source":       "同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)",
 	"client_mismatch":         "TLS の指紋 (JA4) と User-Agent の名乗りの食い違い (アプリ・ブラウザのふりをした道具)。sources と families が要る。WAF のログのクエリが 1 本増える (high / medium。ADR 0100)",
@@ -87,6 +88,7 @@ var paramComments = config.ParamDescs()
 // 決定 (ADR 0117 の 6 節): dest_fanout の上げ方 (strong_ip_reasons・anonymous) も同じ値を雛形に書く (user_inactive_access の強い X と同じ送り元を強いとみなす)。
 // 決定 (ADR 0126 の 1 節): signin_session.near_prefix も既定を持たない。守りを弱める側の切り替えなので、雛形には false を書く (見えるようにするだけで、勧めない)。
 // 決定 (ADR 0135 の 1 節): source_volume_drop は雛形で all を書く (設定の cloudwatch-logs のソースを全部見る。書かなければ何も見ないのは今までどおり)。
+// 決定 (ADR 0162): source_hour_gap も雛形で all を書く (部品ごとの数の残るソースを全部見る)。
 // 決定 (ADR 0138): source_volume_drop.rise_ratio (急増) も既定を持たない。雛形には 5 を書く。
 // 決定 (ADR 0149): unused_region_activity.service_linked_read_prefixes も既定を持たない。雛形には [List, Describe, Get] を書く。
 // 値の本体は設定の型のタグの template (ADR 0137)。

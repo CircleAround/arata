@@ -125,6 +125,12 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
   `lines_total` が残らないので、「完全に止まった日」と「収集していない日」を見分けるため。日の頭から読むソースは、その run の読んだ範囲 (終わりは今 − `ingest_delay`)
   が覆った時の数。時の単位で読むソース (ADR 0065) は、その日の部分のある時の数。`FORMAT_MISMATCH` で止めた日は出さない。読み終えた日は `lines_hours` が 24 の日で、
   そのとき `lines_total` が無ければ 0 行 (source_volume_drop が読む)。ADR 0090 の「収集した日」は変えない
+- 決定 (ADR 0162): 読んだ部品ごとの数も日の値に残す (`source_hour_gap` の材料。このための問い合わせは足さず、今ある部品の行から作る)。
+  時の単位で読むソース (`collect: hourly`) は、1 本目のクエリの 1 時間の部品ごとに `hour_lines` (key = `<時 00〜23>`。その時のログの行の数。行が無ければ 0。
+  wafv2 は同じ意味の `waf_rule_hours_read` があるので出さない)。行の上限で切れた部品は数を書かず、`hour_lines_truncated` (key = `<時>`。値 1。wafv2 も)。
+  利用者の動きのクエリ (A) の部品 (1 時間か 15 分) ごとに `activity_part_requests` (key = `<HH:MM>|<部品の分 60 か 15>`。利用者の番号のある行の要求の数の和。
+  番号の無い行を数えないのは、その行の有無が設定 (送り元の単位など) で変わるため)。切れた部品は `activity_part_truncated` (同じ key。値 1)。
+  どれも key に利用者も IP も無い。**部品は 1 度読むと読み直さない**ので、読んだ後に届いた行はこの数に入らない (欠けの指摘は、遅れて届いても消えない)
 - 決定 (ADR 0136): 日の行の数が残らないソース (窓が 24h 以下のどのプロファイルも形式を読まない。ADR 0135) は、`source_volume_drop` の走る run が、
   評価の前に CloudWatch の指標 `AWS/Logs` の `IncomingLogEvents` (ロググループに届いた行の数。1 日の Sum) を日の値 `incoming_events` (key なし) に書く。
   読むのは読み終えた日 (日の終わりから 3 時間後) だけ。点の無い日は、ロググループがその日の頭より前に作られたと確かめた日だけ 0。権限 (`cloudwatch:GetMetricData`) が無い・
@@ -356,6 +362,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `REBUILD_WARNING` / `REBUILT_FROM_SCRATCH` | 決定 (ADR 0054): rebuild の警告 (読み飛ばした行など) / raw だけから作り直した。次の run で未解決の指摘がすべて new として再報告される (影響が別なので code を分ける。警告) |
 | `REBUILD_BACKUP_EXPIRED` | 決定 (ADR 0131): rebuild の残した `audit.sqlite.bak` を、`retention.user_ip_days` の日数を過ぎたので run / evaluate / collect が消した (INFO。`path`)。消せなければ警告 |
 | `USER_IP_PURGE_DIFFERS` / `USER_IP_PURGE_FAILED` / `USER_IP_BACKUP_OVERDUE` | 決定 (ADR 0131): `purge-user-ip` で、消した後の判定が消す前と違う (何も消していない。`--apply` なら終了コード 2、数えるだけなら警告) / 消す・戻すのを断った、または途中で止まった (終了コード 2) / 控えが消す日を過ぎて残っている・途中で止まった控えがある (警告。run / evaluate / collect と doctor が `path` と `delete_after`) |
+| `STORE_LARGE` | S3 のストアの SQLite (展開後) が、開ける上限 (8 GB) の半分を超えた (警告。run / evaluate / collect が `database_bytes` と `limit_bytes`)。上限を超えると `STORE_CORRUPT` で止まる |
 | `REPO_SET_DIFFERS` / `REPO_NOTIFY_MISMATCH` / `REPO_FLASH_PROFILE` | 決定 (ADR 0060): `repo check` のファイルの検査。一式がこの版の一式と揃っていない (生成物の違い・残りもの・ワークフローの使う秘密・アカウントの設定が無い) / `aratam.yaml` が、ワークフローの渡す秘密 (bot トークン) で送る設定でない / 決定 (ADR 0082・0101): `--flash` の一式なのに、`arata.yaml` の `profiles.hourly` (15 分の取得では `profiles.fast`) に `min_severity` が無い |
 | `REPO_ENVIRONMENT_MISSING` / `REPO_ENVIRONMENT_OPEN` / `REPO_ENVIRONMENT_PROTECTED` | 決定 (ADR 0060): `repo check --github`。environment が無い / デプロイできるブランチが既定のブランチだけでない / レビュー担当か待ち時間が付いている (警告) |
 | `REPO_SECRET_MISSING` / `REPO_SECRET_UNUSED` / `REPO_SECRET_OUTSIDE_ENVIRONMENT` | 決定 (ADR 0060): `repo check --github`。使う秘密が environment に無い / 使わない秘密が残っている (警告) / リポジトリの (environment でない) 秘密が残っている (この一式の名前なら ng、ほかは警告) |
@@ -917,6 +924,9 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (長い連続の、多い口): 稼働した時として残した組には、通った書き込みの多い口を時ごとに 5 つまで `long_activity_top` (key = `<kind>:<id>|<時>|<口>`)・`long_activity_ip_top` (key = `<送り元>|<時>|<口>`。期限のある表) に残し、
   finding の `top_endpoints` に、連続の間の和の多い 3 つを出す。口の列のある部品 (`write_repeat` も書いたソース・送り元の単位) の行をそのまま使うので、クエリの文も読む量も変わらない。
   判定・Key・証拠には使わない (版を上げても、同じ連続が新しい指摘にならない)。時ごとに切った値の和なので、数は下限。却下: チェックが部品の行を直に読む (チェックは日の値だけを読む形を崩す)
+- 決定 (ログイン・登録の成功の数。ADR 0148 の段 1): `checks.login_signup_stop` に書いたソースだけ、A・B の部品の行から、部品ごとの `login_ok_part` (異なる (利用者, 送り元) の組の数) と
+  `signup_ok_part` (異なる作った ID の数。B のソースは成功の要求の数) を残す (key = `<手段>|<HH:MM>|<分>`。全体は `*`、手段の無い成功は `-`)。読み終えた部品には全体の行を 0 でも書き、
+  行の上限で数える行が落ちえた部品には印の行 `!` (値 1) を足す。利用者の番号と IP は残さない。文は変えず、判定もまだ無い (値を貯めるだけ)。読む側は `cwlogs.ReadOKParts` を使う
 - 決定 (怪しいログインの後。ADR 0163): `login_followup.sources` に書いたソースの、A の部品の行 (口の軸を足し戻す**前**の行) から、秒の単位の日の値を作る。A の文もクエリの本数も変えない。
   ログインの成功 `followup_logins` (key = `<kind>:<id>|<送り元>|<最初の秒>`、値は最後の秒。日に `max_logins_per_day` まで、早い順)、重い操作 `followup_heavy` (key = `<kind>:<id>|<after_reset の種類>|<最初の秒>|<最後の秒>`)、
   軽い操作 `followup_light` (key = `<kind>:<id>|<名前>|<最初の秒>|<最後の秒>`。値は口の行の件数から 4xx・5xx を引いた数)、失敗 `followup_fails` (key = `<kind>:<id>|<最初の秒>|<最後の秒>`)、
@@ -1631,6 +1641,9 @@ retention:
 
 **まだ消えないもの**: `raw_jsonl`・`events`・`metrics`・`findings`・`runs`。これらを期限で消す `prune` は**まだ無い** (設定の値は読むだけで、何も消さない。`docs/roadmap.md`)。
 
+**大きさの見方**: `arata store stats` が、複製の上で、表と値の名前 (metrics の metric、時の部品のクエリ) ごとの行の数・大きさ・最も古い日を出す。行の中身 (key・ID・IP・ソースの名前) は出さず、決まった形でない名前は `(other)` にまとめる。
+値の名前ごとの大きさは、表の大きさ (索引を含む) を行の文字の量で分けた概算。S3 のストアは展開後 8 GB を超えると開けないので、半分を超えたら run が `STORE_LARGE` を警告する。
+
 決定 (ADR 0131): `user_ip_days` は、要る日数より短くできない (設定の誤り)。要る日数は、組を読むチェックのあるプロファイルの max(`window`, `max_catchup`) に最大の `ingest_delay` を足して日に切り上げ、前の日の 1 日を足した日数 (hourly のチェックはいつも前の日も読む。ADR 0147)。`signup_waf_risk` は `follow_days` − 1 日も足す。
 書かなければ 15d で、要る日数がそれより長ければ、その日数まで延ばす (延ばしたときは `config check` と doctor が、実際の日数と、決めたプロファイルと値を warn で出す)。残すのは「今日 − N 日」の日から。
 消した行の中身がファイルの空いた所に残らないように、SQLite は `secure_delete` で開く。クエリ A の時の部品 (`user_activity`。生の行に組が入る) は、設定から外したソースの分も同じ期限で消す
@@ -2082,6 +2095,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | posture (決定: posture_* ではなく 1 チェックで項目ごとに finding) | weekly | posture_item | CloudTrail 有効・検証 ON、GuardDuty 有効、ルート MFA、S3 Public Access Block、パスワードポリシー、インターネット向けの ALB の WebACL | high (検証・パスワードポリシー・ALB の WebACL は medium) |
 | waf_review | weekly | waf_config (+ 保存済みの waf_action の日次集計) | WAF の修正提案の候補を report.json の `proposals` に (finding ではない)。決定: ADR 0023 | 正規の画面での多数の IP の BLOCK だけ low |
 | log_hygiene | weekly | log_hygiene (設定に書いた cloudwatch-logs のソース) | ログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。決定: ADR 0050・0114 | 秘密の値は high、署名付き URL と送信項目と URL のクエリの項目は medium、debug は low |
+| source_hour_gap | hourly | (ログを引かない。ほかのチェックや取得の回が読んだ部品から作った日の値 `waf_rule_hours_read`・`hour_lines`・`hour_lines_truncated`・`activity_part_requests`・`activity_part_truncated` を読む。設定の `sources` に書いた cloudwatch-logs のソース。`all` は、部品ごとの数の残りうるソース (`collect: hourly` か形式が `request_lines`) を全部) | 部品 (1 時間か 15 分) の数が、同じ時刻・同じ長さの部品の、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 30% 以下 (欠けた) か 5% 以下 (止まった)。欠けた部品の一続き (間の「分からない」は 12 時間まで) が合わせて 60 分以上で指摘。読んでいない・切れた・平常が 7 日に満たない・平常が `min_lines` 未満の部品は判定しない。欠けた部品は、重大度の下限に関係なく `coverage.hours_suspect` に、切れた部品は `coverage.hours_unjudged` に出す (判定は止めない)。決定: ADR 0162 | 止まった部品が 60 分以上か、ほかのソースが同じ時刻に欠けていなかった分が `high_after` (2h) 以上で high、ほかは medium |
 | source_volume_drop | daily | (ログを引かない。ほかのチェックの収集が残した `lines_total`・`lines_hours` を読む。設定の `sources` に書いた cloudwatch-logs のソース。`all` で全部。窓が 24h 以下のプロファイルが形式を読まないソースは CloudWatch の `IncomingLogEvents` (`incoming_events`) で見る。読めなければ `VOLUME_UNJUDGED`。ADR 0135・0136) | 読み終えた日の行の数が、直近 14 日と同じ曜日 4 週の中央値の小さいほうの 5% 以下 (止まった) か 30% 以下 (大きく減った)。state 型で Key はソースの ID。判定できない日は開いている finding を保つ (ADR 0109)。`rise_ratio` を書けば、大きいほうの平常帯の倍率以上で急増 (Key は `rise:<ソース>`)。止まったには似た名前の新しいロググループ (`successor_candidates`) を添える (ADR 0138) | high (止まった) / medium |
 | allowlist_stale | quarterly (report) | principals | 90 日未観測の approved 主体 | info |
 
@@ -2133,6 +2147,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | user_watch | event | `<kind>:<id>\|<日>\|<requests・writes・foreign・action:<種類>>`、`*\|<日>\|total:<種類>` | 重大度だけ (数は入れない) | 材料は 2-12 の時の値。証拠は知らせた時 (`hours`) と国外の国 (`countries`)。`by_hour` に要求・書き込み・国ごとの送り元の数、操作の数 (`count`・`shared_source`・`other_users`)。送り元の値は出さない (ADR 0146) |
 | write_repeat | event | `one_subject\|<ソース>\|<利用者>\|<日>\|<口>`、`many_subjects\|<ソース>\|<日>\|<口>` | 重大度だけ (数は入れない) | 材料は 2-12 の時の値。証拠は知らせた時 (`hours`) と理由 (`reasons`)。`by_hour` に件数・異なる実パスの数・その比・ステータスの内訳、`baseline` に平常帯 (使っていなければ `none`)。同じ日の後の時で重大度が上がりうる (medium・low は ack できる)。利用者の単位では送り元の値は出さない (ADR 0151)。送り元の単位 (`subjects` の `ip`) の Key は `one_subject\|<ソース>\|ip:<送り元>\|<日>\|<口>`・`many_subjects\|<ソース>\|ip\|<日>\|<口>` で、data に `subject: ip` と `ip` を出し `user` は出さない (ADR 0154) |
 | long_activity | event | `<ソース>\|<利用者>\|<連続の始まりの時 (UTC。2006-01-02T15)>` | 重大度だけ | 材料は 2-12 の時の値。続きが伸びても Key は同じ。証拠は連続の終わり (`through`) で、片付けの後に伸びれば出直す。`by_hour` に時ごとの書き込みの数 (最後の 48 時間)。始まりは 31 日前までさかのぼり、超える連続は切って `start_truncated` (Key は日ごとに変わる)。利用者の単位では送り元の値は出さない (ADR 0152)。送り元の単位の Key は `<ソース>\|ip:<送り元>\|<連続の始まりの時>` で、さかのぼるのは 7 日まで (ADR 0154) |
+| source_hour_gap | event | `<ソース>\|<欠けの始まり (UTC。2006-01-02T15:04Z)>` | 重大度・最後の欠けた部品・部品の数 | 材料は上の部品ごとの数。続く欠けは Key が同じまま伸び、未対応の間は知らせずに data を置き換える。証拠は欠けた時 (`hours`)。始まりは評価する日の 7 日前の頭まで遡り、超えたら `start_truncated`。`by_part` は新しい側から 96 個 |
 | login_followup | event | `<利用者>\|<ログインの日 (UTC)>` | 重大度・印 (`marks`)・操作の名前 (`actions`) | 同じ日のログインはまとめ、いちばん重い組を取る。medium は同じ Key のまま high に上がりうる (ack できる)。数 (`counts` の `min`・`max`) は証拠に入れない。指摘にしたログインの会社は、いつもの送り元の表で止める (ADR 0163) |
 | waf_label_spike | event | `<ラベル>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_label_hour`。証拠は超えた時 (`hours`)。ACFP のラベルで同じ日に signup_burst があれば `with_signup_burst` |
 | waf_rule_shift | event | `<ルール>\|<日>\|<rise か drop>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_rule_hour` と `waf_rule_hours_read`。証拠は超えた時 (`hours`)。`by_hour` に数・中央値・しきい値・action ごとの数・その時の行の数 |
@@ -2530,6 +2545,7 @@ arata help ai [report|approve|runtime|onboarding|logs|playbook [check]|threats [
 arata schema [名前]            # 機械が読む出力の JSON Schema (引数なしで名前の一覧。arata help schema も同じ。ADR 0054)
 # arata prune   [--dry-run]    まだ無い (5-3)
 arata rebuild   [--from-scratch [--baseline]] [--format text|json]   # raw JSONL から SQLite を再構築 (5-4、ADR 0033)
+arata store stats [--format text|json]   # ストアの SQLite の大きさを、表と値の名前ごとに出す (読むだけ。行の中身は出さない。5-3)
 arata purge-user-ip [--apply] [--restore <控え>] [--format text|json]   # 前の版が溜めた利用者の ID と IP の組を数える / 消す / 控えから戻す (既定は何も書かない。5-3、ADR 0131)
 arata iporgs build --asn dbip-asn-lite-YYYY-MM.csv.gz --country dbip-country-lite-YYYY-MM.csv.gz --out FILE [--force]
                                # 手元に取った DB-IP Lite の 2 つの一覧を、設定の ip_orgs が読む 1 つの表にまとめて確かめる (2-12、ADR 0129。取りには行かない)
@@ -2545,7 +2561,7 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   - 最上位に `schema` (名前) と `schema_version` (整数) を出す。項目を足すのは互換 (版はそのまま)。消す・名前や型や意味を変える・閉じた語彙 (`enum`) に値を足すときは
     版を上げ、Release の本文に書く。スキーマは開いた形 (`additionalProperties` を縛らない) で、古いスキーマで新しい出力を確かめても足した項目では落ちない
   - 読む側の決まり: 知らない項目は無視する。`enum` のある項目で知らない値を見たら止める。`schema_version` が知る版より大きければ止める
-  - スキーマで固定している出力 (`arata schema` の一覧): `report`・`report-period` (report.json)、`doctor`・`profiles`・`rebuild`・`purge-user-ip`・`help-ai`・`arata-config-check`・
+  - スキーマで固定している出力 (`arata schema` の一覧): `report`・`report-period` (report.json)、`doctor`・`profiles`・`rebuild`・`purge-user-ip`・`store-stats`・`help-ai`・`arata-config-check`・
     `review`・`config-diff`・`repo-diff` (arata のそれぞれの `--format json`)、`aratam-config-check`・`aratam-doctor`・`aratam-dry-run` (aratam)、`log` (ログの行)。
     `--format json` を持つ出力は、これで全部
   - 決定 (ADR 0137): `config` は出力でなく、設定ファイル (arata.yaml) のスキーマ (`schemas/config.schema.json`)。項目の説明・既定値・範囲は設定の型のタグに書き、雛形のコメントも同じ説明から作る。
@@ -2805,7 +2821,8 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   対象は、その推論プロファイルと、`bedrock:InferenceProfileArn` がそのプロファイルに完全に一致する基盤モデルの呼び出し。振り分け先のリージョンの基盤モデルは列挙しない
   (テンプレートから分からず、AWS が足すこともある)。基盤モデルを直接は呼べない。読み取り専用ロールには足さない (Bedrock を呼ぶのは aratam で、arata は読み取り専用のまま)
 - 決定: バケットとバケットポリシーは `Retain` (監査の状態と原本を失わない)。OIDC プロバイダはアカウントに 1 つなので、既存の ARN を渡せば作らず、作ったものも `Retain` (ほかのロールが後から使い始め得る)
-- 決定: バケットは古い版を既定 90 日で消す (SQLite は run のたびに置き換わり、版が増え続ける)。暗号化は SSE-S3 (鍵の管理と費用を足さない)
+- 決定: バケットは古い版を既定 90 日で消す (SQLite は run のたびに置き換わり、版が増え続ける)。`StoreDatabaseKey` を書けば、SQLite の古い版だけを既定 14 日で消す
+  (書かなければ今までどおり。ひな形を上げただけで古い版を消さない。原本と、変更の記録を古い版に頼るファイルは短くしない)。暗号化は SSE-S3 (鍵の管理と費用を足さない)
 - 決定: 説明に日本語を書けるのはパラメータの `Description` まで。IAM の `Description` と `ConstraintDescription` は ASCII にする (後者は日本語がエラーの表示で `?` に化ける。実機で確かめた)
 - 決定: テンプレートの守りは Go のテスト (`internal/engine/runner_template_test.go`) で固定する。cfn-lint は CI に足さない (Python の依存と待機期間の検査が増えるわりに、守りたい性質 (信頼の条件・権限の範囲) は見ない)
 - 決定 (複数のアカウント): 見本は `arata-audit-multi.yml`。アカウントごとに matrix のジョブ・`aws/<名前>/` の設定・ストアの prefix・`concurrency` の group を分ける。

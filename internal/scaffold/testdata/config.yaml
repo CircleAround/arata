@@ -169,6 +169,7 @@ sources:
 #   user_watch               hourly  event  http_user_activity  決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
 #   write_repeat             hourly  event  http_user_activity  ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
 #   long_activity            hourly  event  http_user_activity  1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
+#   source_hour_gap          hourly  event                  cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
 #   login_followup           hourly  event  http_user_activity  怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
 profiles:
@@ -198,6 +199,7 @@ profiles:
       - user_watch               # 決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
       - write_repeat             # ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
       - long_activity            # 1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
+      - source_hour_gap          # cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
       - login_followup           # 怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
   fast:                                          # 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
     window: 1h
@@ -225,6 +227,7 @@ profiles:
       - user_watch               # 決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
       - write_repeat             # ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
       - long_activity            # 1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
+      - source_hour_gap          # cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
       - login_followup           # 怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
   daily:                                         # 前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる
     window: 24h
@@ -251,6 +254,7 @@ profiles:
       - user_watch               # 決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)
       - write_repeat             # ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
       - long_activity            # 1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
+      - source_hour_gap          # cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
       - login_followup           # 怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
       - new_principal            # allowlist にもベースラインにも無い主体 (medium)
       - iam_changes              # IAM の変更。deploy タグの主体なら info。アクセスキーの作成と、外の主体を信頼する信頼ポリシーは deploy タグでも下げない。誰でも (*) を信頼する形は high (medium / high)
@@ -594,6 +598,10 @@ checks:
     withdraw_min: 4                              # 同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる)
     account_update_severity: medium              # アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)
     max_logins_per_day: 5000                     # 1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す
+  login_signup_stop:
+    login_sources: []                            # ログインの成功の数を、部品 (1 時間か 15 分) ごと・手段ごとに残すソースの id。user_inactive_access・user_multi_source・trap_hit のどれかの sources に書いてあり、request.user_id が user_state を、request.auth が auth_kind と auth_id を取り出すものだけ。クエリは増えない。集計条件
+    signup_sources: []                           # 登録の成功の数を、部品ごとに残すソースの id。signup_burst.path_sources に書いたソースか、利用者の要求を読むソース (signup_burst・user_inactive_access・user_multi_source・trap_hit の sources) で request.signup を書いたものだけ。クエリは増えない。集計条件
+    judge: false                                 # 止まり・急な減りを判定して知らせるか。判定はまだ無く、false だけ書ける (値を貯めてから、判定を別に足す)
   user_watch:
     users: []                                    # 見張る利用者 (例 [{ user: 'admin:1001', max_requests: 2000 }])。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) が要る。空なら判定しない。集計条件
     severity: high                               # max_requests・max_writes・max_actions・waf_actions の max_total を超えたときの重大度 (medium・high)。上げも下げもしない (同じ送り元にほかの利用者がいても下げない)
@@ -654,6 +662,16 @@ checks:
     stop_ratio: 0.05                             # 行の数が平常帯のこの割合以下で high (止まった)。drop_ratio より小さく
     min_lines: 1000                              # 平常帯の行の数がこれ未満のソースは判定しない (少ないソースの割合は揺れで大きく動く)
     rise_ratio: 5                                # 行の数が平常帯 (直近と同じ曜日の中央値の大きいほう) のこの倍率以上で medium (急増。攻撃・ボット・消し忘れたデバッグのログ)。2〜1000。high にはしない。平常帯が 7 日に満たない間と min_lines 未満のソースは見ない
+  source_hour_gap:
+    sources: all                                 # 欠けを見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。all なら、時ごとの数が残りうるソース (collect: hourly か、形式が request_lines) を全部見る。空なら何も見ない。ログを引かず、ほかのチェックや取得の回が読んだ部品の数だけを比べる
+    baseline_days: 14                            # 平常 (同じ時刻の部品の数の中央値) に使う直近の日数 (7〜60)。読み終えた、切れていない部品だけを数える
+    weekday_weeks: 4                             # 同じ曜日・同じ時刻の平常 (中央値) に使う週の数 (1〜8)。直近の平常と小さいほうで比べる
+    min_weekday_points: 2                        # 同じ曜日の平常を使うのに要る、同じ曜日・同じ時刻の部品の数。足りなければ直近の平常だけと比べる
+    min_baseline_days: 7                         # 判定に要る、直近の平常に数えた日の数 (3〜baseline_days)。満たない部品は判定しない (平常の蓄積待ち)
+    drop_ratio: 0.3                              # 部品の数が平常のこの割合以下なら欠けた部品 (報告の coverage.hours_suspect に出る。合わせて 60 分以上で medium)
+    stop_ratio: 0.05                             # 部品の数が平常のこの割合以下なら止まった部品 (合わせて 60 分以上で high)。drop_ratio より小さく
+    min_lines: 200                               # 平常の数 (1 時間あたり。15 分の部品には 1/4 を当てる) がこれ未満の部品は判定しない (夜・元から少ないソース)
+    high_after: 2h                               # 欠けた部品のうち、同じ時刻にほかのソースが欠けていなかったものが、合わせてこの長さ以上で high (15 分の倍数で 1h〜48h)。比べるソースが無い設定では、止まらない減りは medium のまま
 
 # クラウドの事業者の IP の範囲 (ADR 0095)。書けば rate_limited_ip・login_bruteforce の data に cloud (事業者とリージョン) を添える (重大度は変えない)。
 # 一覧は arata に同梱しない。書かなければ引かない。公開の一覧を手元に取り、arata ipranges build --out ip-ranges.tsv でまとめてから、次の行のコメントを外す (手順: arata help ai ip_ranges)。

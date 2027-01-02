@@ -85,6 +85,7 @@
 | [signup_waf](#signup_waf) | `checks.signup_waf` | WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない |
 | [signup_waf_risk](#signup_waf_risk) | `checks.signup_waf_risk` | signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106) |
 | [login_waf_risk](#login_waf_risk) | `checks.login_waf_risk` | login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140) |
+| [login_signup_stop](#login_signup_stop) | `checks.login_signup_stop` | ログイン・登録の成功の数を、部品 (1 時間か 15 分) ごとに残す条件 (ADR 0148)。今は値を残すだけで、知らせない。チェックではない (プロファイルの checks には書かない) |
 | [user_watch](#user_watch) | `checks.user_watch` | user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144) |
 | [write_repeat](#write_repeat) | `checks.write_repeat` | write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151) |
 | [long_activity](#long_activity) | `checks.long_activity` | long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152) |
@@ -93,6 +94,7 @@
 | [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
 | [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
 | [source_volume_drop](#source_volume_drop) | `checks.source_volume_drop` | source_volume_drop (ログの量の急落) の条件と閾値 (ADR 0109) |
+| [source_hour_gap](#source_hour_gap) | `checks.source_hour_gap` | source_hour_gap (ログの一部が欠けた時。読んだ部品ごとの数を、ふだんの同じ時刻と比べる) の条件と閾値 (ADR 0162) |
 
 ## aws
 
@@ -909,6 +911,18 @@ login_waf_risk (漏れたパスワードの印の付いたログインの成功�
 | `account_update_severity` | `low` / `medium` / `high` | labels と endpoints を書いたら誤り (必須) | アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `medium` |
 | `max_logins_per_day` | 整数 (1〜100000) | 既定 `5000` | 1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す |
 
+## login_signup_stop
+
+ログイン・登録の成功の数を、部品 (1 時間か 15 分) ごとに残す条件 (ADR 0148)。今は値を残すだけで、知らせない。チェックではない (プロファイルの checks には書かない)。
+
+`checks.login_signup_stop:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `login_sources` | 文字列の並び | 残さない | ログインの成功の数を、部品 (1 時間か 15 分) ごと・手段ごとに残すソースの id。user_inactive_access・user_multi_source・trap_hit のどれかの sources に書いてあり、request.user_id が user_state を、request.auth が auth_kind と auth_id を取り出すものだけ。クエリは増えない。集計条件 |
+| `signup_sources` | 文字列の並び | 残さない | 登録の成功の数を、部品ごとに残すソースの id。signup_burst.path_sources に書いたソースか、利用者の要求を読むソース (signup_burst・user_inactive_access・user_multi_source・trap_hit の sources) で request.signup を書いたものだけ。クエリは増えない。集計条件 |
+| `judge` | 真偽値 | 値を残すだけ | 止まり・急な減りを判定して知らせるか。判定はまだ無く、false だけ書ける (値を貯めてから、判定を別に足す)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `false` |
+
 ## user_watch
 
 user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144)。
@@ -1055,3 +1069,21 @@ source_volume_drop (ログの量の急落) の条件と閾値 (ADR 0109)。
 | `stop_ratio` | 数 (0 以上、1 より小さい) | 既定 `0.05` | 行の数が平常帯のこの割合以下で high (止まった)。drop_ratio より小さく |
 | `min_lines` | 整数 (0 以上) | 既定 `1000` | 平常帯の行の数がこれ未満のソースは判定しない (少ないソースの割合は揺れで大きく動く) |
 | `rise_ratio` | 数 (0〜1000) | 増える方を見ない (減る方だけ) | 行の数が平常帯 (直近と同じ曜日の中央値の大きいほう) のこの倍率以上で medium (急増。攻撃・ボット・消し忘れたデバッグのログ)。2〜1000。high にはしない。平常帯が 7 日に満たない間と min_lines 未満のソースは見ない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `5` |
+
+## source_hour_gap
+
+source_hour_gap (ログの一部が欠けた時。読んだ部品ごとの数を、ふだんの同じ時刻と比べる) の条件と閾値 (ADR 0162)。
+
+`checks.source_hour_gap:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | `all`、または文字列の並び | 何も見ない (チェックは skip する) | 欠けを見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。all なら、時ごとの数が残りうるソース (collect: hourly か、形式が request_lines) を全部見る。空なら何も見ない。ログを引かず、ほかのチェックや取得の回が読んだ部品の数だけを比べる。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `all` |
+| `baseline_days` | 整数 (7〜60) | 既定 `14` | 平常 (同じ時刻の部品の数の中央値) に使う直近の日数 (7〜60)。読み終えた、切れていない部品だけを数える |
+| `weekday_weeks` | 整数 (1〜8) | 既定 `4` | 同じ曜日・同じ時刻の平常 (中央値) に使う週の数 (1〜8)。直近の平常と小さいほうで比べる |
+| `min_weekday_points` | 整数 (1〜8) | 既定 `2` | 同じ曜日の平常を使うのに要る、同じ曜日・同じ時刻の部品の数。足りなければ直近の平常だけと比べる |
+| `min_baseline_days` | 整数 (3〜60) | 既定 `7` | 判定に要る、直近の平常に数えた日の数 (3〜baseline_days)。満たない部品は判定しない (平常の蓄積待ち) |
+| `drop_ratio` | 数 (0 より大きく、1 より小さい) | 既定 `0.3` | 部品の数が平常のこの割合以下なら欠けた部品 (報告の coverage.hours_suspect に出る。合わせて 60 分以上で medium) |
+| `stop_ratio` | 数 (0 以上、1 より小さい) | 既定 `0.05` | 部品の数が平常のこの割合以下なら止まった部品 (合わせて 60 分以上で high)。drop_ratio より小さく |
+| `min_lines` | 整数 (0 以上) | 既定 `200` | 平常の数 (1 時間あたり。15 分の部品には 1/4 を当てる) がこれ未満の部品は判定しない (夜・元から少ないソース) |
+| `high_after` | 期間 | 既定 `2h` | 欠けた部品のうち、同じ時刻にほかのソースが欠けていなかったものが、合わせてこの長さ以上で high (15 分の倍数で 1h〜48h)。比べるソースが無い設定では、止まらない減りは medium のまま |

@@ -11,7 +11,7 @@ import (
 )
 
 // 版 1 で持つスキーマ。足したらここにも足す (ファイルを置き忘れた・消したことに気づく)。
-var want = []string{"allowlist", "arata-config-check", "arata-config-endpoints", "arata-role-params", "aratam-config", "aratam-config-check", "aratam-doctor", "aratam-dry-run", "config", "config-diff", "doctor", "help-ai", "log", "profiles", "purge-user-ip", "rebuild", "repo-check", "repo-diff", "report", "report-period", "review", "triage-result"}
+var want = []string{"allowlist", "arata-config-check", "arata-config-endpoints", "arata-role-params", "aratam-config", "aratam-config-check", "aratam-doctor", "aratam-dry-run", "config", "config-diff", "doctor", "help-ai", "log", "profiles", "purge-user-ip", "rebuild", "repo-check", "repo-diff", "report", "report-period", "review", "store-stats", "triage-result"}
 
 func TestNames(t *testing.T) {
 	got := Names()

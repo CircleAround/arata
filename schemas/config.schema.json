@@ -681,6 +681,10 @@
           "description": "login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140)",
           "$ref": "#/$defs/LoginWAFRisk"
         },
+        "login_signup_stop": {
+          "description": "ログイン・登録の成功の数を、部品 (1 時間か 15 分) ごとに残す条件 (ADR 0148)。今は値を残すだけで、知らせない。チェックではない (プロファイルの checks には書かない)",
+          "$ref": "#/$defs/LoginSignupStop"
+        },
         "user_watch": {
           "description": "user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144)",
           "$ref": "#/$defs/UserWatch"
@@ -712,6 +716,10 @@
         "source_volume_drop": {
           "description": "source_volume_drop (ログの量の急落) の条件と閾値 (ADR 0109)",
           "$ref": "#/$defs/SourceVolumeDrop"
+        },
+        "source_hour_gap": {
+          "description": "source_hour_gap (ログの一部が欠けた時。読んだ部品ごとの数を、ふだんの同じ時刻と比べる) の条件と閾値 (ADR 0162)",
+          "$ref": "#/$defs/SourceHourGap"
         }
       },
       "additionalProperties": false
@@ -2569,6 +2577,43 @@
               "$ref": "#/$defs/unset_number"
             }
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LoginSignupStop": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "login_sources": {
+          "description": "ログインの成功の数を、部品 (1 時間か 15 分) ごと・手段ごとに残すソースの id。user_inactive_access・user_multi_source・trap_hit のどれかの sources に書いてあり、request.user_id が user_state を、request.auth が auth_kind と auth_id を取り出すものだけ。クエリは増えない。集計条件",
+          "x-arata-unset": "残さない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "signup_sources": {
+          "description": "登録の成功の数を、部品ごとに残すソースの id。signup_burst.path_sources に書いたソースか、利用者の要求を読むソース (signup_burst・user_inactive_access・user_multi_source・trap_hit の sources) で request.signup を書いたものだけ。クエリは増えない。集計条件",
+          "x-arata-unset": "残さない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "judge": {
+          "description": "止まり・急な減りを判定して知らせるか。判定はまだ無く、false だけ書ける (値を貯めてから、判定を別に足す)",
+          "x-arata-unset": "値を残すだけ",
+          "x-arata-template": false,
+          "$ref": "#/$defs/flag"
         }
       },
       "additionalProperties": false
@@ -4999,6 +5044,143 @@
         "id",
         "kind"
       ],
+      "additionalProperties": false
+    },
+    "SourceHourGap": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sources": {
+          "description": "欠けを見る cloudwatch-logs のソースの id (例 [prod-nginx-access])。all なら、時ごとの数が残りうるソース (collect: hourly か、形式が request_lines) を全部見る。空なら何も見ない。ログを引かず、ほかのチェックや取得の回が読んだ部品の数だけを比べる",
+          "x-arata-unset": "何も見ない (チェックは skip する)",
+          "x-arata-template": "all",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "all"
+              ]
+            },
+            {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            }
+          ]
+        },
+        "baseline_days": {
+          "description": "平常 (同じ時刻の部品の数の中央値) に使う直近の日数 (7〜60)。読み終えた、切れていない部品だけを数える",
+          "default": 14,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 7,
+              "maximum": 60
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "weekday_weeks": {
+          "description": "同じ曜日・同じ時刻の平常 (中央値) に使う週の数 (1〜8)。直近の平常と小さいほうで比べる",
+          "default": 4,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "min_weekday_points": {
+          "description": "同じ曜日の平常を使うのに要る、同じ曜日・同じ時刻の部品の数。足りなければ直近の平常だけと比べる",
+          "default": 2,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "min_baseline_days": {
+          "description": "判定に要る、直近の平常に数えた日の数 (3〜baseline_days)。満たない部品は判定しない (平常の蓄積待ち)",
+          "default": 7,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 60
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "drop_ratio": {
+          "description": "部品の数が平常のこの割合以下なら欠けた部品 (報告の coverage.hours_suspect に出る。合わせて 60 分以上で medium)",
+          "default": 0.3,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "stop_ratio": {
+          "description": "部品の数が平常のこの割合以下なら止まった部品 (合わせて 60 分以上で high)。drop_ratio より小さく",
+          "default": 0.05,
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "exclusiveMaximum": 1
+        },
+        "min_lines": {
+          "description": "平常の数 (1 時間あたり。15 分の部品には 1/4 を当てる) がこれ未満の部品は判定しない (夜・元から少ないソース)",
+          "default": 200,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "high_after": {
+          "description": "欠けた部品のうち、同じ時刻にほかのソースが欠けていなかったものが、合わせてこの長さ以上で high (15 分の倍数で 1h〜48h)。比べるソースが無い設定では、止まらない減りは medium のまま",
+          "default": "2h",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
       "additionalProperties": false
     },
     "SourceVolumeDrop": {

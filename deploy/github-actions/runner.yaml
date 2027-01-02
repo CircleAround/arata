@@ -104,6 +104,22 @@ Parameters:
     Default: 90
     MinValue: 1
     Description: 古い版のオブジェクトを消すまでの日数 (SQLite は run のたびに置き換わり、版が増え続けるため)
+  StoreDatabaseKey:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^([A-Za-z0-9._-]+/)*audit\.sqlite\.gz$'
+    ConstraintDescription: must be the key of the store database, e.g. prod/audit.sqlite.gz (no leading slash)
+    Description: >-
+      (任意) 古い版を早く消す SQLite の key (例 prod/audit.sqlite.gz。arata.yaml の store の prefix + audit.sqlite.gz)。
+      空なら、SQLite も NoncurrentVersionDays まで残す。原本 (raw/) とほかのファイルには効かない。
+      1 つのバケットに複数のストアを置いているときは、1 つだけ指定できる
+  StoreDatabaseNoncurrentDays:
+    Type: Number
+    Default: 14
+    MinValue: 1
+    Description: >-
+      StoreDatabaseKey の古い版を消すまでの日数。消えた版には戻せないので、壊れた・間違って消したことに気づくまでの日数より長くする。
+      NoncurrentVersionDays より長くしても、短いほうが効く
   BedrockInferenceProfileArn:
     Type: String
     Default: ''
@@ -129,6 +145,7 @@ Conditions:
   HasWorkflowRef: !Not [!Equals [!Ref GitHubWorkflowRef, '']]
   HasStoreBucketName: !Not [!Equals [!Ref StoreBucketName, '']]
   HasStorePrefix: !Not [!Equals [!Ref StorePrefix, '']]
+  HasStoreDatabaseKey: !Not [!Equals [!Ref StoreDatabaseKey, '']]
   HasBedrockInferenceProfile: !Not [!Equals [!Ref BedrockInferenceProfileArn, '']]
 
 Resources:
@@ -173,6 +190,16 @@ Resources:
               NoncurrentDays: !Ref NoncurrentVersionDays
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 7
+          # SQLite は run のたびに丸ごと置き換わり、古い版がバケットの大半になる。key を書いたときだけ、先に消す
+          # (重なった規則は短いほうが効く)
+          - !If
+            - HasStoreDatabaseKey
+            - Id: expire-noncurrent-database
+              Status: Enabled
+              Prefix: !Ref StoreDatabaseKey
+              NoncurrentVersionExpiration:
+                NoncurrentDays: !Ref StoreDatabaseNoncurrentDays
+            - !Ref AWS::NoValue
 
   StoreBucketPolicy:
     Type: AWS::S3::BucketPolicy

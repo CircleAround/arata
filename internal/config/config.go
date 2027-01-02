@@ -380,6 +380,9 @@ func (c *Config) applyDefaults() error {
 	if err := c.expandVolumeSources(); err != nil {
 		return err
 	}
+	if err := c.expandHourGapSources(); err != nil {
+		return err
+	}
 	defaults := []struct {
 		raw *string
 		dst *time.Duration
@@ -574,6 +577,9 @@ func (c *Config) Validate() error {
 	if err := c.validateVolumeSources(); err != nil {
 		return err
 	}
+	if err := c.validateHourGapSources(); err != nil {
+		return err
+	}
 	if err := c.validateClientSources(); err != nil {
 		return err
 	}
@@ -593,6 +599,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateLoginWAFRisk(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
+	if err := c.validateLoginSignupStop(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateUserWatch(); err != nil {
