@@ -158,7 +158,7 @@ func TestProposalsQuiet(t *testing.T) {
 // 2 通目の送信に失敗したら終了コード 5。1 通目は送れているので .aratam-notified は書く (本文を二重に送らない)。
 func TestProposalsSendFailure(t *testing.T) {
 	dir := inputDir(t, withProposals(t, goldenRun(t), testProposals(t)), "")
-	f := &sendFailOn{n: 2}
+	f := &sendFailOn{n: 3} // 1 通目、そのスレッドへの返信、提案の順
 	res, logs := run(t, dir, &f.fakeSender, func(o *Options) { o.Sender = f })
 	if res.Exit != ExitSend || !res.Sent || len(f.got) != 1 || !strings.Contains(logs.String(), CodeSendFailed) {
 		t.Fatalf("%+v %s", res, logs)

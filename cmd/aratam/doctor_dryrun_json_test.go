@@ -42,16 +42,6 @@ func TestDoctorJSON(t *testing.T) {
 	if llm == nil || llm.Status != "skip" || llm.Code != "" {
 		t.Fatalf("llm row: %+v", llm)
 	}
-	// 緊急用が無い → warn (ok のまま)。通常用も無い → ng
-	delete(c.env, "ARATAM_SLACK_URGENT_WEBHOOK")
-	if out := c.doctorJSON(0); !out.OK || !hasRow(out, "warn", "webhook", "URGENT_WEBHOOK_UNSET") {
-		t.Fatalf("%+v", out)
-	}
-	delete(c.env, "ARATAM_SLACK_WEBHOOK")
-	out = c.doctorJSON(2)
-	if out.OK || !hasRow(out, "ng", "webhook", "WEBHOOK_UNSET") || strings.Join(c.codes(), ",") != "SLACK_WEBHOOK_DEPRECATED,WEBHOOK_UNSET,URGENT_WEBHOOK_UNSET" {
-		t.Fatalf("%+v %v", out, c.codes())
-	}
 	if code := c.run("doctor", "-c", c.cfg, "--format", "yaml"); code != 2 || c.stdout.Len() != 0 {
 		t.Fatalf("bad format: exit %d\n%s", code, c.stdout)
 	}
@@ -69,7 +59,6 @@ func hasRow(out doctorOutput, status, item, code string) bool {
 // bot トークンの方式の doctor も同じ形 (auth.test の結果の行)。
 func TestDoctorJSONBot(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	c.api.reply(apiReply{body: `{"ok":true,"team_id":"T0123456789"}`})
 	out := c.doctorJSON(0)
 	if !out.OK || !hasRow(out, "ok", "slack", "") {
@@ -100,11 +89,11 @@ func TestDryRunJSON(t *testing.T) {
 	c := newCLI(t)
 	c.useBlocks()
 	out := c.dryRunJSON(0, "--in", c.inputDir())
-	if len(out.Messages) != 1 {
+	if len(out.Messages) != 2 || out.Messages[0].ThreadReply || !out.Messages[1].ThreadReply {
 		t.Fatalf("%+v", out)
 	}
 	m := out.Messages[0]
-	if m.Route != "urgent" || m.Destination.Kind != "webhook" || m.Destination.Target != "urgent" || m.Destination.Channel != "" {
+	if m.Route != "urgent" || m.Destination.Kind != "channel" || m.Destination.Target != "urgent" || m.Destination.Channel != urgentChannel {
 		t.Fatalf("%+v", m)
 	}
 	b, _ := json.Marshal(m.Payload)
@@ -115,20 +104,14 @@ func TestDryRunJSON(t *testing.T) {
 	if err := json.Unmarshal(b, &p); err != nil || p.Text == "" || len(p.Blocks) == 0 {
 		t.Fatalf("payload: %v\n%s", err, b)
 	}
-	if len(c.hook.got) != 0 {
+	if len(c.api.all()) != 0 {
 		t.Fatal("dry-run must not send")
-	}
-	// 緊急用の Webhook が無ければ、緊急の通知は通常用に送る (target で分かる)
-	delete(c.env, "ARATAM_SLACK_URGENT_WEBHOOK")
-	if m := c.dryRunJSON(0, "--in", c.inputDir()).Messages[0]; m.Route != "urgent" || m.Destination.Kind != "webhook" || m.Destination.Target != "normal" {
-		t.Fatalf("%+v", m)
 	}
 }
 
 // bot トークンの方式では、送り先のチャンネル ID (秘密ではない) も出す。トークンは出さない (run が確かめる)。
 func TestDryRunJSONBot(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	m := c.dryRunJSON(0, "--in", c.inputDir()).Messages[0]
 	if m.Route != "urgent" || m.Destination.Kind != "channel" || m.Destination.Target != "urgent" || m.Destination.Channel != urgentChannel {
 		t.Fatalf("%+v", m)

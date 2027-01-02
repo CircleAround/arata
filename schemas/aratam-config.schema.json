@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:arata:schema:aratam-config:1",
   "title": "aratam-config",
-  "description": "aratam の設定ファイル (aratam.yaml) の書き方。エディタの補完と、書き間違いの早い発見に使う。ここに合っても、項目どうしの規則 (provider ごとに要る項目、Slack への送り方は 1 つだけ、など) は aratam config check だけが確かめる。default は書かないときに効く値、x-arata-unset は default で表せない、書かないときの動き、x-arata-template は aratam config init が書く勧める値 (既定ではない)",
+  "description": "aratam の設定ファイル (aratam.yaml) の書き方。エディタの補完と、書き間違いの早い発見に使う。ここに合っても、項目どうしの規則 (provider ごとに要る項目、など) は aratam config check だけが確かめる。default は書かないときに効く値、x-arata-unset は default で表せない、書かないときの動き、x-arata-template は aratam config init が書く勧める値 (既定ではない)",
   "type": "object",
   "properties": {
     "name": {
@@ -61,7 +61,7 @@
       "$ref": "#/$defs/LLMConfig"
     },
     "slack": {
-      "description": "通知先の Slack。送り方は bot トークンか、非推奨の Incoming Webhook のどちらか 1 つ",
+      "description": "通知先の Slack。bot トークンで送る",
       "$ref": "#/$defs/SlackConfig"
     }
   },
@@ -134,41 +134,9 @@
         "null"
       ],
       "properties": {
-        "webhook_env": {
-          "description": "通常用の Webhook URL を入れる環境変数の名前",
-          "x-arata-unset": "bot の方式を使う (bot_token_env と channel を書く)",
-          "anyOf": [
-            {
-              "type": [
-                "string",
-                "boolean"
-              ],
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-            },
-            {
-              "$ref": "#/$defs/unset_text"
-            }
-          ]
-        },
-        "urgent_webhook_env": {
-          "description": "緊急用の Webhook URL を入れる環境変数の名前",
-          "x-arata-unset": "緊急の通知も webhook_env に送り、冒頭に urgent_mention を付ける",
-          "anyOf": [
-            {
-              "type": [
-                "string",
-                "boolean"
-              ],
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-            },
-            {
-              "$ref": "#/$defs/unset_text"
-            }
-          ]
-        },
         "bot_token_env": {
-          "description": "bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない",
-          "x-arata-unset": "Webhook の方式を使う (webhook_env が要る)",
+          "description": "必須。bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない",
+          "x-arata-unset": "誤り (必須)",
           "x-arata-template": "ARATAM_SLACK_BOT_TOKEN",
           "anyOf": [
             {
@@ -185,7 +153,7 @@
         },
         "channel": {
           "description": "必須。通常用のチャンネル ID (例 C0123456789。名前ではなく ID)",
-          "x-arata-unset": "bot の方式では誤り (必須)",
+          "x-arata-unset": "誤り (必須)",
           "anyOf": [
             {
               "type": "string",
@@ -222,23 +190,6 @@
           "enum": [
             "blocks",
             "text"
-          ]
-        },
-        "details": {
-          "description": "thread = 1 通目にまず対応と確認推奨の概要、詳細は 1 通目のスレッドへの返信 (3 通まで。bot の方式だけ) | inline = 1 通にまとめる (書かなければ inline)",
-          "default": "inline",
-          "x-arata-template": "thread",
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "inline",
-                "thread"
-              ]
-            },
-            {
-              "$ref": "#/$defs/unset_text"
-            }
           ]
         }
       },

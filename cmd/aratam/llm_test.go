@@ -67,7 +67,7 @@ func (c *cli) useClaude() {
 	c.setConfig("timeout: 120s", "timeout: 2s")
 }
 
-// claude-cli: report.json だけを標準入力で渡し、Webhook の URL は子プロセスの環境変数に渡さない。
+// claude-cli: report.json だけを標準入力で渡し、bot トークンは子プロセスの環境変数に渡さない。
 func TestNotifyClaudeCLI(t *testing.T) {
 	c := newCLI(t)
 	c.useClaude()
@@ -76,9 +76,10 @@ func TestNotifyClaudeCLI(t *testing.T) {
 	if code := c.run("notify", "-c", c.cfg, "--in", in); code != 0 {
 		t.Fatalf("exit %d %s", code, c.stderr)
 	}
-	got := c.hook.got[urgentPath]
-	if len(got) != 1 || !strings.Contains(got[0], "\n*要対処*\n") || !strings.Contains(got[0], "`arata approve f-001 --note \"...\"`") {
-		t.Fatalf("got %v", c.hook.got)
+	got := c.api.posts(urgentChannel)
+	details := strings.Join(c.api.replyTexts(urgentChannel), "\n")
+	if len(got) != 1 || !strings.Contains(got[0], "root の利用が 2 件") || !strings.Contains(got[0], "\n*まず対応*\n") || !strings.Contains(details, "`arata approve f-001 --note \"...\"`") {
+		t.Fatalf("got %q / %q", c.api.posts(urgentChannel), c.api.replyTexts(urgentChannel))
 	}
 	stdin, _ := os.ReadFile(filepath.Join(c.rec, "stdin"))
 	report, _ := os.ReadFile(filepath.Join(in, "report.json"))
@@ -87,7 +88,7 @@ func TestNotifyClaudeCLI(t *testing.T) {
 	}
 	env, _ := os.ReadFile(filepath.Join(c.rec, "env"))
 	if strings.Contains(string(env), "secret") || strings.Contains(string(env), "ARATAM_SLACK") {
-		t.Fatalf("webhook URLs must not reach the child process:\n%s", env)
+		t.Fatalf("the bot token must not reach the child process:\n%s", env)
 	}
 }
 
@@ -102,8 +103,8 @@ func TestNotifyClaudeCLIFallback(t *testing.T) {
 			if code := c.run("notify", "-c", c.cfg, "--in", c.inputDir()); code != 3 || !strings.Contains(strings.Join(c.codes(), ","), notify.CodeLLMFailed) {
 				t.Fatalf("exit %d %s", code, c.stderr)
 			}
-			if got := c.hook.got[urgentPath]; len(got) != 1 || !strings.HasPrefix(got[0], notify.FallbackNotice+"\n*arata daily (acme)*") {
-				t.Fatalf("got %v", c.hook.got)
+			if got := c.api.posts(urgentChannel); len(got) != 1 || !strings.HasPrefix(got[0], notify.FallbackNotice+"\n*arata daily (acme)*") {
+				t.Fatalf("got %q / %q", c.api.posts(urgentChannel), c.api.replyTexts(urgentChannel))
 			}
 		})
 	}
@@ -140,8 +141,8 @@ func TestNotifyBedrock(t *testing.T) {
 	if code := c.run("notify", "-c", c.cfg, "--in", c.inputDir()); code != 0 || calls != 1 {
 		t.Fatalf("exit %d calls %d %s", code, calls, c.stderr)
 	}
-	if got := c.hook.got[urgentPath]; len(got) != 1 || !strings.Contains(got[0], "*インシデント候補*") {
-		t.Fatalf("got %v", c.hook.got)
+	if got := c.api.posts(urgentChannel); len(got) != 1 || !strings.Contains(strings.Join(c.api.replyTexts(urgentChannel), "\n"), "*インシデント候補*") {
+		t.Fatalf("got %q / %q", c.api.posts(urgentChannel), c.api.replyTexts(urgentChannel))
 	}
 }
 
@@ -159,37 +160,15 @@ func TestDoctor(t *testing.T) {
 	if string(stdin) != "ok" {
 		t.Fatalf("doctor must not send report data: %q", stdin)
 	}
-	// 緊急用が無い → warn (終了コード 0)、通常用が無い・LLM が失敗 → ng (終了コード 2)。Webhook の方式なので、非推奨の警告がいつも先に出る (ADR 0061)
-	delete(c.env, "ARATAM_SLACK_URGENT_WEBHOOK")
-	if code := c.run("doctor", "-c", c.cfg); code != 0 || strings.Join(c.codes(), ",") != "SLACK_WEBHOOK_DEPRECATED,URGENT_WEBHOOK_UNSET" {
-		t.Fatalf("urgent unset: exit %d %s", code, c.stderr)
-	}
-	delete(c.env, "ARATAM_SLACK_WEBHOOK")
+	// トークンの環境変数が無い・LLM が失敗 → ng (終了コード 2)
+	c.env = map[string]string{}
 	c.fakeMode = "fail"
-	if code := c.run("doctor", "-c", c.cfg); code != 2 || strings.Join(c.codes(), ",") != "SLACK_WEBHOOK_DEPRECATED,WEBHOOK_UNSET,URGENT_WEBHOOK_UNSET,LLM_UNAVAILABLE" {
+	if code := c.run("doctor", "-c", c.cfg); code != 2 || strings.Join(c.codes(), ",") != "BOT_TOKEN_UNSET,LLM_UNAVAILABLE" {
 		t.Fatalf("ng: exit %d %s\n%s", code, c.stderr, c.stdout)
 	}
 	c.setConfig(`command: ""`, `command: /nonexistent/claude`)
 	if code := c.run("doctor", "-c", c.cfg); code != 2 || !strings.Contains(c.stdout.String(), "/nonexistent/claude が見つかりません") {
 		t.Fatalf("missing command: exit %d\n%s", code, c.stdout)
-	}
-}
-
-func TestTestNotify(t *testing.T) {
-	c := newCLI(t)
-	if code := c.run("test-notify", "-c", c.cfg); code != 0 || len(c.hook.got[normalPath]) != 1 || !strings.Contains(c.hook.got[normalPath][0], "aratam の試験通知です (acme、通常用)") {
-		t.Fatalf("exit %d %v", code, c.hook.got)
-	}
-	if code := c.run("test-notify", "-c", c.cfg, "--urgent"); code != 0 || len(c.hook.got[urgentPath]) != 1 || strings.HasPrefix(c.hook.got[urgentPath][0], "<!channel>") {
-		t.Fatalf("--urgent: exit %d %v", code, c.hook.got)
-	}
-	delete(c.env, "ARATAM_SLACK_URGENT_WEBHOOK")
-	if code := c.run("test-notify", "-c", c.cfg, "--urgent"); code != 0 || len(c.hook.got[normalPath]) != 2 || !strings.HasPrefix(c.hook.got[normalPath][1], "<!channel>\n") {
-		t.Fatalf("--urgent fallback: exit %d %v", code, c.hook.got)
-	}
-	c.hook.status = http.StatusNotFound
-	if code := c.run("test-notify", "-c", c.cfg); code != 5 || strings.Join(c.codes(), ",") != "URGENT_WEBHOOK_UNSET,SEND_FAILED" {
-		t.Fatalf("failure: exit %d %s", code, c.stderr)
 	}
 }
 
@@ -252,10 +231,10 @@ func TestNotifyClaudeCLIProposalsAndContext(t *testing.T) {
 	if code := c.run("notify", "-c", c.cfg, "--in", c.proposalsInputDir()); code != 0 {
 		t.Fatalf("exit %d %s", code, c.stderr)
 	}
-	if got := c.hook.got[urgentPath]; len(got) != 1 || strings.Contains(got[0], "WAF の改善提案") {
+	if got := c.api.posts(urgentChannel); len(got) != 1 || strings.Contains(got[0], "WAF の改善提案") {
 		t.Fatalf("urgent: %v", got)
 	}
-	if got := c.hook.got[normalPath]; len(got) != 1 || !strings.HasPrefix(got[0], "*WAF の改善提案*") || !strings.Contains(got[0], "何を: CrossSiteScripting_BODY") {
+	if got := c.api.posts(normalChannel); len(got) != 1 || !strings.HasPrefix(got[0], "*WAF の改善提案*") || !strings.Contains(got[0], "何を: CrossSiteScripting_BODY") {
 		t.Fatalf("normal: %v", got)
 	}
 	args, _ := os.ReadFile(filepath.Join(c.rec, "args"))

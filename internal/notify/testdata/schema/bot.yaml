@@ -1,4 +1,4 @@
-# スキーマのテスト用: bot の方式で、全部の項目を書いたもの (値は架空。schema_test.go)
+# スキーマのテスト用: 全部の項目を書いたもの (値は架空。schema_test.go)
 name: example
 max_age: 26h
 urgent_severity: high
@@ -18,4 +18,3 @@ slack:
   urgent_channel: C0123456780
   urgent_mention: "<!channel>"
   format: blocks
-  details: thread

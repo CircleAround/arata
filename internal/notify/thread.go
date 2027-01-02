@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// slack.details: thread (ADR 0093)。1 通目 (親) に一番伝えたいことと「確認推奨」の概要を、1 通目のスレッドへの返信に詳細を送る。
+// 通知の分け方 (ADR 0093・0188)。1 通目 (親) に一番伝えたいことと「確認推奨」の概要を、1 通目のスレッドへの返信に詳細を送る。
 //
 // 決定 (ADR 0093 の 2 節。規則で決める。LLM に任せない):
 //   - 1 通目: メンション・注記・警告、見出し、件数 (本日報告済みと情報の件数は除く)、要約 (LLM か規則)、取れていないもの、
@@ -15,7 +15,7 @@ import (
 //   - 返信: 1 通目に入りきらなかった「まず対応」(「まず対応 (続き)」)、「確認推奨」の項目 (主体・値・id・「→」)、
 //     本日報告済みと情報の件数、全文と対処手順の案内。上限は 1 通ずつ今と同じで、返信は MaxThreadReplies 通まで。
 //     それでも入らないものは「ほか N 件は `arata review` で確認してください」に縮める
-//   - 返信に入れるものが無ければ (確認推奨が 0 件で、まず対応も 1 通目に入りきった)、返信しない。そのときは inline と同じ 1 通を送る (呼び出し側)
+//   - 返信に入れるものが無ければ (確認推奨が 0 件で、まず対応も 1 通目に入りきった)、返信しない。そのときは 1 通だけを送る (呼び出し側)
 //   - メンションは 1 通目だけ (返信の本文に head を書かない)
 //
 // 決定 (docs/aratam.md 3-4 章。開発リードの判断): slack.format: text でも、blocks と同じ規則の分け方 (splitUrgent・groupFindings) を使い、
@@ -33,7 +33,7 @@ func replyText(in *Input) string {
 	return clipRunes(Escape(title(in))+": 詳細", maxNotifyRunes)
 }
 
-// RunThreadBlocks は slack.details: thread の Block Kit。返信に入れるものが無ければ replies は nil (呼び出し側は inline の RunBlocks を送る)。
+// RunThreadBlocks は 1 通目と返信の Block Kit。返信に入れるものが無ければ replies は nil (呼び出し側は RunBlocks の 1 通を送る)。
 func RunThreadBlocks(in *Input, d Decision, r Rules, warnings []string, notes *BlockNotes, notice string) (Message, []Message) {
 	top, rest := splitUrgent(in, r.UrgentSeverity)
 	head := blocksHead(in, d, r, warnings, notes, notice, top, rest, false)
@@ -159,8 +159,8 @@ func textCut(n int) string {
 	return fmt.Sprintf("ほか %d 件は `arata review` で確認してください", n)
 }
 
-// ThreadText は slack.format: text の slack.details: thread。headline は LLM の要約 (空なら規則の要約)、s は LLM の出力 (インシデント候補と
-// approve の提案を返信に載せる。nil なら使わない)。返信に入れるものが無ければ replies は nil (呼び出し側は inline の本文を送る)。
+// ThreadText は slack.format: text の、1 通目と返信。headline は LLM の要約 (空なら規則の要約)、s は LLM の出力 (インシデント候補と
+// approve の提案を返信に載せる。nil なら使わない)。返信に入れるものが無ければ replies は nil (呼び出し側は 1 通の本文を送る)。
 func ThreadText(in *Input, d Decision, r Rules, warnings []string, s *Summary) (string, []string) {
 	top, rest := splitUrgent(in, r.UrgentSeverity)
 	z := in.Zone

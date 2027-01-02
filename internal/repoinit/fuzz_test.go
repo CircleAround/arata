@@ -176,7 +176,7 @@ func FuzzFiles(f *testing.F) {
 			if wantUrgent == SameChannel {
 				wantUrgent = ""
 			}
-			if am.Slack.BotTokenEnv != botTokenSecret || am.Slack.WebhookEnv != "" || am.Slack.UrgentWebhookEnv != "" || am.Slack.Channel != p.Channels[a] || am.Slack.UrgentChannel != wantUrgent {
+			if am.Slack.BotTokenEnv != botTokenSecret || am.Slack.old() || am.Slack.Channel != p.Channels[a] || am.Slack.UrgentChannel != wantUrgent {
 				t.Fatalf("aws/%s/aratam.yaml: %+v", a, am.Slack)
 			}
 			if complete := p.Channels[a] != "" && p.UrgentChannels[a] != ""; complete != (len(seed.Missing) == 0) {
@@ -275,10 +275,11 @@ func FuzzWorkflowSecrets(f *testing.F) {
 // FuzzAratamSlack は、aratam.yaml (利用者が育てるファイル) の slack の節を読む規則を確かめる (ADR 0041・0060)。
 //
 //   - パニックしない。エラーには、ファイルの中身を写さない
-//   - 送り方は bot か webhook のどちらか。bot の項目が 1 つでも書いてあれば bot (aratam と同じ)
+//   - 受けなくなった項目 (ADR 0188) があると答えるのは、その名前が本文にあるときだけ
 func FuzzAratamSlack(f *testing.F) {
 	f.Add("slack:\n  bot_token_env: ARATAM_SLACK_BOT_TOKEN\n  channel: C0123456789\n")
 	f.Add("slack:\n  webhook_env: ARATAM_SLACK_WEBHOOK\n")
+	f.Add("slack:\n  webhook_env:\n  details: \"\"\n")
 	f.Add("slack: [1, 2]\n")
 	f.Add("slack:\n  channel: {a: b}\n")
 	f.Add("name: x\n")
@@ -294,12 +295,8 @@ func FuzzAratamSlack(f *testing.F) {
 			}
 			return
 		}
-		m := s.method()
-		if m != methodBot && m != methodWebhook {
-			t.Fatalf("method %q", m)
-		}
-		if (s.BotTokenEnv != "" || s.Channel != "" || s.UrgentChannel != "") != (m == methodBot) {
-			t.Fatalf("%+v is %s", s, m)
+		if s.old() && !strings.Contains(body, "webhook_env") && !strings.Contains(body, "details") && !strings.ContainsAny(body, `\`) {
+			t.Fatalf("old forms in %q", body)
 		}
 	})
 }

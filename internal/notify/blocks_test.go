@@ -89,7 +89,7 @@ func TestBlocksNone(t *testing.T) {
 	if res.Exit != ExitOK || len(s.got) != 1 || s.got[0].route != RouteUrgent {
 		t.Fatalf("%+v %+v", res, s.got)
 	}
-	m := s.got[0].msg
+	m := whole(t, dir, withBlocks)
 	checkLimits(t, m)
 	checkGolden(t, "blocks_none.json", strings.ReplaceAll(indentJSON(t, m), dir, "<dir>"))
 	checkGolden(t, "blocks_none.txt", strings.ReplaceAll(PlainText(m), dir, "<dir>"))
@@ -136,7 +136,7 @@ func TestBlocksGroupSameCheck(t *testing.T) {
 	run(t, dir, s, withBlocks)
 	m := s.got[0].msg
 	checkLimits(t, m)
-	txt := allText(m)
+	txt := s.got[0].allText()
 	for _, want := range []string{
 		"🟠 *MFA の無いコンソールユーザー* 5 人\n`alice` `bob` `carol` `dave` `erin`",
 		"🟠 *使われていないアクセスキー* 2 本\n`alice` 469 日 ・ `bob` 120 日",
@@ -151,7 +151,7 @@ func TestBlocksGroupSameCheck(t *testing.T) {
 	if strings.Contains(txt, "alice に MFA が無い") {
 		t.Error("grouped findings must not be listed one by one")
 	}
-	checkGolden(t, "blocks_group.txt", strings.ReplaceAll(PlainText(m), dir, "<dir>"))
+	checkGolden(t, "blocks_group.txt", strings.ReplaceAll(PlainText(whole(t, dir, withBlocks)), dir, "<dir>"))
 }
 
 // ブロックが 50 個を超えるときは、後ろの項目を「ほか N 件は arata review」に縮める。件数は落とさない。
@@ -168,9 +168,7 @@ func TestBlocksManyFindingsAreCut(t *testing.T) {
 	r.Findings.New = fs
 	r.Findings.Changed, r.Findings.Recurred = nil, nil
 	r.Summary.New = len(fs)
-	s := &fakeSender{}
-	run(t, inputDir(t, marshal(t, r), ""), s, withBlocks)
-	m := s.got[0].msg
+	m := whole(t, inputDir(t, marshal(t, r), ""), withBlocks)
 	checkLimits(t, m)
 	txt := allText(m)
 	shown := strings.Count(txt, "*指摘 ")
@@ -221,7 +219,7 @@ func TestBlocksPeriod(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	checkLimits(t, s.got[0].msg)
-	checkGolden(t, "blocks_period.txt", strings.ReplaceAll(PlainText(s.got[0].msg), dir, "<dir>"))
+	checkGolden(t, "blocks_period.txt", strings.ReplaceAll(PlainText(whole(t, dir, withBlocks)), dir, "<dir>"))
 }
 
 // 静か・入力の問題も Block Kit。
@@ -299,7 +297,7 @@ func TestBlocksLLM(t *testing.T) {
 	if strings.Contains(l.system, `"approve_suggestions"`) {
 		t.Error("blocks must not ask for the text contract")
 	}
-	checkGolden(t, "blocks_llm.txt", strings.ReplaceAll(PlainText(m), dir, "<dir>"))
+	checkGolden(t, "blocks_llm.txt", strings.ReplaceAll(PlainText(whole(t, dir, withBlocks, withLLM(l))), dir, "<dir>"))
 }
 
 // 形が合わない出力は 1 回だけ再試行し、だめなら規則で組み立てた Block Kit を送る (終了コード 3)。
@@ -516,7 +514,7 @@ func TestBlocksEndpointAbuse(t *testing.T) {
 	run(t, inputDir(t, marshal(t, r), ""), s, withBlocks)
 	m := s.got[0].msg
 	checkLimits(t, m)
-	txt := allText(m)
+	txt := s.got[0].allText()
 	for _, want := range []string{
 		"🟠 *画面への分散した集中* — `signup` 25 IP / 10 分 `id: e-1`\n→ " + abuseNext,
 		"🟠 *「A のあと B」の連鎖* 2 件\n`signup → post` 12 IP / 10 分 ・ `login → reset` 8 IP / 1 時間\nid: `e-2` `e-3`\n→ " + abuseNext,

@@ -30,10 +30,24 @@ var now = time.Date(2026, 10, 21, 10, 0, 0, 0, time.UTC)
 
 var rules = Rules{Name: "acme", MaxAge: 26 * time.Hour, UrgentSeverity: "high", OnQuiet: "short", UrgentMention: "<!channel>"}
 
+// sent は 1 通目 (msg) と、そのスレッドへの返信。text は 1 通目の text に、返信の text を続けたもの。
 type sent struct {
-	route Route
-	text  string
-	msg   Message
+	route   Route
+	text    string
+	msg     Message
+	replies []Message
+	n       int
+}
+
+func (s sent) ts() string { return fmt.Sprintf("1700000000.%06d", s.n) }
+
+// allText は 1 通目と返信の Block Kit の文の全部。
+func (s sent) allText() string {
+	out := allText(s.msg)
+	for _, r := range s.replies {
+		out += allText(r)
+	}
+	return out
 }
 
 type fakeSender struct {
@@ -45,8 +59,16 @@ func (f *fakeSender) Send(_ context.Context, r Route, m Message) (string, error)
 	if f.err != nil {
 		return "", f.err
 	}
-	f.got = append(f.got, sent{r, m.Text, m})
-	return fmt.Sprintf("1700000000.%06d", len(f.got)), nil
+	if m.ThreadTS != "" {
+		p := &f.got[len(f.got)-1]
+		if p.ts() != m.ThreadTS || p.route != r {
+			return "", fmt.Errorf("a reply to %q on %s", m.ThreadTS, r)
+		}
+		p.replies, p.text = append(p.replies, m), p.text+"\n"+m.Text
+		return "", nil
+	}
+	f.got = append(f.got, sent{route: r, text: m.Text, msg: m, n: len(f.got) + 1})
+	return f.got[len(f.got)-1].ts(), nil
 }
 
 // inputDir は report.json (と report.md) を一時ディレクトリに置く。md が空なら report.md を置かない。
@@ -101,6 +123,39 @@ func run(t *testing.T, dir string, s *fakeSender, mod ...func(*Options)) (Result
 		m(&o)
 	}
 	return Run(context.Background(), o), &logs
+}
+
+// whole は、分けない 1 通の文面 (RunBlocks・SummaryText・ReportText)。返信に入れるものが無いときと、LLM が失敗したときの原文に使う。
+// 分ける形 (1 通目と返信) は Run が選ぶので、1 通の書式の規則 (並び・切り詰め) は、ここから直に確かめる。
+func whole(t *testing.T, dir string, mod ...func(*Options)) Message {
+	t.Helper()
+	o := Options{Dir: dir, Now: now, Rules: rules}
+	for _, m := range mod {
+		m(&o)
+	}
+	in, err := ReadInput(dir, o.Now, o.Rules.MaxAge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Zone = o.Rules.Zone
+	d, log := Decide(in, o.Rules), slog.New(slog.DiscardHandler)
+	switch {
+	case o.Format == FormatBlocks && o.Summarizer != nil:
+		n, err := summarizeBlocks(context.Background(), o, log, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return RunBlocks(in, d, o.Rules, nil, n, "")
+	case o.Format == FormatBlocks:
+		return RunBlocks(in, d, o.Rules, nil, nil, "")
+	case o.Summarizer != nil:
+		s, err := summarize(context.Background(), o, log, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Message{Text: SummaryText(in, d, o.Rules, nil, s)}
+	}
+	return Message{Text: ReportText(in, d, o.Rules, nil, "")}
 }
 
 func checkGolden(t *testing.T, name, got string) {
@@ -167,7 +222,7 @@ func TestRunNoneSendsReportAndPreventsDuplicates(t *testing.T) {
 	if res != (Result{Exit: ExitOK, Route: RouteUrgent, Sent: true}) || len(s.got) != 1 || s.got[0].route != RouteUrgent {
 		t.Fatalf("result %+v sent %+v", res, s.got)
 	}
-	checkGolden(t, "none_report.txt", strings.ReplaceAll(s.got[0].text, dir, "<dir>"))
+	checkGolden(t, "none_report.txt", strings.ReplaceAll(whole(t, dir).Text, dir, "<dir>"))
 	if b, _ := os.ReadFile(filepath.Join(dir, NotifiedFile)); string(b) != "run-1\n" {
 		t.Fatalf(".aratam-notified: %q", b)
 	}
@@ -193,8 +248,8 @@ func TestRunDryRunDoesNotMark(t *testing.T) {
 		t.Fatalf("dry-run must not write %s: %v", NotifiedFile, err)
 	}
 	// report.md が無ければ report.json から arata と同じ書式で作る
-	if !strings.Contains(s.got[0].text, "*新規 (3)*") {
-		t.Fatalf("the text must be rendered from report.json:\n%s", s.got[0].text)
+	if text := whole(t, dir).Text; !strings.Contains(text, "*新規 (3)*") {
+		t.Fatalf("the text must be rendered from report.json:\n%s", text)
 	}
 }
 
@@ -380,9 +435,14 @@ func TestReportValuesAreEscaped(t *testing.T) {
 	r := goldenRun(t)
 	r.Findings.New[0].Summary = "UA <!channel> <https://evil.example|click> & more"
 	r.Findings.New[0].Data = map[string]any{"count": 1, "ips": []string{"<!here>"}}
+	noMention := func(o *Options) { o.Rules.UrgentMention = "" }
 	s := &fakeSender{}
-	run(t, inputDir(t, marshal(t, r), ""), s, func(o *Options) { o.Rules.UrgentMention = "" })
-	text := s.got[0].text
+	dir := inputDir(t, marshal(t, r), "")
+	run(t, dir, s, noMention)
+	if sent := s.got[0].text; strings.Contains(sent, "<!") || strings.Contains(sent, "<https://") || !strings.Contains(sent, "UA &lt;!channel&gt; &lt;https://evil.example|click&gt; &amp; more") {
+		t.Fatalf("not escaped:\n%s", sent)
+	}
+	text := whole(t, dir, noMention).Text
 	if strings.Contains(text, "<!channel>") || strings.Contains(text, "<!here>") || strings.Contains(text, "<https://") ||
 		!strings.Contains(text, "• *[critical]* UA &lt;!channel&gt; &lt;https://evil.example|click&gt; &amp; more `root_usage`\n    count 1 · ips &lt;!here&gt; · 初出 2026-10-21T09:00:00Z · `id: f-002`") {
 		t.Fatalf("not escaped:\n%s", text)
@@ -397,9 +457,7 @@ func TestLongReportIsTruncated(t *testing.T) {
 		r.Findings.StillOpen = append(r.Findings.StillOpen, f)
 	}
 	dir := inputDir(t, marshal(t, r), "")
-	s := &fakeSender{}
-	run(t, dir, s)
-	text := s.got[0].text
+	text := whole(t, dir).Text
 	if n := utf8.RuneCountInString(text); n > MaxTextRunes {
 		t.Fatalf("too long: %d", n)
 	}

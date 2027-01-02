@@ -73,7 +73,7 @@ func TestSummaryNormal(t *testing.T) {
 	if !strings.Contains(l.system, "# report.json の読み方と要約の手順") || !strings.Contains(l.system, `"approve_suggestions"`) {
 		t.Fatalf("system must embed docs/ai/report.md and the output contract")
 	}
-	checkGolden(t, "summary_report.txt", strings.ReplaceAll(s.got[0].text, dir, "<dir>"))
+	checkGolden(t, "summary_report.txt", strings.ReplaceAll(whole(t, dir, withLLM(l)).Text, dir, "<dir>"))
 	if strings.Contains(s.got[0].text, "要約に含まれていなかった指摘") {
 		t.Fatal("nothing is missing")
 	}
@@ -87,7 +87,7 @@ func TestSummaryMissingFindingsAreAppended(t *testing.T) {
 	if res.Exit != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	text := s.got[0].text
+	text := whole(t, dir, withLLM(&fakeLLM{responses: []string{fixture(t, "missing.json")}})).Text
 	checkGolden(t, "summary_missing.txt", strings.ReplaceAll(text, dir, "<dir>"))
 	if strings.Count(text, "<!channel>") != 1 || !strings.Contains(text, "root の利用が 1 件 &lt;!channel&gt;") {
 		t.Errorf("only the configured mention may be live:\n%s", text)
@@ -180,7 +180,8 @@ func TestSummaryPeriod(t *testing.T) {
 	if res.Exit != ExitOK || !strings.Contains(l.system, `"kind": "period"`) {
 		t.Fatalf("%+v", res)
 	}
-	checkGolden(t, "summary_period.txt", strings.ReplaceAll(s.got[0].text, dir, "<dir>"))
+	text := whole(t, dir, withLLM(l), func(o *Options) { o.Now = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC) }).Text
+	checkGolden(t, "summary_period.txt", strings.ReplaceAll(text, dir, "<dir>"))
 }
 
 // 長い LLM 応答: 理由文は上限で切り、切り詰めは優先度で行う (情報 → 確認依頼の理由文の順に削る)。
@@ -209,11 +210,9 @@ func TestSummaryLongResponseKeepsPriorities(t *testing.T) {
 		"incidents":           []map[string]any{{"finding_ids": []string{"f-002", "f-001"}, "summary": long}},
 		"approve_suggestions": []map[string]string{{"finding_id": "f-001", "reason": long}},
 	})
-	s := &fakeSender{}
-	res, _ := run(t, inputDir(t, marshal(t, r), ""), s, withLLM(&fakeLLM{responses: []string{string(resp)}}))
-	text := s.got[0].text
-	if res.Exit != ExitOK || utf8.RuneCountInString(text) > MaxTextRunes {
-		t.Fatalf("%+v len %d", res, utf8.RuneCountInString(text))
+	text := whole(t, inputDir(t, marshal(t, r), ""), withLLM(&fakeLLM{responses: []string{string(resp)}})).Text
+	if utf8.RuneCountInString(text) > MaxTextRunes {
+		t.Fatalf("len %d", utf8.RuneCountInString(text))
 	}
 	for _, want := range []string{"見出し", "*要対処*", "`id: f-009`", "*インシデント候補*", "*approve の提案*", "`arata approve f-001 --note \"...\"`", "*取れなかったソース*", "全文: "} {
 		if !strings.Contains(text, want) {
@@ -247,9 +246,7 @@ func TestSummaryApproveSuggestionsAlwaysRemain(t *testing.T) {
 	}
 	resp := marshal(t, map[string]any{"headline": "多い", "items": items, "incidents": []any{},
 		"approve_suggestions": []map[string]string{{"finding_id": "f-001", "reason": "デプロイ用の可能性"}}})
-	s := &fakeSender{}
-	run(t, inputDir(t, marshal(t, r), ""), s, withLLM(&fakeLLM{responses: []string{string(resp)}}))
-	text := s.got[0].text
+	text := whole(t, inputDir(t, marshal(t, r), ""), withLLM(&fakeLLM{responses: []string{string(resp)}})).Text
 	if utf8.RuneCountInString(text) > MaxTextRunes || !strings.Contains(text, "`arata approve f-001 --note \"...\"`") || !strings.Contains(text, "…(長いため省略)") {
 		t.Fatalf("len %d:\n%s", utf8.RuneCountInString(text), text)
 	}
@@ -273,9 +270,16 @@ func TestTruncationKeepsValidUTF8(t *testing.T) {
 		resp := marshal(t, map[string]any{"headline": long, "items": items,
 			"incidents":           []map[string]any{{"finding_ids": []string{"f-300"}, "summary": long}},
 			"approve_suggestions": []map[string]string{{"finding_id": "f-001", "reason": long}}})
+		dir, l := inputDir(t, marshal(t, r), ""), &fakeLLM{responses: []string{string(resp)}}
+		text := whole(t, dir, withLLM(l)).Text
+		// 分けた形 (1 通目と返信) でも、1 通ごとに同じ
 		s := &fakeSender{}
-		run(t, inputDir(t, marshal(t, r), ""), s, withLLM(&fakeLLM{responses: []string{string(resp)}}))
-		text := s.got[0].text
+		run(t, dir, s, withLLM(l))
+		for _, m := range append([]Message{s.got[0].msg}, s.got[0].replies...) {
+			if !utf8.ValidString(m.Text) || strings.ContainsRune(m.Text, utf8.RuneError) || utf8.RuneCountInString(m.Text) > MaxTextRunes {
+				t.Fatalf("shift %d: a split message is broken or too long", shift)
+			}
+		}
 		if !utf8.ValidString(text) || strings.ContainsRune(text, utf8.RuneError) {
 			t.Fatalf("shift %d: invalid UTF-8 in the message", shift)
 		}
@@ -290,9 +294,7 @@ func TestTruncationKeepsValidUTF8(t *testing.T) {
 	}
 	// ReportText (原文) の切り詰めも同じ
 	dir := inputDir(t, marshal(t, r), "")
-	s := &fakeSender{}
-	run(t, dir, s)
-	if !utf8.ValidString(s.got[0].text) || utf8.RuneCountInString(s.got[0].text) > MaxTextRunes {
+	if text := whole(t, dir).Text; !utf8.ValidString(text) || utf8.RuneCountInString(text) > MaxTextRunes {
 		t.Fatal("report text must be valid UTF-8 within the limit")
 	}
 }

@@ -390,9 +390,9 @@ func TestSeedsLoad(t *testing.T) {
 		if err != nil || !strings.Contains(string(am), "\nname: "+account+" ") {
 			t.Errorf("%s aratam.yaml: %v", account, err)
 		}
-		// bot トークンの方式で、引数のチャンネル ID が入っている (ADR 0060)。arata の側の読み取り (repo check) でも bot と読める
+		// bot トークンの方式で、引数のチャンネル ID が入っている (ADR 0060)。arata の側の読み取り (repo check) でも今の書き方と読める
 		slack, err := readAratamSlack(am)
-		if err != nil || slack.method() != "bot" || slack.BotTokenEnv != "ARATAM_SLACK_BOT_TOKEN" || slack.WebhookEnv != "" || slack.UrgentWebhookEnv != "" {
+		if err != nil || slack.old() || slack.BotTokenEnv != "ARATAM_SLACK_BOT_TOKEN" {
 			t.Errorf("%s aratam.yaml: %+v %v", account, slack, err)
 		}
 	}

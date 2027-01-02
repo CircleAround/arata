@@ -113,12 +113,9 @@
             "PLAYBOOKS_OMITTED",
             "CONTEXT_UNREADABLE",
             "CONTEXT_TOO_LARGE",
-            "WEBHOOK_UNSET",
-            "URGENT_WEBHOOK_UNSET",
             "BOT_TOKEN_UNSET",
             "SLACK_AUTH_FAILED",
             "SLACK_SCOPE_MISSING",
-            "SLACK_WEBHOOK_DEPRECATED",
             "LLM_UNAVAILABLE"
           ]
         },

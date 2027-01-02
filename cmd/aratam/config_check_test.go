@@ -45,15 +45,10 @@ func (c *cli) editConfig(old, new string) {
 	}
 }
 
-// offline は Slack・LLM に触れていないことを確かめる。Webhook の環境変数は無い (PR の CI には秘密が無い)。
+// offline は Slack・LLM に触れていないことを確かめる。bot トークンの環境変数は無い (PR の CI には秘密が無い)。
 func (c *cli) offline() {
 	c.env = map[string]string{}
 	c.t.Cleanup(func() {
-		c.hook.mu.Lock()
-		defer c.hook.mu.Unlock()
-		if len(c.hook.got) != 0 {
-			c.t.Fatal("config check must not send to Slack")
-		}
 		if n := len(c.api.all()); n != 0 {
 			c.t.Fatalf("config check must not call the Slack API: %d calls", n)
 		}
@@ -97,10 +92,6 @@ func TestConfigCheckRules(t *testing.T) {
 		want  []string
 	}{
 		{"unknown key with line", func(c *cli) { c.editConfig("max_age: 26h", "max_agee: 26h") }, 2, []string{"ng    <dir>/aratam.yaml: ", "line 5: field max_agee not found"}},
-		{"webhook url in the config", func(c *cli) {
-			c.editConfig("webhook_env: ARATAM_SLACK_WEBHOOK ", "webhook_env: https://hooks.slack.example/services/T000/B000/secret ")
-		}, 2,
-			[]string{"slack.webhook_env must be the name of an environment variable"}},
 		{"bedrock needs model and region", func(c *cli) { c.editConfig("provider: none", "provider: bedrock") }, 2, []string{"llm.model is required", "llm.region is required"}},
 		// context_file が無いのは notify でも警告 (前提なしで続ける) なので、check でも警告
 		{"missing context_file is a warning", func(c *cli) {

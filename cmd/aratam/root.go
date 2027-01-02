@@ -28,7 +28,7 @@ import (
 type Deps struct {
 	Stdout io.Writer
 	Stderr io.Writer
-	// Getenv は環境変数 (ARATAM_CONFIG と、Webhook の URL か bot トークン) の読み取り。
+	// Getenv は環境変数 (ARATAM_CONFIG と、bot トークン) の読み取り。
 	Getenv func(string) string
 	Now    func() time.Time
 	// HTTPClient は Slack への送信に使う。nil なら slack.New の既定。
@@ -37,7 +37,7 @@ type Deps struct {
 	// 設定や環境変数からは変えられない (トークンを別の場所へ送らせないため)。
 	SlackAPIURL string
 	Logger      *slog.Logger
-	// Environ は claude-cli の子プロセスに渡す環境変数の元 (Webhook の環境変数は除いてから渡す)。
+	// Environ は claude-cli の子プロセスに渡す環境変数の元 (bot トークンの環境変数は除いてから渡す)。
 	Environ func() []string
 	// NewBedrock は bedrock プロバイダを作る。テストは httptest に向けたものに差し替える。
 	NewBedrock func(ctx context.Context, region, profile, model string) (notify.Summarizer, error)
@@ -108,8 +108,7 @@ arata とは出力ディレクトリだけで連携する (arata を呼ばず、
   5. cron で arata run --out <dir> の後に aratam notify --in <dir> をつなぐ
 
 Slack への送り方は bot トークン (slack.bot_token_env と slack.channel)。トークンは設定ファイルに書かず、設定に書いた名前の環境変数で渡す
-(チャンネル ID は設定に書く)。Incoming Webhook の方式 (slack.webhook_env) は非推奨で、動き続けるが、config check と doctor が警告を出す
-(SLACK_WEBHOOK_DEPRECATED。移し方は docs/aratam.md 4-1 章)。`
+(チャンネル ID は設定に書く)。`
 
 // NewRootCmd はルートコマンドを組み立てる。
 func NewRootCmd(d *Deps) *subcmd.Command {
@@ -225,21 +224,20 @@ func newConfigCmd(d *Deps, g *globalFlags) *subcmd.Command {
 }
 
 // config check --format json のスキーマの名前と版 (ADR 0054)。名前は `aratam schema <名前>` の名前。
-// 版は、項目を消す・名前や型や意味を変える・閉じた語彙 (slack.method・rows[].status) に値を足すときだけ上げる。
+// 版は、項目を消す・名前や型や意味を変える・閉じた語彙 (rows[].status) に値を足すときだけ上げる。
 const (
 	configCheckSchema        = "aratam-config-check"
-	configCheckSchemaVersion = 1
+	configCheckSchemaVersion = 2
 )
 
-// configCheckOutput は config check --format json の出力。機械が読む (GitHub Actions が Slack への送り方を判別する、など)。
+// configCheckOutput は config check --format json の出力。機械が読む。
 //
 // 決定 (ADR 0054): 人向けの出力 (text) を機械で読ませない。text の行の文言・並びは版をまたいで変わる。
-// 設定を読めなかったときは、設定から決まる値 (name・llm・slack・timezone) を出さない。`jq -r .slack.method` は null になり、
-// 「bot / webhook 以外なら止める」と書いた側は止まる。
+// 設定を読めなかったときは、設定から決まる値 (name・llm・slack・timezone) を出さない。`jq -r .slack.format` は null になる。
 // 秘密と、秘密ではないが判別に要らない値 (チャンネル ID・環境変数の名前) は出さない。
 type configCheckOutput struct {
 	Schema        string            `json:"schema" jsonschema:"const=aratam-config-check"`
-	SchemaVersion int               `json:"schema_version" jsonschema:"const=1"`
+	SchemaVersion int               `json:"schema_version" jsonschema:"const=2"`
 	OK            bool              `json:"ok" desc:"ng の行が無い (終了コード 0)。warn だけなら true"`
 	Config        string            `json:"config" desc:"検査した設定ファイル (カレントディレクトリの下なら相対パス)"`
 	Name          string            `json:"name,omitempty" desc:"設定の name (監査対象の名前)。設定を読めなければ出さない"`
@@ -254,11 +252,7 @@ type configCheckLLM struct {
 }
 
 type configCheckSlack struct {
-	Method  string `json:"method" jsonschema:"enum=bot|webhook" desc:"Slack への送り方。webhook = Incoming Webhook (slack.webhook_env)、bot = bot トークン (slack.bot_token_env と slack.channel)。閉じた語彙 (知らない値を見たら止める)"`
-	Format  string `json:"format" desc:"slack.format (blocks / text)。開いた語彙"`
-	Details string `json:"details" jsonschema:"enum=inline|thread" desc:"slack.details (設定に無ければ inline)。inline = 1 通にまとめる、thread = 1 通目のスレッドへの返信に詳細を送る (ADR 0093)。閉じた語彙"`
-	// UrgentWebhook は必ず出す (false でも)。読む側は、項目が無いことで、この項目を知らない古い aratam と見分ける
-	UrgentWebhook bool `json:"urgent_webhook" desc:"緊急用の Webhook を別に持つ (slack.urgent_webhook_env が空でない)。false なら、緊急の通知は通常用の送り先に送る。bot トークンの方式では常に false。環境変数の名前は出さない"`
+	Format string `json:"format" desc:"slack.format (blocks / text)。開いた語彙"`
 }
 
 type configCheckRow struct {
@@ -278,15 +272,15 @@ func newConfigCheckCmd(d *Deps, g *globalFlags) *subcmd.Command {
 		Long: `設定 (-c、省略時は ARATAM_CONFIG か ./aratam.yaml) の形を検査する: 未知のキー、型、必須項目、値の選択肢
 (notify / doctor が起動時にする検証と同じ規則)。Slack にも LLM にも繋がず、秘密も要らない。PR の CI で使う。
 
-  - Webhook・bot トークンの環境変数 (slack.webhook_env / slack.bot_token_env の名前の環境変数) があるかは見ない。
+  - bot トークンの環境変数 (slack.bot_token_env の名前の環境変数) があるかは見ない。
     PR の CI には秘密を渡さないため (aratam doctor が見る)
-  - Slack への送り方 (bot か webhook) は 1 つだけ。bot なら slack.channel / urgent_channel がチャンネル ID の形かを見る
-  - Incoming Webhook の方式は非推奨 (動き続ける)。warn の行 (SLACK_WEBHOOK_DEPRECATED) を出す。終了コードは変えない
+  - slack.channel / urgent_channel がチャンネル ID の形かを見る
+  - 受けなくした項目 (slack.webhook_env・urgent_webhook_env・details) の行があれば ng (空でも。ADR 0188)。notify・test-notify も同じ規則で止まる
   - llm.context_file は、書いてあれば読めるかを見る (読めない・16 KiB を超えるなら warn。notify は前提なしで続ける)
 
 行ごとに ok / warn / ng / skip を出す。ng が 1 つでもあれば終了コード 2 (warn だけなら 0)。
 
-機械で読むときは --format json (スキーマは aratam schema aratam-config-check)。Slack への送り方は .slack.method (bot / webhook)。
+機械で読むときは --format json (スキーマは aratam schema aratam-config-check)。
 設定を読めなければ .slack は無い。text の出力は人向けで、文言と並びは版をまたいで変わるので、機械で読まない。`,
 		Args: subcmd.NoArgs,
 		Run: func(context.Context, []string) error {
@@ -315,14 +309,10 @@ func newConfigCheckCmd(d *Deps, g *globalFlags) *subcmd.Command {
 				out.OK = true
 				out.Name = cfg.Name
 				out.LLM = &configCheckLLM{Provider: cfg.LLM.Provider}
-				out.Slack = &configCheckSlack{Method: cfg.Slack.Method(), Format: cfg.Slack.Format, Details: cfg.Slack.DetailsMode(), UrgentWebhook: cfg.Slack.Method() == notify.SlackWebhook && cfg.Slack.UrgentWebhookEnv != ""}
+				out.Slack = &configCheckSlack{Format: cfg.Slack.Format}
 				out.Timezone = cfg.Rules(false).Zone.Name()
 				out.Rows = append(out.Rows, configCheckRow{Status: "ok", Item: "config",
-					Message: fmt.Sprintf("name %s, provider %s, format %s, slack %s, timezone %s", out.Name, out.LLM.Provider, out.Slack.Format, out.Slack.Method, out.Timezone)})
-				if out.Slack.Method == notify.SlackWebhook {
-					// 非推奨 (ADR 0061)。動き続けるので warn (終了コードは変えない)
-					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "slack", Code: codeWebhookDeprecated, Message: webhookDeprecated})
-				}
+					Message: fmt.Sprintf("name %s, provider %s, format %s, timezone %s", out.Name, out.LLM.Provider, out.Slack.Format, out.Timezone)})
 				// 決定 (arata の ADR 0139): 書いてあるが読み込みが使わない行は warn (段 A。終了コードは変えない)
 				for _, i := range cfg.Ignored {
 					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "config", Code: codes.ConfigIgnored, Line: i.Line, Key: i.Path, Message: i.String()})
@@ -381,7 +371,7 @@ func newSchemaCmd(d *Deps) *subcmd.Command {
 	}
 }
 
-// targets は Slack の送り先。Webhook の方式なら normal / urgent は URL (秘密)、bot の方式ならチャンネル ID (秘密ではない) と token (秘密)。
+// targets は Slack の送り先。normal / urgent はチャンネル ID (秘密ではない)、token は bot トークン (秘密)。
 // URL とトークンはログにも標準出力にも出さない。
 type targets struct {
 	bot            bool
@@ -389,59 +379,35 @@ type targets struct {
 	token          string
 }
 
-// readTargets は設定に書いた名前の環境変数から Webhook の URL か bot トークンを読む。require が false (--dry-run) なら無くてもよい。
-// 決定: urgent_webhook_env を書いたのに環境変数が空なら、通常用に送り urgent_mention を付ける (警告を出す)。緊急の通知を落とさないため。
+// readTargets は設定に書いた名前の環境変数から bot トークンを読む。require が false (--dry-run) なら無くてもよい。
 // 決定: bot トークンは前後の空白 (secret の末尾の改行など) を除いて使う。途中に空白や制御文字があれば設定エラー (値は出さない)。
 func readTargets(d *Deps, cfg *notify.Config, require bool) (targets, error) {
-	if cfg.Slack.Method() == notify.SlackBot {
-		t := targets{bot: true, normal: cfg.Slack.Channel, urgent: cfg.Slack.UrgentChannel, token: strings.TrimSpace(d.Getenv(cfg.Slack.BotTokenEnv))}
-		switch {
-		case t.token == "" && require:
-			return t, configErr(d, fmt.Errorf("environment variable %s (slack.bot_token_env) is not set", cfg.Slack.BotTokenEnv))
-		case t.token != "" && !slack.ValidToken(t.token):
-			return t, configErr(d, fmt.Errorf("environment variable %s (slack.bot_token_env) is not a token: it contains spaces or control characters", cfg.Slack.BotTokenEnv))
-		}
-		return t, nil
+	t := targets{normal: cfg.Slack.Channel, urgent: cfg.Slack.UrgentChannel, token: strings.TrimSpace(d.Getenv(cfg.Slack.BotTokenEnv))}
+	switch {
+	case t.token == "" && require:
+		return t, configErr(d, fmt.Errorf("environment variable %s (slack.bot_token_env) is not set", cfg.Slack.BotTokenEnv))
+	case t.token != "" && !slack.ValidToken(t.token):
+		return t, configErr(d, fmt.Errorf("environment variable %s (slack.bot_token_env) is not a token: it contains spaces or control characters", cfg.Slack.BotTokenEnv))
 	}
-	w := targets{normal: d.Getenv(cfg.Slack.WebhookEnv)}
-	if w.normal == "" && require {
-		return w, configErr(d, fmt.Errorf("environment variable %s (slack.webhook_env) is not set", cfg.Slack.WebhookEnv))
-	}
-	if env := cfg.Slack.UrgentWebhookEnv; env != "" {
-		if w.urgent = d.Getenv(env); w.urgent == "" {
-			d.Logger.Warn(fmt.Sprintf("environment variable %s (slack.urgent_webhook_env) is not set; urgent notifications go to the normal webhook with urgent_mention", env), "code", codes.UrgentWebhookUnset)
-		}
-	}
-	return w, nil
+	return t, nil
 }
 
-// slackSender は送り先ごとの Webhook かチャンネルに送る。緊急用が無ければ通常用に送る。
-// 決定: 送る中身 (notify.Message) はどちらの方式でも同じ。bot の方式は channel を足して chat.postMessage に送るだけで、
-// 分割・長さ・LLM 失敗時の扱いは notify の規則のまま。
+// slackSender は送り先ごとのチャンネルに送る。緊急用が無ければ通常用に送る。
+// 決定: 送る中身 (notify.Message) に channel を足して chat.postMessage に送るだけで、分割・長さ・LLM 失敗時の扱いは notify の規則のまま。
 type slackSender struct {
 	t    targets
 	post func(ctx context.Context, dest, threadTS string, payload any) (string, error)
 }
 
 func newSlackSender(d *Deps, t targets) *slackSender {
-	if t.bot {
-		return &slackSender{t: t, post: slack.NewBot(d.HTTPClient, t.token, d.SlackAPIURL).PostMessage}
-	}
-	c := slack.New(d.HTTPClient)
-	// Webhook は ts を返さず、スレッドに返信できない (slack.details: thread は設定エラーにしてある。ADR 0093)
-	return &slackSender{t: t, post: func(ctx context.Context, dest, threadTS string, payload any) (string, error) {
-		if threadTS != "" {
-			return "", errors.New("slack: the Incoming Webhook method cannot reply in a thread")
-		}
-		return "", c.Post(ctx, dest, payload)
-	}}
+	return &slackSender{t: t, post: slack.NewBot(d.HTTPClient, t.token, d.SlackAPIURL).PostMessage}
 }
 
 func (s *slackSender) Send(ctx context.Context, route notify.Route, m notify.Message) (string, error) {
 	return s.post(ctx, s.t.dest(route), m.ThreadTS, m)
 }
 
-// dest は route の送り先 (Webhook の URL かチャンネル ID)。緊急用が無ければ通常用。
+// dest は route の送り先 (チャンネル ID)。緊急用が無ければ通常用。
 func (t targets) dest(route notify.Route) string {
 	if route == notify.RouteUrgent && t.urgent != "" {
 		return t.urgent
@@ -449,22 +415,15 @@ func (t targets) dest(route notify.Route) string {
 	return t.normal
 }
 
-// label は送り先の表示。Webhook は種類だけ (URL は秘密)、bot はチャンネル ID も出す (秘密ではない)。
+// label は送り先の表示。チャンネル ID は秘密ではないので出す。
 func (t targets) label(route notify.Route) string {
-	urgent := route == notify.RouteUrgent
-	switch {
-	case t.bot && urgent && t.urgent != "":
-		return "urgent channel " + t.urgent
-	case t.bot && urgent:
-		return "channel " + t.normal + " (no urgent channel)"
-	case t.bot:
-		return "channel " + t.normal
+	switch urgent := route == notify.RouteUrgent; {
 	case urgent && t.urgent != "":
-		return "urgent webhook"
+		return "urgent channel " + t.urgent
 	case urgent:
-		return "normal webhook (no urgent webhook)"
+		return "channel " + t.normal + " (no urgent channel)"
 	}
-	return "normal webhook"
+	return "channel " + t.normal
 }
 
 // notify --dry-run --format json のスキーマの名前と版 (ADR 0054)。名前は `aratam schema <名前>` の名前。
@@ -489,23 +448,20 @@ type dryRunMessage struct {
 	Destination dryRunDestination `json:"destination"`
 	Payload     any               `json:"payload" desc:"Slack に送る中身そのもの (text と、slack.format: blocks なら blocks)"`
 	// ThreadReply は必ず出す (false でも)。読む側は、項目が無いことで、この項目を知らない古い aratam と見分ける
-	ThreadReply bool `json:"thread_reply" desc:"直前の 1 通目 (thread_reply が false の通知) のスレッドへの返信 (slack.details: thread。ADR 0093)。送るときは payload に channel と thread_ts を足す"`
+	ThreadReply bool `json:"thread_reply" desc:"直前の 1 通目 (thread_reply が false の通知) のスレッドへの返信 (ADR 0093)。送るときは payload に channel と thread_ts を足す"`
 }
 
 type dryRunDestination struct {
-	Kind    string `json:"kind" jsonschema:"enum=webhook|channel" desc:"webhook = Incoming Webhook、channel = bot トークンの方式のチャンネル"`
+	Kind    string `json:"kind" jsonschema:"enum=channel" desc:"いつも channel (bot トークンで送るチャンネル)"`
 	Target  string `json:"target" jsonschema:"enum=normal|urgent" desc:"実際に送る先。緊急用の通知でも、緊急用の送り先が無ければ normal (通常用に送る)"`
-	Channel string `json:"channel,omitempty" desc:"チャンネル ID (bot トークンの方式だけ。秘密ではない)。Webhook の URL は秘密なので出さない"`
+	Channel string `json:"channel,omitempty" desc:"チャンネル ID (秘密ではない)"`
 }
 
 // destination は route の送り先を、機械が読む形で返す (label の JSON 版)。
 func (t targets) destination(route notify.Route) dryRunDestination {
-	d := dryRunDestination{Kind: "webhook", Target: string(notify.RouteNormal)}
+	d := dryRunDestination{Kind: "channel", Target: string(notify.RouteNormal), Channel: t.dest(route)}
 	if route == notify.RouteUrgent && t.urgent != "" {
 		d.Target = string(notify.RouteUrgent)
-	}
-	if t.bot {
-		d.Kind, d.Channel = "channel", t.dest(route)
 	}
 	return d
 }
@@ -563,9 +519,9 @@ func newNotifyCmd(d *Deps, g *globalFlags) *subcmd.Command {
   - report.json が無い・読めない・max_age より古い → 「arata が実行されていない / 失敗した」と緊急用に送る (終了コード 4)
   - max_severity が urgent_severity 以上、または取れなかったソースがある → 緊急用。それ以外は通常用
   - 新規・変化・再発が無く、取れなかったソースも無い → on_quiet (short = 1 行 / silent = 送らない)
-  - 送り方は bot トークン (chat.postMessage。要る scope は chat:write だけ)。bot は、送り先のチャンネルに招待しておく。Incoming Webhook の方式 (非推奨) も、これまでどおり送る
+  - 送り方は bot トークン (chat.postMessage。要る scope は chat:write だけ)。bot は、送り先のチャンネルに招待しておく。
   - 送ったら入力ディレクトリの .aratam-notified に run_id を書き、同じ run は二度送らない (--force で再送)
-  - slack.details: thread (bot の方式だけ) なら、1 通目にまず対応と確認推奨の概要を、1 通目のスレッドへの返信 (3 通まで) に詳細を送る。
+  - 1 通目にまず対応と確認推奨の概要を、1 通目のスレッドへの返信 (3 通まで) に詳細を送る。
     返信に失敗したら終了コード 5 (1 通目は送れているので .aratam-notified は書く)。--dry-run は返信も区切りの行を挟んで出す
   - report.json に WAF の修正提案の候補 (proposals) があれば、「WAF の改善提案」を 2 通目として通常用に送る (on_quiet: silent でも送る)。
     slack.format: blocks では、提案の全文 (設定例を含む) を入力ディレクトリの waf-proposals.md に書く (--dry-run では書かない)
@@ -619,7 +575,7 @@ func newNotifyCmd(d *Deps, g *globalFlags) *subcmd.Command {
 			}
 			res := notify.Run(ctx, notify.Options{
 				Dir: in, Now: d.Now(), Rules: cfg.Rules(hooks.urgent != ""),
-				Force: force, DryRun: dryRun, Sender: sender, Logger: d.Logger, Details: cfg.Slack.DetailsMode(),
+				Force: force, DryRun: dryRun, Sender: sender, Logger: d.Logger,
 				Summarizer: summarizer, LLMTimeout: timeout, Context: contextText, Format: cfg.Slack.Format,
 			})
 			if dryRun {
@@ -647,8 +603,8 @@ func newNotifyCmd(d *Deps, g *globalFlags) *subcmd.Command {
 func newSummarizer(ctx context.Context, d *Deps, cfg *notify.Config) (notify.Summarizer, error) {
 	switch cfg.LLM.Provider {
 	case notify.ProviderClaudeCLI:
-		// 決定: 子プロセスには claude が動くのに要る環境変数だけを渡す。Webhook の URL と bot トークンは名前が何であっても渡さない (LLM に渡すのは report.json だけ)
-		env := llm.ClaudeEnv(d.Environ(), cfg.Slack.WebhookEnv, cfg.Slack.UrgentWebhookEnv, cfg.Slack.BotTokenEnv)
+		// 決定: 子プロセスには claude が動くのに要る環境変数だけを渡す。bot トークンは名前が何であっても渡さない (LLM に渡すのは report.json だけ)
+		env := llm.ClaudeEnv(d.Environ(), cfg.Slack.BotTokenEnv)
 		return &llm.ClaudeCLI{Command: cfg.LLM.Command, Model: cfg.LLM.Model, Env: env}, nil
 	case notify.ProviderBedrock:
 		s, err := d.NewBedrock(ctx, cfg.LLM.Region, cfg.LLM.Profile, cfg.LLM.Model)

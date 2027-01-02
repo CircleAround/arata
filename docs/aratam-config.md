@@ -29,7 +29,7 @@
 | `on_quiet` | `short` / `silent` | **必須** | 新規・変化・再発が無く、取れなかったソースも無いとき。short = 1 行だけ送る \| silent = 送らない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `short` |
 | `timezone` | 文字列 (形 `^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9][A-Za-z0-9_+-]*)*$`) | 既定 `UTC` | 通知に出す時刻のタイムゾーン (IANA 名。例 Asia/Tokyo)。表示だけを変える。日付だけの値 (日次集計の日、期間レポートの期間) は UTC の日のまま |
 | `llm` | 節 | **必須** | 要約に使う LLM |
-| `slack` | 節 | **必須** | 通知先の Slack。送り方は bot トークンか、非推奨の Incoming Webhook のどちらか 1 つ |
+| `slack` | 節 | **必須** | 通知先の Slack。bot トークンで送る |
 
 ## llm
 
@@ -47,11 +47,8 @@
 
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
-| `slack.webhook_env` | 文字列 (形 `^[A-Za-z_][A-Za-z0-9_]*$`) | bot の方式を使う (bot_token_env と channel を書く) | 通常用の Webhook URL を入れる環境変数の名前 |
-| `slack.urgent_webhook_env` | 文字列 (形 `^[A-Za-z_][A-Za-z0-9_]*$`) | 緊急の通知も webhook_env に送り、冒頭に urgent_mention を付ける | 緊急用の Webhook URL を入れる環境変数の名前 |
-| `slack.bot_token_env` | 文字列 (形 `^[A-Za-z_][A-Za-z0-9_]*$`) | Webhook の方式を使う (webhook_env が要る) | bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `ARATAM_SLACK_BOT_TOKEN` |
-| `slack.channel` | 文字列 (形 `^[CGD][A-Z0-9]{8,20}$`) | bot の方式では誤り (必須) | 必須。通常用のチャンネル ID (例 C0123456789。名前ではなく ID) |
+| `slack.bot_token_env` | 文字列 (形 `^[A-Za-z_][A-Za-z0-9_]*$`) | 誤り (必須) | 必須。bot トークン (xoxb-...) を入れる環境変数の名前。トークンは設定ファイルに書かない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `ARATAM_SLACK_BOT_TOKEN` |
+| `slack.channel` | 文字列 (形 `^[CGD][A-Z0-9]{8,20}$`) | 誤り (必須) | 必須。通常用のチャンネル ID (例 C0123456789。名前ではなく ID) |
 | `slack.urgent_channel` | 文字列 (形 `^[CGD][A-Z0-9]{8,20}$`) | 緊急の通知も channel に送り、冒頭に urgent_mention を付ける | 緊急用のチャンネル ID。空にすると channel に送り、冒頭に urgent_mention を付ける |
 | `slack.urgent_mention` | 文字列 | メンションを付けない | 緊急用を通常用に送るときのメンション (空なら付けない)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `<!channel>` |
 | `slack.format` | `blocks` / `text` | **必須** | blocks = Block Kit (見出し・件数・まず対応・まとめて確認) \| text = mrkdwn の本文だけ (v0.3.0 までの書式)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `blocks` |
-| `slack.details` | `inline` / `thread` | 既定 `inline` | thread = 1 通目にまず対応と確認推奨の概要、詳細は 1 通目のスレッドへの返信 (3 通まで。bot の方式だけ) \| inline = 1 通にまとめる (書かなければ inline)。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `thread` |
