@@ -265,7 +265,7 @@ func (c DestFanout) observeIP(ip, date string, v destValue, al *allowlist.List, 
 	}
 	summary = addCloud(c.Ranges, data, ip, summary)
 	return Observation{Check: c.Name(), Key: ip + "|" + date, Severity: sev, Summary: summary,
-		Fingerprint: fingerprint(sev, nil, strings.Join(reasons, ",")), Data: data}, true
+		Fingerprint: fingerprint(sev, nil, strings.Join(reasons, ",")), Data: data, grow: replaceSameDay("date"), keep: []string{"reasons"}}, true
 }
 
 func (c DestFanout) observeGroup(g, date string, v destValue) Observation {
@@ -277,7 +277,7 @@ func (c DestFanout) observeGroup(g, date string, v destValue) Observation {
 	}
 	summary := fmt.Sprintf("1 つのまとまりから多くの宛先: %s の %.0f つの IP が 60 分に %.0f つの宛先へ申し込み・再送・ログイン (%s から。下限 %.0f)", g, v.ips, v.max, start, c.Config.GroupMinDests)
 	return Observation{Check: c.Name(), Key: destGroupKeyPrefix + g + "|" + date, Severity: Medium, Summary: summary,
-		Fingerprint: fingerprint(Medium, nil, destReasonGroup), Data: data}
+		Fingerprint: fingerprint(Medium, nil, destReasonGroup), Data: data, grow: replaceSameDay("date")}
 }
 
 // strongIPs は日 → 怪しい IP の一覧の強い理由 (strong_ip_reasons) でアクティブな IP。一覧か理由が無ければ空。

@@ -20,6 +20,7 @@
 - Key は `<ソース>:<束>|<日>`、まとめは `<ソース>:*|<日>`
 - data: `source`・`group`・`date`・`reasons`・`hours`・`window_start`・`window_end`・`count` (件数)・`sources` (異なる送り元の数)・`max_per_source` (1 つの送り元の最大)・`per_source`・
   `band_count`・`band_sources`・`band_days`・`band_over_days`・`statuses`・`new_statuses`・`day_count`・`day_sources`・`day_median`・`truncated`
+  未対応のままでも片付けた後でも、同じ日にもっと重い窓が出れば、見出しと data はその窓の数に変わる (知らせは増えない。ADR 0185)
 - まとめの data: `groups` に束ごとの `count`・`sources`・`max_per_source`・`severity`・`window_start` など (その束の最も重い窓)。上の `count` は最も多い窓の束の合計、
   `sources` は束の中の最大 (束をまたいだ異なる数は分からないので下限)
 - **IP は残さない**。数だけが入る

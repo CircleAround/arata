@@ -295,7 +295,7 @@ func (c SignupBurst) observe(ip, date string, v signupValue, minCount float64, s
 	}
 	summary = addCloud(c.Ranges, data, ip, summary)
 	return Observation{Check: c.Name(), Key: ip + "|" + date, Severity: High, Summary: summary,
-		Fingerprint: fingerprint(High, nil, shared != nil), Data: data}
+		Fingerprint: fingerprint(High, nil, shared != nil), Data: data, grow: replaceSameDay("date"), keep: []string{"created_ids", "related_users"}}
 }
 
 // markedUsers は日 → 同じ日に user_inactive_access の印 S (states の状態の要求) か R を持つ利用者 (related)。user_inactive_access を読まない設定なら空。

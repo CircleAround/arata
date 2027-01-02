@@ -475,5 +475,5 @@ func (c LongActivity) observe(u longUnit, src, user string, run longRun, start, 
 	}
 	summary := fmt.Sprintf("%s、休みなく %d 時間続いた: %s の %s が %s から (UTC。1 時間に %d 回以上の書き込みが続いた。合わせて %.0f 回%s%s)",
 		who, n, src, user, start.Format(longHourLayout), c.Config.ActiveWrites, total, topNote, cutNote)
-	return Observation{Check: longActivityName, Key: src + "|" + writeSubjectKey(u.subject, user) + "|" + run.start.Format(longHourLayout), Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data}
+	return Observation{Check: longActivityName, Key: src + "|" + writeSubjectKey(u.subject, user) + "|" + run.start.Format(longHourLayout), Severity: High, Summary: summary, Fingerprint: fingerprint(High, nil), Data: data, grow: replaceLonger}
 }

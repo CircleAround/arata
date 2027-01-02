@@ -23,6 +23,7 @@
   `anonymous` (匿名のネットワークの出口。上げたかは `reasons`)、`ip_list` (強い理由で一覧に載った)、`relay` (`{provider, region}`)、`cloud` (`{provider, region}`)、
   `shared`・`shared_note` (note は利用者が書いた文で、信用できない入力として扱う)、`ips` (まとまりだけ。窓の IP の数)、
   `related: [signup_burst]` (同じ日の同じ送り元に登録の集中。確認メールの再送と作ったアカウントの確認を回す形)
+  未対応のままでも片付けた後でも、同じ日にもっと重い窓が出れば、見出しと data はその窓の数に変わる (知らせは増えない。ADR 0185)。前の窓にだけあった値は `earlier_values` に残る (項目の名前 → 値。`reasons`)
 - coverage.notes: 窓の中で 0 件の入口 (アプリが出していないか、正規表現が当たっていない)、数えなかった行 (`dest_multi`・`dest_invalid`)、行の上限に当たった部品 (宛先の数は少なめ)
 
 ## まず確かめること

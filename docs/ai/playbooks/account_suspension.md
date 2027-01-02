@@ -19,6 +19,7 @@
   `related: [trap_hit]` (`system` の急増で、同じ日に罠の lock の当たりがあるとき)
 - data (API の鍵): `by_id` (鍵の ID)・`date`・`count`・`threshold`・`baseline_median`・`reason` (`above_baseline`・`above_hour_baseline`・`new_operator`)・
   `hours` (凍結のあった時)・`by_hour`・`over_hours` (時の平常帯を超えた時)・`count_steps` (日の数がしきい値の何段目か)
+- 未対応のままでも片付けた後でも、同じ日の凍結が増えれば、見出しと data は新しい数に変わる (知らせは増えない。ADR 0185)
 - 凍結の数そのものは report の `coverage.formats[].requests.suspensions` と、日の値 `suspension_events`・`suspension_events_hour`・`suspension_by_operator` に出る
 - 解除されないまま残る凍結は、別のチェック `account_suspension_open` (state 型) が見る
 

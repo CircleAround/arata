@@ -349,5 +349,5 @@ func (c EndpointErrorSpike) observeMerged(src, day string, hits []spikeHit, tota
 		summary += "。行の上限に当たったので件数と送り元の数は下限"
 	}
 	return Observation{Check: endpointErrorSpikeName, Key: src + ":" + errorMergedGroup + "|" + day, Severity: sev, Summary: summary,
-		Fingerprint: fingerprint(sev, nil, strings.Join(rs, ",")), Data: data}
+		Fingerprint: fingerprint(sev, nil, strings.Join(rs, ",")), Data: data, grow: replaceSameDay("date")}
 }

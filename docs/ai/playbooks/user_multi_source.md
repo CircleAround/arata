@@ -48,7 +48,7 @@
   `hour`・`wide_sources` は上の最も多い窓の値と違うことがある。読み方は `arata help ai ip_orgs`)。
   `state` があれば `related: [user_inactive_access]`。送り元の IP が、同じ日に client_mismatch が止める案のために引いた IP にあれば `related` に `client_mismatch`。
   `block_hint` (止める案の材料): `ips` (送り元ごとの `ip` (/32・/128)・`other_users_14d` (評価する日の前の 14 日に、その IP から通った要求をした利用者の数の日ごとの和)・`days_seen_14d` (その IP を見た日の数))、
-  `basis` (`ip_user_days`)、`basis_days` (14)、`days_with_data` (根拠の 14 日のうち記録のある日の数。入れたばかりでは少ない)、`truncated_days` (行の上限に当たった日の数。あれば数は少なめ)
+  `basis` (`ip_user_days`)、`basis_days` (14)、`days_with_data` (根拠の 14 日のうち記録のある日の数。入れたばかりでは少ない)、`truncated_days` (行の上限に当たった日の数。あれば数は少なめ)。未対応のままでも片付けた後でも、同じ日にもっと重い窓が出れば、見出しと data はその窓の数に変わる (知らせは増えない。ADR 0185)。前の窓にだけあった値は `earlier_values` に残る (項目の名前 → 値。`reasons`・`signals`・`corroboration` と、`sources` の IP。**critical の根拠がここだけにあることがあるので、必ず見る**)
 
 ## まず確かめること
 

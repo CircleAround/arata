@@ -305,5 +305,5 @@ func (c SignupBurst) observePrefix(prefix, date string, v prefixValue, minCount 
 		summary += "。人の多い送信元 (shared_sources) の下限を超えた"
 	}
 	return Observation{Check: signupBurstName, Key: "prefix|" + prefix + "|" + date, Severity: sev, Summary: summary,
-		Fingerprint: fingerprint(sev, nil, "prefix", shared != nil), Data: data}
+		Fingerprint: fingerprint(sev, nil, "prefix", shared != nil), Data: data, grow: replaceSameDay("date"), keep: []string{"with", "related_ips"}}
 }

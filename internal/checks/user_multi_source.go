@@ -497,7 +497,8 @@ func (c UserMultiSource) observe(user, date string, v *multiUser, n int, relay m
 		}
 	}
 	fp := fingerprint(sev, nil, strings.Join(reasons, ","))
-	return Observation{Check: c.Name(), Key: user + "|" + date, Severity: sev, Summary: summary, Fingerprint: fp, Data: data}, true
+	return Observation{Check: c.Name(), Key: user + "|" + date, Severity: sev, Summary: summary, Fingerprint: fp, Data: data,
+		grow: replaceSameDay("date"), keep: []string{"reasons", "signals", "corroboration", "sources"}}, true
 }
 
 // addBlockHint は o の data に止める案 (block_hint) を足す (ADR 0099 の 7 節)。
