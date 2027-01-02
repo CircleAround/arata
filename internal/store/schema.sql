@@ -249,6 +249,23 @@ CREATE TABLE IF NOT EXISTS suspension_open (
   PRIMARY KEY (source, id)
 );
 
+-- いつもの送り元 (schema 17。ADR 0163 の 2 節)。利用者ごとの、回線の会社と端末の形の、最初と最後に見た時刻 (UNIX 秒)。IP は持たない
+-- (会社を引けない送り元は /16・/32 の塊)。device が空の行は会社の単位の行。first_seen = 0 は「いつものと数える始まりがまだ無い」。
+-- clean_from は止め (store.UserSourceHeld の間は、ログイン中の要求で first_seen を作らない。外した後は、その時刻より前へ早めない)。
+-- org が '*' の行は、利用者ごとの上限で行を消した印。raw には書かない (rebuild は既存の SQLite から引き継ぐ)。
+-- 保持の期間 (retention.user_sources) より前に最後に見た行は、書くときに全部のソースから消す。
+CREATE TABLE IF NOT EXISTS user_sources (
+  source     TEXT NOT NULL,
+  user       TEXT NOT NULL,
+  org        TEXT NOT NULL,
+  device     TEXT NOT NULL DEFAULT '',
+  first_seen INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL,
+  clean_from INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (source, user, org, device)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS user_sources_last ON user_sources(last_seen);
+
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
