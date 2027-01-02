@@ -88,6 +88,11 @@ principal_source
 principal_source_runtime_writes
 principal_source_writes
 principal_write_region
+probe_hit_denied
+probe_hit_path
+probe_hit_paths
+probe_hit_read
+probe_hit_status
 probe_hits
 probe_paths
 rate_limited
