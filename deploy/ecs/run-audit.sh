@@ -1,5 +1,6 @@
 #!/bin/bash
-# arata を ECS の定時のタスクで 1 回流す (ADR 0156)。1 時間ごとに起こされる前提で、次を順に行う。
+# arata を ECS の定時のタスクで 1 回流す (ADR 0156・0167)。決まった間隔 (1 時間や 15 分) で起こされ、次を順に行う。
+#   0. 先に始まった同じ family のタスクが残っていれば、何もせずに終わる (飛んだ分は、次の回が続きから読む)
 #   1. 設定を S3 から取る
 #   2. hourly を判定して知らせる → 続きの記録を集める (collect --incremental)
 #   3. その日・その週の分がまだなら、daily・weekly を判定して知らせる
@@ -34,6 +35,7 @@ need ARATA_NOTIFY '^(true|false)$'
 need ARATA_DRY_RUN '^(true|false)$'
 need ARATA_SIGNAL_QUEUE_URL '^(none|https://sqs\.[a-z0-9-]+\.amazonaws\.com(\.cn)?/[0-9]{12}/[A-Za-z0-9_-]{1,80})$'
 need ARATA_TIME_LIMIT '^[1-9][0-9]{2,4}$'
+need ARATA_SKIP_ALERT_COUNT '^[1-9][0-9]{0,2}$'
 need AWS_REGION '^[a-z]{2}(-[a-z]+)+-[0-9]$'
 
 # Slack のトークンは aratam にだけ渡す (arata と aws の環境から外す)
@@ -103,6 +105,64 @@ report_failure() {
   signal "$file"
 }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# ---- 0. 重なり ----
+# overlap: 先に始まった同じ family のタスクがあれば yes、無ければ no、調べられなければ unknown を出す。
+# 順番は、createdAt (PENDING に入った時刻。起動待ちのタスクにもある) と、同時刻なら ARN で決める。どのタスクから見ても同じ順なので、
+# 先頭の 1 つは必ず残り、全部が飛ぶことは無い。起動待ちも、一覧では desired-status RUNNING に入る
+overlap() {
+  local meta self cluster family list tasks arns
+  meta="$(curl --silent --fail --noproxy '*' --max-time 5 "${ECS_CONTAINER_METADATA_URI_V4-}/task" 2>/dev/null)" || { echo unknown; return 0; }
+  self="$(jq -r '.TaskARN | strings' <<<"$meta" 2>/dev/null)" || self=""
+  cluster="$(jq -r '.Cluster | strings' <<<"$meta" 2>/dev/null)" || cluster=""
+  family="$(jq -r '.Family | strings' <<<"$meta" 2>/dev/null)" || family=""
+  if [ -z "$self" ] || [ -z "$cluster" ] || [ -z "$family" ]; then echo unknown; return 0; fi
+  list="$(timeout 30 aws ecs list-tasks --cluster "$cluster" --family "$family" --desired-status RUNNING --query taskArns --output json 2>/dev/null)" || { echo unknown; return 0; }
+  # 自分が一覧にまだ出ていなくても比べられるように、足してから詳細を取る
+  list="$(jq -r --arg self "$self" '(. // []) + [$self] | unique | .[] | strings' <<<"$list" 2>/dev/null)" || { echo unknown; return 0; }
+  mapfile -t arns <<<"$list"
+  tasks="$(timeout 30 aws ecs describe-tasks --cluster "$cluster" --tasks "${arns[@]}" --output json 2>/dev/null)" || { echo unknown; return 0; }
+  # 1 つでも順を比べられない物があれば、調べられないとみなす。一覧には止まった直後のタスクも出るので、残る予定の物だけを見る
+  jq -r --arg self "$self" '
+    [.tasks[] | select(.desiredStatus == "RUNNING") | {at: .createdAt, arn: .taskArn}]
+    | if any(.[]; .arn == $self) and all(.[]; .at | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}([.][0-9]+)?[+]00:00$"))
+      then (if min_by([.at, .arn]).arn == $self then "no" else "yes" end)
+      else "unknown" end' <<<"$tasks" 2>/dev/null || echo unknown
+}
+
+# 続けて飛んだ回数 (status/skipped.json)。無い・壊れているなら 0 と読む
+skipped="$work/skipped.json"
+skipped_before() {
+  aws s3 cp "$ARATA_OUTBOX_URL/status/skipped.json" - 2>/dev/null |
+    jq -ec 'select(.count | type == "number" and . >= 1 and . < 1000000 and floor == .) | {count, first_at: (.first_at | if type == "string" and test("^[0-9T:Z-]{20}$") then . else null end)}' 2>/dev/null ||
+    echo '{"count":0,"first_at":null}'
+}
+
+case "$(overlap)" in
+  yes)
+    if [ "$ARATA_DRY_RUN" = true ]; then
+      echo "前の回がまだ動いているので、この回は飛ばす (試し)"
+      exit 0
+    fi
+    skipped_before | jq -c --arg at "$(now)" '{count: (.count + 1), first_at: (.first_at // $at), last_at: $at}' >"$skipped"
+    count="$(jq -r .count "$skipped")"
+    echo "前の回がまだ動いているので、この回は飛ばす (続けて $count 回目)"
+    if ! put "$skipped" status/skipped.json; then
+      echo "飛びの記録を置けなかった"
+      failed=true
+    fi
+    if [ $((count % ARATA_SKIP_ALERT_COUNT)) = 0 ]; then report_failure - skipped 1; fi
+    if [ "$failed" = true ]; then exit 1; fi
+    exit 0
+    ;;
+  no) ;;
+  # 監査が止まるより、重なるほうがよい。ストアは、ぶつかったほうがやり直す (STORE_CONFLICT)
+  *) echo "先に動いている回があるかを調べられないので、飛ばさずに流す" ;;
+esac
+if [ "$ARATA_DRY_RUN" = false ] && [ "$(skipped_before | jq -r .count)" != 0 ]; then
+  echo '{"count":0,"first_at":null,"last_at":null}' >"$skipped"
+  put "$skipped" status/skipped.json || echo "飛びの記録を 0 に戻せなかった"
+fi
 
 # ---- 1. 設定 ----
 # current は、置き終えた設定の置き場 (コミットの SHA) の名前。書きかけの設定を読まないために、置き場ごと切り替える

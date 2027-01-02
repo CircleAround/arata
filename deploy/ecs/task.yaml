@@ -3,7 +3,7 @@
 # 作る物: タスク定義、ロール 3 つ (タスク・実行・定時の起動)、定時の起動、ログのロググループ、(任意) 合図のキュー、
 #         GitHub の実行用ロールに足す権限 (任意)、報告を読む側に付ける権限。
 # 作らない物 (すでにある物を渡す): ストアのバケットと GitHub の実行用ロール (../github-actions/runner.yaml)、
-#         監査対象の読み取り専用ロール (../iam/readonly-role.yaml)、クラスター、サブネット、セキュリティグループ、ECR のリポジトリ、Slack のトークン。
+#         監査対象の読み取り専用ロール (../iam/readonly-role.yaml)、クラスター、サブネット、セキュリティグループ、ECR のリポジトリ (この 3 つは base.yaml で作れる)、Slack のトークン。
 #
 # 動かす前に: (1) このスタックの TaskRoleArn を信頼する読み取り専用ロールを、タスク用にもう 1 つ作る (readonly-role.yaml を別の RoleName で)。
 # (2) 既知リスト (allowlist.yaml) に、作ったロールを足す (足さないと、監査そのものが「知らない主体の引き受け」などで出る)。
@@ -48,7 +48,7 @@ Parameters:
     Description: 外 (AWS の API と slack.com) へ HTTPS で出られるサブネット
   SecurityGroupIds:
     Type: List<AWS::EC2::SecurityGroup::Id>
-    Description: セキュリティグループ。受け口は要らない (出ていく 443 と DNS だけ)
+    Description: セキュリティグループ。受け口は要らない (出ていく 443 だけ。base.yaml が作る物でよい)
   AssignPublicIp:
     Type: String
     AllowedValues: [ENABLED, DISABLED]
@@ -57,7 +57,7 @@ Parameters:
   ScheduleExpression:
     Type: String
     AllowedPattern: '^cron\([0-9*/,? A-Za-z-]+\)$'
-    Description: 起こす時刻 (UTC。例 cron(25 * * * ? *))。1 時間に 1 回。毎時ちょうどを避ける
+    Description: 起こす時刻 (UTC。1 時間ごとなら cron(25 * * * ? *)、15 分ごとなら cron(10/15 * * * ? *))。毎時ちょうどを避ける。間隔を変えるときに一緒に見直す物は README の「間隔を縮める」
   ScheduleState:
     Type: String
     AllowedValues: [ENABLED, DISABLED]
@@ -66,7 +66,12 @@ Parameters:
     Type: Number
     MinValue: 300
     MaxValue: 3300
-    Description: 1 回の時間の上限 (秒)。次の回と重ならないように、間隔の 1 時間より短くする
+    Description: 1 回の時間の上限 (秒)。全プロファイルを続けて流した時間より長くする (短いと daily・weekly が毎回途中で切れる)。起こす間隔より長くてもよい。重なった回は飛ぶ
+  SkipAlertCount:
+    Type: Number
+    MinValue: 1
+    MaxValue: 100
+    Description: 前の回がまだ動いていて続けて飛んだ回数が、この数に達するたびに失敗として残す。間隔 x 回数が、気づくまでの時間 (1 時間ごとで 3 なら 3 時間、15 分ごとで 8 なら 2 時間)。TimeLimitSeconds / 間隔より大きくする
 
   StoreBucket:
     Type: String
@@ -225,6 +230,23 @@ Resources:
                 Effect: Allow
                 Action: s3:ListBucket
                 Resource: !Sub arn:${AWS::Partition}:s3:::${StoreBucket}
+              # 先に始まった回がまだ動いているかを調べる (ADR 0167)。どちらの操作も family では絞れない。
+              # ListTasks のリソースは container-instance だけで、Fargate には無い。公式の例と同じく、クラスターの条件で絞る
+              - Sid: ListOwnCluster
+                Effect: Allow
+                Action: ecs:ListTasks
+                Resource: '*'
+                Condition:
+                  ArnEquals:
+                    ecs:cluster: !Ref ClusterArn
+              # arn:…:task/<クラスター名>/*
+              - Sid: DescribeOwnCluster
+                Effect: Allow
+                Action: ecs:DescribeTasks
+                Resource: !Join ['', [!Join ['task/', !Split ['cluster/', !Ref ClusterArn]], '/*']]
+                Condition:
+                  ArnEquals:
+                    ecs:cluster: !Ref ClusterArn
               - !If
                 - CreateSignalQueue
                 - Sid: Signal
@@ -342,6 +364,7 @@ Resources:
             - { Name: ARATA_DRY_RUN, Value: !Ref DryRun }
             - { Name: ARATA_SIGNAL_QUEUE_URL, Value: !If [CreateSignalQueue, !Ref Queue, none] }
             - { Name: ARATA_TIME_LIMIT, Value: !Ref TimeLimitSeconds }
+            - { Name: ARATA_SKIP_ALERT_COUNT, Value: !Ref SkipAlertCount }
             - { Name: AWS_REGION, Value: !Ref AWS::Region }
           Secrets:
             - Name: ARATAM_SLACK_BOT_TOKEN
