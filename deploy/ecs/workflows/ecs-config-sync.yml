@@ -67,8 +67,18 @@ jobs:
           echo "$dir" >>"$GITHUB_PATH"
 
       - id: check
-        name: 置く前に、設定の形を確かめる (通らない設定は置かない。タスクは前の設定で動き続ける)
+        name: 置く物を並べ、設定の形を確かめる (通らない設定は置かない。タスクは前の設定で動き続ける)
         run: |
+          # git が管理する、ふつうのファイルだけを写す
+          if git ls-files -s -- aws ip-ranges.tsv ip-orgs.tsv | grep -qv '^100'; then
+            echo "::error::設定に、シンボリックリンクなど、ふつうのファイルでない物がある"
+            exit 1
+          fi
+          # 置く物だけを並べた場所で確かめる。リポジトリの中で確かめると、写さないファイルを指す設定が通り、タスクで落ちる
+          dir="$RUNNER_TEMP/arata-config"
+          mkdir -p "$dir"
+          git ls-files -z -- aws ip-ranges.tsv ip-orgs.tsv | xargs -0 cp --parents -t "$dir"
+          cd "$dir"
           status=0
           for file in aws/*/arata.yaml; do
             arata config check -c "$file" </dev/null >/dev/null 2>&1 || { echo "::error::arata config check が通らない: $file"; status=1; }
@@ -94,15 +104,7 @@ jobs:
             echo "::error::コミットの SHA が読めない"
             exit 1
           fi
-          # git が管理する、ふつうのファイルだけを写す
-          if git ls-files -s -- aws ip-ranges.tsv ip-orgs.tsv | grep -qv '^100'; then
-            echo "::error::設定に、シンボリックリンクなど、ふつうのファイルでない物がある"
-            exit 1
-          fi
-          dir="$RUNNER_TEMP/arata-config"
-          mkdir -p "$dir"
-          git ls-files -z -- aws ip-ranges.tsv ip-orgs.tsv | xargs -0 cp --parents -t "$dir"
-          aws s3 cp "$dir/" "$ARATA_CONFIG_URL/$GITHUB_SHA/" --recursive --only-show-errors
+          aws s3 cp "$RUNNER_TEMP/arata-config/" "$ARATA_CONFIG_URL/$GITHUB_SHA/" --recursive --only-show-errors
           printf '%s\n' "$GITHUB_SHA" >"$RUNNER_TEMP/current"
           aws s3 cp "$RUNNER_TEMP/current" "$ARATA_CONFIG_URL/current" --only-show-errors
           echo "設定 revision=$GITHUB_SHA"
