@@ -392,6 +392,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
         }
       },
       "required": [
