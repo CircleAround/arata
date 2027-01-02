@@ -98,10 +98,14 @@ func (r *Registry) SetIPList(l *config.IPList) {
 	}
 }
 
-// SetOrgs は user_multi_source と user_watch (表の有無と古さの注記だけ) に組織と国の表 (config.Config.IPOrgs を読んだもの。ADR 0129) を渡す。t が nil で unreadable なら、書いてあるのに読めなかった。
+// SetOrgs は user_multi_source・login_followup・signup_burst (国外の割合。ADR 0179) と user_watch (表の有無と古さの注記だけ) に組織と国の表 (config.Config.IPOrgs を読んだもの。ADR 0129) を渡す。t が nil で unreadable なら、書いてあるのに読めなかった。
 func (r *Registry) SetOrgs(t *iporgs.Table, unreadable bool) {
 	if c, ok := r.byName[userMultiSourceName].(UserMultiSource); ok {
 		c.Orgs, c.OrgsUnreadable = t, unreadable
+		r.byName[c.Name()] = c
+	}
+	if c, ok := r.byName[signupBurstName].(SignupBurst); ok {
+		c.Orgs = t
 		r.byName[c.Name()] = c
 	}
 	if c, ok := r.byName[userWatchName].(UserWatch); ok {

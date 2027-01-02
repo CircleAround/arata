@@ -131,18 +131,8 @@ func (u UserWatch) validate() error {
 	if err := u.validateWAFActions(); err != nil {
 		return err
 	}
-	if len(u.Countries) > MaxUserWatchCountries {
-		return fmt.Errorf("countries: up to %d (got %d)", MaxUserWatchCountries, len(u.Countries))
-	}
-	countries := map[string]bool{}
-	for _, c := range u.Countries {
-		if !userWatchCountry.MatchString(c) {
-			return fmt.Errorf("countries: %q must be a two-letter country code in upper case (e.g. JP)", c)
-		}
-		if countries[c] {
-			return fmt.Errorf("countries: %q is listed twice", c)
-		}
-		countries[c] = true
+	if err := validateCountries(u.Countries); err != nil {
+		return err
 	}
 	for _, x := range []struct{ name, v string }{{"severity", u.Severity}, {"foreign_severity", u.ForeignSeverity}} {
 		if (x.v != "" || u.Enabled()) && !contains(UserWatchSeverities, x.v) {
@@ -151,6 +141,24 @@ func (u UserWatch) validate() error {
 	}
 	if u.Enabled() && len(u.Countries) == 0 {
 		return fmt.Errorf("countries is required (the usual countries of the watched users, e.g. [JP]; there is no default)")
+	}
+	return nil
+}
+
+// validateCountries は、ふだんの国の並び (user_watch と signup_burst.total_surge) の形を確かめる。
+func validateCountries(list []string) error {
+	if len(list) > MaxUserWatchCountries {
+		return fmt.Errorf("countries: up to %d (got %d)", MaxUserWatchCountries, len(list))
+	}
+	seen := map[string]bool{}
+	for _, c := range list {
+		if !userWatchCountry.MatchString(c) {
+			return fmt.Errorf("countries: %q must be a two-letter country code in upper case (e.g. JP)", c)
+		}
+		if seen[c] {
+			return fmt.Errorf("countries: %q is listed twice", c)
+		}
+		seen[c] = true
 	}
 	return nil
 }

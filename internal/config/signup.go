@@ -50,6 +50,8 @@ type SignupBurst struct {
 	TotalSurge *SignupSurge `yaml:"total_surge" unset:"全体の増えを見ない" desc:"登録の全体の急な増え (ADR 0176)。窓の数が min_count 以上で、平常 (同じ時刻の直近 14 日の中央値と、同じ曜日・同じ時刻の 4 週の中央値の大きいほう) の factor 倍を超えたら medium。login_signup_stop.signup_sources にも書いたソースだけを見る (読む量は増えない)。例 { window: 1h, factor: 3, min_count: 30 }"`
 	// TotalSources は TotalSurge で見るソース (読み込みが決める)。
 	TotalSources []string `yaml:"-"`
+	// TotalOriginSources は TotalSources のうち、作った ID と送り元 (signup_ids) を残すソース (読み込みが決める。ADR 0179)。
+	TotalOriginSources []string `yaml:"-"`
 	// JA4MinCount・JA4MinIPs・JA4CommonShare・JA4BaselineDays・JA4MinBaselineDays は同じ JA4 の作成の POST の束ね (ADR 0106 の 4 節):
 	// signup_waf の作成の POST を JA4 ごとに window で数え、最大が ja4_min_count 以上、その窓の異なる送り元が ja4_min_ips 以上で、
 	// その JA4 が直近 ja4_baseline_days のうち読んだ日の作成の POST に占める割合が ja4_common_share 未満なら medium。

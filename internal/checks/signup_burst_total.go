@@ -10,6 +10,7 @@ import (
 
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/iporgs"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
 )
@@ -56,6 +57,9 @@ type totalHour struct {
 	SourcesMin float64 `json:"sources_min,omitempty"`
 	SourcesMax float64 `json:"sources_max,omitempty"`
 	TopMin     float64 `json:"top_source_min,omitempty"` // 1 つの送り元が、少なくともこの数を登録した
+	// Origin は国外からの登録の数、OriginUnknown はそれが分からない理由 (countries を書いた時だけ、どちらか 1 つ。ADR 0179)。
+	Origin        *totalOrigin `json:"origin,omitempty"`
+	OriginUnknown string       `json:"origin_unknown,omitempty"`
 }
 
 func validTotalHour(h totalHour) bool {
@@ -68,7 +72,7 @@ func validTotalHour(h totalHour) bool {
 			return false
 		}
 	}
-	return true
+	return h.OriginUnknown == "" || originReasons[h.OriginUnknown] != ""
 }
 
 // totalSeries は 1 つのソースの部品。同じ時に 2 つの長さがあれば (設定を変えた日)、1 時間のほうを使う。
@@ -199,6 +203,10 @@ func (c SignupBurst) evaluateTotal(ctx context.Context, q store.Query, dates []s
 			}
 		}
 	}
+	origins, err := c.loadOrigins(ctx, q, dates[0], addDays(dates[len(dates)-1], 1))
+	if err != nil {
+		return nil, nil, err
+	}
 	var out []totalFinding
 	var notes []string
 	for _, src := range c.Config.TotalSources {
@@ -225,6 +233,9 @@ func (c SignupBurst) evaluateTotal(ctx context.Context, q store.Query, dates []s
 					continue
 				}
 				if hour := at.Format("15"); found.hours[hour].Start == "" {
+					if o := origins[src]; o != nil {
+						h.Origin, h.OriginUnknown = o.window(at, cfg.WindowDuration(), v.n, cfg.Countries)
+					}
 					found.hours[hour] = h
 				}
 			}
@@ -293,6 +304,15 @@ func (c SignupBurst) observeTotal(f totalFinding, related []string) Observation 
 		data["sources_min"], data["sources_max"], data["top_source_min"] = top.SourcesMin, top.SourcesMax, top.TopMin
 		how += fmt.Sprintf("。異なる送り元は %.0f〜%.0f、いちばん多い送り元は少なくとも %.0f 件", top.SourcesMin, top.SourcesMax, top.TopMin)
 	}
+	if top.Origin != nil {
+		data["origin"], data["attribution"] = top.Origin, iporgs.Attribution // 国の表の出典 (user_watch と同じ)
+	} else if top.OriginUnknown != "" {
+		data["origin_unknown"] = top.OriginUnknown
+	}
+	if len(cfg.Countries) > 0 {
+		data["countries"] = cfg.Countries
+	}
+	how += originText(top)
 	if len(related) > 0 {
 		data["related_findings"] = related
 	}
