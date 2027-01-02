@@ -71,6 +71,7 @@
   - login_followup: checks.login_followup.sources is empty (see `arata help ai playbook login_followup`)
   - login_waf_risk: checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`)
   - long_activity: checks.long_activity.sources is empty (nothing to count; see `arata help ai playbook long_activity`)
+  - payment_probe: checks.payment_probe.sources is empty (nothing to count; see `arata help ai playbook payment_probe`)
   - probe_paths: no http_access source
   - rate_limited_ip: no http_access source
   - signin_session: checks.signin_session.session_lookback is not set (no default; set it to the longest sign-in session duration, e.g. 3d. See `arata help ai playbook signin_session`)

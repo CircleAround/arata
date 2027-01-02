@@ -108,7 +108,7 @@ func (c *Config) checkSources() []CheckSources {
 	}
 	out := []CheckSources{}
 	for _, e := range []entry{abuse, {"endpoint_denied_spike", ch.EndpointDeniedSpike.Sources, false}, {"endpoint_error_spike", errorSpike, false},
-		{"write_repeat", ch.WriteRepeat.Sources, false}, {"long_activity", ch.LongActivity.Sources, false}, {"login_followup", ch.LoginFollowup.Sources, false}, {"signup_burst", signup, false},
+		{"write_repeat", ch.WriteRepeat.Sources, false}, {"long_activity", ch.LongActivity.Sources, false}, {"login_followup", ch.LoginFollowup.Sources, false}, {"payment_probe", ch.PaymentProbe.Sources, false}, {"signup_burst", signup, false},
 		{"signup_waf", ch.SignupWAF.Sources, false}, login, loginWAF, collateral, {"user_inactive_access", ch.UserInactiveAccess.Sources, false}, watch, queryIDs} {
 		if len(e.ids) == 0 {
 			continue
@@ -201,6 +201,10 @@ func (c *Config) rowsAt(where string) reflect.Value {
 		rows = ch.LongActivity.Use
 	case "checks.login_followup.light":
 		rows = ch.LoginFollowup.Use
+	case "checks.payment_probe.flows.register", "checks.payment_probe.flows.complete":
+		rows = ch.PaymentProbe.Flows
+	case "checks.payment_probe.repeats":
+		rows = ch.PaymentProbe.Repeats
 	case "checks.user_watch.waf_actions":
 		rows = ch.UserWatch.WAFUse
 	case "checks.user_id_enumeration.query_ids":

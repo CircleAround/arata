@@ -620,6 +620,9 @@ func (c *Config) Validate() error {
 	if err := c.validateLongActivity(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
+	if err := c.validatePaymentProbe(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
 	if err := c.validateLoginFollowup(); err != nil {
 		if strings.HasPrefix(err.Error(), "config: ") {
 			return err

@@ -18,6 +18,18 @@ import (
 // ack 中に出直すのは重大度が上がったときだけ (ADR 0022) なので、上がる余地の無い行の ack は最後になる。ここでは、余地ありの行ごとに、
 // 同じ Key で軽い観測と重い観測を作って確かめる。余地ありの行を足したら、ここにも足す (TestTriageEscalationCovered が確かめる)。
 var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, light, heavy Observation){
+	"payment_probe": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			m := metricSeed{newStore(t), t}
+			m.payRead(payAt(21, 0, 0, 0), payAt(21, 8, 0, 0))
+			m.payCell("flows", "card", "user:42", 9, 2, 9, payAt(21, 5, 0, 0), payAt(21, 5, 59, 0))
+			_, _, light := runPay(t, m, payCheck(), payAt(21, 6, 0, 0), payAt(21, 7, 0, 0))
+			m.payCell("flows", "card", "user:42", 9, 9, 9, payAt(21, 6, 20, 0), payAt(21, 6, 25, 0)) // 後の部品で、確かに超えた
+			_, _, heavy := runPay(t, m, payCheck(), payAt(21, 7, 0, 0), payAt(21, 8, 0, 0))
+			const key = "flows|web|user:42|2026-10-21|card"
+			return key, light[key], heavy[key]
+		},
+	},
 	"access_denied": {
 		Medium: func(t *testing.T) (string, Observation, Observation) {
 			const p = "arn:aws:iam::123456789012:role/example-scanner"

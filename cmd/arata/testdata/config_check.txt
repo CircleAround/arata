@@ -15,6 +15,7 @@ warn  <dir>/config.yaml: login_bruteforce watches nothing (reports 0 findings wi
 warn  <dir>/config.yaml: login_followup watches nothing (reports 0 findings without looking): checks.login_followup.sources is empty (see `arata help ai playbook login_followup`) (profile daily)
 warn  <dir>/config.yaml: login_waf_risk watches nothing (reports 0 findings without looking): checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`) (profile daily)
 warn  <dir>/config.yaml: long_activity watches nothing (reports 0 findings without looking): checks.long_activity.sources is empty (nothing to count; see `arata help ai playbook long_activity`) (profile daily)
+warn  <dir>/config.yaml: payment_probe watches nothing (reports 0 findings without looking): checks.payment_probe.sources is empty (nothing to count; see `arata help ai playbook payment_probe`) (profile daily)
 warn  <dir>/config.yaml: posture watches nothing (reports 0 findings without looking): no posture_item source (profile weekly)
 warn  <dir>/config.yaml: probe_paths watches nothing (reports 0 findings without looking): no http_access source (profile daily)
 warn  <dir>/config.yaml: rate_limited_ip watches nothing (reports 0 findings without looking): no http_access source (profile daily)

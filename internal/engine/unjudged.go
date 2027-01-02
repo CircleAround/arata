@@ -257,6 +257,22 @@ func userIDInHourlyProfile(cfg *config.Config, reg *checks.Registry) bool {
 	return false
 }
 
+// PaymentProbeNotice は、payment_probe (ADR 0165) の回数の幅が広くなるソースを知らせる文 (設定だけで決まる。誤りではない。無ければ空)。
+// クエリ A が要求の最後の時刻の列を返すのは、ログインの行 (request.auth) か罠の行 (request.trap) を読むソースだけ。
+func PaymentProbeNotice(cfg *config.Config) string {
+	var wide []string
+	for _, s := range cfg.Sources {
+		if cfg.Checks.PaymentProbe.Covers(s.ID) && (s.Request == nil || s.Request.Auth == nil && s.Request.Trap == nil) {
+			wide = append(wide, s.ID)
+		}
+	}
+	if len(wide) == 0 {
+		return ""
+	}
+	return "checks.payment_probe の回数の幅が広くなるソース: " + strings.Join(wide, ", ") +
+		" (request.auth も request.trap も読まないので、クエリに最後の時刻の列が無い。部品の端まで続いたとみなすので、high になりにくく medium が増える)"
+}
+
 // QueryIDNotices は、user_id_enumeration.query_ids (ADR 0169) が読む量を増やす設定を知らせる文 (設定だけで決まる。誤りではない)。
 //   - signup_waf を読む検査がほかに動いていない: WAF のログ 1 日分の読みが、query_ids のために始まる
 //   - 毎時のプロファイルに入れ、sources を書き、hourly を書いていない: 毎時の回が、日次の集計を日の頭から読み直す
