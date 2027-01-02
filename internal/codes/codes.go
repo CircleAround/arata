@@ -70,6 +70,7 @@ const (
 	RolePolicyLarge             = "ROLE_POLICY_LARGE"
 	ListedQueryFailed           = "LISTED_QUERY_FAILED"
 	IPOrgsUnreadable            = "IP_ORGS_UNREADABLE"
+	WatchlistUnreadable         = "WATCHLIST_UNREADABLE"
 	StreamPrefixOutside         = "STREAM_PREFIX_OUTSIDE"
 	// arata repo check (監査を回すリポジトリの一式と、GitHub の設定。ADR 0060)
 	RepoSetDiffers               = "REPO_SET_DIFFERS"
@@ -212,6 +213,7 @@ var All = []Code{
 	{GitHubAPIFailed, arataOnly, "GitHub の API を読めなかった (認証・権限・リポジトリの名前。repo check --github)"},
 	{ListedQueryFailed, arataOnly, "一覧の IP に絞った問い合わせ (count_rule_status の listed。ADR 0069) が失敗し、その日の listed を作っていない (次の run で流し直す。警告)"},
 	{IPOrgsUnreadable, arataOnly, "組織と国の表 (ip_orgs) を読めず、user_multi_source の high を絞っていない (今までの判定のまま)・user_watch の国外を判定できない (警告。ADR 0129・0144)"},
+	{WatchlistUnreadable, arataOnly, "見張りの一覧 (watchlist) を読めない・壊れている。前に読めた内容で、期限まで見ている (警告。指摘は watchlist_unreadable が出す。ADR 0166)"},
 	{ConfigIgnored, both, "設定ファイルに、書いてあるが読み込みが使わない行がある (キーが null の行、ソースの kind が読まない項目。config check は行ごと、run は 1 行。警告。ADR 0139)"},
 
 	{InputMissing, aratamOnly, "report.json が無い・読めない (その旨を緊急用に送る)"},

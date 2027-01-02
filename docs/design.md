@@ -360,6 +360,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `USER_ID_MISSING` / `USER_ID_INVALID` | 決定 (ADR 0054): ユーザー ID の付いたリクエストが無く、要るチェックを skip した (警告) / 形に合わないユーザー ID・ログインの結果を捨てた (警告) |
 | `WAF_RESOURCES_UNKNOWN` / `WAF_LABELS_UNKNOWN` | 決定 (ADR 0054): WebACL に付いた資源の一覧を取れず、不明として扱った (予定どおりの不明 = その種類のサービス側の権限が無い拒否・リージョンで使えない種類は INFO で WebACL ごとに 1 行 (`reasons`)。予定外の失敗は種類ごとに警告 (`resource_type`・`reason`)。ADR 0023) / 決定 (ADR 0070): マネージドのルールグループのラベルの名前空間を読めず (`wafv2:DescribeManagedRuleGroup`)、その中の COUNT のルールが目印のルールかを見分けられない (警告。今までどおり BLOCK にするかの材料として出す) |
 | `MATCH_RATE_HISTORY_UNAVAILABLE` | 決定 (ADR 0054): 直近の解釈率を読めず、急落 (`FORMAT_DRIFT`) の判定をしていない (警告)。続くと「見ていない」状態が隠れるので、INFO にしない |
+| `WATCHLIST_UNREADABLE` | 決定 (ADR 0166): 見張りの一覧を読めない・壊れている (警告)。前に読めた内容で、期限まで見ている。終了コードは変えず、指摘 `watchlist_unreadable` (high) が知らせる。ログには場所と誤りの種類だけを出す |
 | `INIT_INCOMPLETE` / `ALLOWLIST_MISSING` | 決定 (ADR 0054): init が途中で止まった・前の init が終わっていない (警告) / allowlist のファイルが無く、空として扱った (警告) |
 | `REBUILD_WARNING` / `REBUILT_FROM_SCRATCH` | 決定 (ADR 0054): rebuild の警告 (読み飛ばした行など) / raw だけから作り直した。次の run で未解決の指摘がすべて new として再報告される (影響が別なので code を分ける。警告) |
 | `REBUILD_BACKUP_EXPIRED` | 決定 (ADR 0131): rebuild の残した `audit.sqlite.bak` を、`retention.user_ip_days` の日数を過ぎたので run / evaluate / collect が消した (INFO。`path`)。消せなければ警告 |

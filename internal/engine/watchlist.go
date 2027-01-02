@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/CircleAround/arata/internal/checks"
+	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
@@ -51,7 +52,7 @@ func (e *Engine) loadWatchlist(ctx context.Context, now time.Time) error {
 	}
 	if file.Reason != "" {
 		// 誤りの文は、場所と、読めなかった訳だけ (中身は入らない)
-		attrs := []any{"path", e.cfg.Watchlist.Path, "reason", file.Reason}
+		attrs := []any{"code", codes.WatchlistUnreadable, "path", e.cfg.Watchlist.Path, "reason", file.Reason}
 		if err != nil {
 			attrs = append(attrs, "error", err.Error())
 		}

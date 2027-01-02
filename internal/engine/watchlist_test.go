@@ -240,6 +240,9 @@ func TestWatchlistBrokenThenFixed(t *testing.T) {
 	if fmt.Sprint(unreadable(r)) != "[new]" || r.Report.Watchlist.State != "previous" || r.Report.Watchlist.Rows != 2 || !strings.Contains(got, "watchlist new:high") {
 		t.Fatalf("壊れた: %v %+v", unreadable(r), r.Report.Watchlist)
 	}
+	if l := h.logLine(t, "WATCHLIST_UNREADABLE"); l["level"] != "WARN" || l["reason"] != "invalid_yaml" {
+		t.Fatalf("log = %v", l)
+	}
 	// 前の内容で見続ける。2 度目は知らせない
 	got, r = listRun(t, h, "w1h", day(21, 4, 30), day(21, 4, 30), time.Hour)
 	if got != "w-1|2026-10-21|write new:high" || fmt.Sprint(unreadable(r)) != "[open]" {
