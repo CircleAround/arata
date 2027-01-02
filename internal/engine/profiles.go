@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -20,6 +21,8 @@ type ProfileCheck struct {
 	Mode    string `json:"mode"`
 	// Via は設定での書き方。explicit (名前を書いた) か default-<cadence> (省略記法から展開した)。
 	Via string `json:"via"`
+	// Trial は試しの検査か (profiles.<名前>.trial。ADR 0168)。
+	Trial bool `json:"trial,omitempty"`
 }
 
 // ProfileView は profile で実際に効いているチェックとパラメータ (`arata profiles`)。
@@ -69,7 +72,7 @@ func Profiles(cfg *config.Config, reg *checks.Registry) ProfilesView {
 		}
 		in := map[string]bool{}
 		for _, n := range p.ExpandChecks(reg.Defaults()) {
-			pc := ProfileCheck{Name: n, Cadence: "?", Mode: "?", Via: "explicit"}
+			pc := ProfileCheck{Name: n, Cadence: "?", Mode: "?", Via: "explicit", Trial: slices.Contains(p.Trial, n)}
 			if c, ok := reg.Get(n); ok {
 				pc.Cadence, pc.Mode = string(c.Cadence()), string(c.Mode())
 				if !explicit[n] {
@@ -106,7 +109,11 @@ func (v ProfilesView) WriteTable(w io.Writer) error {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "  CHECK\tCADENCE\tMODE\tVIA")
 		for _, c := range p.Checks {
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", c.Name, c.Cadence, c.Mode, c.Via)
+			via := c.Via
+			if c.Trial {
+				via += " (trial)"
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", c.Name, c.Cadence, c.Mode, via)
 		}
 		if err := tw.Flush(); err != nil {
 			return err
