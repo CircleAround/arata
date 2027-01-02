@@ -5249,6 +5249,19 @@
           "type": "number",
           "minimum": 2,
           "maximum": 1000000
+        },
+        "countries": {
+          "description": "ふだんの国 (2 文字の大文字。例 [JP])。書けば、増えた窓の登録のうち、これ以外の国からの数と割合を指摘に添える (知らせるかどうかは変わらない。ip_orgs が要る。ADR 0179)。作った ID と送り元を残すソース (sources に書き、signup_waf_risk.labels か user_id_enumeration.hourly.new_user_min_distinct も書いたもの) だけで、ほかは「分からない」と出す",
+          "x-arata-unset": "国外の割合を出さない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "maxItems": 50
         }
       },
       "required": [

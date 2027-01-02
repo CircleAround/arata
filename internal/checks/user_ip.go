@@ -113,8 +113,11 @@ func (c ClientMismatch) UserIPNeeds(w collect.Window) []UserIPNeed {
 
 // UserIPNeeds は読む組 (作った ID と最初の利用)。
 func (c SignupBurst) UserIPNeeds(w collect.Window) []UserIPNeed {
-	return windowNeed(w, record.KindHTTPSignup, cwlogs.MetricSignupHours, c.Config.CountsLines,
-		"作った ID (created_ids) と最初の利用・関連する利用者が空になる (重大度は変わらない)")
+	effect := "作った ID (created_ids) と最初の利用・関連する利用者が空になる (重大度は変わらない)"
+	if c.Config.TotalSurge != nil && len(c.Config.TotalSurge.Countries) > 0 {
+		effect += "。登録の全体の急な増えの、国外の割合も分からない"
+	}
+	return windowNeed(w, record.KindHTTPSignup, cwlogs.MetricSignupHours, c.Config.CountsLines, effect)
 }
 
 // UserIPNeeds は読む組 (罠に当たった利用者)。

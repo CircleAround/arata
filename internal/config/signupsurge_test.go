@@ -48,3 +48,47 @@ func TestSignupSurgeConfig(t *testing.T) {
 		}
 	}
 }
+
+// ふだんの国 (ADR 0179): 書くのは任意で、国の表が要る。作った ID と送り元を残すソースを、読み込みが決める。
+func TestSignupSurgeCountries(t *testing.T) {
+	load := func(head, countries, more string) (*Config, error) {
+		t.Helper()
+		return Load(write(t, head+eps(signupDef)+loginSources(loginUserRegex+newAccSignup)+"  signup_burst: { sources: [app], total_surge: { window: 2h, factor: 2.5, min_count: 30"+countries+" } }\n"+
+			"  login_signup_stop: { signup_sources: [app] }\n"+more))
+	}
+	const waf = "  signup_waf: { sources: [waf], endpoints: [signup] }\n"
+	const orgs, risk = "ip_orgs: orgs.txt\n", waf + "  signup_waf_risk: { labels: ['awswaf:managed:aws:acfp:risk_score:high'] }\n"
+	for _, x := range []struct{ name, head, countries, more, want string }{
+		{"書かない", "", "", risk, "app"},
+		{"残している", orgs, ", countries: [JP, US]", risk, "app"},
+		{"残していない", orgs, ", countries: [JP]", waf, ""},
+	} {
+		cfg, err := load(x.head, x.countries, x.more)
+		if err != nil || strings.Join(cfg.Checks.SignupBurst.TotalOriginSources, ",") != x.want {
+			t.Errorf("%s: %v", x.name, err)
+		}
+	}
+	for _, x := range []struct{ name, head, countries, want string }{
+		{"表が無い", "", "[JP]", "countries needs ip_orgs"},
+		{"空", orgs, "[]", "at least one country"},
+		{"小文字", orgs, "[jp]", "two-letter country code"},
+		{"2 度", orgs, "[JP, JP]", "listed twice"},
+	} {
+		if _, err := load(x.head, ", countries: "+x.countries, risk); err == nil || !strings.Contains(err.Error(), x.want) {
+			t.Errorf("%s: %v, want %q", x.name, err, x.want)
+		}
+	}
+}
+
+// パスで数えるソースには作った ID の行が無いので、国外の割合は出せない。
+func TestSignupSurgeCountriesPathSource(t *testing.T) {
+	body := strings.Replace(loginSources(loginUserRegex+newAccSignup), "profiles:", "  - { id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, collect: hourly }\nprofiles:", 1)
+	cfg, err := Load(write(t, "ip_orgs: orgs.txt\n"+eps(signupDef)+body+"  signup_burst: { sources: [app], path_sources: [web], endpoints: [signup], success_statuses: [302], total_surge: { window: 2h, factor: 2.5, min_count: 30, countries: [JP] } }\n"+
+		"  login_signup_stop: { signup_sources: [app, web] }\n  signup_waf: { sources: [waf], endpoints: [signup] }\n  signup_waf_risk: { labels: ['awswaf:managed:aws:acfp:risk_score:high'] }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := cfg.Checks.SignupBurst; strings.Join(s.TotalSources, ",") != "app,web" || strings.Join(s.TotalOriginSources, ",") != "app" {
+		t.Errorf("%v %v", s.TotalSources, s.TotalOriginSources)
+	}
+}

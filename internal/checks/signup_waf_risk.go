@@ -327,6 +327,16 @@ func (c SignupWAFRisk) loadPosts(ctx context.Context, q store.Query, from, to st
 	return out, nil
 }
 
+// parseSignupID は signup_ids の 1 行 (ID・送り元・時刻の形を確かめる)。
+func parseSignupID(m record.Metric) (signupSeenID, bool) {
+	id, ip, ok := cutLastSep(m.Key, "|")
+	if !ok || !validUserKey(id) || !canonicalIP(ip) || !(m.Value > 0) || m.Value > math.MaxInt32*4 {
+		return signupSeenID{}, false
+	}
+	at := time.Unix(int64(m.Value), 0).UTC()
+	return signupSeenID{id: id, ip: ip, date: m.Date, at: at}, at.Format(record.DateLayout) == m.Date
+}
+
 // loadSignupIDs は [from, to] の日の登録の成功 (ID と送り元の形を確かめたもの。同じ ID は早い方)。
 func loadSignupIDs(ctx context.Context, q store.Query, from, to string) ([]signupSeenID, error) {
 	ms, err := q.Metrics(ctx, store.MetricFilter{Metric: cwlogs.MetricSignupIDs, From: from, To: to})
@@ -335,17 +345,13 @@ func loadSignupIDs(ctx context.Context, q store.Query, from, to string) ([]signu
 	}
 	seen := map[string]signupSeenID{}
 	for _, m := range ms {
-		id, ip, ok := cutLastSep(m.Key, "|")
-		if !ok || !validUserKey(id) || !canonicalIP(ip) || !(m.Value > 0) || m.Value > math.MaxInt32*4 {
+		x, ok := parseSignupID(m)
+		if !ok {
 			continue
 		}
-		at := time.Unix(int64(m.Value), 0).UTC()
-		if at.Format(record.DateLayout) != m.Date {
-			continue
-		}
-		k := id + "|" + m.Date
-		if s, ok := seen[k]; !ok || at.Before(s.at) {
-			seen[k] = signupSeenID{id: id, ip: ip, date: m.Date, at: at}
+		k := x.id + "|" + x.date
+		if s, ok := seen[k]; !ok || x.at.Before(s.at) {
+			seen[k] = x
 		}
 	}
 	out := make([]signupSeenID, 0, len(seen))
