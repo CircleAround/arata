@@ -301,6 +301,9 @@ type Store interface {
 	// 記録が無ければ ""、date より前の日が分からなければ "?" (読み残した前の日を後で読んだとき)。since はこのソースの表の始まりの日 (無ければ date で始める)。
 	// keepFrom (空でなければ) より前に最後の活動の日がある行は消す。
 	TouchUsers(ctx context.Context, source, date string, users []string, keepFrom string) (prev map[string]string, since string, err error)
+	// TouchSignups は date (YYYY-MM-DD) に登録した created (<kind>:<id>) の日を残し (早いほう)、lookup のうち登録の日の残る利用者の日を返す (ADR 0163 の決定の直し)。
+	// since はこのソースの登録を、いつから全部残しているか。keepFrom (空でなければ) より前の行は消し、since もそこまで進める。
+	TouchSignups(ctx context.Context, source, date string, created, lookup []string, keepFrom string) (dates map[string]string, since string, err error)
 	// ReplaceIPUserDay は (source, date) の IP ごとの利用者の数を丸ごと置き換え、keepFrom より前の日の行を消す (ADR 0099 の 7 節)。
 	// rows の Date・Source は使わない。形に合わない IP・負の数の行は書かない。
 	ReplaceIPUserDay(ctx context.Context, source, date string, rows []IPUserRow, keepFrom string) error

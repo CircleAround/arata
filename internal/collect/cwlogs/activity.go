@@ -92,7 +92,10 @@ const (
 const (
 	activityPrev  = "a_prev"  // その日より前の最後の活動の日 (YYYY-MM-DD)。記録なしは ""、分からなければ "?"
 	activitySince = "a_since" // user_last_seen の始まりの日
-	activityTrunc = "a_trunc" // その時が行の上限に当たった ("1")
+	// 利用者の登録の日 (残っていなければ "") と、登録の日を全部残し始めた日 (login_followup の dormant を、登録の行を読むソースに書いた時だけ)
+	activitySignup      = "a_reg"
+	activitySignupSince = "a_regs"
+	activityTrunc       = "a_trunc" // その時が行の上限に当たった ("1")
 )
 
 // signup の行で数える形の日の値 (From は http_signup。窓の値は signup.go と同じ名前)。
@@ -610,20 +613,22 @@ func (c *Collector) ActivityTruncated() bool { return c.activityTruncated }
 
 // activityRow は A の結果の 1 行を読んだもの。
 type activityRow struct {
-	t       time.Time // 最初の要求の分 (a_t が読めなければ時)
-	ip      netip.Addr
-	user    string // <kind>:<id> (種類と ID が形に合ったときだけ)
-	state   string // state (形に合ったときだけ。無ければふつうの活動)
-	seen    bool   // ふつうの活動 (state の無い利用者の要求。user_last_seen と D に数える)
-	prev    string // 書き添えた前の日 (seen のときだけ。"" は記録なし、"?" は分からない)
-	since   string // 書き添えた始まりの日 (読めなければ "")
-	trunc   bool   // その時が行の上限に当たった
-	signup  string // 作った <kind>:<id>
-	via     string
-	tLast   time.Time // 最後の要求の分 (a_t2。無ければ t)
-	auth    string    // 成功の auth の相手 <kind>:<id> (形に合い、none でないときだけ)
-	authVia string    // その手段 (形に合ったときだけ)
-	fail    string    // ログインの失敗の相手 <kind>:<id> (形に合い、none でないときだけ。取り合いの見方だけ。ADR 0150)
+	t     time.Time // 最初の要求の分 (a_t が読めなければ時)
+	ip    netip.Addr
+	user  string // <kind>:<id> (種類と ID が形に合ったときだけ)
+	state string // state (形に合ったときだけ。無ければふつうの活動)
+	seen  bool   // ふつうの活動 (state の無い利用者の要求。user_last_seen と D に数える)
+	prev  string // 書き添えた前の日 (seen のときだけ。"" は記録なし、"?" は分からない)
+	since string // 書き添えた始まりの日 (読めなければ "")
+	// 書き添えた登録の日 (残っていなければ "") と、登録の日を全部残し始めた日 (書き添えていなければ "")
+	reg, regSince string
+	trunc         bool   // その時が行の上限に当たった
+	signup        string // 作った <kind>:<id>
+	via           string
+	tLast         time.Time // 最後の要求の分 (a_t2。無ければ t)
+	auth          string    // 成功の auth の相手 <kind>:<id> (形に合い、none でないときだけ)
+	authVia       string    // その手段 (形に合ったときだけ)
+	fail          string    // ログインの失敗の相手 <kind>:<id> (形に合い、none でないときだけ。取り合いの見方だけ。ADR 0150)
 	// 秒の単位の最初と最後 (a_t・a_t2。読めなければゼロ)
 	first, last time.Time
 	n, passed   float64
@@ -696,6 +701,7 @@ func readActivityRow(r map[string]string) (activityRow, bool) {
 			out.user, out.seen = k+":"+id, true
 			out.prev = annotatedDate(r[activityPrev], true)
 			out.since = annotatedDate(r[activitySince], false)
+			out.reg, out.regSince = annotatedDate(r[activitySignup], false), annotatedDate(r[activitySignupSince], false)
 		case ValidUserState(s):
 			out.user, out.state = k+":"+id, s
 		}
@@ -828,6 +834,9 @@ func (c *Collector) annotateActivity(ctx context.Context, h time.Time, rows []ma
 			r[activityLinkRead] = mark
 		}
 	}
+	if err := c.annotateSignups(ctx, h, rows); err != nil {
+		return err
+	}
 	if c.LastSeen == nil || !c.inactiveCovered() {
 		return nil
 	}
@@ -859,6 +868,43 @@ func (c *Collector) annotateActivity(ctx context.Context, h time.Time, rows []ma
 				p = "?"
 			}
 			r[activityPrev], r[activitySince] = p, since
+		}
+	}
+	return nil
+}
+
+// signupKeepDays は、登録の日を dormant_days より長く残す日数 (読み残した前の日を後で読む分の余り)。
+const signupKeepDays = 7
+
+// keepsSignups は、登録の日を残すか (login_followup の dormant を書いたソースで、登録の行を読む時だけ)。
+func (c *Collector) keepsSignups() bool {
+	return c.Signups != nil && c.followupCovered() && c.checks.LoginFollowup.Has(config.MarkDormant) && c.signupLinesCovered()
+}
+
+// annotateSignups は、読んだ時 h の A の行の登録を残し、ふつうの利用者の行に登録の日を書き添える。登録の無い時も呼ぶ (残し始めた日を置く)。
+func (c *Collector) annotateSignups(ctx context.Context, h time.Time, rows []map[string]string) error {
+	if !c.keepsSignups() {
+		return nil
+	}
+	created, users := map[string]bool{}, map[string]bool{}
+	for _, r := range rows {
+		a, ok := readActivityRow(r)
+		if ok && a.signup != "" {
+			created[a.signup] = true
+		}
+		if ok && a.seen {
+			users[a.user] = true
+		}
+	}
+	day := DayStart(h)
+	keep := day.AddDate(0, 0, -c.checks.LoginFollowup.DormantDays-signupKeepDays).Format(record.DateLayout)
+	dates, since, err := c.Signups.TouchSignups(ctx, c.src.ID, day.Format(record.DateLayout), sortedKeys(created), sortedKeys(users), keep)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if a, ok := readActivityRow(r); ok && a.seen {
+			r[activitySignup], r[activitySignupSince] = dates[a.user], since
 		}
 	}
 	return nil

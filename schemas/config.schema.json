@@ -2556,7 +2556,7 @@
           ]
         },
         "dormant_days": {
-          "description": "前の活動の日からこの日数以上あいた利用者のログインに dormant を付ける。retention.user_last_seen より長くできない",
+          "description": "前の活動の日からこの日数以上あいた利用者のログインに dormant を付ける。活動の記録が無い利用者は、登録の行 (request.signup) を読むソース (signup_burst.sources) でだけ、記録の始まりから数える。retention.user_last_seen より長くできない",
           "default": 30,
           "anyOf": [
             {

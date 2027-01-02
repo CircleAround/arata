@@ -23,7 +23,7 @@ func FuzzActivityRows(f *testing.F) {
 	f.Add("2026-10-21 01:00:00.000", "", "192.0.2.10", "5", "", "", "user", "42", "", "", "", "", "2026-1x-01", "2026-13-01")
 	f.Fuzz(func(t *testing.T, at, first, ip, n, ok, pr, kind, id, state, skind, sid, via, prev, since string) {
 		row := map[string]string{"t": at, "a_t": first, "ip": ip, activityHits: n, "a_n_ok": ok, "a_n_pr": pr,
-			"user_kind": kind, "user_id": id, "user_state": state, "a_skind": skind, "a_sid": sid, "signup_via": via, "a_prev": prev, "a_since": since,
+			"user_kind": kind, "user_id": id, "user_state": state, "a_skind": skind, "a_sid": sid, "signup_via": via, "a_prev": prev, "a_since": since, activitySignup: prev, activitySignupSince: since,
 			activityExempt: n,                                                                                                       // 除外の数 (ADR 0105) は件数と同じ値にして、通った数を超える値も読ませる
 			activityWrites: n, AfterCol("outbound"): ok, AfterCol("link_change"): pr, AfterCol("account_update"): n, "a_n_other": n} // 書き込みと入口の種類の数 (ADR 0107)。知らない種類の列も混ぜる
 		// v0.40.0 の形の部分の行 (利用者の列が a_kind・a_id・a_state) も同じ規則で読む (版をまたぐ互換)
@@ -40,6 +40,12 @@ func FuzzActivityRows(f *testing.F) {
 			// 規則: 数は 1 以上の有限の値で上限で丸める。通った数は数を超えない。身元は形に合ったときだけ
 			if !(r.n >= 1) || r.n > maxRequestCount || r.passed < 0 || r.passed > r.n {
 				t.Fatalf("数 %+v", r)
+			}
+			// 規則 (#406): 書き添えた登録の日は、読める日か空だけ
+			for _, d := range []string{r.reg, r.regSince} {
+				if _, err := time.Parse(record.DateLayout, d); d != "" && err != nil {
+					t.Fatalf("登録の日 %q", d)
+				}
 			}
 			// 規則 (ADR 0105): 除外の数は通った数を超えず、state の付いた行だけが持つ
 			if r.exempt < 0 || r.exempt > r.passed || r.exempt > 0 && r.state == "" {

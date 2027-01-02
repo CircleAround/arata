@@ -1032,7 +1032,7 @@ login_followup (ふだんと違うログインの成功の後に、アカウン�
 | `follow_window` | 期間 | 既定 `60m` | ログインの後の操作を見る窓 (分の単位で 1m〜24h) |
 | `known_after` | 期間 | 既定 `24h` | 送り元 (回線の会社と端末の形) を、最初に見てから「いつもの」と数えるまでの時間 (時の単位で、follow_window 以上)。乗っ取ったセッションがそのまま使われても、すぐには「いつもの」にしない |
 | `min_history_days` | 整数 (1〜90) | 既定 `7` | いつもの送り元の表の始まりからこの日数の間は、new_source・new_device を「分からない」とし、印に数えない (残りの日数を coverage.notes に出す) |
-| `dormant_days` | 整数 (1〜365) | 既定 `30` | 前の活動の日からこの日数以上あいた利用者のログインに dormant を付ける。retention.user_last_seen より長くできない |
+| `dormant_days` | 整数 (1〜365) | 既定 `30` | 前の活動の日からこの日数以上あいた利用者のログインに dormant を付ける。活動の記録が無い利用者は、登録の行 (request.signup) を読むソース (signup_burst.sources) でだけ、記録の始まりから数える。retention.user_last_seen より長くできない |
 | `min_failures` | 整数 (1 以上) | marks に after_failures を書いたら誤り (必須) | ログインの前の failure_window の中の、同じ利用者のログインの失敗がこの数以上なら after_failures |
 | `failure_window` | 期間 | marks に after_failures を書いたら誤り (必須) | after_failures が失敗を数える、ログインの前の時間 (分の単位で 1m〜24h) |
 | `heavy` | `outbound` / `email_change` / `password_change` / `link_change` / `account_update` / `payout_change` / `account_close` の並び | 重い操作を見ない | 重い操作 (user_inactive_access.after_reset に書いた種類。例 [email_change, password_change, link_change, payout_change])。ログインの後の窓に 1 件でもあれば数える。集計条件 |

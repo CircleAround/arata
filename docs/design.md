@@ -961,6 +961,13 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `watchlist_op` (key = `<行の名札>|<利用者か ->|<送り元か ->|<語>|<最初の秒>|<最後の秒>`、値は通った数) と `watchlist_login` (key = `<行の名札>|<利用者>|<送り元>|<最初の秒>`、値は最後の秒)。行の名札は id・対象・語の要約で、どれかが変われば作り直しになる。
   作った印は `watchlist_built` (行ごとの部品の分の和)、読んだ部品は `watchlist_parts`、見えていない部品は `watchlist_gap` (`truncated`・`no_endpoints`・`no_anonymous`)。全部 `user_ip_metrics` に置く
   例外 (`except`) は日の値にもストアにも残さない (読めない回に効かせないため)。例外の在る検査だけ、同じ日の値から 2 回判定する (ログと S3 の読みは増えない)
+- 決定 (`dormant` と、活動の記録が無い利用者。ADR 0163 の 2 節の「記録の無い利用者は `unknown`」を直す。#406): 記録の無い利用者は、`user_last_seen` の始まりから `dormant_days` が過ぎていれば `dormant` を付ける。
+  いちばん長く来ていない人には記録が無く、いつまでも印が付かなかったため。登録しただけで 1 度も使っていない人も記録が無いので、**登録の日を前の活動の日と読む**。登録の行は 2 日ほどしか読まないので、日を表 `user_signups` に残す。
+  登録の行を読まないソース (`request.signup` が無い・`signup_burst.sources` に無い) では見分けられないので、今までどおり「分からない」。
+  登録の日を残し始めてから `dormant_days` が過ぎるまでは、それより前に登録しただけの人に誤って付くことがある。遅らせずに付け、data の `dormant_unrecorded` と文で「登録しただけの新しい人かもしれない」と出す。
+  材料は `followup_prev` (記録なしで登録の日があれば、その日)・`followup_record_since`・`followup_signup_since` (その日に書き添えた 2 つの始まり。key なし)。A の文も読む量も変えない。
+  却下: 登録の日を `user_last_seen` に入れる (`user_inactive_access` の D だけでなく N も減り、`user_multi_source` の重さが変わる。1 度も使われない ID の行が `retention.user_last_seen` の間残る)。
+  却下: 付け始めを、登録の日を残し始めてから `dormant_days` 後にする (何年も来ていない人が、その間見えない)
 - 決定 (いつもの送り元の表): `user_sources` (ソース, 利用者, 会社, 端末の形) → 最初と最後に見た時刻、止め (`clean_from`)。会社は AS 番号 (`as64500`)、分からなければ IPv4 /16・IPv6 /32 の塊 (`net:…`)。IP は持たない。
   端末の形は JA4 の SHA-256 の頭 16 桁。**ログイン中の要求**は、収集が (利用者, 会社) にまとめて min / max で当てる (同じ部品を何度読んでも同じ行。止めた行の最初は作らない。止めを外した時より前へは戻さない)。
   **ログインに由来する行** (止める・外す・端末の形) は、チェックが変わった行を返し、engine が評価の後に書く (`checks.Learner`。チェックはストアを読むだけ。観測を `min_severity` で捨てる回でも書く。`--dry-run` は写しに書く)。
@@ -1654,6 +1661,7 @@ SQLite ファイルは数十 MB 程度に収まる想定 (集計のみ保存す�
 | `finding_events` | finding_id, check, key, class, severity, summary, at, run_id, profile, data | 決定: finding の状態遷移 (new / changed / recurred / resolved) の履歴。run の差分判定、人の resolve / approve、allowlist の編集による解消で追記する。期間レポートの元 (ADR 0016) |
 | `finding_actions` | finding_id, check, key, action (ack/snooze/resolve/approve), by, reason, forced, severity, status_before, snooze_until, at, evidence | 決定 (ADR 0068。schema 8): 人の片付けの操作の記録。1 回の操作を 1 行で追記し、書き換えない。状態の変更 (findings) と同じトランザクションで書く。`severity` と `status_before` は操作したときの値。最後の操作は finding ごとの最大の seq で引き、`arata review` に `last_action` として出す。`by` は `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (メールアドレス・氏名を受け付けない)、`reason` は 1 行・300 文字まで・制御文字と書式の文字を受け付けない。finding_events (観測による状態遷移。期間レポートが数える) には入れない。raw には無く、rebuild は既存の SQLite から引き継ぐ。schema 8 より前の操作には記録が無い。approve の `--expected-denied` (finding を resolved にしない) と、approve に伴って一緒に解消した他の finding は記録しない (allowlist.yaml の項目と `resolved_reason` が記録)。決定 (ADR 0103。schema 12): `evidence` は操作したときの証拠の和 |
 | `watchlist_rows` | id, body, expires | 決定 (ADR 0166。schema 18): 前に読めた見張りの一覧。ファイルを読めない回に、期限まで使う。`body` は行の JSON (**対象の利用者の番号か IP を含む**)。読めた回に丸ごと置き換え、判定しなくなった行は消す。raw には書かず、rebuild は既存の SQLite から引き継ぐ。一覧の版は `meta` の `watchlist_version` (無ければ 1 度も読めていない)。前の版の arata でも開ける |
+| `user_signups` | source, kind, id, date | 決定 (ADR 0163 の決定の直し、#406。schema 19): 利用者の登録の日。`login_followup` が、前の活動の記録が無い人を「登録したばかり」と見分けるためだけに使う。`marks` に `dormant` を書き、登録の行を読むソースでだけ書く。残すのは `dormant_days` + 7 日 (それより前の登録は休眠と読んでよい)。残し始めた日は `meta` の `user_signups_since:<ソース>` で、古い行を消したら、消した所まで進める。raw には書かず、rebuild は既存の SQLite から引き継ぐ。前の版の arata でも開ける |
 | `meta` | key, value | 決定: `history_since` (schema 4 以降の最初の run の開始時刻。これより前の状態遷移は残っていない)。`user_ip_legacy_to` (schema 16 に上げたときの `metrics` の最後の日。この日までは組が 0 件の日にも印を付ける。rebuild は引き継がない)。`user_ip_expired_before` (組を期限で消した日の境。これより前の日は、期限を延ばしても `metrics` から写さない。ADR 0131) |
 
 ### 5-3. 保持期間 (自動削除)
@@ -1699,6 +1707,7 @@ retention:
 | `snapshot_items` | 作れる | (kind, source) ごとに、最後の `snapshot_replaced` の収集の項目 |
 | `user_ip_metrics` | **作れない** | 既存の SQLite から引き継ぐ (raw に書かない。ADR 0131)。前の版が raw に書いた組の行は読み飛ばす (期限で消した組を戻さない)。版を上げてからまだ run していないストアでは、既存の `metrics` の期限内の組を写す |
 | `user_last_seen` | **作れない** | 既存の SQLite から引き継ぐ (時の部品から作る派生の表。過ぎた日の部品は消えているので作り直せない。ADR 0098 の 4 節) |
+| `user_signups` | **作れない** | 既存の SQLite から引き継ぐ (時の部品から作る派生の表) |
 | `suspension_open` | **作れない** | 既存の SQLite から引き継ぐ (時の部品から作る派生の表。ADR 0106 の 2 節) |
 | `runs` / `findings` / `finding_events` / `meta` | **作れない** | 既存の SQLite から引き継ぐ (ack / snooze・`suppressed_severity`・reported_at・期間レポートの履歴を含む) |
 | `principals.status` | **作れない** | ARN ごとに既存の SQLite から引き継ぐ。既存に無い主体は unknown (次の run が allowlist と同期する) |

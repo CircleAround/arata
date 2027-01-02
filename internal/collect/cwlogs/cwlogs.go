@@ -89,6 +89,8 @@ type Collector struct {
 	PartRetentionDays int
 	// LastSeen は利用者の最後の活動の日 (user_last_seen。ADR 0098 の 4 節) の置き場所 (engine がストアを渡す)。nil なら書き添えず、D は「分からない」。
 	LastSeen LastSeenStore
+	// Signups は登録の日 (user_signups。ADR 0163 の決定の直し) の置き場所 (engine がストアを渡す)。nil なら、記録の無い利用者の休眠は「分からない」。
+	Signups SignupStore
 	// Sources はいつもの送り元の表 (user_sources。ADR 0163 の 2 節) の置き場所 (engine がストアを渡す)。nil なら、ログイン中の要求を表に当てない。
 	// SourceOrgs は会社と国の表 (ip_orgs。読めなければ nil で、その回は当てない)。SourceOptions は保持の期間と利用者ごとの行の上限。
 	Sources       UserSourceStore
