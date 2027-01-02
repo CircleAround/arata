@@ -194,6 +194,9 @@ func TestPaymentProbeTrial(t *testing.T) {
 	for _, d := range r.Report.DeferredItems {
 		if d.Check == "payment_probe" && d.Trial {
 			n++
+			if v := d.Values; len(v) != 3 || v["count_min"] > v["count_max"] || v["count_max"] < v["line"] || v["line"] < 1 {
+				t.Errorf("線を決めるための数: %+v", d)
+			}
 		}
 	}
 	if len(told) != 0 || n != 3 { // 42・48・49 (46 は前の日の部品を読んでいない)

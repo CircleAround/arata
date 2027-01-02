@@ -2791,6 +2791,8 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   捨てた観測の検査・重大度・Key は、report.json の `deferred_items` にだけ出す (重い順に 500 件まで、落とした数は `deferred_items_dropped`。Key に利用者の ID と IP が入りうるので、aratam は LLM にも通知にも渡さない。ADR 0163 の 5 節)。書かない報告は今までと 1 バイトも変わらない。
   決定 (#416): `deferred_items` の行に、観測の data の `marks` (ログインに付いた印) と `alone` (当たった印の組) を写す。試しの件数を組ごとに数えて、残す組を決めるため。
   写すのは印の語彙 (`config.LoginFollowupMarks`) にある名前だけで、ほかの値は落とす。却下: data を全部出す (送り元の IP などが報告の保存先に増える)。印を持たない観測の行は変わらない
+  決定 (#437): `trial: true` の行に、線を決めるための数 `values` を写す (`action_surge` は `users_min`・`users_max`・`line`・`day_peak_users`・`baseline_max_users`・`baseline_days`、`payment_probe` は `count_min`・`count_max`・`line`)。
+  写す項目は検査ごとの表 (`internal/checks/trial_values.go`) に書いた数だけ。写さない検査も表に「無い」と書き、新しい検査の書き忘れはテストが落とす。取れなかった数は項目ごと無い。試しでない行は変わらない
   窓の追いつき (遅れ・飛び・`max_catchup`) は今の規則のまま。`max_catchup` を超えた分は hourly で評価しないが、記録もしないので daily が新規として報告する
 - 決定 (ADR 0168): プロファイルに `trial: [<検査>]` (試しの検査。`checks` にも書く) を書いたときだけ、その検査の観測を、重大度によらず差分判定に渡さない。記録も報告も通知もせず、次の run でも出ない。
   報告には `trial_checks` (走った試しの検査)・`summary.trial` (観測の数) と、`deferred_items` の `trial: true` の行 (検査・重大度・Key) を足し、report.md の冒頭に名前と数の 1 行を出す。`summary.deferred` には入れない。
