@@ -90,7 +90,7 @@ var schemaValues = func() map[string]any {
 		"MaxActionSurgeRows": MaxActionSurgeRows, "MaxActionSurgeBaselineDays": MaxActionSurgeBaselineDays,
 		"MaxNewAccountRows": MaxNewAccountRows, "MaxNewAccountCount": MaxNewAccountCount, "MaxNewAccountSignups": MaxNewAccountSignups, "MaxSignupSurgeCount": MaxSignupSurgeCount, "MaxSignupSurgeFactor": MaxSignupSurgeFactor, "DefaultNewAccountFindings": DefaultNewAccountFindings, "MaxNewAccountFindings": MaxNewAccountFindings,
 		"DefaultHourGapMinBaselineDays": DefaultHourGapMinBaselineDays, "MinHourGapBaselineDays": MinHourGapBaselineDays, "DefaultHourGapMinLines": DefaultHourGapMinLines, "DefaultHourGapHighAfter": DefaultHourGapHighAfter,
-		"DefaultLongActivityMinHours": DefaultLongActivityMinHours, "MaxLongActivityMinHours": MaxLongActivityMinHours, "LoginFollowupMarks": LoginFollowupMarks, "MaxFollowupAlone": MaxFollowupAlone, "LoginFollowupKnownSource": LoginFollowupKnownSource, "AfterResetKinds": AfterResetKinds,
+		"DefaultLongActivityMinHours": DefaultLongActivityMinHours, "MaxLongActivityMinHours": MaxLongActivityMinHours, "LoginFollowupMarks": LoginFollowupMarks, "MaxFollowupAlone": MaxFollowupAlone, "MaxFollowupProxyLabels": MaxFollowupProxyLabels, "LoginFollowupKnownSource": LoginFollowupKnownSource, "AfterResetKinds": AfterResetKinds,
 		"MaxLoginFollowupHistoryDays": MaxLoginFollowupHistoryDays, "DefaultLoginFollowupSourcesPerUser": DefaultLoginFollowupSourcesPerUser,
 		"MaxLoginFollowupSourcesPerUser": MaxLoginFollowupSourcesPerUser, "WriteSubjects": WriteSubjects, "DefaultWriteSubjects": DefaultWriteSubjects, "WriteRepeatMethods": WriteRepeatMethods,
 	}

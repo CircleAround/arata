@@ -1999,7 +1999,8 @@
               "leaked",
               "shared_login",
               "new_device",
-              "hosting"
+              "hosting",
+              "proxy_label"
             ]
           }
         },
@@ -2537,7 +2538,7 @@
           }
         },
         "marks": {
-          "description": "ログインに付ける印。書いた物だけを見る。強: foreign (ふだんの国の外)。中: new_source (初めての回線の会社)・dormant (長く動きの無かった利用者)・after_failures (直前の失敗の続き)・leaked (漏れたパスワードの印)・shared_login (同じ IP から 10 分に 3 人以上のログイン)。弱: new_device (いつもの会社だが初めての端末の形)・hosting (クラウド・匿名の出口)。new_device は signup_waf の文を変え、ログインの POST を全部残す (行が増える。今ある行を先に残す並べ替えも足す)",
+          "description": "ログインに付ける印。書いた物だけを見る。強: foreign (ふだんの国の外)。中: new_source (初めての回線の会社)・dormant (長く動きの無かった利用者)・after_failures (直前の失敗の続き)・leaked (漏れたパスワードの印)・shared_login (同じ IP から 10 分に 3 人以上のログイン)。弱: new_device (いつもの会社だが初めての端末の形)・hosting (クラウド・匿名の出口)・proxy_label (踏み台の回線の印。proxy_labels)。new_device は signup_waf の文を変え、ログインの POST を全部残す (行が増える。今ある行を先に残す並べ替えも足す)",
           "x-arata-unset": "sources を書いたら誤り (必須)",
           "type": [
             "array",
@@ -2553,7 +2554,8 @@
               "leaked",
               "shared_login",
               "new_device",
-              "hosting"
+              "hosting",
+              "proxy_label"
             ]
           }
         },
@@ -2686,6 +2688,38 @@
           "description": "true なら、パスワードの再設定の成功 (auth の via=reset) も起点にし、ログインとは別の指摘で出す。数える印は foreign・new_source・shared_login・hosting だけ (忘れた本人は、失敗の後に再設定し、久しぶりの人ほど忘れている)",
           "x-arata-unset": "再設定の成功を起点にしない",
           "$ref": "#/$defs/flag"
+        },
+        "proxy_labels": {
+          "description": "踏み台の回線 (住宅の回線を使う中継など) だと WAF のルールグループが付けるラベルの完全な名前 (awswaf: から)。既定は完全一致で、: で終わる行だけは、その名前で始まるラベルの全部に当てる (業者や回線の種類ごとに末尾の違うラベル)。広すぎる名前空間 (グループの名前までを書いていない行。aws のグループは、その下のもう 1 段まで) と、login_waf_risk.labels に当たる行は誤り。signup_waf の文が変わる",
+          "x-arata-unset": "marks に proxy_label を書いたら誤り (必須)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^awswaf:[A-Za-z0-9_:-]{1,200}$"
+          },
+          "maxItems": 20
+        },
+        "reset_endpoints": {
+          "description": "proxy_label を見る再設定の口 (endpoints: の名前。例 [password_reset])。再設定のメールを申し込む口ではなく、新しいパスワードを送って入る口を書く。パスで当て、WAF のログの POST・PUT・PATCH のどれでも結ぶ (フォームの _method で、WAF には POST に見えるアプリがある)。reset: true と marks の proxy_label が要る",
+          "x-arata-unset": "再設定では proxy_label を見ない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/UseRow"
+              }
+            ]
+          },
+          "maxItems": 20
         },
         "alone": {
           "description": "操作が無くても知らせる、印の組の行 (例 [{ marks: [leaked, dormant], severity: medium }])。組の印が全部付いたログインだけを、操作との組とは別の指摘で出す。印が 1 つだけの行は書けない",

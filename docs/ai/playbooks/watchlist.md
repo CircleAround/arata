@@ -10,7 +10,7 @@
 | `write` | 通った書き込み (POST・PUT・PATCH・DELETE)。**同じ型に書いたほかの語に当たった要求は数えない** |
 | `email_change`・`password_change`・`link_change`・`payout_change`・`withdraw` など | `user_inactive_access.after_reset` に書いた種類。そこに口を書いた種類だけ |
 | `endpoints:`・`endpoint_groups:` の名前 | その口への、通った書き込み。`write_repeat.sources` に書いたソースだけ |
-| `foreign`・`new_source`・`dormant`・`after_failures`・`leaked`・`shared_login`・`new_device`・`hosting` | `login_followup` と同じ規則の印が付いたログインの成功。`login_followup.marks` に書いた印だけ |
+| `foreign`・`new_source`・`dormant`・`after_failures`・`leaked`・`shared_login`・`new_device`・`hosting`・`proxy_label` | `login_followup` と同じ規則の印が付いたログインの成功。`login_followup.marks` に書いた印だけ |
 
 - Key は `<id>|<日>|<語>`。**同じ行・同じ日・同じ語は 1 つ**で、増えた分は data に足すだけ (知らせない)。別の語が来れば、前の指摘が開いていても別に知らせる
 - 1 つの要求は 1 つの語だけに出る (`any_of` に書いた順で、先に当たった語)。1 つのログインに印が複数付いた時も 1 つの語だけに出し、全部の印は data の `marks` に入る

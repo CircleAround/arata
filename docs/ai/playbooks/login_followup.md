@@ -13,7 +13,7 @@
 | `leaked` | 中 | 漏れたパスワードの印 (WAF のラベル。`login_waf_risk` の材料) |
 | `shared_login` | 中 | 同じ IP から 10 分の間に 3 人以上がログインした (`shared_sources`・中継の出口は除く) |
 | `new_device` | 弱 | いつもの会社だが、初めての端末の形 (WAF の JA4 の要約) |
-| `hosting` | 弱 | クラウド・ホスティングの事業者・匿名の出口 |
+| `hosting`・`proxy_label` | 弱 | クラウド・ホスティングの事業者・匿名の出口。`proxy_label` は、踏み台の回線の印 (WAF のラベル。設定の `proxy_labels`。両方付いても、弱い印 1 つと同じ) |
 
 | 印の組 | 重い操作 (`heavy`) | 軽い操作 (`light` の口が `min_count` 以上) |
 |---|---|---|
@@ -28,7 +28,7 @@
 - Key は `<利用者>|<ログインの日>` (例 `user:42|2026-10-21`。UTC)。同じ日のログインはまとめ、いちばん重い組を取る
 - data: `user`・`date`・`ip` (ログインの送り元)・`login_at`・`source_org` (回線の会社の鍵。`as64500`。AS を引けない送り元は `net:` で始まる /16・/32 の塊)・`country`・`marks`・`actions` (操作の名前)・ `counts` (操作ごとの `min`・`max`)・`stage` (表の段。1〜3)・`logins` (その日の、指摘になったログインの数)・`follow_window`・`known_after`・`unknown`
 - `login_waf_risk` が、同じ回に、同じ Key で同じかそれより重い指摘を出す時は、こちらは出さない (同じ出来事を 2 件にしない)。`login_waf_risk` がその回のプロファイルに無ければ出す。 allowlist の `source_ips` の送り元からのログインは指摘にしない
-- **再設定の指摘** (Key の末尾が `|reset`。設定に `reset: true` を書いた時だけ): パスワードの再設定の後に操作が続いた。**メールの側が乗っ取られていないかを先に確かめる。** 忘れただけの本人にも付く `after_failures`・`dormant` は数えず、`not_counted_marks` に出す。再設定の要求そのものは操作に数えない。`user_inactive_access` が同じ日に同じかそれより重く出していれば、そちらだけが出る (`contention` を書かない監査では、`heavy` の操作はほとんどがそちら)
+- **再設定の指摘** (Key の末尾が `|reset`。設定に `reset: true` を書いた時だけ): パスワードの再設定の後に操作が続いた。**メールの側が乗っ取られていないかを先に確かめる。** 忘れただけの本人にも付く `after_failures`・`dormant` は数えず、`not_counted_marks` に出す。再設定の要求そのものは操作に数えない。`user_inactive_access` が同じ日に同じかそれより重く出していれば、そちらだけが出る (`contention` を書かない監査では、`heavy` の操作はほとんどがそちら)。 **弱い印 (`hosting`・`proxy_label`) だけの再設定は、重い操作が続いても知らせない** (再設定では `dormant`・`after_failures`・`leaked` も数えないので、`foreign`・`new_source`・`shared_login` のどれかが要る)。その件数は coverage.notes に出る
 - **印だけの指摘** (Key の末尾が `|alone`): 設定の `alone` に書いた組の印が全部付いたログインを、**操作を待たずに**出す。data の `alone` は当たった組、`actions_seen` は後の操作が見えたか。**操作の前に止められる時なので、本人への確かめを急ぐ。** 後で重い操作が始まれば、もう 1 件 (`<利用者>|<日>`) で知らせる。組を足す時は、プロファイルの `trial` で始め、`report.json` の `deferred_items` の `alone` ごとに件数を数えて、多すぎる組を消す (`marks` に付いていた印の全部が出る)
 - 操作との組か `login_waf_risk` が同じかそれより重い時は出さない (先に出た物は開いたまま)。見張りの一覧の例外 (`except`) は操作を除く物なので、印だけの指摘には効かない。決められない組の数は coverage.notes に出る
 
@@ -92,7 +92,7 @@ retention:
 ```
 
 - `after_failures` は `min_failures` と `failure_window` が必須 (既定なし)。`leaked`・`new_device` は `login_waf_risk` を書いた設定でだけ。材料の無い印は `arata config check` が止める。`sources`・`heavy`・`light` は集計の条件。変えると、その後に読んだ時から日の値が変わる (前に読んだ時は作り直さない)
-- `new_device` を書くと、`signup_waf` のクエリが変わる: ログインの POST を印のラベルの有無によらず残し、今まで残していた行 (登録・罠・印の付いたログイン・WAF で数える入口・見張る操作) を先に並べてから行の上限を当てる。 上限に当たっても、落ちるのは足したログインの行で、今までの検査の答えは変わらない (`followup_waf_cut` に残り、`new_device` は分からないになる)
+- `new_device` を書くと、`signup_waf` のクエリが変わる: ログインの POST を印のラベルの有無によらず残し、今まで残していた行 (登録・罠・印の付いたログイン・WAF で数える入口・見張る操作) を先に並べてから行の上限を当てる。 上限に当たっても、落ちるのは足したログインの行で、今までの検査の答えは変わらない (`followup_waf_cut` に残り、`new_device` は分からないになる)。 **`proxy_label`** は `proxy_labels: ['awswaf:managed:example:proxy']` が必須 (既定なし。`login_waf_risk` も要る)。既定は完全一致で、`:` で終わる行は前の部分の一致 (広すぎる行は `config check` が止める)。再設定でも見るなら `reset_endpoints: [password_reset]` に、**申し込みの口ではなく、新しいパスワードを送って入る口**を書く。書く前に読んだ時間は `unknown.marks` に出る。初めは `trial` で件数を見る (ADR 0177)
 
 ## 片付け
 

@@ -56,9 +56,9 @@ const (
 	maxWatchProblems = 50
 )
 
-// watchMarkOrder は、1 つのログインに複数の印が付いた時に、どの語で知らせるか (先の語)。その回に決まる印を、後の材料を待つ印 (shared_login・leaked・new_device) より先に置く。
+// watchMarkOrder は、1 つのログインに複数の印が付いた時に、どの語で知らせるか (先の語)。その回に決まる印を、後の材料を待つ印 (shared_login・leaked・new_device・proxy_label) より先に置く。
 var watchMarkOrder = []string{config.MarkForeign, config.MarkNewSource, config.MarkDormant, config.MarkAfterFailures, config.MarkHosting,
-	config.MarkSharedLogin, config.MarkLeaked, config.MarkNewDevice}
+	config.MarkSharedLogin, config.MarkLeaked, config.MarkNewDevice, config.MarkProxyLabel}
 
 // Watchlist は、人が置いた一覧の対象の操作とログインを知らせる (ADR 0166 の 3 節)。
 //

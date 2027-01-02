@@ -87,9 +87,16 @@ func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
 		return MergedQuery{}, fmt.Errorf("signup_waf: the query is %d characters (up to %d); write fewer or shorter paths and labels", len(q), ListedQueryLen)
 	}
 	out := MergedQuery{Name: WAFSignupPartsQuery, Query: q, Metrics: []string{MetricWAFSignupPosts}}
-	if c.UserIDEnumeration.CountsQueryIDs() {
+	ids, proxy := c.UserIDEnumeration.CountsQueryIDs(), followupProxy(c)
+	if ids || proxy {
 		out.fold = func(start time.Time, rows []map[string]string, truncated bool) []map[string]string {
-			return foldQueryIDs(c, start, rows, truncated)
+			if ids {
+				rows = foldQueryIDs(c, start, rows, truncated)
+			}
+			if proxy {
+				rows = append(rows, followupProxyStamp(c, start))
+			}
+			return rows
 		}
 	}
 	return out, nil
@@ -98,7 +105,7 @@ func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
 // signupWAFQueryText は signup_waf の文 (長さは確かめない)。login_waf_risk を書いたときは、その列も足す (ADR 0140。loginwaf.go)。
 func signupWAFQueryText(p Profile, c config.Checks) string {
 	paths := c.SignupWAF.CreationPaths
-	device := followupDevice(c)
+	device, added := followupDevice(c), followupAdded(c)
 	login := loginWAFQueryParts(c.LoginWAFRisk, device)
 	// user_watch.waf_actions の列は login_waf_risk の後ろに足す (書かなければ何も足さない。ADR 0146。userwatchwaf.go)
 	watch := watchWAFQueryParts(c.UserWatch, len(login.parse) > 0)
@@ -109,6 +116,12 @@ func signupWAFQueryText(p Profile, c config.Checks) string {
 	// user_id_enumeration.query_ids の列 (書かなければ何も足さない。ADR 0169。queryids.go)
 	queryIDs := c.UserIDEnumeration.CountsQueryIDs()
 	kept := login.filter // 今までも残していた行の条件
+	// login_followup.proxy_labels の列 (書かなければ何も足さない。ADR 0177。loginfollowup.go)
+	proxy := proxyWAFParts(c)
+	login.parse = append(login.parse, proxy.parse...)
+	login.filter = append(slices.Clip(login.filter), proxy.filter...)
+	login.fields = append(login.fields, proxy.fields...)
+	login.group = append(login.group, proxy.group...)
 	ids := queryIDParts(c.UserIDEnumeration.QueryEndpoints, len(login.parse) > 0)
 	login.parse = append(login.parse, ids.parse...)
 	login.filter = append(slices.Clip(login.filter), ids.filter...)
@@ -151,7 +164,7 @@ func signupWAFQueryText(p Profile, c config.Checks) string {
 		flags = append(flags, `strcontains(@message, '"name":"`+l+`"') as `+signupWAFField(col))
 		sums = append(sums, "sum("+signupWAFField(col)+") as "+col)
 	}
-	if device || queryIDs {
+	if added || queryIDs {
 		// 今までも残していた行を先に残す (行の上限で落ちるのを、足したログインの行と query の番号の行だけにする。loginfollowup.go・queryids.go)
 		captures := []string{"sw_create"}
 		if queryIDs {
@@ -168,28 +181,36 @@ func signupWAFQueryText(p Profile, c config.Checks) string {
 			}
 		}
 		var old string
-		if device {
+		if added {
 			var parse string
 			parse, old = followupWAFOld(c.LoginWAFRisk.Labels, captures)
 			b.WriteString("\n" + parse)
 		} else {
 			if c.LoginWAFRisk.Enabled() {
-				captures = append(captures, "sw_login") // new_device を書かない文では、残るログインの POST は印のラベルの付いたものだけ
+				captures = append(captures, "sw_login") // new_device も proxy_label も書かない文では、残るログインの POST は印のラベルの付いたものだけ
 			}
 			old = coalesceAll(captures)
 		}
 		flags = append(flags, old+" as "+followupOld)
 		sums = append(sums, "count("+followupOld+") as "+followupOldCount)
-		if device && queryIDs {
-			sums = append(sums, "count(sw_login) as "+queryIDLoginCount)
+		if added && queryIDs {
+			add := "sw_login"
+			if len(proxy.group) > 0 { // 再設定の行も足す文
+				add = "sw_add"
+				flags = append(flags, "coalesce(sw_login, "+followupReset+") as "+add)
+			}
+			sums = append(sums, "count("+add+") as "+queryIDLoginCount)
 		}
+	}
+	if followupProxy(c) {
+		sums = append(sums, "count("+followupProxied+") as "+followupProxyCount)
 	}
 	b.WriteString("\n| fields " + strings.Join(flags, ", "))
 	b.WriteString("\n| stats " + strings.Join(sums, ", ") + " by " + strings.Join(group, ", "))
 	switch {
-	case device && queryIDs:
+	case added && queryIDs:
 		b.WriteString("\n| sort " + followupOldCount + " desc, " + queryIDLoginCount + " desc")
-	case device || queryIDs:
+	case added || queryIDs:
 		b.WriteString("\n| sort " + followupOldCount + " desc")
 	}
 	b.WriteString("\n| limit " + fmt.Sprint(MaxRows))
@@ -219,8 +240,8 @@ func (c *Collector) collectSignupWAF(ctx context.Context, w collect.Window, sink
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 	}
 	var truncated bool
-	annotate := annotateSignupWAF(followupDevice(c.checks))
-	if q.fold != nil {
+	annotate := annotateSignupWAF(followupAdded(c.checks))
+	if c.checks.UserIDEnumeration.CountsQueryIDs() {
 		annotate = nil // 切れた印は foldQueryIDs が、どの行が落ちたかを見て付ける
 	}
 	first, to, err := c.readPartHours(ctx, w, q, &truncated, annotate)
@@ -235,25 +256,25 @@ func (c *Collector) collectSignupWAF(ctx context.Context, w collect.Window, sink
 	return c.emitQueryIDs(ctx, from, to, sink)
 }
 
-// annotateSignupWAF は、行の上限に当たった部品の行に、切れた印を付ける関数を返す。device は、端末の形を読む文 (login_followup の new_device) を流す設定か。
+// annotateSignupWAF は、行の上限に当たった部品の行に、切れた印を付ける関数を返す。added は、ログイン・再設定の行を足した文 (login_followup の new_device・proxy_label) を流す設定か。
 //
 // その文は、今までも残していた行を先に並べてある (sort so desc)。足したログインの行が 1 つでも残っていれば、今までの行は全部残っている。
-// 落ちたのは足した行だけなので、今までの読み手には「切れた」と伝えず、端末の形だけを「分からない」にする (ADR 0163 の 2 節)。
+// 落ちたのは足した行だけなので、今までの読み手には「切れた」と伝えず、足した行を読む印だけを「分からない」にする (ADR 0163 の 2 節・0177)。
 //
 // 決定: 足した行かは、列 so の値でなく「1 以上でない」で決める。Logs Insights は、数が 0 の count(列) を結果の行に返さない (列そのものが無い)。
 // 列の有無で文を見分けると、足した行を「この文の行でない」と読み違えるので、どの文を流したかは設定から渡す。書かない設定は今までどおり
-func annotateSignupWAF(device bool) func(context.Context, time.Time, []map[string]string, bool) error {
+func annotateSignupWAF(added bool) func(context.Context, time.Time, []map[string]string, bool) error {
 	return func(_ context.Context, _ time.Time, rows []map[string]string, truncated bool) error {
 		if !truncated {
 			return nil
 		}
 		name := wafSignupTrunc
-		if device && slices.ContainsFunc(rows, func(r map[string]string) bool { return !(num(r[followupOldCount]) >= 1) }) {
+		if added && slices.ContainsFunc(rows, func(r map[string]string) bool { return !(num(r[followupOldCount]) >= 1) }) {
 			name = wafLoginCut
 		}
 		for _, r := range rows {
 			r[name] = "1"
-			if device {
+			if added {
 				r[wafLoginCut] = "1" // 今までの行も落ちた時は、足した行は全部落ちている
 			}
 		}

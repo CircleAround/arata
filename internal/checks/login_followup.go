@@ -57,7 +57,7 @@ const loginFollowupName = "login_followup"
 
 // 印の強さ。
 var followupStrength = map[string]int{config.MarkForeign: 3, config.MarkNewSource: 2, config.MarkDormant: 2, config.MarkAfterFailures: 2,
-	config.MarkLeaked: 2, config.MarkSharedLogin: 2, config.MarkNewDevice: 1, config.MarkHosting: 1}
+	config.MarkLeaked: 2, config.MarkSharedLogin: 2, config.MarkNewDevice: 1, config.MarkHosting: 1, config.MarkProxyLabel: 1}
 
 func (LoginFollowup) Name() string     { return loginFollowupName }
 func (LoginFollowup) Cadence() Cadence { return Hourly }
@@ -131,6 +131,9 @@ type followData struct {
 	waf     []followSpan            // 読んだ WAF の部品
 	wafCut  []followSpan
 	posts   map[string][]*loginPost       // 送り元 → 印の付いたログインの POST
+	proxied map[string][]int64            // <起点>|<送り元> → 踏み台の回線の印の付いた要求の分 (ADR 0177)
+	proxy   []followSpan                  // 今の設定の印を読んだ WAF の部品
+	proxyNo []followSpan                  // 上限を超えて残りを見ていない日
 	devices map[string]map[int64][]string // 送り元 → 分 → 端末の形
 	missing map[string]bool
 	dropped map[string]bool
@@ -252,6 +255,7 @@ type followJudged struct {
 	undecided []string
 	aside     map[string]bool // 再設定の起点に付いたが、数えない印 (data にだけ出す)
 	mayStage  bool            // 分からない印が全部付いていれば、段 (stage) が付くか
+	weakHeavy bool            // 弱い印だけが付いた再設定の後に、重い操作があった (知らせない組。件数だけを注記に出す。ADR 0177)
 	acted     bool            // 後の窓に操作があった (重大度に届かない物も)
 }
 
@@ -312,7 +316,7 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 	}
 	best := map[string]*followJudged{}
 	count := map[string]int{}
-	late := map[string]int{}
+	late, weak := map[string]int{}, map[string]int{}
 	var resets []*followJudged // 指摘になる再設定 (時刻の順)
 	alone, undecided := map[string]*followAlone{}, map[string]int{}
 	for _, l := range d.logins {
@@ -334,6 +338,9 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		shown := j
 		if seen != d {
 			shown = c.judge(l, seen, t, al) // 表を変える前に、同じ印で判定する
+		}
+		if shown.weakHeavy && !allowed && own[l.date] {
+			weak[l.source]++
 		}
 		if j.complete && j.org != "" {
 			if flagged || len(j.alone) > 0 && !allowed {
@@ -369,6 +376,9 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 	}
 	for _, src := range sortedMapKeys(late) {
 		notes = append(notes, fmt.Sprintf("%s: %s の %s のログイン %d 件は、後の材料をまだ読み終えていない (いつもの送り元の表に入れていない。読み終えないまま日が変われば、入らない)", loginFollowupName, src, first, late[src]))
+	}
+	for _, src := range sortedMapKeys(weak) {
+		notes = append(notes, fmt.Sprintf("%s: %s に、弱い印だけが付いた再設定の後に重い操作が続いた物が %d 件ある (弱い印だけの組は知らせない)", loginFollowupName, src, weak[src]))
 	}
 	for _, g := range sortedMapKeys(undecided) {
 		notes = append(notes, fmt.Sprintf("%s: alone の %s は、残りの印が分からず決められないログインが %d 件ある (そろったとは読んでいない)", loginFollowupName, g, undecided[g]))
@@ -589,6 +599,7 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 		switch {
 		case !cfg.Has(mark):
 		// 決定 (ADR 0172): 再設定の起点では、忘れただけの本人に付く印を数えない (data にだけ出す)。漏れたパスワードと端末の形は、ログインの送信に付く材料なので見ない
+		case l.reset && mark == config.MarkProxyLabel && len(cfg.ResetEntries) == 0: // 再設定の口を書かなければ見ない (ADR 0177)
 		case l.reset && (mark == config.MarkLeaked || mark == config.MarkNewDevice):
 		case l.reset && (mark == config.MarkDormant || mark == config.MarkAfterFailures):
 			if on && known {
@@ -651,6 +662,16 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 			on = on || len(p.labels) > 0
 		}
 		set(config.MarkLeaked, on, on || spanCovered(d.waf, at-join, l.to+join+59))
+	}
+	if cfg.Has(config.MarkProxyLabel) {
+		// 結び方は leaked と同じ (同じ送り元の、join_window の中の要求)。起点の種類も合わせる
+		origin := cwlogs.FollowupProxyLogin
+		if l.reset {
+			origin = cwlogs.FollowupProxyReset
+		}
+		on := slices.ContainsFunc(d.proxied[origin+"|"+l.ip], func(m int64) bool { return m-join <= l.to+59 && m+59+join >= at })
+		lo, hi := at-join, l.to+join+59
+		set(config.MarkProxyLabel, on, on || spanCovered(d.proxy, lo, hi) && !spanOverlaps(d.wafCut, lo, hi) && !spanOverlaps(d.proxyNo, lo, hi))
 	}
 	if cfg.Has(config.MarkSharedLogin) {
 		_, shared := sharedSourceOn(al, l.ip, l.date)
@@ -736,14 +757,26 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 		j.sev, _ = followSeverity(heavyMax, heavyMax, Medium)
 	}
 	j.acted = len(j.actions) > 0
+	j.weakHeavy = l.reset && j.stage == 0 && len(j.marks) > 0 && heavyMin
 	if j.sev == "" {
 		j.actions = map[string][2]float64{}
 	}
 	parts := d.parts[l.source]
 	j.unread = !spanCovered(parts, at, end) || d.missing[l.date]
 	j.cut = spanOverlaps(d.cut[l.source], at, end)
-	j.complete = !j.unread && (!cfg.NeedsWAF() || l.reset || spanCovered(d.waf, at-join, l.to+join+59))
+	j.complete = !j.unread && (!cfg.NeedsWAF() || l.reset && !(cfg.Has(config.MarkProxyLabel) && len(cfg.ResetEntries) > 0) || spanCovered(d.waf, at-join, l.to+join+59))
 	return j
+}
+
+// cutMarks は、signup_waf の行の上限で、足したログインの行が落ちた時に分からなくなる印。
+func (c LoginFollowup) cutMarks() []string {
+	var out []string
+	for _, m := range []string{config.MarkNewDevice, config.MarkProxyLabel} {
+		if c.Config.Has(m) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // followSeverity は、下限で決まれば top、上限でしか決まらなければ medium (upper)。
@@ -920,7 +953,7 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 	prev, next := addDays(first, -1), addDays(last, 1)
 	d := &followData{byIP: map[string][]followLogin{}, resetIP: map[string][]followLogin{}, self: map[string][]followOp{}, heavy: map[string][]followOp{}, light: map[string][]followOp{}, fails: map[string][]followOp{},
 		prev: map[string]int64{}, since: map[string][2]int64{}, parts: map[string][]followSpan{}, cut: map[string][]followSpan{}, posts: map[string][]*loginPost{},
-		devices: map[string]map[int64][]string{}, missing: map[string]bool{}, dropped: map[string]bool{}}
+		devices: map[string]map[int64][]string{}, missing: map[string]bool{}, dropped: map[string]bool{}, proxied: map[string][]int64{}}
 	var notes []string
 	note := func(text string) func(record.Metric) {
 		return func(m record.Metric) {
@@ -1044,9 +1077,9 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 			reader{cwlogs.MetricWAFFollowupCut, prev, next, waf, func(m record.Metric) {
 				if p, ok := part(record.Metric{Date: m.Date, Key: m.Key, Value: 1}); ok {
 					d.wafCut = append(d.wafCut, followSpan{p.from, p.from + 3600})
-					if k := m.Source + "|" + m.Date; !cutNoted[k] {
+					if k := m.Source + "|" + m.Date; !cutNoted[k] && len(c.cutMarks()) > 0 {
 						cutNoted[k] = true
-						note("signup_waf が行の上限に当たった時があり、ログインの端末の形が欠けうる (new_device は分からない)")(m)
+						note("signup_waf が行の上限に当たった時があり、足したログインの行が欠けうる (" + strings.Join(c.cutMarks(), "・") + " は分からない)")(m)
 					}
 				}
 			}})
@@ -1089,6 +1122,30 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 			}},
 			reader{cwlogs.MetricWAFFollowupDropped, first, last, waf, note("ログインの端末の形が上限を超え、残りを見ていない")})
 	}
+	if needWAF && c.Config.Has(config.MarkProxyLabel) {
+		readers = append(readers,
+			reader{cwlogs.MetricWAFFollowupProxyRead, prev, next, waf, func(m record.Metric) {
+				if p, ok := part(m); ok {
+					d.proxy = append(d.proxy, p)
+				}
+			}},
+			reader{cwlogs.MetricWAFFollowupProxyDropped, prev, next, waf, func(m record.Metric) {
+				if day, err := time.Parse(record.DateLayout, m.Date); err == nil && m.Value >= 1 {
+					d.proxyNo = append(d.proxyNo, followSpan{day.Unix(), day.Unix() + 86400})
+					note("踏み台の回線の印の付いた要求が上限を超え、残りを見ていない")(m)
+				}
+			}},
+			reader{cwlogs.MetricWAFFollowupProxy, prev, next, waf, func(m record.Metric) {
+				ks := strings.Split(m.Key, "|")
+				if len(ks) != 3 || !canonicalIP(ks[0]) || ks[2] != cwlogs.FollowupProxyLogin && ks[2] != cwlogs.FollowupProxyReset || !countOK(m.Value) {
+					return
+				}
+				if at, ok := keyMinute(ks[1], m.Date); ok {
+					k := ks[2] + "|" + ks[0]
+					d.proxied[k] = append(d.proxied[k], at.Unix())
+				}
+			}})
+	}
 	for _, x := range readers {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: x.name, From: x.from, To: x.to})
 		if err != nil {
@@ -1124,6 +1181,7 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 		byFrom(s)
 	}
 	byFrom(d.waf)
+	byFrom(d.proxy)
 	missing, err := missingUserIPs(ctx, q, c.need(first, next))
 	if err != nil {
 		return nil, nil, err
