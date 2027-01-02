@@ -23,6 +23,8 @@ import (
 //   - Key は <ソース>|<行の名前>|<届いた日>。続きの決め方は action_surge_judge.go
 //   - 平常帯を使えるまでは min_users だけで知らせ、data の baseline に「無い」ことと残りの日数を出す
 //   - 人が増えただけでは知らせ直さない。片付けた後に、新しく線に届いた時刻が在れば出直す (証拠は crossed_at)
+//   - 人ごとの時刻は 1 日の上限で切れる。切れた日は、落とす前の行から数えた最大の人数 (action_surge_peak) が線以上なら、時刻と利用者が分からないまま知らせる。
+//     少ない人が 1 日中くり返して上限を使い切れば、後の大勢を隠せるため。見落とすより、余分に出るほうを選ぶ
 //   - 除いた利用者 (exempt_users) の数は、黙って減らさず coverage.notes と data に出す
 //   - hourly はいつも前の日も評価する (ADR 0147)
 type ActionSurge struct {
@@ -31,7 +33,8 @@ type ActionSurge struct {
 
 const (
 	actionSurgeName = "action_surge"
-	// maxSurgeUsers は data に出す利用者の数、maxSurgeCrossed は線に届いた時刻の数 (どちらも早い順)。
+	// maxSurgeUsers は data に出す利用者の数 (早い順)。maxSurgeCrossed は線に届いた時刻の数: 最初の 1 個と、新しいほうの残り
+	// (早い順だけにすると、埋まった後に届いた分が、片付けた後の新しい証拠にならない)。
 	maxSurgeUsers   = 20
 	maxSurgeCrossed = 20
 )
@@ -156,6 +159,21 @@ func (c ActionSurge) load(ctx context.Context, q store.Query, from, to string) (
 	return out, err
 }
 
+// surgeCut は、材料の欠け方。
+type surgeCut struct {
+	lower bool // 読んでいない・切れた部品か、上限で落とした組がある (人数は下限)
+	peak  int  // 上限で落とした日の、落とす前の行から数えた最大の人数 (ほかの日は 0)
+}
+
+// cutReached は、上限で落とした組のせいで人ごとの時刻から決められない日 day に、落とす前の行の人数が線に届いているか。
+// 前の日だけが切れた時も、日をまたぐ山の前の日の側が落ちているかもしれないので同じに見る。ただし、前の日の人数が線に届いていれば、
+// 前の日の Key で必ず知らせているので、窓に残る人だけでは出さない。
+func (d *surgeData) cutReached(k surgeKey, day string, line func(day string) int) bool {
+	reached := func(day string) bool { return d.peaks[k][day] >= float64(line(day)) }
+	before := addDays(day, -1)
+	return reached(day) && (d.cut[surgeDayKey{k, day}] > 0 || d.cut[surgeDayKey{k, before}] > 0 && !reached(before))
+}
+
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記を添えて返す (Noter)。
 func (c ActionSurge) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
 	dates, own := hourlyDates(w), ownDates(w)
@@ -202,9 +220,18 @@ func (c ActionSurge) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 			}
 			for _, day := range dates {
 				dk := surgeDayKey{k, day}
-				hit, unknown := judgeSurge(in.cells[k], row.Window, day, func(d string) int { return surgeLine(c.Config, row, band(d)) })
+				line := func(d string) int { return surgeLine(c.Config, row, band(d)) }
+				hit, unknown := judgeSurge(in.cells[k], row.Window, day, line)
+				cut := surgeCut{lower: broken[day] || in.cut[dk] > 0}
+				if in.cut[dk] > 0 {
+					cut.peak = int(min(in.peaks[k][day], maxWriteCount))
+				}
+				if hit == nil && in.cutReached(k, day, line) {
+					hit, unknown = &surgeHit{line: line(day), peak: int(min(in.peaks[k][day], maxWriteCount))}, false
+					cut.lower = true
+				}
 				if hit != nil {
-					o := c.observe(k, row, day, hit, band(day), len(in.exempt[dk]), broken[day] || in.cut[dk] > 0)
+					o := c.observe(k, row, day, hit, band(day), len(in.exempt[dk]), cut)
 					out[o.Key] = o
 				}
 				if !own[day] {
@@ -214,7 +241,7 @@ func (c ActionSurge) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 					note("%s の %s は、人数が線に届いたかもしれないが、確かには言えない (行には最初と最後の時刻しか無い。知らせていない)", day, row.Name)
 				}
 				if n := in.cut[dk]; n > 0 {
-					note("%s の %s は人ごとの時刻が上限を超え、遅いほうの %.0f 組を残していない (人数は下限。線に届いていなければ「分からない」)", day, row.Name, n)
+					note("%s の %s は人ごとの時刻が上限を超え、遅いほうの %.0f 組を残していない (届いた時刻と利用者は分からないことがある。人数が線に届いたかは、落とす前の行で見ている)", day, row.Name, n)
 				}
 				if n := len(in.exempt[dk]); n > 0 {
 					note("%s の %s は、exempt_users の %d 人を数えていない", day, row.Name, n)
@@ -226,11 +253,13 @@ func (c ActionSurge) EvaluateWithNotes(ctx context.Context, q store.Query, w col
 }
 
 // observe は 1 つの Key の観測。
-func (c ActionSurge) observe(k surgeKey, row config.ActionSurgeLine, day string, h *surgeHit, b surgeBand, exempt int, lowerBound bool) Observation {
+func (c ActionSurge) observe(k surgeKey, row config.ActionSurgeLine, day string, h *surgeHit, b surgeBand, exempt int, cut surgeCut) Observation {
 	rfc := func(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano) }
-	var crossed []string
-	for _, t := range h.crossed[:min(len(h.crossed), maxSurgeCrossed)] {
-		crossed = append(crossed, rfc(t))
+	crossed := []string{}
+	for i, t := range h.crossed {
+		if i == 0 || i > len(h.crossed)-maxSurgeCrossed {
+			crossed = append(crossed, rfc(t))
+		}
 	}
 	baseline := map[string]any{"days": b.days}
 	if b.usable(c.Config) {
@@ -239,10 +268,19 @@ func (c ActionSurge) observe(k surgeKey, row config.ActionSurgeLine, day string,
 		baseline["none"], baseline["days_left"] = true, c.Config.MinBaselineDays-b.days
 	}
 	data := map[string]any{"source": k.source, "action": k.name, "date": day, "window": row.WindowKey(), "crossed_at": crossed, "line": h.line, "min_users": row.MinUsers, "factor": row.Factor,
-		"users_min": h.peak, "users_max": h.possible, "users": h.users[:min(len(h.users), maxSurgeUsers)], "repeat_users": h.repeat,
-		"window_start": rfc(h.start), "window_end": rfc(h.peakAt), "baseline": baseline, "continuation": h.continuation, "exempt_users": exempt}
+		"users_min": h.peak, "baseline": baseline, "continuation": h.continuation, "exempt_users": exempt}
+	known := len(h.crossed) > 0 // 届いた時刻と利用者が分かるか
+	if known {
+		data["users_max"], data["users"], data["repeat_users"] = h.possible, h.users[:min(len(h.users), maxSurgeUsers)], h.repeat
+		data["window_start"], data["window_end"] = rfc(h.start), rfc(h.peakAt)
+	} else {
+		data["details_unknown"] = true
+	}
+	if cut.peak > 0 {
+		data["day_peak_users"] = cut.peak
+	}
 	count := fmt.Sprintf("%d", h.peak)
-	if h.possible != h.peak {
+	if known && h.possible != h.peak {
 		count = fmt.Sprintf("%d〜%d", h.peak, h.possible)
 	}
 	usual := fmt.Sprintf("平常帯は最大 %.0f 人", b.max)
@@ -254,11 +292,15 @@ func (c ActionSurge) observe(k surgeKey, row config.ActionSurgeLine, day string,
 		data["continued_from"], data["counted_before"] = h.began, len(h.before)
 		who = fmt.Sprintf("%s から続く動きで、まだ数えていなかった利用者", h.began)
 	}
-	if lowerBound {
+	if cut.lower {
 		data["lower_bound"] = true
 		usual += "、人数は下限"
 	}
-	summary := fmt.Sprintf("%s の %s を、%s が %s のうちに %s 人した (線 %d 人、%s)。%s に線へ届いた", k.source, k.name, who, row.WindowKey(), count, h.line, usual, rfc(h.crossed[0]))
+	when := "人ごとの時刻が 1 日の上限を超えたので、届いた時刻と利用者は分からない"
+	if known {
+		when = rfc(h.crossed[0]) + " に線へ届いた"
+	}
+	summary := fmt.Sprintf("%s の %s を、%s が %s のうちに %s 人した (線 %d 人、%s)。%s", k.source, k.name, who, row.WindowKey(), count, h.line, usual, when)
 	return Observation{Check: actionSurgeName, Key: strings.Join([]string{k.source, k.name, day}, "|"), Severity: Severity(row.Severity), Summary: summary,
 		Fingerprint: fingerprint(Severity(row.Severity), nil), Data: data, grow: replaceSameDay("date")}
 }

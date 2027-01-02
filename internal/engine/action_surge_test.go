@@ -223,3 +223,40 @@ func TestActionSurgeAfterResolve(t *testing.T) {
 		t.Errorf("%s, want %s", classes, want)
 	}
 }
+
+// 攻める側の形: 3 人が 1 日中くり返して、人ごとの時刻の上限 (20 行なら 1 行 250 組) を使い切った後に、線以上の人が 1 回ずつする。黙らず、high で 1 度だけ知らせる。
+func TestActionSurgeCannotBeSilenced(t *testing.T) {
+	defs, rows := "  account_close: [{ methods: [DELETE], paths: [/account] }]\n", "{ use: account_close, window: 60m, min_users: 5, factor: 3, severity: high }"
+	for i := 0; i < 19; i++ {
+		name := "act_" + string(rune('a'+i))
+		defs += fmt.Sprintf("  %s: [{ methods: [POST], paths: [/%s] }]\n", name, name)
+		rows += fmt.Sprintf(", { use: %s, window: 60m, min_users: 5, factor: 3, severity: medium }", name)
+	}
+	src := strings.Replace(activitySource, "      signup:\n", followupAuth, 1)
+	src = strings.Replace(src, "    kind: cloudwatch-logs\n", "    kind: cloudwatch-logs\n    parts: 15m\n", 1)
+	profiles := "  s1h: { window: 1h, checks: [action_surge, write_repeat] }\nchecks:\n  user_inactive_access: { sources: [web], states: [withdrawn] }\n  write_repeat:\n    sources: [web]\n" +
+		"  action_surge: { sources: [web], baseline_days: 14, min_baseline_days: 7, actions: [" + rows + "] }\n"
+	h := newHarnessWith(t, src, withEndpoints(profiles, defs))
+	var ev []cwlogstest.Event
+	add := func(user int, at time.Time) {
+		for i, body := range []string{`Started DELETE "/account" for 10.0.0.9 at x`, fmt.Sprintf("actor kind=user id=%d", user), "Completed 200 OK"} {
+			ev = append(ev, cwlogstest.Event{Time: at.Add(time.Duration(i) * time.Millisecond), Fields: map[string]string{"@message": fmt.Sprintf("I, [x] INFO -- : [q%02d%s] %s", user, at.Format("0215"+"04"), body)}})
+		}
+	}
+	for at := surgeTime(21, 0, 5); at.Before(surgeTime(21, 23, 0)); at = at.Add(15 * time.Minute) {
+		for u := 1; u <= 3; u++ {
+			add(u, at)
+		}
+	}
+	for u := 11; u <= 16; u++ {
+		add(u, surgeTime(21, 21, u))
+	}
+	h.logs.On("stats", (&cwlogstest.Sim{Events: ev}).Response(nil))
+	told, r := surgeRun(t, h, "s1h", surgeTime(21, 17, 30), surgeTime(21, 23, 30), 6*time.Hour)
+	if want := "web|account_close|2026-10-21 new:high 9人 くり返し<nil> []"; told != want {
+		t.Errorf("got %q, want %q\n注記 %v", told, want, r.Report.Coverage.Notes)
+	}
+	if notes := strings.Join(r.Report.Coverage.Notes, "\n"); !strings.Contains(notes, "組を残していない") {
+		t.Errorf("落とした数の注記が無い: %s", notes)
+	}
+}

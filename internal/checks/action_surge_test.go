@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -357,6 +358,175 @@ func TestActionSurgeEvaluate(t *testing.T) {
 	}
 }
 
+// 線に届いた時刻は、最初の 1 個と、新しいほうの 19 個を残す。21 回目からも、片付けた後の新しい証拠になる。
+func TestActionSurgeManyCrossings(t *testing.T) {
+	c := ActionSurge{Config: surgeConfig(15 * time.Minute)}
+	row := c.Config.Rows[0]
+	var cells []cwlogs.SurgeCell
+	var last *Evidence
+	for n := 1; n <= 30; n++ {
+		at := surgeAt(21, 0, 0, 0, 0) + int64(n)*40*surgeMin
+		cells = append(cells, surgeCrowd(1, 5, at, 0)...)
+		h, _ := judgeSurge(cells, row.Window, surgeDate(21), flatLine(5))
+		o := c.observe(surgeKey{"web", "close"}, row, surgeDate(21), h, surgeBand{}, 0, surgeCut{})
+		l := o.Data["crossed_at"].([]string)
+		rfc := func(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano) }
+		if len(l) != min(n, maxSurgeCrossed) || l[0] != rfc(surgeAt(21, 0, 40, 0, 0)) || l[len(l)-1] != rfc(at) || !strings.Contains(o.Summary, l[0]+" に線へ届いた") {
+			t.Fatalf("%d 回目: %v %s", n, l, o.Summary)
+		}
+		e := EvidenceOf(o)
+		if last != nil && e.CoveredBy(last) {
+			t.Errorf("%d 回目が、片付けた後の新しい証拠にならない", n)
+		}
+		if !e.CoveredBy(&e) {
+			t.Errorf("%d 回目: 同じ証拠が覆われない", n)
+		}
+		last = &e
+	}
+}
+
+// 上限で切れた日: 人ごとの時刻から届いたと言えなくても、落とす前の行から数えた人数が線以上なら、その日の Key で知らせる。
+func TestActionSurgeCutDay(t *testing.T) {
+	c := ActionSurge{Config: surgeConfig(time.Hour)}
+	run := func(peaks map[int]float64, cuts ...int) (keys []string, obs []Observation, notes string) {
+		t.Helper()
+		q := &memSurge{}
+		for d := 20; d <= 21; d++ {
+			q.read(surgeDate(d))
+			q.person(surgeDate(d), 1, 5, 1)
+			q.put(surgeDate(d), cwlogs.MetricActionSurgePeak, "close|60m|ab12", peaks[d])
+		}
+		for _, d := range cuts {
+			q.put(surgeDate(d), cwlogs.MetricActionSurgeCut, "close|ab12", 9)
+		}
+		obs, l, err := c.EvaluateWithNotes(context.Background(), q, surgeWindow(21, 23), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range obs {
+			keys = append(keys, o.Key)
+		}
+		return keys, obs, strings.Join(l, "\n")
+	}
+	keys, obs, notes := run(map[int]float64{20: 1, 21: 8}, 21)
+	if fmt.Sprint(keys) != "[web|close|2026-10-21]" || obs[0].Severity != High {
+		t.Fatalf("切れた日に知らせない: %v %s", keys, notes)
+	}
+	d := obs[0].Data
+	if d["users_min"] != 8 || d["details_unknown"] != true || d["lower_bound"] != true || len(d["crossed_at"].([]string)) != 0 || d["users_max"] != nil || !strings.Contains(obs[0].Summary, "届いた時刻と利用者は分からない") {
+		t.Errorf("%+v\n%s", d, obs[0].Summary)
+	}
+	for _, x := range []struct {
+		name  string
+		peaks map[int]float64
+		cuts  []int
+		want  string
+	}{
+		{"切れていない日は、人ごとの時刻で決める", map[int]float64{20: 1, 21: 8}, nil, "[]"},
+		{"切れた日でも、線に届かない", map[int]float64{20: 1, 21: 4}, []int{21}, "[]"},
+		{"前の日が切れていて、日をまたぐ山の半分が落ちたかもしれない", map[int]float64{20: 4, 21: 8}, []int{20}, "[web|close|2026-10-21]"},
+		{"前の日をもう知らせた: 窓に残る人だけで次の日を出さない", map[int]float64{20: 8, 21: 8}, []int{20}, "[web|close|2026-10-20]"},
+		{"両方の日が切れた: 見落とすより余分に出す", map[int]float64{20: 8, 21: 8}, []int{20, 21}, "[web|close|2026-10-20 web|close|2026-10-21]"},
+	} {
+		if keys, _, _ := run(x.peaks, x.cuts...); fmt.Sprint(keys) != x.want {
+			t.Errorf("%s: %v, want %s", x.name, keys, x.want)
+		}
+	}
+}
+
+// checkSurgeCut は、少ない人が 1 日中くり返して上限を使い切り、その後に大勢が 1 回ずつする形の規則を確かめる。
+// 切れた日に、落とす前の行の確かな人数が線以上なら、必ず Key が在る。後の要求が増えても、前に出た Key は消えない。
+func checkSurgeCut(t *testing.T, seed int64, hours, top uint8) {
+	r := rand.New(rand.NewSource(seed))
+	c := ActionSurge{Config: surgeConfig(time.Duration(1+int(hours)%24) * time.Hour)}
+	row := c.Config.Rows[0]
+	w, limit, hour := row.Window.Milliseconds(), 1+int(top)%60, int64(time.Hour/time.Millisecond)
+	start := surgeAt(18, 0, 0, 0, 0)
+	const days = 4
+	var events []surgeEvent
+	for u := 0; u < r.Intn(4); u++ { // くり返す人 (線より少ない)
+		for at := start + r.Int63n(40*hour); at < start+days*24*hour; at += hour/2 + r.Int63n(hour) {
+			events = append(events, surgeEvent{u, at})
+		}
+	}
+	for n := r.Intn(4); n > 0; n-- { // 1 回ずつの山
+		at := start + r.Int63n(days*24*hour)
+		for u, to := 10*n, 10*n+r.Intn(9); u < to; u++ {
+			events = append(events, surgeEvent{u, min(at+r.Int63n(hour), start+days*24*hour-1)})
+		}
+	}
+	told := map[string]bool{}
+	for cut := start + hour; cut <= start+days*24*hour; cut += (1 + r.Int63n(9)) * hour {
+		var l []surgeEvent
+		for _, e := range events {
+			if e.at < cut {
+				l = append(l, e)
+			}
+		}
+		cells := surgeCellsOf(l, func(int) int { return 0 })
+		sort.SliceStable(cells, func(i, j int) bool {
+			a, b := cells[i], cells[j]
+			if x, y := a.Possible.From/hour, b.Possible.From/hour; x != y {
+				return x < y
+			}
+			return a.Possible.From < b.Possible.From || a.Possible.From == b.Possible.From && a.User < b.User
+		})
+		q, peaks, dropped := &memSurge{}, map[string]float64{}, map[string]bool{}
+		for d := 18; surgeAt(d, 0, 0, 0, 0) < cut; d++ {
+			from, date, n := surgeAt(d, 0, 0, 0, 0), surgeDate(d), 0
+			q.read(date)
+			for _, x := range cells {
+				if x.Possible.From < from || x.Possible.From >= from+24*hour {
+					continue
+				}
+				if n++; n > limit {
+					continue
+				}
+				part := x.Possible.From / hour * hour
+				text := func(s cwlogs.SurgeSpan) string { return fmt.Sprintf("%d-%d", s.From-part, s.To-part) }
+				second := ""
+				if len(x.Sure) > 1 {
+					second = text(x.Sure[1])
+				}
+				q.put(date, cwlogs.MetricActionSurgeOp, strings.Join([]string{"close|ab12", x.User, fmt.Sprintf("%02d:00|60", (part-from)/hour), text(x.Sure[0]), second, text(x.Possible)}, "|"), x.N)
+			}
+			if dropped[date] = n > limit; n > limit {
+				q.put(date, cwlogs.MetricActionSurgeCut, "close|ab12", float64(n-limit))
+			}
+			peaks[date] = float64(cwlogs.SurgePeak(cells, w, from, from+24*hour))
+			q.put(date, cwlogs.MetricActionSurgePeak, "close|60m|ab12", 0) // 窓の違う値は読まない
+			q.put(date, cwlogs.MetricActionSurgePeak, "close|"+row.WindowKey()+"|ab12", peaks[date])
+		}
+		to := time.UnixMilli(cut).UTC()
+		got := map[string]bool{}
+		win := collect.Window{From: time.UnixMilli(start).UTC(), To: to}
+		obs, err := c.Evaluate(context.Background(), q, win, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range obs {
+			got[o.Data["date"].(string)] = true
+		}
+		for d := range told {
+			if !got[d] {
+				t.Fatalf("%s の Key が、後の要求で消えた (%s まで)", d, to)
+			}
+		}
+		for d, was := range dropped {
+			if line := surgeLine(c.Config, row, bandOf(c.Config, row, peaks, d)); was && peaks[d] >= float64(line) && !got[d] {
+				t.Fatalf("%s: 切れた日に %v 人 (線 %d) なのに、知らせない", d, peaks[d], line)
+			}
+		}
+		told = got
+	}
+}
+
+func TestActionSurgeCutRules(t *testing.T) {
+	for seed := int64(1); seed <= 300; seed++ {
+		checkSurgeCut(t, seed, uint8(seed*5), uint8(seed*11))
+	}
+}
+
 // surgeEvent は 1 件の本当の要求。
 type surgeEvent struct {
 	user int
@@ -519,5 +689,6 @@ func FuzzActionSurgeRules(f *testing.F) {
 	f.Add(int64(7), uint8(23), uint8(1), uint8(11))
 	f.Fuzz(func(t *testing.T, seed int64, hours, minUsers, people uint8) {
 		checkSurgeRules(t, seed, hours, minUsers, people)
+		checkSurgeCut(t, seed, hours, people)
 	})
 }
