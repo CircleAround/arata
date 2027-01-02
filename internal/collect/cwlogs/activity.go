@@ -561,7 +561,7 @@ func (c *Collector) collectActivity(ctx context.Context, w collect.Window, sink 
 	if err != nil {
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 	}
-	first, to, err := c.readPartHours(ctx, w, q, &c.activityTruncated, c.annotateActivity)
+	first, to, err := c.readPartHours(ctx, w, withIngestLag(q), &c.activityTruncated, c.annotateActivity)
 	if err != nil || first.IsZero() {
 		return err
 	}
