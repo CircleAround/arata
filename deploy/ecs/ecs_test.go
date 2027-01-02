@@ -34,6 +34,14 @@ case "$1 $2" in
     if [ "$dst" = - ]; then cat "$src"; exit; fi
     mkdir -p "$(dirname "$dst")"
     if [[ " $* " == *" --recursive "* ]]; then mkdir -p "$dst"; cp -r "$src/." "$dst/"; else cp "$src" "$dst"; fi ;;
+  "ecs list-tasks")
+    [ -n "${FAIL_ECS_LIST-}" ] && { echo "AccessDenied arn:aws:iam::123456789012:role/x" >&2; exit 1; }
+    [[ " $* " == *" --cluster $CLUSTER --family arata-prod --desired-status RUNNING "* ]] || { echo "args: $*" >>"$S3/ecs-args"; exit 9; }
+    jq '[.[].taskArn]' "$S3/tasks.json" ;;
+  "ecs describe-tasks")
+    [ -n "${FAIL_ECS_DESCRIBE-}" ] && exit 1
+    [[ " $* " == *" --cluster $CLUSTER --tasks arn:"* ]] || { echo "args: $*" >>"$S3/ecs-args"; exit 9; }
+    jq --arg args " $* " '{tasks: [.[] | select(.taskArn as $a | $args | contains(" " + $a + " "))], failures: []}' "$S3/tasks.json" ;;
   "sqs send-message")
     [ -n "${FAIL_SQS-}" ] && exit 1
     for a in "$@"; do case "$a" in file://*) jq -c . "${a#file://}" >>"$S3/signals" ;; esac; done ;;
@@ -70,6 +78,23 @@ while [ $# -gt 0 ]; do case "$1" in --in) [ -d "$2" ] || echo "no input dir" >>"
 echo '{"level":"ERROR","msg":"alice@example.com","code":"SEND_FAILED"}' >&2
 exit "${RC_aratam-0}"
 `
+
+// fakeCurl は、タスクのメタデータだけを返す。
+const fakeCurl = `[ -n "${FAIL_META-}" ] && exit 22
+[ "${*: -1}" = "http://127.0.0.1/v4/x/task" ] || exit 9
+echo '{"Cluster":"'"$CLUSTER"'","TaskARN":"'"$SELF"'","Family":"arata-prod"}'
+`
+
+const (
+	cluster    = "arn:aws:ecs:ap-northeast-1:123456789012:cluster/example"
+	taskPrefix = "arn:aws:ecs:ap-northeast-1:123456789012:task/example/"
+	self       = taskPrefix + "5555"
+)
+
+// task は、describe-tasks が返す 1 つ分。last は lastStatus (起動待ちは PENDING)。
+func task(id, created, desired, last string) string {
+	return fmt.Sprintf(`{"taskArn":%q,"createdAt":%q,"desiredStatus":%q,"lastStatus":%q}`, taskPrefix+id, created, desired, last)
+}
 
 // fakeDate は $NOW を今とする (-d があればそのまま本物に渡す)。
 const fakeDate = `for a in "$@"; do [ "$a" = -d ] && exec /usr/bin/date "$@"; done
@@ -109,6 +134,7 @@ func put(t *testing.T, path, body string) {
 func newS3(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	put(t, filepath.Join(dir, "tasks.json"), "["+task("5555", "2027-01-04T01:25:00+00:00", "RUNNING", "RUNNING")+"]")
 	put(t, filepath.Join(dir, "example-arata-store/config/current"), rev+"\n")
 	put(t, filepath.Join(dir, "example-arata-store/config", rev, "aws/prod/arata.yaml"), "name: prod\n")
 	return dir
@@ -116,7 +142,7 @@ func newS3(t *testing.T) string {
 
 func command(t *testing.T, s3 string, kv ...string) *exec.Cmd {
 	t.Helper()
-	bin := bins(t, map[string]string{"aws": fakeAWS, "arata": fakeArata, "aratam": fakeAratam, "date": fakeDate})
+	bin := bins(t, map[string]string{"aws": fakeAWS, "arata": fakeArata, "aratam": fakeAratam, "date": fakeDate, "curl": fakeCurl})
 	cmd := exec.Command("bash", "run-audit.sh")
 	cmd.Env = append([]string{
 		"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(), "S3=" + s3, "NOW=2027-01-04T01:25:00Z", // 月曜
@@ -124,7 +150,8 @@ func command(t *testing.T, s3 string, kv ...string) *exec.Cmd {
 		"ARATA_AUDIT_ROLE_ARN=arn:aws:iam::123456789012:role/arata-readonly-task", "ARATA_PROFILES=hourly daily weekly", "ARATA_COLLECT=true",
 		"ARATA_DAILY_HOUR_UTC=1", "ARATA_WEEKLY_DAY=1", "ARATA_NOTIFY=true", "ARATA_DRY_RUN=false",
 		"ARATA_SIGNAL_QUEUE_URL=https://sqs.ap-northeast-1.amazonaws.com/123456789012/arata-signal-prod",
-		"ARATA_TIME_LIMIT=300", "AWS_REGION=ap-northeast-1", "ARATAM_SLACK_BOT_TOKEN=" + fakeToken,
+		"ECS_CONTAINER_METADATA_URI_V4=http://127.0.0.1/v4/x", "CLUSTER=" + cluster, "SELF=" + self,
+		"ARATA_TIME_LIMIT=300", "ARATA_SKIP_ALERT_COUNT=3", "AWS_REGION=ap-northeast-1", "ARATAM_SLACK_BOT_TOKEN=" + fakeToken,
 	}, kv...)
 	return cmd
 }
@@ -153,6 +180,9 @@ func finish(t *testing.T, s3 string, cmd *exec.Cmd, out []byte) result {
 	}
 	if b, err := os.ReadFile(filepath.Join(s3, "leak")); err == nil {
 		t.Errorf("トークンが aratam の外に見えた: %s", b)
+	}
+	if b, err := os.ReadFile(filepath.Join(s3, "ecs-args")); err == nil {
+		t.Errorf("ecs の呼び方: %s", b)
 	}
 	return r
 }
@@ -377,10 +407,123 @@ func TestSIGTERMReachesArata(t *testing.T) {
 	}
 }
 
+// 重なり: 先に始まった 1 つだけが残る。起動待ちも数える。比べられない時は、飛ばさずに流す (ADR 0167)。
+func TestOverlap(t *testing.T) {
+	const at = "2027-01-04T01:25:00+00:00"
+	mine := task("5555", at, "RUNNING", "RUNNING")
+	for name, tc := range map[string]struct {
+		tasks []string
+		env   string
+		skip  bool
+		note  bool // 「調べられない」とログに出す
+	}{
+		"自分だけ":                 {[]string{mine}, "", false, false},
+		"前の回が動いている":            {[]string{mine, task("9999", "2027-01-04T00:25:00.123000+00:00", "RUNNING", "RUNNING")}, "", true, false},
+		"前の回が起動待ち":             {[]string{task("9999", "2027-01-04T01:24:59.900000+00:00", "RUNNING", "PENDING"), mine}, "", true, false},
+		"後から来た回がいる":            {[]string{mine, task("1111", "2027-01-04T01:25:00.100000+00:00", "RUNNING", "PENDING")}, "", false, false},
+		"同時刻で、自分の ARN が後":      {[]string{mine, task("1111", at, "RUNNING", "RUNNING")}, "", true, false},
+		"同時刻で、自分の ARN が先":      {[]string{mine, task("9999", at, "RUNNING", "RUNNING")}, "", false, false},
+		"前の回は止まるところ":           {[]string{mine, task("1111", "2027-01-04T00:25:00+00:00", "STOPPED", "RUNNING")}, "", false, false},
+		"自分がいない":               {[]string{task("1111", "2027-01-04T00:25:00+00:00", "RUNNING", "RUNNING")}, "", false, true},
+		"createdAt が無い物が混じる":   {[]string{mine, `{"taskArn":"` + taskPrefix + `1111","desiredStatus":"RUNNING","lastStatus":"PENDING"}`}, "", false, true},
+		"createdAt の形が違う物が混じる": {[]string{mine, task("1111", "1798939500.1", "RUNNING", "RUNNING")}, "", false, true},
+		"一覧が取れない":              {[]string{mine}, "FAIL_ECS_LIST=1", false, true},
+		"詳細が取れない":              {[]string{mine}, "FAIL_ECS_DESCRIBE=1", false, true},
+		"メタデータが取れない":           {[]string{mine}, "FAIL_META=1", false, true},
+		"メタデータの場所が無い":          {[]string{mine}, "ECS_CONTAINER_METADATA_URI_V4=", false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s3 := newS3(t)
+			put(t, filepath.Join(s3, "tasks.json"), "["+strings.Join(tc.tasks, ",")+"]")
+			kv := []string{"ARATA_PROFILES=hourly"}
+			if tc.env != "" {
+				kv = append(kv, tc.env)
+			}
+			r := run(t, s3, kv...)
+			if r.code != 0 || (len(r.calls) == 0) != tc.skip || strings.Contains(r.out, "調べられない") != tc.note {
+				t.Fatalf("exit %d, %v\n%s", r.code, r.calls, r.out)
+			}
+			if s := status(t, s3, "skipped"); (s != nil) != tc.skip || (tc.skip && s["count"] != 1.0) {
+				t.Errorf("飛びの記録: %v", s)
+			}
+			if tc.skip && (status(t, s3, "hourly") != nil || len(r.signals) != 0 || strings.Contains(r.out, "revision")) {
+				t.Errorf("飛んだ回が、設定を読んだか、印か合図を残した\n%s", r.out)
+			}
+		})
+	}
+}
+
+// 続けて飛んだ回数を数え、決めた回数ごとに失敗として残す。流せた回が 0 に戻す (0 なら書かない)。
+func TestSkipsInARowBecomeAFailure(t *testing.T) {
+	s3 := newS3(t)
+	alone := "[" + task("5555", "2027-01-04T01:25:00+00:00", "RUNNING", "RUNNING") + "]"
+	busy := "[" + task("5555", "2027-01-04T01:25:00+00:00", "RUNNING", "RUNNING") + "," + task("1111", "2027-01-04T00:25:00+00:00", "RUNNING", "RUNNING") + "]"
+	put(t, filepath.Join(s3, "tasks.json"), busy)
+	for i := 1; i <= 6; i++ {
+		r := run(t, s3, fmt.Sprintf("NOW=2027-01-04T%02d:25:00Z", i))
+		fails := i / 3
+		if (r.code == 1) != (i%3 == 0) || len(r.calls) != 0 || len(r.signals) != fails {
+			t.Fatalf("%d 回目: exit %d, %v, %v\n%s", i, r.code, r.calls, r.signals, r.out)
+		}
+		if s := status(t, s3, "skipped"); s["count"] != float64(i) || s["first_at"] != "2027-01-04T01:25:00Z" || s["last_at"] != fmt.Sprintf("2027-01-04T%02d:25:00Z", i) {
+			t.Errorf("%d 回目の記録: %v", i, s)
+		}
+		if fails > 0 && (r.signals[fails-1]["kind"] != "failed" || r.signals[fails-1]["stage"] != "skipped") {
+			t.Errorf("合図: %v", r.signals)
+		}
+	}
+	if m, _ := filepath.Glob(filepath.Join(s3, outbox, "failed", "*-skipped.json")); len(m) != 2 {
+		t.Errorf("失敗の記録: %v", m)
+	}
+	// 試しの実行は、記録を書き換えない
+	if run(t, s3, "ARATA_DRY_RUN=true"); status(t, s3, "skipped")["count"] != 6.0 {
+		t.Errorf("試しの実行が、飛びの記録を書いた: %v", status(t, s3, "skipped"))
+	}
+	put(t, filepath.Join(s3, "tasks.json"), alone)
+	if r := run(t, s3, "ARATA_PROFILES=hourly"); r.code != 0 || status(t, s3, "skipped")["count"] != 0.0 {
+		t.Errorf("流せた回が 0 に戻さない: exit %d, %v", r.code, status(t, s3, "skipped"))
+	}
+	// 0 のときは書かない (書けない置き場でも、書こうとした跡が残らない)
+	if r := run(t, s3, "ARATA_PROFILES=hourly", "FAIL_PUT=status/skipped"); r.code != 0 || strings.Contains(r.out, "飛びの記録") {
+		t.Errorf("0 なのに書いた: exit %d\n%s", r.code, r.out)
+	}
+}
+
+// 飛びの記録が無い・壊れている・書けないことで、監査を止めない。
+func TestSkipRecordNeverStopsTheAudit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		record, env string
+		want        any
+	}{
+		"壊れている":   {`x`, "X=1", nil},
+		"数でない":    {`{"count":"5"}`, "X=1", "5"},
+		"負の数":     {`{"count":-1}`, "X=1", -1.0},
+		"0 に戻せない": {`{"count":2}`, "FAIL_PUT=status/skipped", 2.0},
+	} {
+		s3 := newS3(t)
+		path := filepath.Join(s3, outbox, "status/skipped.json")
+		put(t, path, tc.record)
+		r := run(t, s3, "ARATA_PROFILES=hourly", tc.env)
+		if r.code != 0 || names(r) != "hourly notify collect" {
+			t.Errorf("%s: exit %d, %s\n%s", name, r.code, names(r), r.out)
+		}
+		if tc.want != nil && status(t, s3, "skipped")["count"] != tc.want {
+			t.Errorf("%s: 記録を書き換えた: %v", name, status(t, s3, "skipped"))
+		}
+		// 壊れた記録は 0 と読み、次に飛んだ回が 1 から数え直す
+		if tc.env == "X=1" {
+			put(t, filepath.Join(s3, "tasks.json"), "["+task("5555", "2027-01-04T01:25:00+00:00", "RUNNING", "RUNNING")+","+task("1111", "2027-01-04T00:25:00+00:00", "RUNNING", "RUNNING")+"]")
+			if r := run(t, s3); r.code != 0 || status(t, s3, "skipped")["count"] != 1.0 {
+				t.Errorf("%s: 数え直さない: exit %d, %v", name, r.code, status(t, s3, "skipped"))
+			}
+		}
+	}
+}
+
 // 無い・形の違う値は、何もせずに止める。値そのものは出さない。
 func TestInvalidEnvironment(t *testing.T) {
 	for _, kv := range []string{"ARATA_ACCOUNT=", "ARATA_CONFIG_URL=https://example.com", "ARATA_CONFIG_DIR=../x", "ARATA_PROFILES=hourly --dry-run", "ARATA_DRY_RUN=",
-		"ARATA_TIME_LIMIT=0", "ARATA_SIGNAL_QUEUE_URL=", "ARATA_AUDIT_ROLE_ARN=x\ny", "ARATA_DAILY_HOUR_UTC=24", "ARATAM_SLACK_BOT_TOKEN="} {
+		"ARATA_TIME_LIMIT=0", "ARATA_SKIP_ALERT_COUNT=0", "ARATA_SIGNAL_QUEUE_URL=", "ARATA_AUDIT_ROLE_ARN=x\ny", "ARATA_DAILY_HOUR_UTC=24", "ARATAM_SLACK_BOT_TOKEN="} {
 		r := run(t, newS3(t), kv)
 		name, _, _ := strings.Cut(kv, "=")
 		if r.code != 2 || len(r.calls) != 0 || !strings.Contains(r.out, name) {
@@ -393,7 +536,12 @@ func TestInvalidEnvironment(t *testing.T) {
 
 func template(t *testing.T) (map[string]any, string) {
 	t.Helper()
-	b, err := os.ReadFile("task.yaml")
+	return loadTemplate(t, "task.yaml")
+}
+
+func loadTemplate(t *testing.T, name string) (map[string]any, string) {
+	t.Helper()
+	b, err := os.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,6 +622,8 @@ func TestTemplatePermissions(t *testing.T) {
 		"OutboxWrite":                    "s3:PutObject @ " + bucket + "/${OutboxPrefix}/${Account}/*",
 		"OutboxStatusRead":               "s3:GetObject @ " + bucket + "/${OutboxPrefix}/${Account}/status/*",
 		"BucketList":                     "s3:ListBucket @ " + bucket,
+		"ListOwnCluster":                 "ecs:ListTasks @ *",
+		"DescribeOwnCluster":             "ecs:DescribeTasks @ [ [[task/ [cluster/ ClusterArn]] /*]]",
 		"Signal":                         "sqs:SendMessage @ Queue.Arn",
 		"BedrockInferenceProfile":        "bedrock:InvokeModel @ BedrockInferenceProfileArn",
 		"BedrockModelsThroughTheProfile": "bedrock:InvokeModel @ arn:${AWS::Partition}:bedrock:*::foundation-model/*",
@@ -498,6 +648,20 @@ func TestTemplatePermissions(t *testing.T) {
 		"ReadOutbox":    "s3:GetObject @ " + bucket + "/${OutboxPrefix}/${Account}/*",
 		"ReceiveSignal": "sqs:DeleteMessage,sqs:GetQueueAttributes,sqs:ReceiveMessage @ Queue.Arn",
 	})
+	// ecs の 2 つは、このクラスターだけ
+	n := 0
+	for _, v := range get(t, m, "Resources", "TaskRole", "Properties", "Policies").([]any)[0].(map[string]any)["PolicyDocument"].(map[string]any)["Statement"].([]any) {
+		x, _ := v.(map[string]any) // !If の文は配列になる
+		if a, _ := x["Action"].(string); strings.HasPrefix(a, "ecs:") {
+			n++
+			if get(t, v, "Condition", "ArnEquals", "ecs:cluster") != "ClusterArn" {
+				t.Errorf("%s をクラスターで絞っていない: %v", a, v)
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("ecs の権限の数: %d", n)
+	}
 	for role, service := range map[string]string{"TaskRole": "ecs-tasks.amazonaws.com", "TaskExecutionRole": "ecs-tasks.amazonaws.com", "SchedulerRole": "scheduler.amazonaws.com"} {
 		st := get(t, m, "Resources", role, "Properties", "AssumeRolePolicyDocument", "Statement").([]any)
 		if len(st) != 1 || get(t, st[0], "Principal", "Service") != service || get(t, st[0], "Condition", "StringEquals", "aws:SourceAccount") != "AWS::AccountId" {
@@ -565,6 +729,71 @@ func TestTemplateParameters(t *testing.T) {
 	base := "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/arata"
 	if image.MatchString(base+":v0.84.0") || !image.MatchString(base+"@sha256:"+strings.Repeat("a", 64)) {
 		t.Error("イメージは digest で固定した物だけを受ける")
+	}
+}
+
+// 土台 (任意): 作る物は 3 つだけ。ロール・VPC は作らず、既定の値も持たない。
+func TestBaseTemplate(t *testing.T) {
+	m, text := loadTemplate(t, "base.yaml")
+	if regexp.MustCompile(`(?m):\s+[&*][A-Za-z]`).MatchString(text) {
+		t.Error("YAML のアンカー・別名がある")
+	}
+	types := map[string]string{}
+	for name, v := range get(t, m, "Resources").(map[string]any) {
+		types[name] = get(t, v, "Type").(string)
+	}
+	equal(t, "作る物", types, map[string]string{"Cluster": "AWS::ECS::Cluster", "Repository": "AWS::ECR::Repository", "SecurityGroup": "AWS::EC2::SecurityGroup"})
+	for name, v := range get(t, m, "Parameters").(map[string]any) {
+		p := v.(map[string]any)
+		if _, has := p["Default"]; has {
+			t.Errorf("%s に既定がある", name)
+		}
+		if p["AllowedPattern"] == nil && p["MinValue"] == nil && p["Type"] != "AWS::EC2::VPC::Id" {
+			t.Errorf("%s を形で絞っていない", name)
+		}
+	}
+
+	repo := get(t, m, "Resources", "Repository", "Properties")
+	if get(t, repo, "ImageTagMutability") != "IMMUTABLE" || get(t, repo, "ImageScanningConfiguration", "ScanOnPush") != true {
+		t.Errorf("タグの上書き禁止と push 時の検査: %v", repo)
+	}
+	// 片付けの規則は JSON の文字列。数だけをパラメータから入れる
+	policy := strings.ReplaceAll(get(t, repo, "LifecyclePolicy", "LifecyclePolicyText").(string), "${ImageKeepCount}", "10")
+	var rules struct {
+		Rules []struct {
+			Selection map[string]any `json:"selection"`
+			Action    map[string]any `json:"action"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal([]byte(policy), &rules); err != nil {
+		t.Fatalf("片付けの規則が JSON でない: %v\n%s", err, policy)
+	}
+	if len(rules.Rules) != 1 || fmt.Sprint(rules.Rules[0].Selection) != "map[countNumber:10 countType:imageCountMoreThan tagStatus:any]" || rules.Rules[0].Action["type"] != "expire" {
+		t.Errorf("片付けの規則: %+v", rules)
+	}
+
+	// 受け口なし、出るのは 443 だけ (出る側を書かないと、CloudFormation は全部を通す規則を付ける)
+	sg := get(t, m, "Resources", "SecurityGroup", "Properties").(map[string]any)
+	if sg["SecurityGroupIngress"] != nil || get(t, sg, "VpcId") != "VpcId" {
+		t.Errorf("セキュリティグループ: %v", sg)
+	}
+	egress := get(t, sg, "SecurityGroupEgress").([]any)
+	if len(egress) != 1 {
+		t.Fatalf("出る側: %v", egress)
+	}
+	e := egress[0].(map[string]any)
+	if e["IpProtocol"] != "tcp" || e["FromPort"] != 443 || e["ToPort"] != 443 || e["CidrIp"] != "0.0.0.0/0" {
+		t.Errorf("出る側: %v", e)
+	}
+
+	// 出力の名前は、task.yaml のパラメータにそのまま渡せる
+	task, _ := template(t)
+	params := get(t, task, "Parameters").(map[string]any)
+	for _, name := range []string{"ClusterArn", "ImageRepositoryArn", "SecurityGroupIds"} {
+		if params[name] == nil {
+			t.Errorf("task.yaml に %s が無い", name)
+		}
+		get(t, m, "Outputs", name, "Value")
 	}
 }
 
@@ -716,32 +945,102 @@ func runWorkflow(t *testing.T, dir, body string, scripts map[string]string, env 
 	return string(out), cmd.ProcessState.ExitCode()
 }
 
-// 外からの気づき: 印が新しく、通知も届いているときだけ通る。
-func TestHeartbeat(t *testing.T) {
+const (
+	hourlyCron = "10 */3 * * *"
+	dailyCron  = "40 3 * * *"
+)
+
+func heartbeat(t *testing.T, s3, now, schedule string, env ...string) (string, int) {
+	t.Helper()
 	w, _ := loadWorkflow(t, "ecs-heartbeat.yml")
-	body := script(t, w, "check")
+	return runWorkflow(t, ".", script(t, w, "check"), map[string]string{"aws": fakeAWS, "date": fakeDate}, append([]string{"S3=" + s3, "NOW=" + now, "ARATA_OUTBOX_URL=s3://" + outbox,
+		"MAX_AGE_HOURS=26", "HOURLY_MAX_AGE_MINUTES=150", "HOURLY_CRON=" + hourlyCron, "EVENT_SCHEDULE=" + schedule}, env...)...)
+}
+
+// 外からの気づき: 見る印のどれもが新しく、通知も届いているときだけ通る。
+func TestHeartbeat(t *testing.T) {
+	const good = `{"started_at":"2027-01-04T04:25:00Z","notified":true}`
 	for name, tc := range map[string]struct {
 		status string
 		ok     bool
 	}{
-		"新しい":    {`{"started_at":"2027-01-04T01:25:00Z","notified":true}`, true},
+		"新しい":    {good, true},
 		"古い":     {`{"started_at":"2027-01-03T01:25:00Z","notified":true}`, false},
-		"届いていない": {`{"started_at":"2027-01-04T01:25:00Z","notified":false}`, false},
+		"届いていない": {`{"started_at":"2027-01-04T04:25:00Z","notified":false}`, false},
 		"先の時刻":   {`{"started_at":"2027-02-04T01:25:00Z","notified":true}`, false},
 		"時刻の形":   {`{"started_at":"tomorrow","notified":true}`, false},
 		"壊れている":  {`x`, false},
 		"無い":     {``, false},
 	} {
-		t.Run(name, func(t *testing.T) {
-			s3 := t.TempDir()
-			if tc.status != "" {
-				put(t, filepath.Join(s3, outbox, "status/daily.json"), tc.status)
-			}
-			out, code := runWorkflow(t, ".", body, map[string]string{"aws": fakeAWS, "date": fakeDate}, "S3="+s3, "NOW=2027-01-04T05:00:00Z", "ARATA_OUTBOX_URL=s3://"+outbox, "MAX_AGE_HOURS=26")
-			if (code == 0) != tc.ok {
-				t.Errorf("exit %d\n%s", code, out)
-			}
-		})
+		for _, profile := range []string{"daily", "hourly"} {
+			t.Run(name+"/"+profile, func(t *testing.T) {
+				s3 := t.TempDir()
+				for _, p := range []string{"daily", "hourly"} {
+					body := good
+					if p == profile {
+						body = tc.status
+					}
+					if body != "" {
+						put(t, filepath.Join(s3, outbox, "status", p+".json"), body)
+					}
+				}
+				// 日次の回と、手で流した回 (schedule が空) は、両方を見る
+				for _, schedule := range []string{dailyCron, ""} {
+					if out, code := heartbeat(t, s3, "2027-01-04T05:00:00Z", schedule); (code == 0) != tc.ok || (!tc.ok && !strings.Contains(out, profile)) {
+						t.Errorf("%q: exit %d\n%s", schedule, code, out)
+					}
+				}
+				// 間の回は hourly だけ (daily の異常を、くり返し知らせない)
+				if out, code := heartbeat(t, s3, "2027-01-04T05:00:00Z", hourlyCron); (code == 0) != (tc.ok || profile == "daily") {
+					t.Errorf("間の回: exit %d\n%s", code, out)
+				}
+				// hourly を使わない利用者では見ない
+				if out, code := heartbeat(t, s3, "2027-01-04T05:00:00Z", dailyCron, "HOURLY_MAX_AGE_MINUTES=none"); (code == 0) != (tc.ok || profile == "hourly") {
+					t.Errorf("none: exit %d\n%s", code, out)
+				}
+			})
+		}
+	}
+	for _, bad := range []string{"", "0", "x", "1 + 1"} {
+		s3 := t.TempDir()
+		put(t, filepath.Join(s3, outbox, "status/daily.json"), good)
+		put(t, filepath.Join(s3, outbox, "status/hourly.json"), good)
+		if out, code := heartbeat(t, s3, "2027-01-04T05:00:00Z", dailyCron, "HOURLY_MAX_AGE_MINUTES="+bad); code == 0 {
+			t.Errorf("HOURLY_MAX_AGE_MINUTES=%q を通した\n%s", bad, out)
+		}
+	}
+}
+
+// 見本の cron と HOURLY_CRON が揃っている (揃わなければ毎回両方を見るので、見逃しはしない)。
+func TestHeartbeatSchedules(t *testing.T) {
+	w, _ := loadWorkflow(t, "ecs-heartbeat.yml")
+	var crons []string
+	for _, c := range w.On["schedule"].([]any) {
+		crons = append(crons, c.(map[string]any)["cron"].(string))
+	}
+	if strings.Join(crons, "|") != hourlyCron+"|"+dailyCron || w.Env["HOURLY_CRON"] != hourlyCron || w.Env["HOURLY_MAX_AGE_MINUTES"] != "150" {
+		t.Errorf("cron %v, env %v", crons, w.Env)
+	}
+}
+
+// 設定を読めない回は aratam まで進まず、Slack に何も届かない。hourly の印が進まないので、見張りが気づく。
+// 指摘の無い静かな回では鳴らない。
+func TestHeartbeatFindsABrokenConfig(t *testing.T) {
+	s3 := newS3(t)
+	if r := run(t, s3, "NEW=0"); r.code != 0 || len(r.signals) != 0 {
+		t.Fatalf("静かな回: exit %d, %v\n%s", r.code, r.signals, r.out)
+	}
+	if out, code := heartbeat(t, s3, "2027-01-04T03:10:00Z", hourlyCron); code != 0 {
+		t.Fatalf("静かな回の後に鳴った: %s", out)
+	}
+	put(t, filepath.Join(s3, "example-arata-store/config/current"), "")
+	for _, now := range []string{"2027-01-04T02:25:00Z", "2027-01-04T03:25:00Z", "2027-01-04T04:25:00Z", "2027-01-04T05:25:00Z"} {
+		if r := run(t, s3, "NOW="+now); r.code != 1 || names(r) != "hourly notify collect daily notify weekly notify" {
+			t.Fatalf("設定を読めない回: exit %d, %v\n%s", r.code, r.calls, r.out)
+		}
+	}
+	if out, code := heartbeat(t, s3, "2027-01-04T06:10:00Z", hourlyCron); code == 0 || !strings.Contains(out, "hourly") {
+		t.Errorf("止まったことに気づかない: exit %d\n%s", code, out)
 	}
 }
 

@@ -1,0 +1,73 @@
+# task.yaml を動かす土台 (ADR 0167)。クラスター・ECR・セキュリティグループをまだ持たない場合だけ使う (任意)。手順は README.md。
+#
+# 作る物: ECS のクラスター、イメージの置き場 (ECR)、セキュリティグループ。1 つの AWS アカウントに 1 つでよい (監査対象が増えても使い回せる)。
+# 作らない物: VPC とサブネット (すでにある物を渡す)、ロール (task.yaml が作る)。
+AWSTemplateFormatVersion: '2010-09-09'
+Description: arata on ECS Fargate - optional base (cluster, ECR repository, security group)
+
+Parameters:
+  Name:
+    Type: String
+    AllowedPattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
+    MaxLength: 64
+    Description: クラスターとリポジトリの名前 (例 arata)
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: task.yaml の SubnetIds がある VPC。外 (AWS の API と slack.com) へ HTTPS で出られること
+  ImageKeepCount:
+    Type: Number
+    MinValue: 2
+    MaxValue: 1000
+    Description: 残すイメージの数 (例 10)。push の新しい順に残し、超えた分は消える。動かしているイメージも古ければ消えるので、戻したい版の数より多くする
+
+Resources:
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Ref Name
+
+  # イメージが残っている間は、スタックを消してもリポジトリは消えない (スタックの削除が失敗で止まる)
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Ref Name
+      # 同じタグで上書きさせない。動く物は task.yaml の ImageUri (digest) で決まる
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: !Sub |
+          {"rules": [{
+            "rulePriority": 1,
+            "description": "keep the newest images",
+            "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": ${ImageKeepCount}},
+            "action": {"type": "expire"}
+          }]}
+
+  # 受け口は無い。出る側を書かないと、全部を通す規則が付く。
+  # DNS は書かない。VPC の DNS (Amazon のリゾルバー) への通信は、セキュリティグループの対象外。自前の DNS を使う VPC では、そこへの 53 を足す
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: arata scheduled task (no inbound, HTTPS outbound only)
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - Description: HTTPS to AWS APIs and slack.com
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+
+Outputs:
+  ClusterArn:
+    Description: task.yaml の ClusterArn
+    Value: !GetAtt Cluster.Arn
+  ImageRepositoryArn:
+    Description: task.yaml の ImageRepositoryArn
+    Value: !GetAtt Repository.Arn
+  ImageRepositoryUri:
+    Description: docker push の先 (この後ろに :<タグ>)
+    Value: !GetAtt Repository.RepositoryUri
+  SecurityGroupIds:
+    Description: task.yaml の SecurityGroupIds
+    Value: !GetAtt SecurityGroup.GroupId
