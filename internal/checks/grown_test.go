@@ -3,6 +3,7 @@ package checks
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -24,15 +25,23 @@ type grownCase struct {
 	more []string
 }
 
-func mapHours[T any](in map[string]float64, f func(n float64) T) map[string]T {
+func mapHours[T any](part map[string]hourPart, in map[string]float64, f func(n float64) T) map[string]T {
 	out := map[string]T{}
 	for h, n := range in {
-		out[h] = f(n)
+		x := f(n)
+		if v := reflect.ValueOf(&x).Elem().FieldByName("Partial"); v.IsValid() { // 途中の印のある種類だけ
+			v.SetBool(part[h].Partial)
+			reflect.ValueOf(&x).Elem().FieldByName("Minutes").SetFloat(part[h].Minutes)
+		}
+		out[h] = x
 	}
 	return out
 }
 
-func grownCases() []grownCase {
+func grownCases() []grownCase { return grownCasesPart(nil) }
+
+// grownCasesPart は、時 part に途中の印を付けた観測を作る。
+func grownCasesPart(part map[string]hourPart) []grownCase {
 	fifty := 50
 	uw := UserWatch{Config: config.UserWatch{Severity: "medium", ForeignSeverity: "high", Countries: []string{"JP"}}}
 	wu := config.UserWatchUser{User: "101", MaxRequests: 50, MaxWrites: &fifty, MaxActions: map[string]*int{"login": &fifty}}
@@ -41,49 +50,49 @@ func grownCases() []grownCase {
 	rule := WriteRule{MinCount: 50, HighCount: 300, MinSubjects: 3}
 	one := func(subject, who string) func(map[string]float64) Observation {
 		return func(in map[string]float64) Observation {
-			return wr.observeOne(subject, "app", shiftDay, who, "POST /orders", mapHours(in, func(n float64) writeHour {
+			return wr.observeOne(subject, "app", shiftDay, who, "POST /orders", mapHours(part, in, func(n float64) writeHour {
 				return writeHour{Count: n, Paths: 1, PerPath: n, Status4xx: 1, StatusOther: n - 1, Severity: "medium"}
 			}), writeBand{max: 10, days: 7}, true, rule, nil)
 		}
 	}
 	many := func(subject string) func(map[string]float64) Observation {
 		return func(in map[string]float64) Observation {
-			return wr.observeMany(subject, "app", shiftDay, "POST /orders", mapHours(in, func(n float64) writeManyHour {
+			return wr.observeMany(subject, "app", shiftDay, "POST /orders", mapHours(part, in, func(n float64) writeManyHour {
 				return writeManyHour{Subjects: int(n / 20), Count: n, Paths: 1}
 			}), writeBand{max: 1, days: 7}, true, rule)
 		}
 	}
 	return []grownCase{
 		{"waf_rule_shift", func(in map[string]float64) Observation {
-			return WAFRuleShift{}.observe(config.WAFRuleShiftRule{Rule: "block-example", Severity: "high"}, config.WAFRuleRise, shiftDay, mapHours(in, func(n float64) ruleHour {
+			return WAFRuleShift{}.observe(config.WAFRuleShiftRule{Rule: "block-example", Severity: "high"}, config.WAFRuleRise, shiftDay, mapHours(part, in, func(n float64) ruleHour {
 				return ruleHour{Count: n, Median: 1, Threshold: 50, Actions: map[string]float64{"BLOCK": n}, Lines: 1000}
 			}))
 		}, "count", []string{"時 03・05", "計 300"}},
 		{"waf_rule_expect", func(in map[string]float64) Observation {
-			return WAFRuleExpect{Config: config.WAFRuleExpect{Window: "1h"}}.observe(expectTarget{prefix: expectRulePrefix, name: "block-example", severity: "high", min: 5}, shiftDay, mapHours(in, func(n float64) expectHour {
+			return WAFRuleExpect{Config: config.WAFRuleExpect{Window: "1h"}}.observe(expectTarget{prefix: expectRulePrefix, name: "block-example", severity: "high", min: 5}, shiftDay, mapHours(part, in, func(n float64) expectHour {
 				return expectHour{Count: n, Expected: 1, Actions: map[string]float64{"BLOCK": n}}
 			}))
 		}, "count", []string{"時 03・05", "最大 200 件"}},
 		{"waf_label_spike", func(in map[string]float64) Observation {
-			return WAFLabelSpike{}.observe("awswaf:example", "", shiftDay, "2026-01-01", mapHours(in, band), true)
+			return WAFLabelSpike{}.observe("awswaf:example", "", shiftDay, "2026-01-01", mapHours(part, in, band), true)
 		}, "count", []string{"時 03・05", "計 300", "登録の集中"}},
 		{"signup_burst の方法", func(in map[string]float64) Observation {
-			return SignupBurst{}.observeVia("password", shiftDay, viaFinding{hours: slices.Sorted(maps.Keys(in)), byHour: mapHours(in, band)}, nil)
+			return SignupBurst{}.observeVia("password", shiftDay, viaFinding{hours: slices.Sorted(maps.Keys(in)), byHour: mapHours(part, in, band)}, nil)
 		}, "count", []string{"時 03・05"}},
 		{"signup_burst の全体", func(in map[string]float64) Observation {
 			c := SignupBurst{Config: config.SignupBurst{TotalSurge: &config.SignupSurge{Window: "1h", Factor: 3, MinCount: 30}}}
-			return c.observeTotal(totalFinding{"app", shiftDay, mapHours(in, func(n float64) totalHour {
+			return c.observeTotal(totalFinding{"app", shiftDay, mapHours(part, in, func(n float64) totalHour {
 				return totalHour{Count: n, Baseline: 1, Threshold: 30, Start: shiftDay + "T03:00:00Z", DecidedBy: totalByMinCount, Days: 14, Via: map[string]totalVia{"form": {n, 1}}}
 			})}, nil)
 		}, "count", []string{"200 件の登録"}},
 		{"user_watch の要求", func(in map[string]float64) Observation {
-			return uw.observe(wu, shiftDay, "requests", mapHours(in, func(n float64) watchHour { return watchHour{Requests: n, Sources: 1} }))
+			return uw.observe(wu, shiftDay, "requests", mapHours(part, in, func(n float64) watchHour { return watchHour{Requests: n, Sources: 1} }))
 		}, "requests", []string{"時 03・05", "最も多い時 200 件、閾値 50"}},
 		{"user_watch の書き込み", func(in map[string]float64) Observation {
-			return uw.observe(wu, shiftDay, "writes", mapHours(in, func(n float64) watchHour { return watchHour{Requests: n, Writes: &n, Sources: 1} }))
+			return uw.observe(wu, shiftDay, "writes", mapHours(part, in, func(n float64) watchHour { return watchHour{Requests: n, Writes: &n, Sources: 1} }))
 		}, "writes", []string{"時 03・05", "最も多い時 200 件、閾値 50"}},
 		{"user_watch の国外", func(in map[string]float64) Observation {
-			return uw.observe(wu, shiftDay, watchForeign, mapHours(in, func(n float64) watchHour {
+			return uw.observe(wu, shiftDay, watchForeign, mapHours(part, in, func(n float64) watchHour {
 				cc := "US"
 				if n > 150 {
 					cc = "FR"
@@ -92,7 +101,7 @@ func grownCases() []grownCase {
 			}))
 		}, "requests", []string{"時 03・05", "国 FR・US"}},
 		{"user_watch の操作", func(in map[string]float64) Observation {
-			return uw.observeAction(wu, shiftDay, "login", mapHours(in, func(n float64) watchAction {
+			return uw.observeAction(wu, shiftDay, "login", mapHours(part, in, func(n float64) watchAction {
 				if n < 150 {
 					return watchAction{Count: n, SharedSource: sharedYes, OtherUsers: 4}
 				}
@@ -100,7 +109,7 @@ func grownCases() []grownCase {
 			}))
 		}, "count", []string{"時 03・05", "最も多い時 200 件、閾値 50", "最大 4 人"}},
 		{"user_watch の全体", func(in map[string]float64) Observation {
-			return uw.observeTotal(shiftDay, config.UserWatchWAFAction{Name: "login", MaxTotal: &fifty}, mapHours(in, func(n float64) watchTotal { return watchTotal{Count: n} }))
+			return uw.observeTotal(shiftDay, config.UserWatchWAFAction{Name: "login", MaxTotal: &fifty}, mapHours(part, in, func(n float64) watchTotal { return watchTotal{Count: n} }))
 		}, "count", []string{"時 03・05", "最も多い時 200 件、閾値 50"}},
 		{"write_repeat の 1 人", one("", "101"), "count", []string{"時 03・05", "最も多い時 200 件", "ふだんの最大 10 件"}},
 		{"write_repeat の 1 つの送り元", one(WriteSubjectIP, "198.51.100.90"), "count", []string{"1 つの送り元が", "時 03・05", "最も多い時 200 件"}},
@@ -247,7 +256,7 @@ func TestGrownWriteRepeatKeepsSeverity(t *testing.T) {
 // ストアの by_hour がどんな形でも、今回の観測の時は data に必ず在り、data の時と数は正しい範囲だけで、見出しにストアの文字をそのまま出さない。重大度は変えない。
 func FuzzGrownHours(f *testing.F) {
 	for _, s := range []string{`{"03":{"count":12,"requests":12}}`, `{"05":{"count":1}}`, `{"99":{"count":1}}`, `{"03":{"count":-1}}`, `{"03":{"count":1e308},"04":{"count":1e308}}`,
-		`{"03":{"countries":{"<b>":1}}}`, `{"03":{"severity":"critical"}}`, `{"03":{"shared_source":"?"}}`, `{"03":{"count":"x"}}`, `{"03":null}`, `{"03":{"writes":null}}`, `null`, `[1]`} {
+		`{"03":{"countries":{"<b>":1}}}`, `{"03":{"severity":"critical"}}`, `{"03":{"shared_source":"?"}}`, `{"03":{"count":"x"}}`, `{"05":{"count":1,"requests":1,"partial":true,"minutes":15}}`, `{"05":{"count":1,"partial":true,"minutes":1e9}}`, `{"05":{"count":1,"minutes":15}}`, `{"03":null}`, `{"03":{"writes":null}}`, `null`, `[1]`} {
 		f.Add(s)
 	}
 	cases := grownCases()
@@ -270,6 +279,15 @@ func FuzzGrownHours(f *testing.F) {
 				if !validHour(h) || !(n >= 0) || n > maxGrownNumber {
 					t.Fatalf("%s: %s %v", c.name, h, n)
 				}
+			}
+			// 途中の時は 60 分未満だけ。今回の時 (終わっている) は、途中のまま残らない
+			for h, m := range hourCounts(t, got.Data, "minutes") {
+				if partialName(c.name) && (!(m >= 0 && m < fullHour) || h == "05" && m != 0) {
+					t.Fatalf("%s: %s %v 分", c.name, h, m)
+				}
+			}
+			if strings.Contains(got.Summary, "05 時は途中") {
+				t.Fatalf("%s: %s", c.name, got.Summary)
 			}
 			if strings.Contains(got.Summary, "<") {
 				t.Fatalf("%s: %s", c.name, got.Summary)

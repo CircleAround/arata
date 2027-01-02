@@ -50,6 +50,7 @@ func (c SignupBurst) evaluateVia(ctx context.Context, q store.Query, dates []str
 	from := addDays(dates[0], -c.Config.ViaBaselineDays)
 	collected := map[string]bool{}
 	hours := series{}
+	read := map[string]map[string]float64{} // ソース → 日 → 読んだ時の数
 	for _, name := range []string{cwlogs.MetricSignupHours, cwlogs.MetricSignupViaHour} {
 		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: from, To: dates[len(dates)-1]})
 		if err != nil {
@@ -61,6 +62,10 @@ func (c SignupBurst) evaluateVia(ctx context.Context, q store.Query, dates []str
 			}
 			if name == cwlogs.MetricSignupHours {
 				collected[m.Date] = true
+				if read[m.Source] == nil {
+					read[m.Source] = map[string]float64{}
+				}
+				read[m.Source][m.Date] = m.Value
 				continue
 			}
 			via, hour, ok := strings.Cut(m.Key, "|")
@@ -72,6 +77,10 @@ func (c SignupBurst) evaluateVia(ctx context.Context, q store.Query, dates []str
 			}
 			hours[m.Date][m.Key] += m.Value
 		}
+	}
+	minutes, err := loadMinutes(ctx, q, cwlogs.MinutesSignup, dates[0], dates[len(dates)-1])
+	if err != nil {
+		return nil, err
 	}
 	for _, d := range dates {
 		bds := baseDates(d, c.Config.ViaBaselineDays)
@@ -99,11 +108,27 @@ func (c SignupBurst) evaluateVia(ctx context.Context, q store.Query, dates []str
 				f.byHour = map[string]hourBand{}
 			}
 			f.hours = append(f.hours, hour)
-			f.byHour[hour] = hourBand{Count: v, Median: med, Threshold: thr}
+			f.byHour[hour] = hourBand{Count: v, Median: med, Threshold: thr, hourPart: signupPart(minutes, read, d, hour)}
 			out[d][via] = f
 		}
 	}
 	return out, nil
+}
+
+// signupPart は、方法の数を足すソースの全部で見た、(日, 時) の途中の印。
+// 1 時間の部品のソースには時ごとの印が無いので、日の初めから続けて読むものとして、読んだ時の数で見る (読んだ時に抜けがあれば、途中の側に倒れる)。
+func signupPart(minutes minutesRead, read map[string]map[string]float64, date, hour string) hourPart {
+	sources, quarter := map[string]bool{}, map[string]bool{}
+	for src := range read {
+		sources[src] = true
+	}
+	for _, by := range minutes {
+		for src := range by {
+			quarter[src] = true // 15 分の部品のソース: 分の無い時は、まだ読んでいない
+		}
+	}
+	h := float64(int(hour[0]-'0')*10 + int(hour[1]-'0'))
+	return minutes.of(date, hour, sources, func(src string) bool { return !quarter[src] && read[src][date] > h })
 }
 
 // observeVia は方法の偏りの観測。totals は同じ日の、登録の全体の急な増えの Key (ADR 0176)。
@@ -114,7 +139,7 @@ func (c SignupBurst) observeVia(via, date string, f viaFinding, totals []string)
 	if len(totals) > 0 {
 		data["related_findings"] = totals
 	}
-	summary := fmt.Sprintf("登録の方法の偏り: %s に方法 %s の登録が時間帯の平常帯を超えた (時 %s)", date, via, strings.Join(f.hours, "・"))
+	summary := fmt.Sprintf("登録の方法の偏り: %s に方法 %s の登録が時間帯の平常帯を超えた (時 %s)", date, via, strings.Join(f.hours, "・")) + partialText(f.byHour)
 	return Observation{Check: signupBurstName, Key: signupViaKeyPrefix + via + "|" + date, Severity: Medium, Summary: summary, Fingerprint: fingerprint(Medium, nil, "via"), Data: data,
 		grow: growHours(f.byHour, nil, func(all map[string]hourBand) Observation {
 			return c.observeVia(via, date, viaFinding{hours: sortedHours(all), byHour: all}, totals)

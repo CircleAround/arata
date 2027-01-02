@@ -405,6 +405,7 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 	cfg := c.checks.WriteRepeat
 	first := DayStart(from)
 	read := map[time.Time]bool{} // 口を読んだ時 → 切れたか
+	minutes := hourMinutes{}
 	cells := map[writeSlot]*writeCount{}
 	for _, p := range spans {
 		h := p.Start.UTC().Truncate(time.Hour)
@@ -420,6 +421,7 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 			continue // 口の列の無い旧い部品 (write_repeat を書く前に読んだ時)
 		}
 		read[h] = read[h] || cut
+		minutes.add(p)
 		for _, raw := range p.Rows {
 			r, ok := readWriteRow(raw)
 			if !ok || !r.hour.Equal(h) || cfg.Exempt(r.user, h.Format(record.DateLayout)) {
@@ -438,15 +440,15 @@ func (c *Collector) emitWriteRepeat(ctx context.Context, from, to time.Time, spa
 			v.paths[r.hash] = math.Max(v.paths[r.hash], r.paths)
 		}
 	}
-	return c.emitWriteCells(ctx, sink, writeUserNames, writeLines{cfg.SubjectMin, cfg.StoreMin, cfg.CandidateMin()}, first, to, read, cells)
+	return c.emitWriteCells(ctx, sink, writeUserNames, writeLines{cfg.SubjectMin, cfg.StoreMin, cfg.CandidateMin()}, first, to, read, minutes, cells)
 }
 
 // writeNames は、1 つの単位 (利用者・送り元) の日の値の名前。平常帯は単位ごとに別の名前で持つ (ADR 0154)。
-type writeNames struct{ peak, subjects, floor, hour, read, dropped string }
+type writeNames struct{ peak, subjects, floor, hour, read, dropped, minutes string }
 
 var (
-	writeUserNames = writeNames{MetricWriteRepeatPeak, MetricWriteRepeatSubjects, MetricWriteRepeatFloor, MetricWriteRepeatHour, MetricWriteRepeatHoursRead, MetricWriteRepeatDropped}
-	writeIPNames   = writeNames{MetricWriteRepeatIPPeak, MetricWriteRepeatIPSubjects, MetricWriteRepeatIPFloor, MetricWriteRepeatIPHour, MetricWriteRepeatIPHoursRead, MetricWriteRepeatIPDropped}
+	writeUserNames = writeNames{MetricWriteRepeatPeak, MetricWriteRepeatSubjects, MetricWriteRepeatFloor, MetricWriteRepeatHour, MetricWriteRepeatHoursRead, MetricWriteRepeatDropped, MinutesWrite}
+	writeIPNames   = writeNames{MetricWriteRepeatIPPeak, MetricWriteRepeatIPSubjects, MetricWriteRepeatIPFloor, MetricWriteRepeatIPHour, MetricWriteRepeatIPHoursRead, MetricWriteRepeatIPDropped, MinutesWriteIP}
 )
 
 // writeLines は日の値に残す線 (単位に依らず同じ意味)。
@@ -456,7 +458,7 @@ type writeLines struct {
 }
 
 // emitWriteCells は、読んだ時 read と (単位の値, 口, 時) の件数 cells から、[first, to) の日の値を names の名前で出す。
-func (c *Collector) emitWriteCells(ctx context.Context, sink collect.RecordSink, names writeNames, ln writeLines, first, to time.Time, read map[time.Time]bool, cells map[writeSlot]*writeCount) error {
+func (c *Collector) emitWriteCells(ctx context.Context, sink collect.RecordSink, names writeNames, ln writeLines, first, to time.Time, read map[time.Time]bool, minutes hourMinutes, cells map[writeSlot]*writeCount) error {
 	for d := first; d.Before(to); d = d.AddDate(0, 0, 1) {
 		day := d.Format(record.DateLayout)
 		emit := func(name, key string, v float64) error {
@@ -479,6 +481,9 @@ func (c *Collector) emitWriteCells(ctx context.Context, sink collect.RecordSink,
 		}
 		if !readAny {
 			continue
+		}
+		if err := minutes.emitDay(d, names.minutes, emit); err != nil {
+			return err
 		}
 		peak := map[string]float64{}
 		subjHour := map[string]map[time.Time]float64{}

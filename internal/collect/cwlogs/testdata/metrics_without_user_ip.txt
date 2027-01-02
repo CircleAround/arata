@@ -59,6 +59,7 @@ endpoint_error_window_max
 endpoint_error_window_per_source
 endpoint_error_window_sources
 endpoint_error_window_status
+hour_minutes
 inactive_dormant_unknown
 inactive_dropped
 inactive_passed

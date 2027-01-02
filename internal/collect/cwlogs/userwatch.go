@@ -127,6 +127,7 @@ func (in *watchInput) add(r activityRow) {
 // emitWatch は [from, to) の部品 spans のある時の印と、見張る利用者の時の値を出す。
 func (c *Collector) emitWatch(ctx context.Context, from, to time.Time, spans []store.PartSpan, in *watchInput, sink collect.RecordSink) error {
 	hours := map[time.Time]bool{} // 読んだ時 → 切れたか
+	minutes := hourMinutes{}
 	for _, p := range spans {
 		h := p.Start.UTC().Truncate(time.Hour)
 		if h.Before(DayStart(from)) || !h.Before(to) {
@@ -137,6 +138,14 @@ func (c *Collector) emitWatch(ctx context.Context, from, to time.Time, spans []s
 			cut = cut || r[activityTrunc] == "1"
 		}
 		hours[h] = cut
+		minutes.add(p)
+	}
+	for d := DayStart(from); d.Before(to); d = d.AddDate(0, 0, 1) {
+		if err := minutes.emitDay(d, MinutesWatch, func(name, key string, v float64) error {
+			return sink.Emit(ctx, record.Metric{Date: d.Format(record.DateLayout), Source: c.src.ID, From: record.KindHTTPUserActivity, Metric: name, Key: key, Value: v})
+		}); err != nil {
+			return err
+		}
 	}
 	for h := DayStart(from); h.Before(to); h = h.Add(time.Hour) {
 		cut, read := hours[h]
