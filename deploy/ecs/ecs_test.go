@@ -1095,11 +1095,16 @@ func TestHeartbeatAlert(t *testing.T) {
 // 設定は、全部置いてから current を切り替える。途中で失敗したら current は前のまま。シンボリックリンクは置かない。
 func TestConfigSync(t *testing.T) {
 	w, _ := loadWorkflow(t, "ecs-config-sync.yml")
-	body := script(t, w, "put")
+	// step は別々のシェルで動く
+	body := "(" + script(t, w, "check") + "\n)\n(" + script(t, w, "put") + "\n)"
+	// 偽の config check: 設定の needs: が指すファイルが、いまの場所から見えるか
+	check := `f="$4"; n="$(sed -n 's/^needs: //p' "$f")"; [ "$1 $2 $3" = "config check -c" ] && { [ -z "$n" ] || [ -f "$(dirname "$f")/$n" ]; }`
+	fakes := map[string]string{"aws": fakeAWS, "arata": check, "aratam": check}
 	repo := func(t *testing.T, extra string) string {
 		t.Helper()
 		dir := t.TempDir()
-		put(t, filepath.Join(dir, "aws/prod/arata.yaml"), "name: prod\n")
+		put(t, filepath.Join(dir, "aws/prod/arata.yaml"), "name: prod\nneeds: ../../ip-ranges.tsv\n")
+		put(t, filepath.Join(dir, "aws/prod/aratam.yaml"), "x: 1\n")
 		put(t, filepath.Join(dir, "ip-ranges.tsv"), "x\n")
 		put(t, filepath.Join(dir, "README.md"), "x\n")
 		cmd := exec.Command("bash", "-ec", "git init -q . && "+extra+" git add -A && echo untracked >aws/prod/.env")
@@ -1116,10 +1121,10 @@ func TestConfigSync(t *testing.T) {
 	current := "example-arata-store/config/current"
 
 	s3 := t.TempDir()
-	out, code := runWorkflow(t, repo(t, ""), body, map[string]string{"aws": fakeAWS}, env(s3)...)
+	out, code := runWorkflow(t, repo(t, ""), body, fakes, env(s3)...)
 	got, _ := os.ReadFile(filepath.Join(s3, current))
 	files, _ := exec.Command("bash", "-c", `cd "$0" && find . -type f | sort | tr '\n' ' '`, filepath.Join(s3, "example-arata-store/config", rev)).Output()
-	if code != 0 || string(got) != rev+"\n" || string(files) != "./aws/prod/arata.yaml ./ip-ranges.tsv " {
+	if code != 0 || string(got) != rev+"\n" || string(files) != "./aws/prod/arata.yaml ./aws/prod/aratam.yaml ./ip-ranges.tsv " {
 		t.Errorf("exit %d, current %q, files %q\n%s", code, got, files, out)
 	}
 	// 置いた物を、タスクのスクリプトがそのまま読める
@@ -1129,10 +1134,12 @@ func TestConfigSync(t *testing.T) {
 	for name, tc := range map[string]struct{ extra, env string }{
 		"置けない":      {"", "FAIL_PUT=" + rev},
 		"シンボリックリンク": {"ln -s /etc/passwd aws/prod/x &&", "X=1"},
+		// リポジトリには在るが、写さないファイルを指す設定。置いた先では読めないので、置く前に止める
+		"写さないファイルを指す": {"echo 'needs: ../../README.md' >aws/prod/arata.yaml &&", "X=1"},
 	} {
 		s3 := t.TempDir()
 		put(t, filepath.Join(s3, current), "前の設定\n")
-		_, code := runWorkflow(t, repo(t, tc.extra), body, map[string]string{"aws": fakeAWS}, env(s3, tc.env)...)
+		_, code := runWorkflow(t, repo(t, tc.extra), body, fakes, env(s3, tc.env)...)
 		if b, _ := os.ReadFile(filepath.Join(s3, current)); code == 0 || string(b) != "前の設定\n" {
 			t.Errorf("%s: exit %d, current %q", name, code, b)
 		}
