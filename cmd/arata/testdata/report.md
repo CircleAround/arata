@@ -73,6 +73,7 @@
   - login_waf_risk: checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`)
   - long_activity: checks.long_activity.sources is empty (nothing to count; see `arata help ai playbook long_activity`)
   - new_account_activity: checks.new_account_activity.sources is empty (nothing to watch; see `arata help ai playbook new_account_activity`)
+  - page_harvest: checks.page_harvest.sources is empty (nothing to watch; see `arata help ai playbook page_harvest`)
   - payment_probe: checks.payment_probe.sources is empty (nothing to count; see `arata help ai playbook payment_probe`)
   - probe_paths: no http_access source
   - rate_limited_ip: no http_access source

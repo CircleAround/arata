@@ -73,6 +73,7 @@
 | new_account_activity | 対応する公開の事例はまだ無い |
 | new_principal | wfx-loot-2026-11, env-extortion-2024-08, lucr-3-2023-09 |
 | oidc_assume_role | wfx-loot-2026-11 |
+| page_harvest | 対応する公開の事例はまだ無い |
 | payment_probe | 対応する公開の事例はまだ無い |
 | posture | 対応する公開の事例はまだ無い |
 | principal_new_source | wfx-loot-2026-11, artex-2026-10, ghostaction-2026-10, env-extortion-2024-08, lucr-3-2023-09, scarleteel-2023-02 |

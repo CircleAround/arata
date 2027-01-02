@@ -135,6 +135,14 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 		perDayUSD += gb * InsightsUSDPerGB
 		parts = append(parts, fmt.Sprintf("signup_waf (signup_burst の JA4・signup_waf_risk・login_waf_risk・trap_hit の入口): 1 日に 1 日分 (約 %.2f GB、約 %.2f USD/日。時の単位で続きから読む)", gb, gb*InsightsUSDPerGB))
 	}
+	// 決定 (ADR 0183): page_harvest は毎時のクエリを足さない。引き直しは 1 日に max_lookups 回まで (1 回の run でその日の分を全部引くこともある)
+	if c.HarvestCovered() && len(parts) > 0 {
+		lookups := d.cfg.Checks.PageHarvest.MaxLookups
+		gb := daily / 1e9 / 24 * float64(lookups)
+		perRunMax += gb
+		perDayUSD += gb * InsightsUSDPerGB
+		parts = append(parts, fmt.Sprintf("page_harvest の引き直し: 1 日に最大 %d 回 × 1 時間 (約 %.2f GB、約 %.2f USD/日。線に届きうる時間のある日だけ)", lookups, gb, gb*InsightsUSDPerGB))
+	}
 	detail := fmt.Sprintf("1 日のログ 約 %.2f GB (%s)", daily/1e9, how)
 	if len(parts) == 0 {
 		detail += "。wafv2 を引くプロファイルが無い"

@@ -443,6 +443,9 @@ func (c *Collector) collectWAF(ctx context.Context, qs []MergedQuery, lines []ma
 		if err := c.collectRateHourly(ctx, rate, from, to, sink); err != nil {
 			return err
 		}
+		if err := c.collectHarvest(ctx, qs[0].Name, from, to, sink); err != nil {
+			return err
+		}
 		return limits.emit(ctx, c, sink)
 	}
 	for d := from; d.Before(to); d = d.Add(24 * time.Hour) {

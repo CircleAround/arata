@@ -21,6 +21,7 @@ profile daily (window 24h, max_catchup 7d)
   new_account_activity     hourly   event  explicit
   new_principal            daily    state  default-daily
   oidc_assume_role         hourly   event  explicit
+  page_harvest             hourly   event  explicit
   payment_probe            hourly   event  explicit
   principal_new_source     daily    event  default-daily
   probe_paths              daily    event  default-daily
@@ -351,6 +352,15 @@ profile daily (window 24h, max_catchup 7d)
   new_account_activity.actions                         既定値   []
   new_account_activity.max_findings_per_day            既定値   50
   new_account_activity.signup_cluster                  既定値   <nil>
+  page_harvest.sources                                 既定値   []
+  page_harvest.endpoints                               既定値   []
+  page_harvest.window                                  既定値   (書いていない。既定は無い)
+  page_harvest.min_count                               既定値   0
+  page_harvest.shared_min_count                        既定値   0
+  page_harvest.factor                                  既定値   0
+  page_harvest.baseline_days                           既定値   0
+  page_harvest.exclude_waf_labels                      既定値   []
+  page_harvest.max_lookups                             既定値   0
   source_volume_drop.sources                           既定値   []
   source_volume_drop.baseline_days                     既定値   14
   source_volume_drop.weekday_weeks                     既定値   4

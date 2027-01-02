@@ -270,6 +270,11 @@
         "cause": "idle"
       },
       {
+        "check": "page_harvest",
+        "reason": "checks.page_harvest.sources is empty (nothing to watch; see `arata help ai playbook page_harvest`)",
+        "cause": "idle"
+      },
+      {
         "check": "payment_probe",
         "reason": "checks.payment_probe.sources is empty (nothing to count; see `arata help ai playbook payment_probe`)",
         "cause": "idle"

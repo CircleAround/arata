@@ -211,6 +211,17 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
+      "message": "page_harvest watches nothing (reports 0 findings without looking): checks.page_harvest.sources is empty (nothing to watch; see `arata help ai playbook page_harvest`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "page_harvest",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
       "message": "payment_probe watches nothing (reports 0 findings without looking): checks.payment_probe.sources is empty (nothing to count; see `arata help ai playbook payment_probe`) (profile daily)",
       "code": "CHECK_IDLE",
       "check": "payment_probe",

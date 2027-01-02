@@ -145,6 +145,8 @@ var triageTable = map[string][]TriageRow{
 	"action_surge": {row(false, noAck, High, Medium)},
 	// new_account_activity (ADR 0174): 重大度は設定に書いた値のままで上がらない (Key に利用者と操作が入る)
 	"new_account_activity": {row(false, noAck, High, Medium)},
+	// page_harvest (ADR 0183): 平常の日が足りるかはその日で決まり、同じ Key で上がらない (Key に送り元と日が入る)
+	"page_harvest": {row(false, noAck, Medium, Low)},
 	// watchlist (ADR 0166): 重大度は一覧の型に書いた値のままで上がらない (Key に行の id・日・語が入る)。watchlist_unreadable はいつも high
 	"watchlist":            {row(false, noAck, Critical, High, Medium, Low)},
 	"watchlist_unreadable": {row(false, noAck, High)},

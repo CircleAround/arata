@@ -47,6 +47,7 @@ endpoints:
   message: [{ methods: [POST], paths: [/messages] }]
   registration: [{ methods: [POST], paths: [/users] }]
   help: [{ methods: [GET], paths: [/help] }]
+  public_pages: [{ methods: [GET], paths: [/items, "/items/:id"] }]
   password_reset_request: [{ methods: [POST], paths: [/password] }]
   password_reset_link: [{ methods: [GET], paths: [/password/edit] }]
   password_reset_update: [{ methods: [PUT, PATCH], paths: [/password], any_extension: true }]
@@ -145,6 +146,7 @@ checks:
   user_watch: { users: [{ user: 'admin:1001', max_requests: 2000, max_writes: 0, max_actions: { deletes: 3, exports: 0 } }, { user: 'staff:1002', max_requests: 500 }], severity: high, countries: [JP], foreign_severity: high, waf_actions: [{ use: deletes, max_total: 0 }, exports] }
   write_repeat: { sources: [app], subjects: [user], subject_min: 20, store_min: 10, baseline_days: 14, min_baseline_days: 7, min_count: 100, high_count: 300, factor: 3, high_factor: 10, scatter_ratio: 2, min_subjects: 3, endpoints: [{ use: order_cancel, subjects: [user, ip], min_count: 500, high_count: 900, min_subjects: 5 }, { use: sync_api, exclude: true }], exempt_users: [{ user: 'user:42', reason: 在庫の連携のアカウント, expires: '2027-03-31' }] }
   long_activity: { sources: [app], subjects: [user], active_writes: 20, min_hours: 6, exempt_users: [{ user: 'user:42', reason: 'sync account', expires: '2027-03-31' }] }
+  page_harvest: { sources: [waf], endpoints: [public_pages], window: 60m, min_count: 2000, shared_min_count: 8000, factor: 5, baseline_days: 14, exclude_waf_labels: ["awswaf:managed:aws:bot-control:bot:verified"], max_lookups: 6 }
   action_surge: { sources: [app], baseline_days: 14, min_baseline_days: 7, actions: [{ use: order_cancel, window: 60m, min_users: 5, factor: 3, severity: high }], exempt_users: [{ user: 'user:42', reason: 'monthly batch', expires: '2027-03-31' }] }
   new_account_activity: { sources: [app], max_findings_per_day: 50, signup_cluster: { window: 60m, min_signups: 3 }, actions: [{ use: payout_change, within: 24h, min_count: 1, severity: high }, { use: [order_cancel], within: 60m, min_count: 5, cluster_min_count: 2, severity: medium }] }
   payment_probe: { sources: [app], window: 10m, completed_factor: 3, flows: [{ register: payout_change, complete: order_cancel, max_without_complete: 4 }], repeats: [{ use: order_cancel, max_per_user: 4, severity: medium }], direct: [{ use: order_cancel, severity: medium }], exempt_users: [{ user: 'user:42', reason: 'sync account', expires: '2027-03-31' }] }

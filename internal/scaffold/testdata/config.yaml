@@ -175,6 +175,7 @@ sources:
 #   payment_probe            hourly  event  http_user_activity  カード・支払いの試し。カードの登録を短い窓 (window) の中でくり返して、支払いの確定へ進まない利用者 (high。確かに超えたと言えなければ medium) と、1 人が同じ支払いの口をくり返す動き (medium)、番号の無い書き込みが来てはいけない口に来た要求 (direct)。write_repeat に書いたソースと、flows・repeats・direct の口の名前が要る。クエリを足さず、文も変えない (ADR 0165)
 #   action_surge             hourly  event  http_user_activity  同じ重い操作 (退会・口座の変更など) をした異なる利用者の数が、窓 (window) の中で平常より増えた。1 人 1 回ずつでも人数で気づく (重大度は書いた medium / high)。write_repeat に書いたソースと、actions の口の名前・窓・線が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0170)
 #   new_account_activity     hourly  event  http_user_activity  登録したての利用者が、出金の申し込み・送信・カードの登録などの操作を、早すぎる時期にした (登録から within の中に min_count 回以上。重大度は書いた medium / high)。signup_burst と write_repeat の両方の sources に書いたソースと、actions の口の名前・時間・回数が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0174)
+#   page_harvest             hourly  event  waf_action      1 つの送り元が、公開の画面を短い窓 (window) の中に大量に読んだ (道具で集める動き)。線は min_count と、その送り元自身の過去の日の最大 × factor の大きい方。medium まで (平常の日が足りない間は low)。collect: hourly の wafv2 のソースと、endpoints の口の名前・窓・線・上限が要る (既定は無い)。毎時のクエリは足さず、線に届きうる 1 時間だけを、1 日に max_lookups 回まで WAF のログから引き直す (ADR 0183)
 #   watchlist                hourly  event  http_user_activity  人が置いた見張りの一覧 (ストアの隣のファイル。設定の watchlist: が指す) の対象の、書いた操作とログインの印を、期限まで知らせる。同じプロファイルに watchlist_unreadable と、利用者ごとの記録を読む検査 (write_repeat など) が要る。クエリを足さず、文も変えない (ADR 0166)
 #   watchlist_unreadable     hourly  state                  見張りの一覧を読めない・壊れている・誤りの行がある (high)。直るまで 1 つの指摘のまま開いておき、読めた回に閉じる (ADR 0166)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
@@ -211,6 +212,7 @@ profiles:
       - payment_probe            # カード・支払いの試し。カードの登録を短い窓 (window) の中でくり返して、支払いの確定へ進まない利用者 (high。確かに超えたと言えなければ medium) と、1 人が同じ支払いの口をくり返す動き (medium)、番号の無い書き込みが来てはいけない口に来た要求 (direct)。write_repeat に書いたソースと、flows・repeats・direct の口の名前が要る。クエリを足さず、文も変えない (ADR 0165)
       - action_surge             # 同じ重い操作 (退会・口座の変更など) をした異なる利用者の数が、窓 (window) の中で平常より増えた。1 人 1 回ずつでも人数で気づく (重大度は書いた medium / high)。write_repeat に書いたソースと、actions の口の名前・窓・線が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0170)
       - new_account_activity     # 登録したての利用者が、出金の申し込み・送信・カードの登録などの操作を、早すぎる時期にした (登録から within の中に min_count 回以上。重大度は書いた medium / high)。signup_burst と write_repeat の両方の sources に書いたソースと、actions の口の名前・時間・回数が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0174)
+      - page_harvest             # 1 つの送り元が、公開の画面を短い窓 (window) の中に大量に読んだ (道具で集める動き)。線は min_count と、その送り元自身の過去の日の最大 × factor の大きい方。medium まで (平常の日が足りない間は low)。collect: hourly の wafv2 のソースと、endpoints の口の名前・窓・線・上限が要る (既定は無い)。毎時のクエリは足さず、線に届きうる 1 時間だけを、1 日に max_lookups 回まで WAF のログから引き直す (ADR 0183)
       - watchlist                # 人が置いた見張りの一覧 (ストアの隣のファイル。設定の watchlist: が指す) の対象の、書いた操作とログインの印を、期限まで知らせる。同じプロファイルに watchlist_unreadable と、利用者ごとの記録を読む検査 (write_repeat など) が要る。クエリを足さず、文も変えない (ADR 0166)
       - watchlist_unreadable     # 見張りの一覧を読めない・壊れている・誤りの行がある (high)。直るまで 1 つの指摘のまま開いておき、読めた回に閉じる (ADR 0166)
   fast:                                          # 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
@@ -245,6 +247,7 @@ profiles:
       - payment_probe            # カード・支払いの試し。カードの登録を短い窓 (window) の中でくり返して、支払いの確定へ進まない利用者 (high。確かに超えたと言えなければ medium) と、1 人が同じ支払いの口をくり返す動き (medium)、番号の無い書き込みが来てはいけない口に来た要求 (direct)。write_repeat に書いたソースと、flows・repeats・direct の口の名前が要る。クエリを足さず、文も変えない (ADR 0165)
       - action_surge             # 同じ重い操作 (退会・口座の変更など) をした異なる利用者の数が、窓 (window) の中で平常より増えた。1 人 1 回ずつでも人数で気づく (重大度は書いた medium / high)。write_repeat に書いたソースと、actions の口の名前・窓・線が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0170)
       - new_account_activity     # 登録したての利用者が、出金の申し込み・送信・カードの登録などの操作を、早すぎる時期にした (登録から within の中に min_count 回以上。重大度は書いた medium / high)。signup_burst と write_repeat の両方の sources に書いたソースと、actions の口の名前・時間・回数が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0174)
+      - page_harvest             # 1 つの送り元が、公開の画面を短い窓 (window) の中に大量に読んだ (道具で集める動き)。線は min_count と、その送り元自身の過去の日の最大 × factor の大きい方。medium まで (平常の日が足りない間は low)。collect: hourly の wafv2 のソースと、endpoints の口の名前・窓・線・上限が要る (既定は無い)。毎時のクエリは足さず、線に届きうる 1 時間だけを、1 日に max_lookups 回まで WAF のログから引き直す (ADR 0183)
       - watchlist                # 人が置いた見張りの一覧 (ストアの隣のファイル。設定の watchlist: が指す) の対象の、書いた操作とログインの印を、期限まで知らせる。同じプロファイルに watchlist_unreadable と、利用者ごとの記録を読む検査 (write_repeat など) が要る。クエリを足さず、文も変えない (ADR 0166)
       - watchlist_unreadable     # 見張りの一覧を読めない・壊れている・誤りの行がある (high)。直るまで 1 つの指摘のまま開いておき、読めた回に閉じる (ADR 0166)
   daily:                                         # 前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる
@@ -278,6 +281,7 @@ profiles:
       - payment_probe            # カード・支払いの試し。カードの登録を短い窓 (window) の中でくり返して、支払いの確定へ進まない利用者 (high。確かに超えたと言えなければ medium) と、1 人が同じ支払いの口をくり返す動き (medium)、番号の無い書き込みが来てはいけない口に来た要求 (direct)。write_repeat に書いたソースと、flows・repeats・direct の口の名前が要る。クエリを足さず、文も変えない (ADR 0165)
       - action_surge             # 同じ重い操作 (退会・口座の変更など) をした異なる利用者の数が、窓 (window) の中で平常より増えた。1 人 1 回ずつでも人数で気づく (重大度は書いた medium / high)。write_repeat に書いたソースと、actions の口の名前・窓・線が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0170)
       - new_account_activity     # 登録したての利用者が、出金の申し込み・送信・カードの登録などの操作を、早すぎる時期にした (登録から within の中に min_count 回以上。重大度は書いた medium / high)。signup_burst と write_repeat の両方の sources に書いたソースと、actions の口の名前・時間・回数が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0174)
+      - page_harvest             # 1 つの送り元が、公開の画面を短い窓 (window) の中に大量に読んだ (道具で集める動き)。線は min_count と、その送り元自身の過去の日の最大 × factor の大きい方。medium まで (平常の日が足りない間は low)。collect: hourly の wafv2 のソースと、endpoints の口の名前・窓・線・上限が要る (既定は無い)。毎時のクエリは足さず、線に届きうる 1 時間だけを、1 日に max_lookups 回まで WAF のログから引き直す (ADR 0183)
       - watchlist                # 人が置いた見張りの一覧 (ストアの隣のファイル。設定の watchlist: が指す) の対象の、書いた操作とログインの印を、期限まで知らせる。同じプロファイルに watchlist_unreadable と、利用者ごとの記録を読む検査 (write_repeat など) が要る。クエリを足さず、文も変えない (ADR 0166)
       - watchlist_unreadable     # 見張りの一覧を読めない・壊れている・誤りの行がある (high)。直るまで 1 つの指摘のまま開いておき、読めた回に閉じる (ADR 0166)
       - new_principal            # allowlist にもベースラインにも無い主体 (medium)
@@ -700,6 +704,16 @@ checks:
     actions: []                                  # 見る操作の行 (例 [{ use: payout_request, within: 24h, min_count: 1, severity: high }])
     max_findings_per_day: 50                     # 1 つのソースで、1 日 (回数に届いた日。UTC) に開く指摘の数の上限。重大度ごとに別に数え、早く届いた順に残す。high が超えた時は、残りの数を 1 件の指摘にまとめて出す。medium の残りの数は coverage.notes に出す
     signup_cluster: null                         # 同じ送り元 (IPv4 は 1 つの番地、IPv6 は /64) からの登録の集まり (ADR 0175)。集まりの人には、actions の行に書いた cluster_min_count を min_count の代わりに使う (行に書かない操作の線は下げない)。中継の出口と allowlist の shared_sources・source_ips では使わない。例 { window: 60m, min_signups: 3 }。集計条件
+  page_harvest:
+    sources: []                                  # 見るソースの id。collect: hourly の wafv2 のソースだけ。空なら見ない。集計条件
+    endpoints: []                                # 見る画面の口 (endpoints: の名前。例 [public_pages])。WAF のログで見えるメソッドに GET がある口だけ。パスは大小文字を問わずに当て、通した (ALLOW) GET だけを数える。集計条件
+    window: ""                                   # 要求を数える窓の長さ (5 分の倍数で 15m〜60m)。窓は 5 分ずつずらすので、時の境目をまたぐ動きも数える。集計条件
+    min_count: 0                                 # 窓の中の要求がこの数以上で知らせる (平常の記録の無い送り元の線)。小さくすると、引き直す時間が増える。集計条件
+    shared_min_count: 0                          # allowlist の shared_sources (人の多い送信元) に使う min_count (min_count 以上)
+    factor: 0                                    # その送り元の、過去の日の窓の数の最大のこの倍以上で知らせる (min_count と大きい方が線)。集計条件
+    baseline_days: 0                             # 平常を見る過去の日数。全部の時を読めた日がこの半分に満たない間は low で知らせる
+    exclude_waf_labels: []                       # 外す要求に付くラベルの完全な名前 (awswaf: から。例 ["awswaf:managed:aws:bot-control:bot:verified"]。確かめ済みの検索エンジンなど)。外した数は報告に出す。集計条件
+    max_lookups: 0                               # 1 日・1 ソースに引き直す時間の数の上限 (1 回に WAF のログ 1 時間分を読む)。時刻の順に引き、超えた時間の数は coverage.notes に出す。集計条件
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:

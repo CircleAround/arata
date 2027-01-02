@@ -87,6 +87,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (waf_review) | `FuzzLabelMatches` | WAF の設定のラベル・ルール名・LabelMatchStatement の鍵 | 前の名前空間を省いた鍵は、マネージドのグループのラベルにも WebACL の外のラベルにも一致しない (ADR 0070) |
 | `internal/checks` (waf_review) | `FuzzIntendedBlockPath` | 設定の `intended_block_paths` の項目と、日の値の key のルール・メソッド・パス (ログ由来。ADR 0084 の追記) | 設定が空なら当たらない。当たるのは完全一致だけ (パスの前後に足す・削ると当たらない、別のルール・別のメソッドに当たらない)。グループの項目は中のルールに当たり、中のルールの項目はほかに当たらない。検証を通ったパスは候補のパスの形 (`NormalizePath` で変わらない) |
 | `internal/checks` (probe_paths の hits) | `FuzzProbeHits` | 当たり・断り・読んだ日の印の key と値 (ストアの値。ADR 0181) | Key は設定の接頭辞と、窓の日かその前の日だけ。重大度は設定の値だけ。件数は有限の正の数。今の設定で数えた印の無い値は使わない。data は JSON に書ける |
+| `internal/checks` (page_harvest) | `FuzzPageHarvestKeys` | 窓の数・時間の扱いの key と値 (送り元と JA4 はログから。ADR 0183) | 指摘は正規の形の送り元にだけ出る。数は線以上、重大度は medium まで。Key は設定のソースと窓の日だけ |
 | `internal/checks` (defense_evasion の waf) | `FuzzCompareWAF` | 前と後の WAF の変更の要約 (ストアの値。ADR 0180) | 読めない側があれば「分からない」だけを返し、弱めたとも変えたとも言わない。同じ中身どうしは、弱めたと言わない |
 | `internal/checks` (defense_evasion) | `FuzzExpectedLogRetention` | 設定の `expected_log_retention` の項目と、CloudTrail の記録のロググループ・主体・日数 (ADR 0026 の追記) | 一覧が空なら判定は決まった規則のまま。監査対象のロググループは必ず critical。low になるのは群・主体・日数が全部合うときだけで、ほかの操作は一覧で変わらない。key の重大度は中の最も重い物 (順番によらない) で、日数・理由・印はその重大度の 1 件の物 |
 | | `FuzzQueryLiterals` | 設定の glob・接頭辞・正規表現 | Insights の `/.../` と `"..."` を抜け出さない。Go の regexp でも同じ意味 |
@@ -134,6 +135,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzDirectRows` | クエリ A の番号の無い行 (payment_probe の direct の材料。ADR 0165) | 数えた数と除いた数の和は行の件数を超えない。番号のある行は数えない。時刻は部品の中で、逆転しない |
 | | `FuzzSurgeRows` | クエリ A の行と、ストアの key (action_surge の材料。ADR 0170) | 幅は部品の中で、逆転しない。確かな幅は 2 つまでで、在りうる幅の中に在り、通った要求が 1 つ以上の時だけ在る。書いた key は同じ物に読める |
 | | `FuzzNewAccountHit` | ストアの key と値 (new_account_activity の材料。ADR 0174・0175) | 登録の時刻はその日の中、届いた時刻と集まりの時刻は登録から 24 時間の中。上限は下限以上。書いた key は同じ物に読める |
+| | `FuzzReadHarvestResult`・`FuzzHarvestBound`・`FuzzHarvestPeaks` | 引き直しの結果の行・度数の部品の行・隣り合う 2 つの時間の数 (page_harvest の材料。ADR 0183) | 5 分ごとの件数は 0 以上の整数で、和は全部の件数と同じ。部品に書いて読み直すと同じ物になる。ふるいの上限は、どの行の件数も下回らない。確かな数は本当の窓の最大を超えず、在りうる数は下回らない |
 | | `FuzzWatchRows` | クエリ A の行 (watchlist の材料。ADR 0166) | 出るのは一覧の対象だけで、操作は書いた語だけ。数は 1 以上で有限。時刻は部品の中で逆転しない。key は読み直すと同じ |
 | | `FuzzUserWatchWAFRows` | signup_waf の行 (user_watch.waf_actions の材料。ADR 0146) | key は `<正規の形の送り元>\|<分の頭の UNIX 秒>\|<設定の種類>` か `<時>` だけ。ALLOW でない行は数えない。値は有限の 0 以上で、行の数を超えない |
 | | `FuzzSignupPrefixWindows` | 登録の行 (B と A。時刻・送り元・数・方法。ADR 0106 の 4 節) | 束の key は IPv4 の /24 か IPv6 の /48 の正規の形で、その日の送り元はどれも束の中にあり 2 つ以上。窓の最大は 1 以上で窓の始まりはその日、窓の送り元は 1 以上。方法の key は方法の形だけ |

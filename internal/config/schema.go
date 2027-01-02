@@ -89,6 +89,7 @@ var schemaValues = func() map[string]any {
 		"MaxWriteRepeatExempt": MaxWriteRepeatExempt, "DefaultLongActivityActiveWrites": DefaultLongActivityActiveWrites,
 		"DefaultPaymentCompletedFactor": DefaultPaymentCompletedFactor, "MaxPaymentRows": MaxPaymentRows,
 		"MaxActionSurgeRows": MaxActionSurgeRows, "MaxActionSurgeBaselineDays": MaxActionSurgeBaselineDays,
+		"MaxHarvestCount": MaxHarvestCount, "MaxHarvestFactor": MaxHarvestFactor, "MaxHarvestBaselineDays": MaxHarvestBaselineDays,
 		"MaxNewAccountRows": MaxNewAccountRows, "MaxNewAccountCount": MaxNewAccountCount, "MaxNewAccountSignups": MaxNewAccountSignups, "MaxSignupSurgeCount": MaxSignupSurgeCount, "MaxSignupSurgeFactor": MaxSignupSurgeFactor, "DefaultNewAccountFindings": DefaultNewAccountFindings, "MaxNewAccountFindings": MaxNewAccountFindings,
 		"DefaultHourGapMinBaselineDays": DefaultHourGapMinBaselineDays, "MinHourGapBaselineDays": MinHourGapBaselineDays, "DefaultHourGapMinLines": DefaultHourGapMinLines, "DefaultHourGapHighAfter": DefaultHourGapHighAfter,
 		"DefaultLongActivityMinHours": DefaultLongActivityMinHours, "MaxLongActivityMinHours": MaxLongActivityMinHours, "LoginFollowupMarks": LoginFollowupMarks, "MaxFollowupAlone": MaxFollowupAlone, "MaxFollowupProxyLabels": MaxFollowupProxyLabels, "LoginFollowupKnownSource": LoginFollowupKnownSource, "AfterResetKinds": AfterResetKinds,

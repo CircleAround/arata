@@ -83,6 +83,14 @@ multi_source_marks
 multi_source_no_signup
 multi_source_states
 multi_source_wide
+page_harvest_after
+page_harvest_at
+page_harvest_bots
+page_harvest_cut
+page_harvest_hour
+page_harvest_ja4
+page_harvest_upper
+page_harvest_window
 principal_signin_session
 principal_source
 principal_source_runtime_writes

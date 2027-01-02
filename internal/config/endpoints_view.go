@@ -113,7 +113,7 @@ func (c *Config) checkSources() []CheckSources {
 	}
 	out := []CheckSources{}
 	for _, e := range []entry{abuse, {"endpoint_denied_spike", ch.EndpointDeniedSpike.Sources, false}, {"endpoint_error_spike", errorSpike, false},
-		{"write_repeat", ch.WriteRepeat.Sources, false}, {"long_activity", ch.LongActivity.Sources, false}, {"login_followup", ch.LoginFollowup.Sources, false}, {"payment_probe", ch.PaymentProbe.Sources, false}, {"action_surge", ch.ActionSurge.Sources, false}, {"new_account_activity", ch.NewAccountActivity.Sources, false}, {"signup_burst", signup, false},
+		{"write_repeat", ch.WriteRepeat.Sources, false}, {"long_activity", ch.LongActivity.Sources, false}, {"login_followup", ch.LoginFollowup.Sources, false}, {"payment_probe", ch.PaymentProbe.Sources, false}, {"action_surge", ch.ActionSurge.Sources, false}, {"new_account_activity", ch.NewAccountActivity.Sources, false}, {"page_harvest", ch.PageHarvest.Sources, false}, {"signup_burst", signup, false},
 		{"signup_waf", ch.SignupWAF.Sources, false}, login, loginWAF, collateral, expect, {"user_inactive_access", ch.UserInactiveAccess.Sources, false}, watch, queryIDs} {
 		if len(e.ids) == 0 {
 			continue

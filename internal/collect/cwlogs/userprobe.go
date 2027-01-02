@@ -108,6 +108,11 @@ func (c *Collector) LongQueries() []string {
 	if long := c.signupWAFLong(); long != "" {
 		out = append(out, long)
 	}
+	if c.HarvestCovered() {
+		if _, err := PageHarvestQuery(c.prof, c.checks); err != nil {
+			out = append(out, "source "+c.src.ID+": "+err.Error())
+		}
+	}
 	for _, q := range qs {
 		if n := len(q.Query); n > UserQueryLen {
 			out = append(out, fmt.Sprintf("source %s: the Logs Insights query %s for the user checks is %d characters (at most %d): shorten request.lines / request.user_id regexes or path_ids (fewer templates, lower max_segments), or write fewer or shorter passed_exempt / after_reset / flow entries",

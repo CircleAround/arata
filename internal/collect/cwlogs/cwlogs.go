@@ -301,6 +301,11 @@ func (c *Collector) Queries() map[string]string {
 			}
 		}
 	}
+	if c.HarvestCovered() {
+		if q, err := PageHarvestQuery(c.prof, c.checks); err == nil {
+			out[HarvestPartsQuery] = q
+		}
+	}
 	if c.signupWAFCovered() {
 		if q, err := SignupWAFQuery(c.prof, c.checks); err == nil {
 			out[q.Name] = q.Query
@@ -706,6 +711,9 @@ func (c *Collector) emitFormat(ctx context.Context, qs []MergedQuery, lines dayC
 	}
 	if c.stats.Total == 0 {
 		if c.hourly() {
+			if err := c.collectHarvest(ctx, qs[0].Name, from, to, sink); err != nil {
+				return err
+			}
 			c.coveredTo = to // 行が無い時も読み終えた
 		}
 		return nil
