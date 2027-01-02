@@ -30,6 +30,7 @@ var userIPReaders = map[string]func(Checks) bool{
 	"signup_waf_risk":      func(c Checks) bool { return c.SignupWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
 	"login_waf_risk":       func(c Checks) bool { return c.LoginWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
 	"user_watch":           func(c Checks) bool { return c.UserWatch.CountsWAF() && len(c.SignupWAF.Sources) > 0 },
+	"user_id_enumeration":  func(c Checks) bool { return c.UserIDEnumeration.Hourly.ReadsSignups() },
 }
 
 // lookbackDays は、窓が d の run の評価がさかのぼる日数 (d を日に切り上げたもの)。
@@ -38,7 +39,7 @@ func lookbackDays(d time.Duration) int { return int((d + 24*time.Hour - 1) / (24
 // UserIPNeed は、組を読むチェックの入ったプロファイルが要る日数の最大 (ADR 0131)。
 //
 // 日数は、max(window, max_catchup) に最大の ingest_delay (run の再走査の幅) を足して日に切り上げ、前の日の 1 日を足したもの。signup_waf_risk はさらに、
-// 登録の後の動きを見る follow_days − 1 日を、user_inactive_access の取り合いの見方 (ADR 0150) は急増を比べる過去の日数 − 1 日を足す (窓の日から数えるので、前の日の 1 日と重なる)。
+// 登録の後の動きを見る follow_days − 1 日を、user_id_enumeration の新しい利用者の線 (ADR 0164) は new_user_within の日数を、user_inactive_access の取り合いの見方 (ADR 0150) は急増を比べる過去の日数 − 1 日を足す (窓の日から数えるので、前の日の 1 日と重なる)。
 // 決定 (ADR 0147): 組を読むチェックはどれも hourly で、プロファイルの周期に依らず、再走査の始まりの日の前の日から読む (checks の hourlyDates)。
 // login_waf_risk の日をまたぐ結び (ADR 0140) が読む前の日はこの 1 日で、重ねない。
 // default-<周期> の書き方は、組を読むチェックを含むものとして数える (短く見積もらない)。
@@ -67,6 +68,12 @@ func (c *Config) UserIPNeed() UserIPNeed {
 			if follow := cs.SignupWAFRisk.FollowDays; k == "signup_waf_risk" && follow > 1 {
 				n.Days += follow - 1
 				n.Reason += fmt.Sprintf(" + signup_waf_risk.follow_days %d - 1", follow)
+			}
+			// 新しい利用者の線は、評価する日の new_user_within 前までの登録を読む (ADR 0164)
+			if k == "user_id_enumeration" {
+				within := lookbackDays(cs.UserIDEnumeration.Hourly.NewUserWithinDuration())
+				n.Days += within
+				n.Reason += fmt.Sprintf(" + user_id_enumeration.hourly.new_user_within %dd", within)
 			}
 			// no_link・update_repeat の急増は、過去の日の再設定の送り元から数え直す (ADR 0150)
 			if ct := cs.UserInactiveAccess.Contention; k == "user_inactive_access" && ct.Enabled() && cs.UserInactiveAccess.Flow.Enabled() {

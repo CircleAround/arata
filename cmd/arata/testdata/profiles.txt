@@ -133,6 +133,7 @@ profile daily (window 24h, max_catchup 7d)
   user_id_enumeration.min_distinct                     既定値   50
   user_id_enumeration.high_min_denied                  既定値   10
   user_id_enumeration.exclude_templates                既定値   []
+  user_id_enumeration.hourly                           既定値   {}
   user_id_enumeration.baseline_days                    既定値   14
   user_id_enumeration.min_baseline_days                既定値   7
   user_id_enumeration.factor                           既定値   3

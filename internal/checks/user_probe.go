@@ -74,16 +74,29 @@ func (UserDenied) Name() string        { return userDeniedName }
 func (UserIDEnumeration) Name() string { return userIDEnumerationName }
 func (UserPathBreadth) Name() string   { return userPathBreadthName }
 
-func (UserDenied) Cadence() Cadence        { return Daily }
-func (UserIDEnumeration) Cadence() Cadence { return Daily }
-func (UserPathBreadth) Cadence() Cadence   { return Daily }
-func (UserDenied) Mode() Mode              { return ModeEvent }
-func (UserIDEnumeration) Mode() Mode       { return ModeEvent }
-func (UserPathBreadth) Mode() Mode         { return ModeEvent }
+func (UserDenied) Cadence() Cadence { return Daily }
 
-func (UserDenied) Needs() []record.Kind        { return []record.Kind{record.KindHTTPUser} }
-func (UserIDEnumeration) Needs() []record.Kind { return []record.Kind{record.KindHTTPUser} }
-func (UserPathBreadth) Needs() []record.Kind   { return []record.Kind{record.KindHTTPUser} }
+// Cadence は、hourly (ADR 0164) を書いても Daily のまま。
+// 決定: 周期を設定で変えると、default-daily だけの設定からこのチェックが黙って消え、重大度の下限のある毎時のプロファイルだけでは medium を誰も出さない。
+// 毎時に回すには、毎時のプロファイルの checks にも書く (書いていなければ config check が知らせる)。
+func (UserIDEnumeration) Cadence() Cadence { return Daily }
+
+func (UserPathBreadth) Cadence() Cadence { return Daily }
+func (UserDenied) Mode() Mode            { return ModeEvent }
+func (UserIDEnumeration) Mode() Mode     { return ModeEvent }
+func (UserPathBreadth) Mode() Mode       { return ModeEvent }
+
+func (UserDenied) Needs() []record.Kind { return []record.Kind{record.KindHTTPUser} }
+
+// Needs は、hourly (ADR 0164) を書けば時の部品の U2 だけ (毎時の run に、日の頭から読み直す U1 と形式の集計を流させない)。
+func (c UserIDEnumeration) Needs() []record.Kind {
+	if c.All.UserIDEnumeration.Hourly.Enabled() {
+		return []record.Kind{record.KindHTTPUserIDs}
+	}
+	return []record.Kind{record.KindHTTPUser}
+}
+
+func (UserPathBreadth) Needs() []record.Kind { return []record.Kind{record.KindHTTPUser} }
 
 func disabledSources(name string) string {
 	return "checks." + name + ".sources is empty (nothing to read; see `arata help ai playbook " + name + "`)"
@@ -163,14 +176,32 @@ type probeSeries struct {
 	sources   []string
 	from, to  string
 	collected map[string]bool
+	// parts は、時の部品で作った日の値だけを読むか (ADR 0164)。false なら、日次の U2 の値だけを読む (作り方の違う値を混ぜない)
+	parts bool
 }
 
 func newProbeSeries(ctx context.Context, q store.Query, sources []string, probe string, w collect.Window, b config.UserBands, windowDays int) (*probeSeries, []string, error) {
 	dates := windowDates(w)
+	if probe == cwlogs.UserProbeIDsHourlyFull {
+		dates = hourlyDates(w) // 23 時の部品は次の日の回が読む。前の日の日の値も判定する (ADR 0147)
+	}
 	if len(dates) == 0 {
 		return nil, nil, nil
 	}
 	ps := &probeSeries{ctx: ctx, q: q, sources: sources, from: addDays(dates[0], -(b.BaselineDays + 2*windowDays + 1)), to: dates[len(dates)-1]}
+	if probe == cwlogs.UserProbeIDsHourlyFull {
+		// 部品で作った日の値 (ADR 0164): 24 時間の全部を読み、行のあった日だけを平常帯に使う
+		ps.parts = true
+		full, err := ps.load(cwlogs.MetricUserProbeDays)
+		if err != nil {
+			return nil, nil, err
+		}
+		ps.collected = map[string]bool{}
+		for d := range full {
+			ps.collected[d] = full[d][probe] > 0
+		}
+		return ps, dates, nil
+	}
 	rows, err := ps.load(cwlogs.MetricUserRequests)
 	if err != nil {
 		return nil, nil, err
@@ -195,6 +226,9 @@ func (ps *probeSeries) load(metric string) (series, error) {
 	}
 	s := series{}
 	for _, m := range ms {
+		if (m.From == record.KindHTTPUserIDs) != ps.parts {
+			continue
+		}
 		if s[m.Date] == nil {
 			s[m.Date] = map[string]float64{}
 		}
@@ -215,6 +249,24 @@ func (ps *probeSeries) waiting(d string, b config.UserBands) int {
 		return 0
 	}
 	return b.MinBaselineDays - n
+}
+
+// windowWaiting は、d を終わりとする窓の判定が始まるまでの残りの日数 (始まっていれば 0)。窓の前の平常帯の日々に、アプリの記録のある日が min_baseline_days 要る。
+// 決定 (ADR 0164): 部品で作った日の値のときだけ見る。前の作り方の値を使わないので、切り替えの直後は窓の帯が 0 になり、誤って鳴るため。
+// 残りの日数は、d から後の日をどれも全部読めたとして数える。
+func (ps *probeSeries) windowWaiting(d string, b config.UserBands, uw config.UserWindow) int {
+	start := addDays(d, -(uw.WindowDays() - 1))
+	for x := 0; ; x++ {
+		n := 0
+		for _, bd := range baseDates(addDays(start, x), b.BaselineDays) {
+			if ps.collected[bd] || bd >= d {
+				n++
+			}
+		}
+		if n >= b.MinBaselineDays || x > b.BaselineDays+uw.WindowDays() {
+			return x
+		}
+	}
 }
 
 // waitNote は平常帯の蓄積待ちの注記。
@@ -276,7 +328,7 @@ func (ps *probeSeries) daily(s series, key, d string, v, min float64, b config.U
 // windowed は日 d を終わりとする窓の判定。sumsOf(e) は e を終わりとする窓の、利用者 (同じ型) の和の最大。
 func (ps *probeSeries) windowed(s series, key, d string, b config.UserBands, uw config.UserWindow, appSumMax func(end string, n int) float64) (map[string]any, bool) {
 	n := uw.WindowDays()
-	if n < 1 || s[d][key] <= 0 {
+	if n < 1 || s[d][key] <= 0 || ps.parts && ps.windowWaiting(d, b, uw) > 0 {
 		return nil, false
 	}
 	sum, days := 0.0, 0
@@ -450,12 +502,30 @@ type enumHit struct {
 	severity              Severity
 }
 
+// enumWait は平常帯の蓄積待ちの残りの日数 (1 日の判定と、窓の判定。窓は部品で作った日の値のときだけ)。
+type enumWait struct{ day, window int }
+
+// excludedTemplate は tpl が exclude_templates のどれかに当たるか (日の判定と毎時の判定で共通)。
+func excludedTemplate(globs []string, tpl string) bool {
+	for _, g := range globs {
+		if m, _ := path.Match(g, tpl); m {
+			return true
+		}
+	}
+	return false
+}
+
 // enumHits は user_id_enumeration の条件を満たした (利用者, 型) を利用者ごとにまとめる。
-func (b userProbeBase) enumHits(ctx context.Context, q store.Query, w collect.Window) (map[string][]enumHit, int, error) {
+func (b userProbeBase) enumHits(ctx context.Context, q store.Query, w collect.Window) (map[string][]enumHit, enumWait, error) {
 	cfg := b.All.UserIDEnumeration
-	ps, dates, err := newProbeSeries(ctx, q, b.pathSources(cfg.Sources), cwlogs.UserProbeIDs, w, cfg.UserBands, cfg.WindowDays())
+	probe := cwlogs.UserProbeIDs
+	if cfg.Hourly.Enabled() {
+		probe = cwlogs.UserProbeIDsHourlyFull
+	}
+	var wait enumWait
+	ps, dates, err := newProbeSeries(ctx, q, b.pathSources(cfg.Sources), probe, w, cfg.UserBands, cfg.WindowDays())
 	if err != nil || ps == nil {
-		return nil, 0, err
+		return nil, wait, err
 	}
 	load := func(m string) series {
 		if err != nil {
@@ -468,27 +538,24 @@ func (b userProbeBase) enumHits(ctx context.Context, q store.Query, w collect.Wi
 	ids, ok, denied, redirects, methods, dist := load(cwlogs.MetricUserIDs), load(cwlogs.MetricUserIDsOK), load(cwlogs.MetricUserIDsDenied),
 		load(cwlogs.MetricUserDeniedRedirects), load(cwlogs.MetricUserIDsMethods), load(cwlogs.MetricUserIDsDist)
 	if err != nil {
-		return nil, 0, err
-	}
-	excluded := func(tpl string) bool {
-		for _, g := range cfg.ExcludeTemplates {
-			if m, _ := path.Match(g, tpl); m {
-				return true
-			}
-		}
-		return false
+		return nil, wait, err
 	}
 	// 型ごとの判定 (key は <kind>:<id>|<型>)
 	byKey := map[string]probeHit{}
-	wait := 0
+	own := ownDates(w) // 蓄積待ちの残りは窓の日だけで数える
 	for _, d := range dates {
+		if ps.parts && own[d] {
+			wait.window = max(wait.window, ps.windowWaiting(d, cfg.UserBands, cfg.UserWindow))
+		}
 		if n := ps.waiting(d, cfg.UserBands); n > 0 {
-			wait = max(wait, n)
+			if own[d] {
+				wait.day = max(wait.day, n)
+			}
 			continue
 		}
 		for key, v := range ids[d] {
 			_, tpl, found := strings.Cut(key, "|")
-			if !found || excluded(tpl) {
+			if !found || excludedTemplate(cfg.ExcludeTemplates, tpl) {
 				continue
 			}
 			sameTpl := func(k string) bool { _, t, _ := strings.Cut(k, "|"); return t == tpl }
@@ -621,6 +688,17 @@ func (c UserIDEnumeration) EvaluateWithNotes(ctx context.Context, q store.Query,
 	if err != nil {
 		return nil, nil, err
 	}
+	hourly := c.All.UserIDEnumeration.Hourly.Enabled()
+	notes := notesFor(c.Name(), wait.day)
+	var hourObs []Observation
+	if hourly {
+		var seen hourlySeverities
+		if hourObs, seen, notes, err = c.evaluateHours(ctx, q, w); err != nil {
+			return nil, nil, err
+		}
+		hits = seen.without(hits)
+		notes = append(notes, c.hourlyWaitNotes(wait)...)
+	}
 	out := map[string]Observation{}
 	for user, hs := range hits {
 		top := hs[0]
@@ -645,6 +723,9 @@ func (c UserIDEnumeration) EvaluateWithNotes(ctx context.Context, q store.Query,
 			if h.hasRedirects {
 				t["denied_redirects"] = h.redirects
 			}
+			if hourly {
+				t["approx"] = true // 部品の和 (本当の異なりより大きくなりうる。ADR 0164 の 2 節)
+			}
 			if h.window != nil {
 				t["window"] = h.window
 			}
@@ -666,14 +747,22 @@ func (c UserIDEnumeration) EvaluateWithNotes(ctx context.Context, q store.Query,
 		if len(hs) > 1 {
 			summary += fmt.Sprintf("。ほかに %d の型", len(hs)-1)
 		}
+		if hourly {
+			summary += "。数は時の部品の和で、別の部品での開き直しを重ねて数える"
+		}
 		var fp []string
 		for _, h := range hs {
 			fp = append(fp, h.template+":"+strings.Join(h.reasons, "+"))
 		}
 		sort.Strings(fp)
 		out[user] = Observation{Check: c.Name(), Key: user, Severity: sev, Summary: summary, Fingerprint: fingerprint(sev, nil, strings.Join(fp, ",")), Data: data}
+		if hourly {
+			o := out[user]
+			o.grow = replaceSameDay("day")
+			out[user] = o
+		}
 	}
-	return sortedObs(out), notesFor(c.Name(), wait), nil
+	return append(hourObs, sortedObs(out)...), notes, nil
 }
 
 func (c UserPathBreadth) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {

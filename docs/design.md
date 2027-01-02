@@ -667,6 +667,17 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 | `user_ids_dist` | `<型>\|users`・`\|max`・`\|p50`・`\|p99` | その日のその型の利用者の数と分布 | `user_ids` を残した型だけ。p50・p99 はその日の U2 が行の上限に当たっていないときだけ |
 | `user_probe_days` | `user_summary`・`user_ids` | 1 (その日の U1・U2 を流した印) | 流した日すべて (値の残らなかった日も。平常帯の蓄積待ちを数える) |
 
+**毎時の U2** (`user_id_enumeration.hourly`。ADR 0164): 書いたソースでは、日次の U2 の代わりに、日の列を部品の始まりに替え、要求の数と最初・最後の時刻を足した同じ文 (`user_id_hours`) を時の部品として読む。両方は流さない。
+記録の種類は `http_user_ids` で、上の `user_ids` などの日の値 (部品の和) も From をこの種類にして書く (判定は From で見分け、作り方の違う値を混ぜない)。足す値:
+
+| metric | key | 値 |
+|---|---|---|
+| `user_ids_part` | `<kind>:<id>\|<HH:MM>\|<分>\|<n・ok・dn・rd・rq・first・last>\|<型>` | 部品の異なる ID の数・成功・拒否・3xx の拒否・要求の数・最初と最後の時刻 (UNIX 秒)。どれかの 60 分の窓の上限が `hourly` の線に届く (利用者, 型) だけを、部品ごとに `store_top` まで |
+| `user_ids_part_read` | `<HH:MM>\|<分>` | 読んだ部品の印 (1 は行の上限で切れた) |
+| `user_ids_part_cut` | `<HH:MM>\|<分>` | `store_top` を超えて残さなかった最大の異なる ID の数 |
+| `user_probe_days` | `user_ids_hourly`・`user_ids_hourly_full` | 読んだ時間の数・24 時間を全部読み、行のあった日の印 (平常帯に使う日) |
+| `signup_ids_days` | (空) | 登録の ID を残した日の印 (2 は上限で切れた。`new_user_within` を書いたときだけ) |
+
 - 決定 (ADR 0087 の 2 節の約束): 異なりの数 (`user_templates`・`user_ids` と内訳) は「その日の正確な異なり」。土台が request_lines を時の単位で読むようにした後も、U2 と U1 の異なりの列は日の単位で流す
 - 決定: 分布の行は `user_ids` を残した型の分だけ (型の数で行を増やさない)。アプリの平常帯 (いちばん多い利用者の値) はその型の `max` で作れる。残さなかった型の最多は `store_min` 未満で、判定の閾値より十分小さい
 - 決定: 型に `|` を含む区間は `:x` に伏せる (key の区切り。2-6)
@@ -2050,7 +2061,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | probe_paths | daily | http_access | 機密パス探索の 403/404 が平常帯超え | low |
 | endpoint_abuse | daily | http_access (+ ログの総行数 `lines_total`) | 設定した画面 (会員登録・メッセージ送信など) への時間幅 (既定 10 分) ごとの異なり IP 数・件数がふだん (過去の幅の p99) 超え、「A の画面のあと B の画面」の連鎖がふだん超え。決定: ADR 0030 | medium / low |
 | user_denied | daily | http_user (`checks.user_denied.sources`) | ログインした利用者 1 人への拒否 (既定 401・403) の件数が、本人の平常帯 (14 日中央値 × 3) とアプリの平常帯 (日ごとの最多の利用者の中央値 × 2) の両方を超え (または 7 日の窓で超え)。決定: ADR 0071・0087 | medium |
-| user_id_enumeration | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が ID を含む型で開いた異なる ID の数が、本人とアプリの平常帯を超え (または窓で超え)。拒否に混ざる成功は high。決定: ADR 0071・0087 | high / medium |
+| user_id_enumeration | daily (`hourly` を書けば毎時のプロファイルにも入れる) | http_user (`hourly` を書けば http_user_ids) (+ `path_ids`) | ログインした利用者 1 人が ID を含む型で開いた異なる ID の数が、本人とアプリの平常帯を超え (または窓で超え)。拒否に混ざる成功は high。`hourly` を書けば 60 分の窓でも判定する。決定: ADR 0071・0087・0164 | high / medium |
 | user_path_breadth | daily | http_user (+ `path_ids`) | ログインした利用者 1 人が触った型の異なりの数が、本人とアプリの平常帯を超え。決定: ADR 0071 | low |
 | rate_limited_ip | daily | http_access (+ `user_sources` を書けば http_user) | アプリの回数の制限 (既定 429) が 1 日に `min_count` (既定 20) 以上返った IP。同じ IP からログインできた利用者の数 (`ip_users`) を添える。平常帯は持たない。決定: ADR 0094 の 2 節 | low |
 | signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。同じ /24・/48 の束の集中 (`prefix_min_count`。2 つ以上の送り元) は medium、同じ日に方法の偏り・罠の当たりが重なれば high。方法 (`via`) ごとの時の数の平常帯超えは medium。`signup_waf` を書けば、平常で珍しい JA4 の作成の POST の集中も medium (束に重なれば束を high)。hourly と daily の両方に入る。決定: ADR 0098 の 3 節・0106 の 4 節 | high |
@@ -2118,6 +2129,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | チェック | Mode | Key | Fingerprint | 判定 |
 |---|---|---|---|---|
 | user_denied / user_id_enumeration / user_path_breadth | event | `<kind>:<id>` | 重大度 + 理由 (user_id_enumeration は型ごとの理由) | 材料は 2-7 の日の値。1 日の値が下限以上で、本人の平常帯 (`baseline_days` 日の中央値 × `factor`) とアプリの平常帯 (記録のある日の、その日いちばん多かった利用者の値の中央値 × `app_factor`) を超える。user_denied と user_id_enumeration は窓 (`window` 日の和) でも判定する |
+| user_id_enumeration (`hourly`) | event | `hourly\|<ソース>\|<kind>:<id>\|<日>\|<型>` | 重大度 + 理由 | 60 分の窓に掛かる部品の、異なる ID の数の下限 (最大) と上限 (和) を `hourly.min_distinct` と比べる (ADR 0164)。日をまたぐ窓は始まりの部品の日。同じ日は 1 つにまとめ重いほう。毎時の重大度が日の判定の重大度以上なら、日の判定からその型を外す |
 | signup_burst | event | `<ip>\|<日>`、`prefix\|<束>\|<日>`、`via=<方法>\|<日>`、`ja4=<JA4>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-10 の日の値。窓に重なる日ごとに、`signup_window_max` が `min_count` 以上の IP。複数のソースは足さずに大きい方。`source_ips` は対象外。`shared_sources` の IP は下限を `shared_min_count` にし、data に `shared`・`shared_note` |
 | endpoint_denied_spike | event | `<ソース>:<束>\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | 材料は 2-18 の日の値。日をまたぐ一続きは最初の窓の日の Key。超えた印は日の値から日の順に作り直す (finding・片付けに依らない。`retention.metrics` は 2 × `baseline_days` + 2 日以上を config check が確かめる)。件数だけの medium は同じ Key のまま high に上がる |
 | endpoint_error_spike | event | `<ソース>:<束>\|<日>`、まとめは `<ソース>:*\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | endpoint_denied_spike と同じ部品 (`internal/checks/endpoint_spike.go`)。まとめた窓に入った束の、その窓に続く (始まりの差が 60 分以内の) 窓と、同じ日の日の判定も、まとめに入れる |

@@ -1,0 +1,97 @@
+parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| parse @message /(?<rl_ku> -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?<rl_user_kind>[a-z_]{1,32}) id=(?<rl_user_id>[A-Za-z0-9_-]{1,64})(?: by=(?<rl_by_kind>[a-z_]{1,32}):(?<rl_by_id>[A-Za-z0-9_-]{1,64}))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by_kind /^(?<rl_v_by_kind>[a-z_]{1,32})$/
+| parse rl_by_id /^(?<rl_v_by_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, "")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_by_kind, ""), " ", coalesce(rl_v_by_id, "")) as rl_bp
+| parse rl_bp /^(?<rl_v_by>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<pi_b>[^?#]*?)(?:\.(?:json))?(?:[?#][\s\S]*)?$/
+| parse pi_b /^(?:(?<pi_t0>\/users(?<pi_t0_0>\/[^\/]+)\/orders)|(?<pi_r>\/[^?#]*))$/
+| parse pi_r /^(?<pi_s0>\/[^\/]*)?(?<pi_s1>\/[^\/]*)?(?<pi_s2>\/[^\/]*)?(?<pi_s3>\/[^\/]*)?(?<pi_s4>\/[^\/]*)?(?<pi_s5>\/[^\/]*)?(?<pi_s6>\/[^\/]*)?(?<pi_s7>\/[^\/]*)?(?<pi_more>\/[^?#]*)?$/
+| parse pi_s0 /^(?:(?<pi_d0>\/(?:[0-9]{1,20}))|(?<pi_l0>\/[^\/]*))$/
+| parse pi_s1 /^(?:(?<pi_d1>\/(?:[0-9]{1,20}))|(?<pi_l1>\/[^\/]*))$/
+| parse pi_s2 /^(?:(?<pi_d2>\/(?:[0-9]{1,20}))|(?<pi_l2>\/[^\/]*))$/
+| parse pi_s3 /^(?:(?<pi_d3>\/(?:[0-9]{1,20}))|(?<pi_l3>\/[^\/]*))$/
+| parse pi_s4 /^(?:(?<pi_d4>\/(?:[0-9]{1,20}))|(?<pi_l4>\/[^\/]*))$/
+| parse pi_s5 /^(?:(?<pi_d5>\/(?:[0-9]{1,20}))|(?<pi_l5>\/[^\/]*))$/
+| parse pi_s6 /^(?:(?<pi_d6>\/(?:[0-9]{1,20}))|(?<pi_l6>\/[^\/]*))$/
+| parse pi_s7 /^(?:(?<pi_d7>\/(?:[0-9]{1,20}))|(?<pi_l7>\/[^\/]*))$/
+| fields coalesce(pi_l0, if(ispresent(pi_d0), "/?id", "")) as pi_g0, coalesce(pi_l1, if(ispresent(pi_d1), "/?id", "")) as pi_g1, coalesce(pi_l2, if(ispresent(pi_d2), "/?id", "")) as pi_g2, coalesce(pi_l3, if(ispresent(pi_d3), "/?id", "")) as pi_g3, coalesce(pi_l4, if(ispresent(pi_d4), "/?id", "")) as pi_g4, coalesce(pi_l5, if(ispresent(pi_d5), "/?id", "")) as pi_g5, coalesce(pi_l6, if(ispresent(pi_d6), "/?id", "")) as pi_g6, coalesce(pi_l7, if(ispresent(pi_d7), "/?id", "")) as pi_g7
+| fields concat(if(ispresent(pi_t0), "/users/?id/orders", ""), pi_g0, pi_g1, pi_g2, pi_g3, pi_g4, pi_g5, pi_g6, pi_g7, if(ispresent(pi_more), "/?more", "")) as pi_tpl0, concat(coalesce(pi_t0_0, ""), coalesce(pi_d0, ""), coalesce(pi_d1, ""), coalesce(pi_d2, ""), coalesce(pi_d3, ""), coalesce(pi_d4, ""), coalesce(pi_d5, ""), coalesce(pi_d6, ""), coalesce(pi_d7, "")) as pi_id0
+| parse pi_tpl0 /^(?<pi_tpl>\/[\s\S]*)$/
+| parse pi_id0 /^(?<pi_id>\/[\s\S]*)$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(pi_tpl) as tpl, earliest(pi_id) as tid, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by by rl_request_id
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by /^(?<by_kind>[a-z_]{1,32}) (?<by_id>[A-Za-z0-9_-]{1,64})$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter ispresent(user_id)
+| filter ispresent(user_kind)
+| filter not ispresent(by_id)
+| filter ispresent(tid)
+| fields concat(coalesce(method, ""), " ", coalesce(status, "")) as u_ms
+| parse u_ms /^[^ ]* (?<u_ok>200)$/
+| parse u_ms /^(?<u_dm>[^ ]* (?:401|403|404))$/
+| parse u_dm / (?<u_dn>[0-9]{3})$/
+| parse u_ms /^(?:(?<u_m0>GET)|(?<u_m1>HEAD)|(?<u_m2>POST)|(?<u_m3>PUT)|(?<u_m4>PATCH)|(?<u_m5>DELETE)) /
+| stats count(*) as u_n, max(u_ok) as u_iok, max(u_dn) as u_idn, count(u_m0) as u_c0, count(u_m1) as u_c1, count(u_m2) as u_c2, count(u_m3) as u_c3, count(u_m4) as u_c4, count(u_m5) as u_c5 by day, user_kind, user_id, tpl, tid
+| stats count(*) as user_ids, count(u_iok) as user_ids_ok, count(u_idn) as user_ids_denied, sum(u_n) as u_rq, sum(u_c0) as u_s0, sum(u_c1) as u_s1, sum(u_c2) as u_s2, sum(u_c3) as u_s3, sum(u_c4) as u_s4, sum(u_c5) as u_s5 by day, user_kind, user_id, tpl
+| sort user_ids desc
+| limit 10000
+
+parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
+| parse @message /(?<rl_k0>Started (?<rl_method>[A-Z]+) "(?<rl_path>[^"?]*)[^"]*" for (?<rl_ip>\S+) at )/
+| parse @message /(?<rl_k1>Completed (?<rl_status>\d{3}) )/
+| parse @message /(?<rl_k2>ActionController::RoutingError)/
+| parse @message /(?<rl_ku> -- : \[[A-Za-z0-9_@-]{1,255}\] actor kind=(?<rl_user_kind>[a-z_]{1,32}) id=(?<rl_user_id>[A-Za-z0-9_-]{1,64})(?: by=(?<rl_by_kind>[a-z_]{1,32}):(?<rl_by_id>[A-Za-z0-9_-]{1,64}))?)$/
+| parse rl_user_kind /^(?<rl_v_user_kind>[a-z_]{1,32})$/
+| parse rl_user_id /^(?<rl_v_user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by_kind /^(?<rl_v_by_kind>[a-z_]{1,32})$/
+| parse rl_by_id /^(?<rl_v_by_id>[A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_user_kind, ""), " ", coalesce(rl_v_user_id, "")) as rl_up
+| parse rl_up /^(?<rl_v_user>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields concat(coalesce(rl_v_by_kind, ""), " ", coalesce(rl_v_by_id, "")) as rl_bp
+| parse rl_bp /^(?<rl_v_by>[a-z_]{1,32} [A-Za-z0-9_-]{1,64})$/
+| fields bin(1d) as rl_bin
+| parse rl_path /^(?<pi_b>[^?#]*?)(?:\.(?:json))?(?:[?#][\s\S]*)?$/
+| parse pi_b /^(?:(?<pi_t0>\/users(?<pi_t0_0>\/[^\/]+)\/orders)|(?<pi_r>\/[^?#]*))$/
+| parse pi_r /^(?<pi_s0>\/[^\/]*)?(?<pi_s1>\/[^\/]*)?(?<pi_s2>\/[^\/]*)?(?<pi_s3>\/[^\/]*)?(?<pi_s4>\/[^\/]*)?(?<pi_s5>\/[^\/]*)?(?<pi_s6>\/[^\/]*)?(?<pi_s7>\/[^\/]*)?(?<pi_more>\/[^?#]*)?$/
+| parse pi_s0 /^(?:(?<pi_d0>\/(?:[0-9]{1,20}))|(?<pi_l0>\/[^\/]*))$/
+| parse pi_s1 /^(?:(?<pi_d1>\/(?:[0-9]{1,20}))|(?<pi_l1>\/[^\/]*))$/
+| parse pi_s2 /^(?:(?<pi_d2>\/(?:[0-9]{1,20}))|(?<pi_l2>\/[^\/]*))$/
+| parse pi_s3 /^(?:(?<pi_d3>\/(?:[0-9]{1,20}))|(?<pi_l3>\/[^\/]*))$/
+| parse pi_s4 /^(?:(?<pi_d4>\/(?:[0-9]{1,20}))|(?<pi_l4>\/[^\/]*))$/
+| parse pi_s5 /^(?:(?<pi_d5>\/(?:[0-9]{1,20}))|(?<pi_l5>\/[^\/]*))$/
+| parse pi_s6 /^(?:(?<pi_d6>\/(?:[0-9]{1,20}))|(?<pi_l6>\/[^\/]*))$/
+| parse pi_s7 /^(?:(?<pi_d7>\/(?:[0-9]{1,20}))|(?<pi_l7>\/[^\/]*))$/
+| fields coalesce(pi_l0, if(ispresent(pi_d0), "/?id", "")) as pi_g0, coalesce(pi_l1, if(ispresent(pi_d1), "/?id", "")) as pi_g1, coalesce(pi_l2, if(ispresent(pi_d2), "/?id", "")) as pi_g2, coalesce(pi_l3, if(ispresent(pi_d3), "/?id", "")) as pi_g3, coalesce(pi_l4, if(ispresent(pi_d4), "/?id", "")) as pi_g4, coalesce(pi_l5, if(ispresent(pi_d5), "/?id", "")) as pi_g5, coalesce(pi_l6, if(ispresent(pi_d6), "/?id", "")) as pi_g6, coalesce(pi_l7, if(ispresent(pi_d7), "/?id", "")) as pi_g7
+| fields concat(if(ispresent(pi_t0), "/users/?id/orders", ""), pi_g0, pi_g1, pi_g2, pi_g3, pi_g4, pi_g5, pi_g6, pi_g7, if(ispresent(pi_more), "/?more", "")) as pi_tpl0, concat(coalesce(pi_t0_0, ""), coalesce(pi_d0, ""), coalesce(pi_d1, ""), coalesce(pi_d2, ""), coalesce(pi_d3, ""), coalesce(pi_d4, ""), coalesce(pi_d5, ""), coalesce(pi_d6, ""), coalesce(pi_d7, "")) as pi_id0
+| parse pi_tpl0 /^(?<pi_tpl>\/[\s\S]*)$/
+| parse pi_id0 /^(?<pi_id>\/[\s\S]*)$/
+| filter ispresent(rl_request_id)
+| stats count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k2) as rl_n2, earliest(pi_tpl) as tpl, earliest(pi_id) as tid, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by by rl_request_id
+| parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64})$/
+| parse rl_by /^(?<by_kind>[a-z_]{1,32}) (?<by_id>[A-Za-z0-9_-]{1,64})$/
+| fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
+| filter ispresent(user_id)
+| filter ispresent(user_kind)
+| filter not ispresent(by_id)
+| filter ispresent(tid)
+| fields concat(coalesce(method, ""), " ", coalesce(status, "")) as u_ms
+| parse u_ms /^[^ ]* (?<u_ok>200)$/
+| parse u_ms /^(?<u_dm>[^ ]* (?:401|403|404)|(?:GET|HEAD) (?:302))$/
+| parse u_dm / (?<u_dn>[0-9]{3})$/
+| parse u_ms /^(?<u_rm>(?:GET|HEAD) (?:302))$/
+| parse u_rm / (?<u_rd>[0-9]{3})$/
+| parse u_ms /^(?:(?<u_m0>GET)|(?<u_m1>HEAD)|(?<u_m2>POST)|(?<u_m3>PUT)|(?<u_m4>PATCH)|(?<u_m5>DELETE)) /
+| stats count(*) as u_n, max(u_ok) as u_iok, max(u_dn) as u_idn, max(u_rd) as u_ird, count(u_m0) as u_c0, count(u_m1) as u_c1, count(u_m2) as u_c2, count(u_m3) as u_c3, count(u_m4) as u_c4, count(u_m5) as u_c5 by day, user_kind, user_id, tpl, tid
+| stats count(*) as user_ids, count(u_iok) as user_ids_ok, count(u_idn) as user_ids_denied, count(u_ird) as user_denied_redirects, sum(u_n) as u_rq, sum(u_c0) as u_s0, sum(u_c1) as u_s1, sum(u_c2) as u_s2, sum(u_c3) as u_s3, sum(u_c4) as u_s4, sum(u_c5) as u_s5 by day, user_kind, user_id, tpl
+| sort user_ids desc
+| limit 10000

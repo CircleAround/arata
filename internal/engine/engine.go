@@ -2007,6 +2007,7 @@ func contains(l []string, s string) bool {
 //   - client_mismatch の wafv2 のソース: waf_client (client_mix。ADR 0100)
 //   - signup_waf の wafv2 のソース: waf_signup (signup_waf。ADR 0106 の 3 節)
 //   - dest_fanout の request_lines のソース: http_dest (D。ADR 0117)
+//   - user_id_enumeration.hourly の、path_ids のあるソース: http_user_ids (時の部品の U2。ADR 0164)
 func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Kind != config.KindCloudWatchLogs {
 		return nil
@@ -2032,6 +2033,9 @@ func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	}
 	if cfg.Checks.DestFanout.Covers(src.ID) {
 		out = append(out, record.KindHTTPDest)
+	}
+	if cfg.Checks.CountsUserIDHours(src) {
+		out = append(out, record.KindHTTPUserIDs)
 	}
 	return out
 }

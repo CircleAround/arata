@@ -214,6 +214,9 @@ func (c *Collector) Yields() []record.Kind {
 	if c.destSelected() {
 		out = append(out, record.KindHTTPDest)
 	}
+	if c.userIDHoursSelected() {
+		out = append(out, record.KindHTTPUserIDs)
+	}
 	return out
 }
 
@@ -295,6 +298,10 @@ func (c *Collector) Queries() map[string]string {
 		if q, err := DestQuery(c.prof, c.src.Request); err == nil {
 			out[q.Name] = q.Query
 		}
+	}
+	if c.userIDHoursCovered() {
+		q := UserIDHoursQuery(c.prof, c.checks)
+		out[q.Name] = q.Query
 	}
 	for _, q := range c.queries() {
 		out[q.Name] = q.Query
@@ -455,6 +462,9 @@ func (c *Collector) QueryCount() int {
 	if c.destCovered() {
 		n++ // D (送り元ごとの宛先の数。同じく時の単位で続きから読む。ADR 0117 の 4 節)
 	}
+	if c.userIDHoursCovered() {
+		n++ // 時の部品の U2 (日次の U2 の代わり。ADR 0164 の 1 節)
+	}
 	return n
 }
 
@@ -525,6 +535,12 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 	// D (ADR 0117) も時の単位で続きから読む (dest.go)
 	if c.destSelected() {
 		if err := c.collectDest(ctx, w, sink); err != nil {
+			return err
+		}
+	}
+	// 時の部品の U2 (ADR 0164) も時の単位で続きから読む (useridhours.go)
+	if c.userIDHoursSelected() {
+		if err := c.collectUserIDHours(ctx, w, sink); err != nil {
 			return err
 		}
 	}
