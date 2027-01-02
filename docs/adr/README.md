@@ -68,7 +68,7 @@
 | [0042](0042-offline-config-check-and-triage-workflow.md) | 設定と allowlist の形はオフラインの `config check` で PR の時点に確かめ、finding の片付けは Actions の手動実行で行う | 採用 |
 | [0043](0043-vulnerability-fix-exempt-from-cooldown.md) | 脆弱性の修正版は、条件を満たせば 7 日の待機の対象外にする | 採用 |
 | [0044](0044-aratam-secrets-via-environment.md) | aratam は秘密を環境変数で受け取り、置き場所と取り出し方は実行環境に任せる | 採用 |
-| [0045](0045-init-requires-audit-account.md) | `config init` は監査する側のアカウントを必ず選ばせ、選んだ結果を設定と既知リストに残す | 採用 |
+| [0045](0045-init-requires-audit-account.md) | `config init` は監査する側のアカウントを必ず選ばせ、選んだ結果を設定と既知リストに残す | 採用 (「無くても止めない」は → 0188) |
 | [0046](0046-alb-access-logs.md) | ALB のアクセスログは CloudWatch Logs への配信 (plain) を既存の `alb_access` で読み、S3 を直接読む案は次の段にする (Athena・S3 Select との比較) | 提案 |
 | [0047](0047-known-assume-destinations.md) | 外向きの引き受けは、行き先として既知のアカウントへの MFA ありのものだけ報告しない (`assume_destinations`) | 採用 |
 | [0048](0048-posture-alb-waf.md) | posture は、インターネット向けの ALB に WAFv2 の WebACL が付いていないことを報告する (読み取りの権限を 2 つ足す) | 採用 |
@@ -84,7 +84,7 @@
 | [0058](0058-threat-coverage-table.md) | 公開された攻撃の事例ごとに、arata で見える段階と見えない段階を、出典の URL 付きの対応表として持つ | 採用 |
 | [0059](0059-repo-init.md) | 監査を回すリポジトリの一式を `arata repo init` で書き出し、見本はその出力から作る (GitHub の設定は Terraform。秘密の箱は、既にある秘密を取り込んでから作る) | 採用 (秘密の箱と送り方の判別は 0060 で、fork の禁止の宣言は 0111 で置き換え) |
 | [0060](0060-repo-check-no-secret-boxes.md) | 秘密の箱をやめ、一式の送り方は bot だけにして、足りない秘密は `arata repo check` が登録のコマンドと一緒に出す | 採用 |
-| [0061](0061-slack-bot-only-webhook-deprecated.md) | Slack への送り方を bot にそろえ、aratam の Webhook の方式は非推奨にする (当面は動くまま残す) | 採用 |
+| [0061](0061-slack-bot-only-webhook-deprecated.md) | Slack への送り方を bot にそろえ、aratam の Webhook の方式は非推奨にする (当面は動くまま残す) | 採用 (「動くまま残す」は → 0188) |
 | [0062](0062-readonly-role-allowed-log-groups.md) | 読み取り専用ロールに、読ませるロググループの名前を受けるパラメータを足し、ログの中身を読む Allow をそのロググループだけに絞る | 採用 |
 | [0063](0063-cloudtrail-s3-source.md) | CloudTrail を trail の S3 への配信から読むソースの種類 (`cloudtrail-s3`) を足す | 採用 |
 | [0064](0064-incremental-collect-and-store-evaluation.md) | 集めることと判定することを分ける (ソースごとの位置から続きだけを集め、日単位の判定はストアから組み立てる) | 採用 |
@@ -115,7 +115,7 @@
 | [0090](0090-baseline-collected-days.md) | 平常帯の中央値は、そのソースを収集した日 (CloudTrail は収集し終えた日、アクセスログは `lines_total` のある日。どちらも値のある日を足す) だけで取る。収集していない日は数えず、収集した日で値の無い日は 0。導入直後の扱いは各チェックのまま | 採用 |
 | [0091](0091-ecs-exec-usual-shape.md) | ECS Exec (`ecs_exec`) は、その主体の「いつもの形」(クラスター × コンテナ・1 日の回数・MFA・送信元の種類) に収まり、同じ日にほかの普通でない指摘が無いときだけ low に下げる (AWS の IP の範囲は一覧を加工して同梱する) | 提案 |
 | [0092](0092-signin-session.md) | `aws login` の出し直し (`CreateOAuth2Token`) を残し、同じログインのセッションの出し直しが、そのセッションでも主体の平常帯でも知らない /24 から来たら high (`signin_session`)。セッションの数・失敗は low。サインインの長さの変更は iam_changes で medium (デプロイの主体でも下げない) | 採用 |
-| [0093](0093-slack-thread-details.md) | aratam は 1 通目に一番伝えたいこと (まず対応・取れていないもの・件数) と確認推奨の概要を、1 通目のスレッドへの返信 (3 通まで) に詳細を送る (`slack.details: thread`。bot の方式だけ。書かなければ今の 1 通)。`ts` は同じ run の中だけで使い、run をまたぐ状態は持たない | 採用 |
+| [0093](0093-slack-thread-details.md) | aratam は 1 通目に一番伝えたいこと (まず対応・取れていないもの・件数) と確認推奨の概要を、1 通目のスレッドへの返信 (3 通まで) に詳細を送る (`slack.details: thread`。bot の方式だけ。書かなければ今の 1 通)。`ts` は同じ run の中だけで使い、run をまたぐ状態は持たない | 採用 (「書かなければ inline」は → 0188) |
 | [0094](0094-shared-sources-rate-limited.md) | 人の多い送信元 (学校・会場の NAT) を allowlist の `shared_sources` に置き、丸ごと外さず別のしきい値で見る。429 の集まった IP を、同じ IP からログインできた利用者の数を添えて low で報告する (`rate_limited_ip`)。IP の素性はクラウドの事業者 → 国・AS の順に同梱のデータで引き、逆引きは既定で引かない | 採用 |
 | [0095](0095-cloud-provider-ranges.md) | クラウドの事業者の IP の範囲 (AWS・Google Cloud・Azure・OCI) は、利用者が公開の一覧を取り、`arata ipranges build` でまとめたファイルを監査のリポジトリに置いて `ip_ranges` で読ませる (arata には同梱しない。実行中に取らない)。`rate_limited_ip`・`login_bruteforce` の data に事業者とリージョンを添える。重大度は変えない。取り直しは監査のリポジトリのワークフローが月に 1 度、枝と Issue で知らせる (PR は人が作る) | 採用 |
 | [0096](0096-hourly-match-rate-per-day.md) | 時の単位で読むソースの解釈率は日ごとに判定し、新しい日だけが崩れたときは前の日の値でチェックを評価する | 採用 |
@@ -204,3 +204,4 @@
 | [0185](0185-refresh-finding-numbers.md) | 後の窓のほうが重い時、指摘の数を新しくする (`endpoint_denied_spike`・`user_multi_source`・`signup_burst`・`long_activity` など)。無くなった印は `earlier_values` に残す。片付けた指摘の数も直す。知らせは増えない | 採用 |
 | [0186](0186-benign-writes.md) | 正規の一括の作業と言える critical を high に下げる (`user_multi_source.benign_writes`)。印が N だけ・重なりが会社の数だけで、通った書き込みが設定に書いた口だけのとき。1 つでも外れるか分からなければ critical のまま | 採用 |
 | [0187](0187-partial-hours.md) | 途中まで読んだ時の数に印 (`partial`) を付け、読み終えるまで新しくする (`write_repeat`・`user_watch`・`signup_burst` の方法)。15 分の部品で読んだ時だけで、1 時間の部品では何も変わらない | 採用 |
+| [0188](0188-drop-old-config-forms.md) | 古い設定の書き方を受けない (Incoming Webhook・ソースの `region`・`slack.details`・`audit_account` の書き忘れ)。空の行でも誤りにし、消す行と書く行を出す。設定の形を変える時は、今ある監査に当て終えるまでを 1 つの仕事にする | 採用 |

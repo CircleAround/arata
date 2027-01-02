@@ -35,7 +35,10 @@ func blocksText(t *testing.T, report []byte, mod ...func(*Options)) string {
 		t.Fatal("not sent")
 	}
 	checkLimits(t, s.got[0].msg)
-	return allText(s.got[0].msg)
+	for _, r := range s.got[0].replies {
+		checkLimits(t, r)
+	}
+	return s.got[0].allText()
 }
 
 // blocks: 1 件ずつの項目は見出しの行の末尾に、まとめた項目は主体の行の下に主体と同じ順で出す。
@@ -124,7 +127,7 @@ func TestBlocksFindingIDSurvivesLongAndBacktickValues(t *testing.T) {
 	s := &fakeSender{}
 	run(t, inputDir(t, marshal(t, r), ""), s, withBlocks)
 	checkLimits(t, s.got[0].msg)
-	txt := allText(s.got[0].msg)
+	txt := s.got[0].allText()
 	for _, want := range []string{" `id: u-1`\n→ ", " `id: s-1`\n", " `id: e-1`\n→ ", "\nid: `g-1` `g-2`\n"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q", want)

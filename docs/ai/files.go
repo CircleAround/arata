@@ -18,7 +18,7 @@ var fileDocs = []fileDoc{
 	{name: "allowlist", file: "allowlist.yaml", what: "既知リスト", check: "arata config check", source: "./internal/allowlist -run TestAllowlistSchema",
 		intro: "- 人が承認したものだけを書く。承認の判断と `arata approve` の使い方は `arata help ai approve`。approve が書かない節 (assume_pairs・oidc_subjects など) は、人が直接書く\n"},
 	{name: "aratam-config", file: "aratam.yaml", what: "aratam の設定", check: "aratam config check", source: "./internal/notify -run TestConfigSchema",
-		intro: "- 雛形は `aratam config init`。トークンと Webhook の URL は秘密なので、値でなく環境変数の名前を書く\n"},
+		intro: "- 雛形は `aratam config init`。bot トークンは秘密なので、値でなく環境変数の名前を書く\n"},
 }
 
 func fileDocOf(name string) fileDoc {

@@ -216,20 +216,12 @@ func TestConfigInitAuditAccountStdout(t *testing.T) {
 }
 
 // TestConfigCheckAuditAccount は config check が audit_account と既知リストの食い違いを見ることを確かめる。
-// 決定 (ADR 0045): 選んでいない設定 (この項目より前の版) は warn (終了コード 0)。ID を書いたのに既知リストに無い・期限切れは ng。
+// 決定 (ADR 0045): ID を書いたのに既知リストに無い・期限切れは ng。
 func TestConfigCheckAuditAccount(t *testing.T) {
 	c := newCLI(t)
 	c.offline()
 	b, _ := os.ReadFile(c.cfg)
 	set := func(line string) { c.writeConfig(strings.Replace(string(b), "audit_account: none\n", line, 1)) }
-
-	set("")
-	if code := c.run("config", "check", "-c", c.cfg); code != 0 || strings.Contains(c.stderr.String(), "CONFIG_INVALID") {
-		t.Fatalf("an unset audit_account must only warn: exit %d\n%s%s", code, c.stdout, c.stderr)
-	}
-	if !strings.Contains(c.stdout.String(), "warn  ") || !strings.Contains(c.stdout.String(), "audit_account is not set") || !strings.Contains(c.stdout.String(), "audit_account: none") {
-		t.Fatalf("stdout:\n%s", c.stdout)
-	}
 
 	set("audit_account: \"" + auditAcct + "\"\n")
 	if code := c.run("config", "check", "-c", c.cfg); code != 2 || strings.Join(c.codes(), ",") != "CONFIG_INVALID" || !strings.Contains(c.stdout.String(), "is not in the allowlist") {
@@ -260,27 +252,6 @@ func TestConfigCheckAuditAccount(t *testing.T) {
 	if code := c.run("config", "check", "-c", c.cfg); code != 2 || !strings.Contains(c.stdout.String(), "audit_account") {
 		t.Fatalf("exit %d\n%s", code, c.stdout)
 	}
-}
-
-// TestAuditAccountUnsetStillRuns は、audit_account の無い設定 (この項目より前の版で作ったもの) で run / doctor が止まらないことを確かめる。
-func TestAuditAccountUnsetStillRuns(t *testing.T) {
-	c := newCLI(t)
-	b, _ := os.ReadFile(c.cfg)
-	c.writeConfig(strings.Replace(string(b), "audit_account: none\n", "", 1))
-	if code := c.run("doctor", "-c", c.cfg); code != 0 {
-		t.Fatalf("doctor exit %d\n%s%s", code, c.stdout, c.stderr)
-	}
-	if code := c.run("init", "-c", c.cfg, "--window", "1d"); code != 0 {
-		t.Fatalf("init exit %d: %s", code, c.stderr)
-	}
-	c.now = c.now.Add(time.Hour)
-	if code := c.run("run", "-c", c.cfg, "--profile", "hourly"); code != 0 {
-		t.Fatalf("run exit %d: %s", code, c.stderr)
-	}
-	if code := c.run("config", "init", "--diff", "-c", c.cfg); code != 0 || !strings.Contains(c.stdout.String(), "[missing_key] audit_account") {
-		t.Fatalf("diff exit %d: %s", code, c.stdout)
-	}
-	c.assertCodesInVocabulary()
 }
 
 // TestDoctorAuditAccount は doctor が、audit_account が監査対象のアカウントそのものでないこと (account: で自アカウントの全主体を

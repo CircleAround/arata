@@ -82,11 +82,11 @@ func TestZoneSpan(t *testing.T) {
 
 func TestConfigTimezone(t *testing.T) {
 	// 雛形は timezone を明示する (暗黙の既定を持たない。ADR 0014)
-	if !strings.Contains(webhookScaffold(), "\ntimezone: UTC") {
+	if !strings.Contains(botScaffold(t), "\ntimezone: UTC") {
 		t.Fatal("the scaffold must state timezone")
 	}
 	load := func(old, new string) (*Config, error) {
-		body := webhookScaffold()
+		body := botScaffold(t)
 		if !strings.Contains(body, old) {
 			t.Fatalf("scaffold lacks %q", old)
 		}
@@ -177,9 +177,7 @@ func TestBlocksUseConfiguredZone(t *testing.T) {
 // 取れなかった run の時刻は設定のゾーンにする。
 func TestPeriodDatesStayUTC(t *testing.T) {
 	for _, mod := range [][]func(*Options){{withTokyo(t)}, {withTokyo(t), withBlocks}} {
-		s := &fakeSender{}
-		run(t, inputDir(t, golden(t, "period.json"), string(golden(t, "period.md"))), s, mod...)
-		text := PlainText(s.got[0].msg)
+		text := PlainText(whole(t, inputDir(t, golden(t, "period.json"), string(golden(t, "period.md"))), mod...))
 		// text は arata の report.md (「(UTC、両端を含む)」と書いてある) を整形したもの
 		if !strings.Contains(text, "2026-10-01 〜 2026-10-31 (UTC") || strings.Contains(text, "(JST)") {
 			t.Errorf("period:\n%s", text)

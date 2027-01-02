@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:arata:schema:aratam-config-check:1",
+  "$id": "urn:arata:schema:aratam-config-check:2",
   "title": "aratam-config-check",
   "description": "aratam config check --format json の出力。設定の形の検査の結果と、設定から決まる値 (Slack への送り方など)。Slack にも LLM にも繋がずに出す",
   "type": "object",
@@ -11,7 +11,7 @@
     },
     "schema_version": {
       "type": "integer",
-      "const": 1
+      "const": 2
     },
     "ok": {
       "description": "ng の行が無い (終了コード 0)。warn だけなら true",
@@ -108,36 +108,13 @@
     "configCheckSlack": {
       "type": "object",
       "properties": {
-        "method": {
-          "description": "Slack への送り方。webhook = Incoming Webhook (slack.webhook_env)、bot = bot トークン (slack.bot_token_env と slack.channel)。閉じた語彙 (知らない値を見たら止める)",
-          "type": "string",
-          "enum": [
-            "bot",
-            "webhook"
-          ]
-        },
         "format": {
           "description": "slack.format (blocks / text)。開いた語彙",
           "type": "string"
-        },
-        "details": {
-          "description": "slack.details (設定に無ければ inline)。inline = 1 通にまとめる、thread = 1 通目のスレッドへの返信に詳細を送る (ADR 0093)。閉じた語彙",
-          "type": "string",
-          "enum": [
-            "inline",
-            "thread"
-          ]
-        },
-        "urgent_webhook": {
-          "description": "緊急用の Webhook を別に持つ (slack.urgent_webhook_env が空でない)。false なら、緊急の通知は通常用の送り先に送る。bot トークンの方式では常に false。環境変数の名前は出さない",
-          "type": "boolean"
         }
       },
       "required": [
-        "method",
-        "format",
-        "details",
-        "urgent_webhook"
+        "format"
       ]
     }
   }

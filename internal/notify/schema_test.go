@@ -21,7 +21,6 @@ var schemaOptions = jsonschema.Options{YAML: true, Values: map[string]any{
 	"onQuiet":   []string{"short", "silent"},
 	"provider":  []string{ProviderBedrock, ProviderClaudeCLI, ProviderNone},
 	"format":    []string{FormatBlocks, FormatText},
-	"details":   []string{DetailsInline, DetailsThread},
 	"timezone":  zoneName.String(),
 	"envName":   envName.String(),
 	"channelID": slackChannelID.String(),
@@ -52,29 +51,29 @@ func loadBody(t testing.TB, body []byte) (*Config, error) {
 func TestConfigSchema(t *testing.T) {
 	schematest.Golden(t, schematest.Spec{Name: "aratam-config", Version: 1, Type: Config{}, Input: &schemaOptions,
 		Description: "aratam の設定ファイル (aratam.yaml) の書き方。エディタの補完と、書き間違いの早い発見に使う。" +
-			"ここに合っても、項目どうしの規則 (provider ごとに要る項目、Slack への送り方は 1 つだけ、など) は aratam config check だけが確かめる。" +
+			"ここに合っても、項目どうしの規則 (provider ごとに要る項目、など) は aratam config check だけが確かめる。" +
 			"default は書かないときに効く値、x-arata-unset は default で表せない、書かないときの動き、x-arata-template は aratam config init が書く勧める値 (既定ではない)",
 	}, *update)
 }
 
-func TestConfigSchemaDescribesEveryField(t *testing.T) { schemaInput.Described(t, 22) }
+func TestConfigSchemaDescribesEveryField(t *testing.T) { schemaInput.Described(t, 19) }
 
 func TestConfigSchemaAcceptsTheCorpus(t *testing.T) {
-	schemaInput.Corpus(t, "testdata/schema/bot.yaml", "testdata/schema/webhook.yaml", "../../examples/audit-repo/aws/prod/aratam.yaml", "../../examples/audit-repo/aws/staging/aratam.yaml")
+	schemaInput.Corpus(t, "testdata/schema/bot.yaml", "testdata/schema/minimal.yaml", "../../examples/audit-repo/aws/prod/aratam.yaml", "../../examples/audit-repo/aws/staging/aratam.yaml")
 }
 
 // 1 つの値だけを変えた設定でも、LoadConfig が通すならスキーマに合う。
 func TestConfigSchemaIsNotStricterThanLoad(t *testing.T) {
 	tried, accepted := schemaInput.Mutate(t, func(t *testing.T) [][2]*yaml.Node {
 		var out [][2]*yaml.Node
-		for _, p := range []string{"bot", "webhook"} {
+		for _, p := range []string{"bot", "minimal"} {
 			n := schematest.ReadNode(t, "testdata/schema/"+p+".yaml")
 			out = append(out, [2]*yaml.Node{n, n})
 		}
 		// provider: none では、llm のほかの項目を見ない
 		n := schematest.ParseNode(t, []byte(strings.Replace(string(schematest.Marshal(t, out[0][0])), "provider: bedrock", "provider: none", 1)))
 		return append(out, [2]*yaml.Node{n, n})
-	}, "+1d", ".5h", "1h1h", "UTC", "Etc/GMT+9", "critical", "low", "silent", "none", "claude-cli", "text", "inline", "D012345678", "_X")
+	}, "+1d", ".5h", "1h1h", "UTC", "Etc/GMT+9", "critical", "low", "silent", "none", "claude-cli", "text", "D012345678", "_X")
 	if tried < 700 || accepted < 200 {
 		t.Fatalf("tried %d, accepted %d", tried, accepted)
 	}
@@ -132,7 +131,7 @@ func TestScaffoldMatchesTheTags(t *testing.T) {
 		}
 	}
 	walk(reflect.TypeOf(Config{}), "", values)
-	if n != 20 {
+	if n != 17 {
 		t.Fatalf("%d fields", n)
 	}
 }
@@ -149,7 +148,7 @@ func TestDefaultTagsAreWhatIsUsed(t *testing.T) {
 		}
 	}
 	zone, err := ParseZone("")
-	if want := map[string]string{"timezone": zone.Name(), "details": (SlackConfig{}).DetailsMode()}; err != nil || !reflect.DeepEqual(def, want) {
+	if want := map[string]string{"timezone": zone.Name()}; err != nil || !reflect.DeepEqual(def, want) {
 		t.Fatalf("the default tags say %v, the code uses %v (%v)", def, want, err)
 	}
 }
@@ -180,7 +179,7 @@ func TestConfigSchemaFindsMistakes(t *testing.T) {
 
 // FuzzConfigSchema は、LoadConfig が通す設定がスキーマにも合うことを確かめる。
 func FuzzConfigSchema(f *testing.F) {
-	for _, p := range []string{"bot", "webhook"} {
+	for _, p := range []string{"bot", "minimal"} {
 		b, err := os.ReadFile("testdata/schema/" + p + ".yaml")
 		if err != nil {
 			f.Fatal(err)
@@ -188,7 +187,7 @@ func FuzzConfigSchema(f *testing.F) {
 		f.Add(b)
 	}
 	f.Add(Scaffold())
-	f.Add([]byte("name: 1\nmax_age: +1d\nurgent_severity: high\non_quiet: short\nllm: {provider: none, timeout: [x]}\nslack: &a {webhook_env: yes, format: text}\n"))
+	f.Add([]byte("name: 1\nmax_age: +1d\nurgent_severity: high\non_quiet: short\nllm: {provider: none, timeout: [x]}\nslack: &a {bot_token_env: yes, format: text}\n"))
 	f.Add([]byte("a: &a [*a]\n"))
 	f.Fuzz(func(t *testing.T, b []byte) { schemaInput.Accepts(t, b) })
 }

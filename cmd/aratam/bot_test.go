@@ -21,7 +21,7 @@ const (
 	urgentChannel = "C0123456780"
 )
 
-// slackAPI は Slack の Web API の偽物 (実 Slack には接続しない)。呼び出しごとに replies の先頭から返す (尽きたら {"ok":true})。
+// slackAPI は Slack の Web API の偽物 (実 Slack には接続しない)。呼び出しごとに replies の先頭から返す (尽きたら、ts のある成功)。
 type slackAPI struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
@@ -50,7 +50,7 @@ func newSlackAPI(t *testing.T) *slackAPI {
 		_ = json.Unmarshal(b, &m)
 		a.mu.Lock()
 		a.calls = append(a.calls, apiCall{method: strings.TrimPrefix(r.URL.Path, "/api/"), auth: r.Header.Get("Authorization"), raw: b, body: m})
-		rep := apiReply{body: `{"ok":true}`}
+		rep := apiReply{body: `{"ok":true,"ts":"1700000000.000001"}`}
 		if len(a.replies) > 0 {
 			rep, a.replies = a.replies[0], a.replies[1:]
 		}
@@ -77,13 +77,29 @@ func (a *slackAPI) all() []apiCall {
 	return append([]apiCall(nil), a.calls...)
 }
 
-// posts は chat.postMessage の呼び出しのうち、channel へのものの text。
-func (a *slackAPI) posts(channel string) []string {
+// posts は chat.postMessage の呼び出しのうち、channel への 1 通目 (スレッドへの返信でないもの) の text。
+func (a *slackAPI) posts(channel string) []string { return a.texts(channel, false) }
+
+// replyTexts は channel へのスレッドの返信の text。
+func (a *slackAPI) replyTexts(channel string) []string { return a.texts(channel, true) }
+
+func (a *slackAPI) texts(channel string, reply bool) []string {
 	var out []string
 	for _, c := range a.all() {
-		if c.method == "chat.postMessage" && c.body["channel"] == channel {
+		if _, threaded := c.body["thread_ts"]; c.method == "chat.postMessage" && c.body["channel"] == channel && threaded == reply {
 			text, _ := c.body["text"].(string)
 			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// raws は channel への chat.postMessage の本文 (JSON) そのもの (1 通目、返信の順)。
+func (a *slackAPI) raws(channel string) [][]byte {
+	var out [][]byte
+	for _, c := range a.all() {
+		if c.method == "chat.postMessage" && c.body["channel"] == channel {
+			out = append(out, c.raw)
 		}
 	}
 	return out
@@ -95,21 +111,9 @@ func (a *slackAPI) reply(r ...apiReply) {
 	a.replies = append(a.replies, r...)
 }
 
-// useBot は設定を bot トークンの方式に書き換える。Webhook の環境変数は無い (秘密はトークン 1 つ)。
-func (c *cli) useBot() {
-	c.t.Helper()
-	c.editConfig("webhook_env: ARATAM_SLACK_WEBHOOK ", `webhook_env: "" `)
-	c.editConfig("urgent_webhook_env: ARATAM_SLACK_URGENT_WEBHOOK ", `urgent_webhook_env: "" `)
-	c.editConfig(`bot_token_env: ""`, "bot_token_env: ARATAM_SLACK_BOT_TOKEN")
-	c.editConfig(`  channel: ""`, "  channel: "+normalChannel)
-	c.editConfig(`urgent_channel: ""`, "urgent_channel: "+urgentChannel)
-	c.env = map[string]string{"ARATAM_SLACK_BOT_TOKEN": botToken}
-}
-
-// bot トークンの方式: chat.postMessage に Bearer でチャンネル ID を付けて送る。Webhook には送らない。
+// bot トークンの方式: chat.postMessage に Bearer でチャンネル ID を付けて送る。
 func TestNotifyBotSendsToUrgentChannelOnce(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	in := c.inputDir()
 	if code := c.run("notify", "-c", c.cfg, "--in", in); code != 0 {
 		t.Fatalf("exit %d %s", code, c.stderr)
@@ -121,18 +125,17 @@ func TestNotifyBotSendsToUrgentChannelOnce(t *testing.T) {
 	if call.auth != "Bearer "+botToken || call.body["unfurl_links"] != false || call.body["unfurl_media"] != false {
 		t.Fatalf("%s %s", call.auth, call.raw)
 	}
-	if len(c.hook.got) != 0 {
-		t.Fatalf("must not use the webhook: %v", c.hook.got)
-	}
-	if code := c.run("notify", "-c", c.cfg, "--in", in); code != 0 || len(c.api.all()) != 1 || strings.Join(c.codes(), ",") != notify.CodeAlreadyNotified {
+	if code := c.run("notify", "-c", c.cfg, "--in", in); code != 0 || len(c.api.posts(urgentChannel)) != 1 || strings.Join(c.codes(), ",") != notify.CodeAlreadyNotified {
 		t.Fatalf("second notify must not send: exit %d %s", code, c.stderr)
+	}
+	if code := c.run("notify", "-c", c.cfg, "--in", in, "--force"); code != 0 || len(c.api.posts(urgentChannel)) != 2 {
+		t.Fatalf("--force: exit %d %+v", code, c.api.all())
 	}
 }
 
-// 緊急用のチャンネルが無ければ通常用に送り、冒頭にメンションを付ける (urgent_webhook_env と同じ考え方)。
+// 緊急用のチャンネルが無ければ通常用に送り、冒頭にメンションを付ける。
 func TestNotifyBotUrgentFallsBackToChannelWithMention(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	c.editConfig("urgent_channel: "+urgentChannel, `urgent_channel: ""`)
 	if code := c.run("notify", "-c", c.cfg, "--in", c.inputDir()); code != 0 {
 		t.Fatalf("exit %d %s", code, c.stderr)
@@ -142,17 +145,16 @@ func TestNotifyBotUrgentFallsBackToChannelWithMention(t *testing.T) {
 	}
 }
 
-// blocks でも Webhook と同じ payload (text と blocks) に channel を足して送る。
+// blocks では payload (text と blocks) に channel を足して送る。
 func TestNotifyBotBlocks(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	c.useBlocks()
 	in := c.inputDir()
 	if code := c.run("notify", "-c", c.cfg, "--in", in); code != 0 {
 		t.Fatalf("exit %d %s", code, c.stderr)
 	}
 	calls := c.api.all()
-	if len(calls) != 1 {
+	if len(c.api.posts(urgentChannel)) != 1 {
 		t.Fatalf("%+v", calls)
 	}
 	var p payload
@@ -162,30 +164,11 @@ func TestNotifyBotBlocks(t *testing.T) {
 	if p.Text != "arata daily (acme): 新規 3 件、最大 critical（root_usage 1、login_bruteforce 1、new_principal 1）" || len(p.Blocks) == 0 || p.Blocks[0].Type != "header" || calls[0].body["channel"] != urgentChannel {
 		t.Fatalf("%s", calls[0].raw)
 	}
-
-	// 同じ入力を Webhook の方式で送ったものと、channel 以外は同じ
-	w := newCLI(t)
-	w.useBlocks()
-	if code := w.run("notify", "-c", w.cfg, "--in", in, "--force"); code != 0 {
-		t.Fatalf("exit %d %s", code, w.stderr)
-	}
-	var viaHook, viaBot map[string]any
-	if err := json.Unmarshal(w.hook.raw[urgentPath][0], &viaHook); err != nil {
-		t.Fatal(err)
-	}
-	_ = json.Unmarshal(calls[0].raw, &viaBot)
-	delete(viaBot, "channel")
-	a, _ := json.Marshal(viaHook)
-	b, _ := json.Marshal(viaBot)
-	if string(a) != string(b) {
-		t.Fatalf("payload differs:\n%s\n%s", a, b)
-	}
 }
 
 // --dry-run はトークンの環境変数が無くても動き、送らない。送り先はチャンネル ID で出す。
 func TestNotifyBotDryRun(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	c.env = map[string]string{}
 	if code := c.run("notify", "-c", c.cfg, "--in", c.inputDir(), "--dry-run"); code != 0 {
 		t.Fatalf("exit %d %s", code, c.stderr)
@@ -203,7 +186,6 @@ func TestNotifyBotDryRun(t *testing.T) {
 // Slack は HTTP 200 で {"ok": false} を返す。失敗 (終了コード 5) にし、何をすればよいかをログに書く。トークンは出さない (run が確かめる)。
 func TestNotifyBotFailures(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	in := c.inputDir()
 	c.api.reply(apiReply{body: `{"ok":false,"error":"not_in_channel"}`})
 	if code := c.run("notify", "-c", c.cfg, "--in", in); code != 5 || strings.Join(c.codes(), ",") != notify.CodeSendFailed {
@@ -245,7 +227,6 @@ func TestNotifyBotFailures(t *testing.T) {
 // LLM が使えないときの原文の送信 (終了コード 3) も同じ規則で、bot トークンは子プロセスに渡さない。
 func TestNotifyBotClaudeCLIFallbackAndEnv(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	c.useClaude()
 	c.fakeMode = "fail"
 	if code := c.run("notify", "-c", c.cfg, "--in", c.inputDir()); code != 3 {
@@ -263,7 +244,6 @@ func TestNotifyBotClaudeCLIFallbackAndEnv(t *testing.T) {
 // doctor は投稿せず、auth.test でトークンが有効かだけを確かめる。
 func TestDoctorBot(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	c.api.reply(apiReply{body: `{"ok":true,"team_id":"T0123ABCD","user_id":"U0123ABCD"}`, scopes: "chat:write"})
 	if code := c.run("doctor", "-c", c.cfg); code != 0 || len(c.codes()) != 0 {
 		t.Fatalf("exit %d\n%s%s", code, c.stdout, c.stderr)
@@ -302,7 +282,6 @@ func TestDoctorBot(t *testing.T) {
 
 func TestTestNotifyBot(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	if code := c.run("test-notify", "-c", c.cfg); code != 0 || len(c.api.posts(normalChannel)) != 1 || !strings.Contains(c.api.posts(normalChannel)[0], "aratam の試験通知です (acme、通常用)") ||
 		!strings.Contains(c.stdout.String(), normalChannel) {
 		t.Fatalf("exit %d %+v\n%s", code, c.api.all(), c.stdout)
@@ -323,21 +302,18 @@ func TestTestNotifyBot(t *testing.T) {
 // config check は bot トークンの方式でも Slack に繋がず、トークンの環境変数も要らない。使う方式を ok の行に出す。
 func TestConfigCheckBot(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	c.offline()
 	if code := c.run("config", "check", "-c", c.cfg); code != 0 || len(c.codes()) != 0 {
 		t.Fatalf("exit %d %v\n%s%s", code, c.codes(), c.stdout, c.stderr)
 	}
-	if got := string(c.checkOut()); got != "ok    <dir>/aratam.yaml: name acme, provider none, format text, slack bot, timezone UTC\n" {
+	if got := string(c.checkOut()); got != "ok    <dir>/aratam.yaml: name acme, provider none, format text, timezone UTC\n" {
 		t.Fatalf("%q", got)
 	}
 	for _, tc := range []struct{ from, to, want string }{
-		{`webhook_env: "" `, "webhook_env: ARATAM_SLACK_WEBHOOK ", "choose one"},
 		{"  channel: " + normalChannel, `  channel: "#general"`, "slack.channel must be a channel ID"},
 		{"bot_token_env: ARATAM_SLACK_BOT_TOKEN", "bot_token_env: " + botToken, "slack.bot_token_env must be the name of an environment variable"},
 	} {
 		c := newCLI(t)
-		c.useBot()
 		c.offline()
 		c.editConfig(tc.from, tc.to)
 		if code := c.run("config", "check", "-c", c.cfg); code != 2 || !strings.Contains(c.stdout.String(), tc.want) {

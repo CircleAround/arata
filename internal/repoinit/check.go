@@ -271,8 +271,8 @@ func checkAccounts(o *CheckOutput, dir string, p Params) error {
 			o.add(ScopeFiles, ItemNotify, a, CheckNG, codes.RepoNotifyMismatch, rel+" を YAML として読めない (aratam config check の出力を見る)")
 			continue
 		}
-		if slack.method() == methodBot && slack.BotTokenEnv == botTokenSecret && slack.WebhookEnv == "" && slack.UrgentWebhookEnv == "" {
-			o.add(ScopeFiles, ItemNotify, a, CheckOK, "", rel+" は bot トークンの方式 ("+botTokenSecret+")。チャンネル ID の形は aratam config check が見る")
+		if slack.BotTokenEnv == botTokenSecret && !slack.old() {
+			o.add(ScopeFiles, ItemNotify, a, CheckOK, "", rel+" は bot トークン ("+botTokenSecret+") で送る。チャンネル ID の形は aratam config check が見る")
 			continue
 		}
 		// 直す行。チャンネル ID は、引数にあればその値、aratam.yaml に形の合うものがあればそのまま、無ければ書く場所だけを示す
@@ -284,8 +284,8 @@ func checkAccounts(o *CheckOutput, dir string, p Params) error {
 			channel = "<チャンネル ID (例 C0123456789)>"
 		}
 		o.add(ScopeFiles, ItemNotify, a, CheckNG, codes.RepoNotifyMismatch,
-			rel+" が、bot トークンの方式 ("+botTokenSecret+") でない。この一式のワークフローは、bot トークンだけを渡す。slack の節を、次の行にする",
-			`webhook_env: ""`, `urgent_webhook_env: ""`, "bot_token_env: "+botTokenSecret, `channel: "`+channel+`"`)
+			rel+" の slack の節が、bot トークン ("+botTokenSecret+") で送る今の書き方でない。webhook_env・urgent_webhook_env・details の行があれば (空でも) 消し、次の行を書く",
+			"bot_token_env: "+botTokenSecret, `channel: "`+channel+`"`)
 	}
 	return nil
 }
@@ -342,30 +342,23 @@ func checkFlashProfile(o *CheckOutput, dir, account, profile string) error {
 // botTokenSecret は、ワークフローが aratam に渡す秘密 (環境変数) の名前。
 const botTokenSecret = "ARATAM_SLACK_BOT_TOKEN" // #nosec G101 -- 秘密の名前で、値ではない
 
-const (
-	methodBot     = "bot"
-	methodWebhook = "webhook"
-)
-
 // aratamSlack は、aratam.yaml の slack の節のうち、送り方を決める項目 (ADR 0060)。
 //
 // 決定: arata は aratam の設定のパッケージ (internal/notify) につながない (ADR 0018・0059)。ここで読むのは項目の名前と値だけで、
 // 形の検査 (環境変数の名前・チャンネル ID の形) は aratam config check の役目。
-// 「aratam が判別する送り方と、ここで読んだ結果が同じ」ことは、テスト (cmd/aratam) が固定する。
 type aratamSlack struct {
-	WebhookEnv       string `yaml:"webhook_env"`
-	UrgentWebhookEnv string `yaml:"urgent_webhook_env"`
-	BotTokenEnv      string `yaml:"bot_token_env"`
-	Channel          string `yaml:"channel"`
-	UrgentChannel    string `yaml:"urgent_channel"`
+	BotTokenEnv   string `yaml:"bot_token_env"`
+	Channel       string `yaml:"channel"`
+	UrgentChannel string `yaml:"urgent_channel"`
+	// 受けなくなった項目 (ADR 0188)。値が空でも、行があれば aratam は止まる
+	WebhookEnv       yaml.Node `yaml:"webhook_env"`
+	UrgentWebhookEnv yaml.Node `yaml:"urgent_webhook_env"`
+	Details          yaml.Node `yaml:"details"`
 }
 
-// method は aratam と同じ判別: bot の項目が 1 つでも書いてあれば bot、無ければ webhook。
-func (s aratamSlack) method() string {
-	if s.BotTokenEnv != "" || s.Channel != "" || s.UrgentChannel != "" {
-		return methodBot
-	}
-	return methodWebhook
+// old は、受けなくなった項目の行があるか (空や null でも)。
+func (s aratamSlack) old() bool {
+	return s.WebhookEnv.Kind != 0 || s.UrgentWebhookEnv.Kind != 0 || s.Details.Kind != 0
 }
 
 // readAratamSlack は aratam.yaml の slack の節を読む。利用者のファイルなので、形が合わなければエラーにするだけで、値は外へ出さない。
@@ -380,15 +373,6 @@ func readAratamSlack(body []byte) (aratamSlack, error) {
 		return aratamSlack{}, fmt.Errorf("not a YAML mapping with a slack section")
 	}
 	return doc.Slack, nil
-}
-
-// AratamSlackMethod は aratam.yaml の送り方 (bot / webhook) を返す (テスト用: aratam の判別と同じであることを固定する)。
-func AratamSlackMethod(body []byte) (string, error) {
-	s, err := readAratamSlack(body)
-	if err != nil {
-		return "", err
-	}
-	return s.method(), nil
 }
 
 var (

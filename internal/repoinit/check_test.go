@@ -14,8 +14,6 @@ import (
 	"sync"
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/CircleAround/arata/internal/aratamscaffold"
 	"github.com/CircleAround/arata/internal/codes"
 	"github.com/CircleAround/arata/internal/jsonschema/schematest"
@@ -241,14 +239,14 @@ func TestCheckNotify(t *testing.T) {
 	edit(t, prod, "bot_token_env: ARATAM_SLACK_BOT_TOKEN", `bot_token_env: ""`)
 	edit(t, prod, `channel: "C0123456789"`, `channel: ""`)
 	edit(t, prod, `urgent_channel: "C0123456780"`, `urgent_channel: ""`)
-	edit(t, prod, `webhook_env: "" `, "webhook_env: ARATAM_SLACK_WEBHOOK ")
+	edit(t, prod, "  format: blocks", "  webhook_env: ARATAM_SLACK_WEBHOOK\n  format: blocks")
 	o := run()
 	rows := rowsOf(o, ItemNotify, CheckNG)
 	if o.OK || len(rows) != 1 || rows[0].Target != "prod" || rows[0].Code != "REPO_NOTIFY_MISMATCH" {
 		t.Fatalf("%+v", o.Rows)
 	}
 	// --channel を渡していれば、その ID を行に出す (見本の引数は prod=C0123456789)
-	want := []string{`webhook_env: ""`, `urgent_webhook_env: ""`, "bot_token_env: ARATAM_SLACK_BOT_TOKEN", `channel: "C0123456789"`}
+	want := []string{"bot_token_env: ARATAM_SLACK_BOT_TOKEN", `channel: "C0123456789"`}
 	if strings.Join(rows[0].Fix, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("fix:\n%s", strings.Join(rows[0].Fix, "\n"))
 	}
@@ -261,7 +259,7 @@ func TestCheckNotify(t *testing.T) {
 	if err := CheckFiles(o, dir, p, mustFiles(t, p)); err != nil {
 		t.Fatal(err)
 	}
-	if rows := rowsOf(o, ItemNotify, CheckNG); len(rows) != 1 || rows[0].Fix[3] != `channel: "<チャンネル ID (例 C0123456789)>"` {
+	if rows := rowsOf(o, ItemNotify, CheckNG); len(rows) != 1 || rows[0].Fix[1] != `channel: "<チャンネル ID (例 C0123456789)>"` {
 		t.Fatalf("%+v", rows)
 	}
 	p.Channels = map[string]string{"prod": "C0AAAAAAAAA"}
@@ -269,7 +267,7 @@ func TestCheckNotify(t *testing.T) {
 	if err := CheckFiles(o, dir, p, mustFiles(t, p)); err != nil {
 		t.Fatal(err)
 	}
-	if rows := rowsOf(o, ItemNotify, CheckNG); len(rows) != 1 || rows[0].Fix[3] != `channel: "C0AAAAAAAAA"` {
+	if rows := rowsOf(o, ItemNotify, CheckNG); len(rows) != 1 || rows[0].Fix[1] != `channel: "C0AAAAAAAAA"` {
 		t.Fatalf("%+v", rows)
 	}
 	var text bytes.Buffer
@@ -284,10 +282,10 @@ func TestCheckNotify(t *testing.T) {
 
 	// ほかの外れ方: 環境変数の名前を変えた / Webhook の項目が残っている (aratam も設定エラーにする) / YAML でない / 無い
 	for name, change := range map[string]func(path string){
-		"renamed env": func(path string) { edit(t, path, "bot_token_env: ARATAM_SLACK_BOT_TOKEN", "bot_token_env: MY_TOKEN") },
-		"webhook left": func(path string) {
-			edit(t, path, `urgent_webhook_env: "" `, "urgent_webhook_env: ARATAM_SLACK_URGENT_WEBHOOK ")
-		},
+		"renamed env":   func(path string) { edit(t, path, "bot_token_env: ARATAM_SLACK_BOT_TOKEN", "bot_token_env: MY_TOKEN") },
+		"webhook left":  func(path string) { edit(t, path, "  format: blocks", "  urgent_webhook_env: X\n  format: blocks") },
+		"empty webhook": func(path string) { edit(t, path, "  format: blocks", "  webhook_env: \"\"\n  format: blocks") },
+		"null details":  func(path string) { edit(t, path, "  format: blocks", "  details:\n  format: blocks") },
 		"not yaml":      func(path string) { mustWrite(t, path, "slack: [\n") },
 		"slack missing": func(path string) { mustWrite(t, path, "name: prod\n") },
 	} {
@@ -300,7 +298,7 @@ func TestCheckNotify(t *testing.T) {
 	// 既にあるチャンネル ID は、直す行にそのまま使う (環境変数の名前だけが違うとき)
 	dir, _, run = checkSet(t)
 	edit(t, filepath.Join(dir, "aws/prod/aratam.yaml"), "bot_token_env: ARATAM_SLACK_BOT_TOKEN", "bot_token_env: MY_TOKEN")
-	if rows := rowsOf(run(), ItemNotify, CheckNG); len(rows) != 1 || rows[0].Fix[3] != `channel: "C0123456789"` {
+	if rows := rowsOf(run(), ItemNotify, CheckNG); len(rows) != 1 || rows[0].Fix[1] != `channel: "C0123456789"` {
 		t.Fatalf("%+v", rows)
 	}
 	// アカウントの設定が無い
@@ -664,43 +662,23 @@ func TestCheckGitHubDoesNotTrustTheResponse(t *testing.T) {
 	}
 }
 
-// arata は aratam の設定のパッケージにつながずに、aratam.yaml の送り方を自分で読む (ADR 0060)。
-// aratam が判別する送り方 (notify.SlackConfig.Method) と、ここで読んだ結果が同じであることを固定する。
-// aratam が項目の名前や判別を変えたら、ここで気づく。チャンネル ID の形も、aratam と同じ。
-func TestAratamSlackMethodAgreesWithAratam(t *testing.T) {
-	scaffold := string(aratamscaffold.Scaffold())
-	bodies := map[string]string{
-		"scaffold":           scaffold,
-		"bot":                string(aratamscaffold.Bot("prod", "C0123456789", "C0123456780")),
-		"webhook":            strings.NewReplacer("bot_token_env: ARATAM_SLACK_BOT_TOKEN", `bot_token_env: ""`, `webhook_env: "" `, "webhook_env: ARATAM_SLACK_WEBHOOK ").Replace(scaffold),
-		"only a channel":     "slack:\n  channel: C0123456789\n",
-		"only urgent":        "slack:\n  urgent_channel: C0123456789\n",
-		"both":               "slack:\n  webhook_env: A\n  bot_token_env: B\n",
-		"nothing":            "slack: {}\n",
-		"no slack":           "name: x\n",
-		"old keys only":      "slack:\n  webhook_env: ARATAM_SLACK_WEBHOOK\n  urgent_webhook_env: ARATAM_SLACK_URGENT_WEBHOOK\n",
-		"custom env":         "slack:\n  bot_token_env: MY_TOKEN\n  channel: C0123456789\n",
-		"quoted empty":       "slack:\n  bot_token_env: \"\"\n  channel: ''\n  webhook_env: X\n",
-		"null values":        "slack:\n  bot_token_env: ~\n  webhook_env: X\n",
-		"urgent webhook too": "slack:\n  urgent_webhook_env: Y\n",
-	}
-	for name, body := range bodies {
-		var cfg notify.Config
-		if err := yaml.Unmarshal([]byte(body), &cfg); err != nil {
-			t.Fatalf("%s: %v", name, err)
+// arata は aratam の設定のパッケージにつながずに、aratam.yaml の slack の節を自分で読む (ADR 0060)。
+// 受けなくなった項目 (ADR 0188) の見分けと、読む値が aratam と同じであることを固定する。aratam が項目の名前を変えたら、ここで気づく。
+func TestAratamSlackAgreesWithAratam(t *testing.T) {
+	scaffold := string(aratamscaffold.Bot("prod", "C0123456789", "C0123456780"))
+	for name, line := range map[string]string{"now": "", "webhook": "webhook_env: X", "webhook empty": `webhook_env: ""`, "webhook null": "webhook_env:", "urgent": "urgent_webhook_env: X",
+		"urgent empty": `urgent_webhook_env: ""`, "thread": "details: thread", "inline": "details: inline", "details empty": `details: ""`} {
+		body := strings.Replace(scaffold, "  format: blocks", "  "+line+"\n  format: blocks", 1)
+		p := filepath.Join(t.TempDir(), "aratam.yaml")
+		mustWrite(t, p, body)
+		cfg, err := notify.LoadConfig(p)
+		s, rerr := readAratamSlack([]byte(body))
+		if rerr != nil || s.old() != (err != nil) || s.old() != (line != "") {
+			t.Errorf("%s: arata old=%v (%v), aratam %v", name, s.old(), rerr, err)
 		}
-		got, err := AratamSlackMethod([]byte(body))
-		if err != nil || got != cfg.Slack.Method() {
-			t.Errorf("%s: arata reads %q (%v), aratam reads %q", name, got, err, cfg.Slack.Method())
-		}
-		s, _ := readAratamSlack([]byte(body))
-		if s.BotTokenEnv != cfg.Slack.BotTokenEnv || s.WebhookEnv != cfg.Slack.WebhookEnv || s.UrgentWebhookEnv != cfg.Slack.UrgentWebhookEnv ||
-			s.Channel != cfg.Slack.Channel || s.UrgentChannel != cfg.Slack.UrgentChannel {
+		if err == nil && (s.BotTokenEnv != cfg.Slack.BotTokenEnv || s.Channel != cfg.Slack.Channel || s.UrgentChannel != cfg.Slack.UrgentChannel) {
 			t.Errorf("%s: the keys differ: %+v / %+v", name, s, cfg.Slack)
 		}
-	}
-	if methodBot != notify.SlackBot || methodWebhook != notify.SlackWebhook {
-		t.Fatal("the method names differ")
 	}
 	// 書き出した aratam.yaml は、aratam がそのまま読める (チャンネル ID の形も同じ)
 	dir := t.TempDir()
@@ -708,7 +686,7 @@ func TestAratamSlackMethodAgreesWithAratam(t *testing.T) {
 		p := filepath.Join(dir, name+".yaml")
 		mustWrite(t, p, string(body))
 		cfg, err := notify.LoadConfig(p)
-		if err != nil || cfg.Slack.Method() != notify.SlackBot {
+		if err != nil || cfg.Slack.BotTokenEnv != botTokenSecret {
 			t.Errorf("%s: aratam cannot load the written aratam.yaml: %v", name, err)
 		}
 	}

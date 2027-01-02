@@ -7,6 +7,7 @@ import (
 
 const watchlistBase = `name: example
 store: dir:///var/lib/example-audit
+audit_account: none
 aws: { region: ap-northeast-1 }
 sources: [{ id: trail, kind: cloudtrail-lookup }]
 profiles:
@@ -51,6 +52,7 @@ func TestWatchlistAllowsUnusedEndpoints(t *testing.T) {
 
 const exceptConfig = `name: example
 store: dir:///var/lib/example-audit
+audit_account: none
 aws: { region: ap-northeast-1 }
 watchlist: { path: watchlist.yaml }
 sources:

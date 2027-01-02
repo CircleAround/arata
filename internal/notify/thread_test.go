@@ -12,7 +12,7 @@ import (
 	"github.com/CircleAround/arata/internal/report/schema"
 )
 
-// slack.details: thread (ADR 0093)。1 通目に一番伝えたいことと確認推奨の概要、1 通目のスレッドへの返信 (3 通まで) に詳細。
+// 通知の分け方 (ADR 0093・0188)。1 通目に一番伝えたいことと確認推奨の概要、1 通目のスレッドへの返信 (3 通まで) に詳細。
 
 // threadSender は送った順に記録し、1 通ごとに ts を返す。failAt 通目 (1 始まり) で失敗する。ts を tsOf で差し替えられる。
 type threadSender struct {
@@ -27,7 +27,7 @@ func (s *threadSender) Send(_ context.Context, r Route, m Message) (string, erro
 		s.failAt = -1
 		return "", errors.New("slack: chat.postMessage failed: not_in_channel")
 	}
-	s.got = append(s.got, sent{r, m.Text, m})
+	s.got = append(s.got, sent{route: r, text: m.Text, msg: m})
 	if s.tsOf != nil {
 		return s.tsOf(n), nil
 	}
@@ -36,7 +36,7 @@ func (s *threadSender) Send(_ context.Context, r Route, m Message) (string, erro
 
 func runThread(t *testing.T, dir string, s *threadSender, mod ...func(*Options)) Result {
 	t.Helper()
-	o := Options{Dir: dir, Now: now, Rules: rules, Sender: s, Details: DetailsThread}
+	o := Options{Dir: dir, Now: now, Rules: rules, Sender: s}
 	for _, m := range mod {
 		m(&o)
 	}

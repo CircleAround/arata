@@ -177,7 +177,7 @@ func withEndpointsOf(root *yaml.Node, at int, section *yaml.Node) *yaml.Node {
 
 // 例外は 3 つだけ (schematest.Input の asRead と、logsOnlyFields)。Load が通し、スキーマが断ることを、名指しで固定する (どちらかが変わったら例外から外す)。
 func TestSchemaExceptions(t *testing.T) {
-	head := "name: a\nstore: dir:///tmp/x\nprofiles: {d: {window: 1h, checks: [root_usage]}}\n"
+	head := "name: a\nstore: dir:///tmp/x\naudit_account: none\nprofiles: {d: {window: 1h, checks: [root_usage]}}\n"
 	src := "sources: [{id: t, kind: cloudtrail-lookup}]\n"
 	for name, body := range map[string]string{
 		"整数の項目の小数は切り捨てて読む":                 head + src + "checks: {waf_review: {days: 7.9}}\n",
