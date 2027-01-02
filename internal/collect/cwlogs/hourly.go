@@ -229,7 +229,9 @@ func (c *Collector) queryHour(ctx context.Context, q MergedQuery, h time.Time) (
 			c.stats.AddTruncated(m)
 		}
 	}
-	return inRange(rows, q.Bin, end), truncated, nil
+	rows = inRange(rows, q.Bin, end)
+	c.takeLag(q, h, time.Hour, rows)
+	return rows, truncated, nil
 }
 
 // rowsByAction は、上限に当たった結果の行を action ごとに数える (どの種類の行が上限を埋めたかを、軸を減らす判断に使う。人向けの属性)。

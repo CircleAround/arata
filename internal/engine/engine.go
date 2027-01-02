@@ -1763,6 +1763,11 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 	}
 	rep.Coverage.Notes = append(rep.Coverage.Notes, limitedNotes(cr)...)
 	rep.Coverage.Notes = append(rep.Coverage.Notes, heldNotes(cr)...)
+	if rep.Coverage.IngestLag, err = e.ingestLags(ctx, w); err != nil {
+		_ = e.st.FinishRun(ctx, runID, "failed", map[string]any{"error": err.Error()})
+		return nil, err
+	}
+	rep.Coverage.Notes = append(rep.Coverage.Notes, lagNotes(rep.Coverage.IngestLag)...)
 	if dry != nil {
 		rep.DryRun = true
 		rep.Coverage.Notes = append(e.dryRunNotes(prof, w, dry, ev), rep.Coverage.Notes...)

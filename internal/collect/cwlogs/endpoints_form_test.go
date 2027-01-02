@@ -60,7 +60,7 @@ func TestEndpointsFormKeepsQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := dumpFormQueries(t, "testdata/endpoints_form/new-form.yaml")
+	got := dropLagColumns(dumpFormQueries(t, "testdata/endpoints_form/new-form.yaml")) // 遅れの列 (ADR 0189) は、書き方を変えた後に足した
 	if got == string(want) {
 		return
 	}

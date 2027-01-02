@@ -213,6 +213,9 @@ func TestStreamOutsideEquivalence(t *testing.T) {
 			in := withStream(sc.in, "web/app/1")
 			// 外: 同じ行が移行先のストリームに出た (形式に合う)。合わない行も混ぜる
 			out := append(withStream(sc.in, "web-arm64/app/1"), withStream([]cwlogstest.Event{{Time: now.Add(-2 * time.Hour), Fields: map[string]string{"@message": "other app"}, N: 7}}, "worker/1")...)
+			for i := range out {
+				out[i].Lag = time.Hour // 外の行の遅れも混ざらない (ADR 0189)
+			}
 
 			// 今の形: filter で中だけを読む (Sim は filter を解釈しないので、中の行だけのログで同じ意味にする)
 			f := &cwlogstest.Fake{}

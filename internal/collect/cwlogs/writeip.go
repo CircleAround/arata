@@ -378,7 +378,7 @@ func (c *Collector) collectWriteIP(ctx context.Context, w collect.Window, sink c
 	if err != nil {
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 	}
-	first, to, err := c.readPartHours(ctx, w, q, &c.writeIPTruncated, annotateWriteIP)
+	first, to, err := c.readPartHours(ctx, w, withIngestLag(q), &c.writeIPTruncated, annotateWriteIP)
 	if err != nil || first.IsZero() {
 		return err
 	}

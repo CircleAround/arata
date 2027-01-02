@@ -66,7 +66,8 @@ type Collector struct {
 
 	stats      *collect.FormatStats
 	scanned    float64
-	partReread rereadState // この収集の、定義の違う部品の読み直し (partdef.go)
+	partReread rereadState     // この収集の、定義の違う部品の読み直し (partdef.go)
+	lags       []record.Metric // この収集で読んだ部品ごとの、行が届くまでの遅れの最大 (ingestlag.go)
 	// uses はこの収集で流したクエリの名前ごとの記録 (流した順。querystats.go)。current はいま流しているクエリの記録 (無ければ nil)。
 	uses    []*queryUse
 	current *queryUse
@@ -273,17 +274,17 @@ func (c *Collector) Queries() map[string]string {
 	}
 	if c.signupCovered() || c.deniedCovered() { // 収集が流す文 (束の拒否・5xx の行と並べ替えの式を含む) をそのまま検査する
 		if q, err := BQuery(c.prof, c.src.ID, c.checks); err == nil {
-			out[q.Name] = q.Query
+			out[q.Name] = withIngestLag(q).Query
 		}
 	}
 	if c.activityCovered() {
 		if q, err := c.activityQuery(); err == nil {
-			out[q.Name] = q.Query
+			out[q.Name] = withIngestLag(q).Query
 		}
 	}
 	if c.writeIPCovered() {
 		if q, err := WriteIPQuery(c.prof); err == nil {
-			out[q.Name] = q.Query
+			out[q.Name] = withIngestLag(q).Query
 		}
 	}
 	if c.resetFlowCovered() {
@@ -339,6 +340,9 @@ func (c *Collector) queries() []MergedQuery {
 	if c.src.CollectHourly() {
 		for i := range qs {
 			qs[i].Query = hourlyQuery(qs[i].Query)
+		}
+		if len(qs) > 0 {
+			qs[0] = withIngestLag(qs[0]) // 全行を読む 1 本目だけで測る (ADR 0189)
 		}
 	}
 	return qs
@@ -505,7 +509,13 @@ func DayStart(t time.Time) time.Time {
 // FORMAT_MISMATCH を返す (誤った集計で平常帯を汚さないため)。
 // 決定 (ADR 0031): 集計はソースごとに数本にまとめる (MergedQuery)。
 // 決定 (ADR 0050): log_hygiene を求められていれば (Select)、最後に衛生のクエリを 1 本流す (hygiene.go)。どちらかが失敗すればソースの失敗。
-func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.RecordSink) error {
+func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.RecordSink) (err error) {
+	c.lags = nil
+	defer func() {
+		if e := c.emitLags(ctx, sink); err == nil {
+			err = e
+		}
+	}()
 	c.scanned, c.partReread = 0, rereadState{}
 	c.stats, c.uses = nil, nil
 	defer c.finishQueries()

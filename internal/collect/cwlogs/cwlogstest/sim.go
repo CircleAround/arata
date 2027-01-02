@@ -16,6 +16,8 @@ type Event struct {
 	Time   time.Time
 	Fields map[string]string
 	N      int
+	// Lag は行が届くまでの遅れ (@ingestionTime − @timestamp)。Insights の中の値は、読んだ時にもう届いている行だけが持つ (届いていない行は、テストが Events に入れない)
+	Lag time.Duration
 }
 
 // Sim はログの行の集まりから、Insights の集計クエリの結果を作るフェイク。クエリを上から順に解釈する。
@@ -37,6 +39,7 @@ type Event struct {
 //     ただし 2 段目以降の max に数でない値 ("GET 404") を渡すと値なしになったので、2 段目以降の min / max は数でない値で止める)
 //     count(<f>) が 0 の組と、値のある行が 1 つも無い組の sum は、"0" でなく値なし (結果の行に列が無く、次の段にも渡らない)。sum は数の 0 のある行があれば "0"。
 //     前の段の count が 0 だった行だけを次の段で sum・max・count した組も値なしだった (2026-12-10 に確かめた)。列の有無で「読んでいない」と「0 件」を見分けないこと
+//   - `max(@ingestionTime - @timestamp)` (最初の stats だけ。行が届くまでの遅れのミリ秒)
 //   - `limit`
 //
 // 問い合わせの範囲 [StartTime, EndTime] (両端を含む) の行だけを数える。group by のフィールドが無い行は null の組にまとめ、結果の行にそのフィールドを出さない。
@@ -88,6 +91,8 @@ type simRow struct {
 	f map[string]string
 	t time.Time
 	n float64
+	// lag は行が届くまでの遅れ (最初の stats の前だけ)
+	lag time.Duration
 }
 
 type simOp func(rows []simRow) []simRow
@@ -289,7 +294,7 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 		if n == 0 {
 			n = 1
 		}
-		rows = append(rows, simRow{f: f, t: e.Time, n: float64(n)})
+		rows = append(rows, simRow{f: f, t: e.Time, n: float64(n), lag: e.Lag})
 	}
 	if firstStats < 0 && filter != nil {
 		ops = append(ops, keep(filter))
@@ -430,6 +435,12 @@ func statsOp(aggList, byList string, last, later bool, times map[string]bool, de
 					if limit, _ := strconv.ParseInt(m[1], 10, 64); r.t.UnixMilli()%3600000 < limit {
 						v = "1"
 					}
+				}
+				if ag.arg == "@ingestionTime - @timestamp" {
+					if ag.fn != "max" || later {
+						panic("sim: " + ag.fn + "(" + ag.arg + ") is not confirmed on Insights; only max() in the first stats is")
+					}
+					v, present = strconv.FormatInt(r.lag.Milliseconds(), 10), true
 				}
 				present = present && v != ""
 				switch {

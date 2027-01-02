@@ -258,7 +258,7 @@ func TestCollectWriteIPStandalone(t *testing.T) {
 			t.Fatalf("step %v:\n got %v\nwant %v", step, got, want)
 		}
 		for k := range sink.metrics() {
-			if !strings.Contains(k, "_ip_") && !strings.Contains(k, record.MetricUserIPRecorded) {
+			if !strings.Contains(k, "_ip_") && !strings.Contains(k, record.MetricUserIPRecorded) && !strings.Contains(k, "|"+MetricIngestLagMax+"|") {
 				t.Fatalf("送り元の単位のほかの日の値が出た: %s", k)
 			}
 		}
@@ -279,7 +279,7 @@ func TestCollectWriteIPStandalone(t *testing.T) {
 		t.Fatalf("指定が無いのに動く: %q", kindsOf(col))
 	}
 	col.Write = ipPlan()
-	if col.QueryCount() != before+1 || col.Queries()[WriteIPPartsQuery] != q.Query {
+	if col.QueryCount() != before+1 || dropLagColumns(col.Queries()[WriteIPPartsQuery]) != q.Query {
 		t.Fatalf("問い合わせの本数が 1 本増えていない")
 	}
 }

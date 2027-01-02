@@ -266,6 +266,7 @@ long_activity_ip_hours_read
 long_activity_ip_dropped
 activity_part_requests
 activity_part_truncated
+ingest_lag_max
 hour_lines
 hour_lines_truncated
 login_ok_part

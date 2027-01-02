@@ -242,6 +242,9 @@ func TestCollectActivity(t *testing.T) {
 		if mt.Metric == record.MetricUserIPRecorded {
 			continue // 記録の印は種類ごとに出す (ADR 0131)
 		}
+		if mt.Metric == MetricIngestLagMax {
+			continue // 読んだクエリごとの種類 (ingestlag_test.go)
+		}
 		if strings.HasPrefix(mt.Metric, "signup_") != (mt.From == record.KindHTTPSignup) || !strings.HasPrefix(mt.Metric, "signup_") && mt.From != record.KindHTTPUserActivity {
 			t.Errorf("%s の From が %s", mt.Metric, mt.From)
 		}
