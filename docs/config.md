@@ -1049,6 +1049,9 @@ payment_probe (カードの登録をくり返して支払いの確定へ進ま�
 | `repeats[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、名前ごとに 1 行ずつ書いたのと同じ |
 | `repeats[].max_per_user` | 整数 (1 以上) | **必須** | 1 人が窓 window の中で呼んでよい回数 (失敗も数える)。確かにこれより多い時だけ知らせる |
 | `repeats[].severity` | `medium` / `high` | medium | 報告の重大度 (medium・high) |
+| `direct` | 節の並び (20 個まで) | 見ない | ログインの無い要求が来てはいけない口の行 (例 [{ use: payment_failure_callback, severity: medium }])。利用者の番号の無い書き込みが 1 件でも来れば知らせる。write_repeat か long_activity の subjects に ip のあるソースだけ |
+| `direct[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、名前ごとに 1 行ずつ書いたのと同じ |
+| `direct[].severity` | `medium` / `high` | medium | 報告の重大度 (medium・high) |
 | `exempt_users` | 節の並び (50 個まで) | 除外しない | 数えない利用者 (正規の連携・運営のアカウントなど。例 [{ user: 'user:42', reason: '決済の確かめ', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで数えない。集計条件 |
 | `exempt_users[].user` | 文字列 (形 `^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$`) | **必須** | 利用者 (&lt;種類&gt;:&lt;ID&gt;。例 user:42)。アプリの actor の行の kind と id |
 | `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |

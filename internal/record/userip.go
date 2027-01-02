@@ -22,6 +22,8 @@ var userIPMetrics = []string{
 	// query の番号を数えた送り元と、その部品を読んだ印 (ADR 0169。番号は持たない)。印も同じ表に置く:
 	// 原本だけから作り直した時に、印だけが戻って「読んだが 0 件」に見えないようにする
 	"query_ids_part", "query_ids_part_read", "query_ids_part_cut",
+	// 番号の無い書き込みの送り元と、その部品を読んだ印 (ADR 0165 の 6 節)
+	"payment_probe_direct", "payment_probe_direct_read",
 }
 
 // MetricUserIPRecorded は、ある (日, ソース, From) の組を記録し終えた印 (key なし。値 1)。組と同じ表に置き、同じ期限で消える。

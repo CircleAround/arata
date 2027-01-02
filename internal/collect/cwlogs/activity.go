@@ -910,6 +910,11 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 			return err
 		}
 	}
+	if c.activityPayment() && len(c.checks.PaymentProbe.Direct) > 0 {
+		if err := c.emitPaymentDirect(ctx, from, to, raw, sink); err != nil {
+			return err
+		}
+	}
 	raw = stripAnonSpans(raw)
 	spans := mergeWriteSpans(raw)
 	if c.activityWrite() {

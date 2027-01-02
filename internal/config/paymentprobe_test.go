@@ -98,10 +98,38 @@ func TestPaymentProbeErrors(t *testing.T) {
 		{"窓が秒の単位", payDefs, row(flow + ", window: 90s"), "window"},
 		{"倍率が 1 未満", payDefs, row(flow + ", completed_factor: 0.5"), "completed_factor"},
 		{"期限の無い除外", payDefs, row(flow + ", exempt_users: [{ user: 'user:42', reason: 'sync' }]"), "expires"},
-		{"まだ無い形", payDefs, row(flow + ", direct: [{ use: pay }]"), "direct"},
+		{"番号の無い書き込みを読んでいないソース", payDefs, row(flow + ", direct: [{ use: pay }]"), "subjects"},
+		{"元の検査の指摘も増えることを書く", payDefs, row(flow + ", direct: [{ use: pay }]"), "more findings"},
+		{"direct の GET だけの口", get, strings.Replace(row("direct: [{ use: card }]"), "write_repeat: { sources: [app]", "write_repeat: { sources: [app], subjects: [user, ip]", 1), "writes only"},
+		{"direct の知らない重大度", payDefs, row(flow + ", direct: [{ use: pay, severity: low }]"), "severity"},
+		{"direct の同じ口が 2 つ", payDefs, row(flow + ", direct: [{ use: pay }, { use: pay }]"), "already"},
 	} {
 		if _, err := payLoad(t, x.defs, x.checks); err == nil || !strings.Contains(err.Error(), x.want) {
 			t.Errorf("%s: got %v, want error containing %q", x.name, err, x.want)
+		}
+	}
+}
+
+// direct は、番号の無い書き込みを集めているソース (write_repeat か long_activity の subjects に ip) だけに書ける。
+func TestPaymentProbeDirect(t *testing.T) {
+	const direct = "  payment_probe: { sources: [app], direct: [{ use: pay }, { use: card, severity: high }] }\n"
+	base := "  user_inactive_access: { sources: [app], states: [withdrawn] }\n"
+	for name, checks := range map[string]string{
+		"write_repeat":    base + "  write_repeat: { sources: [app], subjects: [user, ip] }\n",
+		"write_repeat の行": base + "  write_repeat: { sources: [app], endpoints: [{ use: pay, subjects: [ip] }] }\n",
+		"long_activity":   strings.Replace(base, "states: [withdrawn]", "states: [withdrawn], after_reset: { payout_change: [pay] }", 1) + "  write_repeat: { sources: [app] }\n  long_activity: { sources: [app], subjects: [user, ip] }\n",
+	} {
+		cfg, err := payLoad(t, payDefs, checks+direct)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		p := cfg.Checks.PaymentProbe
+		if p.DirectOf("POST /orders/:id/pay") != "pay" || p.DirectOf("POST /cards.json") != "card" || p.DirectOf("POST /other") != "" {
+			t.Errorf("%s: 口の当て方: %+v", name, p.DirectMatches)
+		}
+		if p.DirectSeverity("pay") != "medium" || p.DirectSeverity("card") != "high" || p.DirectSeverity("nope") != "" {
+			t.Errorf("%s: 重大度: %+v", name, p.DirectRows)
 		}
 	}
 }

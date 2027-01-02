@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	cwl "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+
 	"github.com/CircleAround/arata/internal/collect/cwlogs/cwlogstest"
 )
 
@@ -210,5 +212,103 @@ func TestPaymentProbeNotice(t *testing.T) {
 		if (got == "") != (x.want == "") || !strings.Contains(got, x.want) {
 			t.Errorf("auth=%v: %q", x.auth, got)
 		}
+	}
+}
+
+const paymentDirectOn = `  payment_probe:
+    sources: [web]
+    flows: [{ register: card_register, complete: payment_charge, max_without_complete: 99 }]
+    direct: [{ use: payment_charge, severity: high }]
+`
+
+// directLog は、番号の要る口 (POST /orders/:id/pay) への要求。番号の無い要求は、断られた送り元 100 (05 時) と、その後に通った 1 つ (06 時) だけ。
+// ほかは全部が番号ありで、行の順と部品の境を変えた物 (1 件でも番号なしに数えれば誤報になる)。
+func directLog() []cwlogstest.Event {
+	var ev []cwlogstest.Event
+	n := 0
+	add := func(start time.Time, ip, actor string, after time.Duration, status int) {
+		n++
+		put := func(at time.Time, body string) {
+			ev = append(ev, cwlogstest.Event{Time: at, Fields: map[string]string{"@message": fmt.Sprintf("I, [x] INFO -- : [r%06d] %s", n, body)}})
+		}
+		put(start, fmt.Sprintf(`Started POST "/orders/%d/pay" for %s at x`, n, ip))
+		if actor != "" {
+			put(start.Add(after), "actor kind=user id="+actor)
+		}
+		put(start.Add(time.Second), fmt.Sprintf("Completed %d OK", status))
+	}
+	at := func(hh, mm, ss int) time.Time { return time.Date(2026, 10, 21, hh, mm, ss, 0, time.UTC) }
+	for i := 1; i <= 100; i++ {
+		add(at(5, i%50, i%60), fmt.Sprintf("198.51.100.%d", i), "", 0, 401)
+	}
+	add(at(6, 20, 0), "203.0.113.7", "", 0, 200)
+	add(at(5, 10, 0), "10.0.0.1", "42", time.Millisecond, 200)
+	add(at(5, 10, 0), "10.0.0.2", "42", -time.Millisecond, 200) // actor が先
+	add(at(5, 59, 59), "10.0.0.3", "42", 2*time.Second, 200)    // actor が次の部品
+	add(at(5, 5, 0), "10.0.0.4", "42", 5*time.Minute, 200)      // actor が遅い
+	add(at(6, 0, 0), "10.0.0.5", "42", -time.Millisecond, 200)  // actor が先で、間に部品の境がある
+	return ev
+}
+
+// 始まりの行が問い合わせの範囲より前の要求は、件数が 0 でどの読み手も数えない。偽の Insights は、その要求の欠けた項目の concat を受け付けないので渡さない。
+func directResponse(ev []cwlogstest.Event) cwlogstest.Response {
+	id := func(e cwlogstest.Event) string {
+		_, s, _ := strings.Cut(e.Fields["@message"], "[")
+		_, s, _ = strings.Cut(s, "[")
+		return s[:7]
+	}
+	return cwlogstest.Response{RowsFor: func(in *cwl.StartQueryInput) []map[string]string {
+		began := map[string]bool{}
+		for _, e := range ev {
+			if strings.Contains(e.Fields["@message"], "Started") && e.Time.Unix() >= *in.StartTime {
+				began[id(e)] = true
+			}
+		}
+		var l []cwlogstest.Event
+		for _, e := range ev {
+			if began[id(e)] {
+				l = append(l, e)
+			}
+		}
+		return (&cwlogstest.Sim{Events: l}).Response(nil).RowsFor(in)
+	}}
+}
+
+// 番号の無い書き込み (direct): 回し方を変えても、断られた 100 の送り元は 1 件、後から通った送り元は 1 件の新しい指摘になる。番号ありの要求は 1 件も出ない。
+func TestPaymentDirectSameForAnySchedule(t *testing.T) {
+	const want = "direct|web|ip:203.0.113.7|2026-10-21|payment_charge new:high\ndirect|web|refused|2026-10-21|payment_charge new:medium"
+	at := func(day, hh, mm int) time.Time { return time.Date(2026, 10, day, hh, mm, 0, 0, time.UTC) }
+	checks := "  write_repeat:\n    sources: [web]\n    subjects: [user, ip]\n"
+	for _, x := range []struct {
+		name, parts, profile string
+		from, to             time.Time
+		step                 time.Duration
+	}{
+		{"1 時間ごと", "", "pay1h", at(21, 5, 30), at(21, 9, 30), time.Hour},
+		{"日次", "", "pay24h", at(21, 20, 30), at(22, 20, 30), 24 * time.Hour},
+		{"15 分の部品を 15 分ごと", "15m", "pay1h", at(21, 4, 30), at(21, 7, 45), 15 * time.Minute},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			h := paymentHarness(t, x.parts, checks+paymentDirectOn, true)
+			h.logs.On("stats", directResponse(directLog()))
+			told, last := payRun(t, h, x.profile, x.from, x.to, x.step)
+			if got := payText(told); got != want {
+				t.Errorf("got\n%s\nwant\n%s\n注記 %v", got, want, last.Report.Coverage.Notes)
+			}
+			if x.name == "1 時間ごと" && !strings.Contains(strings.Join(last.Report.Coverage.Notes, "\n"), "1 件は、部品の境をまたいだ") {
+				t.Errorf("境で引いた数の注記が無い: %v", last.Report.Coverage.Notes)
+			}
+		})
+	}
+	// direct を書いても、クエリの本数と文は変わらない
+	var queries []string
+	for _, body := range []string{checks, checks + paymentDirectOn} {
+		h := paymentHarness(t, "", body, true)
+		h.logs.On("stats", directResponse(directLog()))
+		payRun(t, h, "pay1h", at(21, 8, 30), at(21, 8, 30), time.Hour)
+		queries = append(queries, strings.Join(h.logs.Queries(), "\n---\n"))
+	}
+	if queries[0] != queries[1] {
+		t.Error("クエリが変わった")
 	}
 }
