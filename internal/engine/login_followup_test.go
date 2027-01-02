@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -543,5 +544,41 @@ func TestLoginFollowupResetAnyCadence(t *testing.T) {
 		if fmt.Sprint(news) != want {
 			t.Errorf("%s: %v\nwant %s", x.name, news, want)
 		}
+	}
+}
+
+// 試しの検査の行 (deferred_items) に、付いた印の名前と、当たった組が出る (#416)。印の語彙だけで、送り元などは出ない。印を持たない検査の行は変わらない。
+func TestLoginFollowupTrialShowsMarks(t *testing.T) {
+	only := cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "a_t", at(2, 30, 0), "a_t2", at(2, 30, 0), "ip", "10.5.0.9", "a_n", "1", "a_akind", "user", "a_aid", "73", "a_avia", "password")
+	use := cwlogstest.Rows("t", "2026-10-21 02:00:00.000", "a_t", at(2, 30, 1), "a_t2", at(2, 30, 1), "ip", "10.5.0.9", "a_n", "1", "a_n_ok", "1", "user_kind", "user", "user_id", "73")
+	h := followupHarness(t, strings.Replace(followupChecks, "[foreign, new_source]", "[foreign, dormant]\n    alone: [{ marks: [dormant, foreign], severity: high }]", 1), "", only, use)
+	p := h.cfg.Profiles["sdaily"]
+	p.Trial = []string{"login_followup", "signup_burst"}
+	h.cfg.Profiles["sdaily"] = p
+	h.now = time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+	e := h.open(t)
+	if _, _, err := e.st.TouchUsers(t.Context(), "web", "2026-01-01", []string{"user:1"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.Run(context.Background(), "sdaily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]string{}
+	for _, d := range r.Report.DeferredItems {
+		b, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows[d.Key] = string(b)
+	}
+	if got := rows["user:73|2026-10-21|alone"]; !strings.HasSuffix(got, `"trial":true,"marks":["foreign","dormant"],"alone":["foreign+dormant"]}`) {
+		t.Errorf("印だけの指摘: %s", got)
+	}
+	if got := rows["user:70|2026-10-21"]; !strings.HasSuffix(got, `"trial":true,"marks":["foreign","dormant"]}`) {
+		t.Errorf("操作との組: %s", got)
+	}
+	if t.Failed() {
+		t.Logf("%v", rows)
 	}
 }

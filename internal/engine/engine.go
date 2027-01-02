@@ -1231,7 +1231,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		// 決定 (ADR 0168): 試しの検査の観測は、重大度によらず差分判定に渡さない。下限より下の観測と違い、次の run でも報告しない
 		if slices.Contains(prof.Trial, name) {
 			for _, o := range obs {
-				res.DeferredItems = append(res.DeferredItems, schema.DeferredItem{Check: name, Severity: string(o.Severity), Key: o.Key, Trial: true})
+				res.DeferredItems = append(res.DeferredItems, deferredItem(name, o, true))
 			}
 			res.Trial, obs = res.Trial+len(obs), nil
 			res.TrialChecks = append(res.TrialChecks, name)
@@ -1242,7 +1242,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		obs, below = splitMinSeverity(obs, prof.MinSeverity)
 		res.Deferred += len(below)
 		for _, o := range below {
-			res.DeferredItems = append(res.DeferredItems, schema.DeferredItem{Check: name, Severity: string(o.Severity), Key: o.Key})
+			res.DeferredItems = append(res.DeferredItems, deferredItem(name, o, false))
 		}
 		dw := w
 		if !e.diffFrom.IsZero() {
