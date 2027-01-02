@@ -176,9 +176,15 @@ type queryRun struct {
 
 func collectQueryIDs(t *testing.T, c config.Checks, ev []cwlogstest.Event) queryRun {
 	t.Helper()
+	return collectWAFRows(t, c, ev, signupWAFCond(c))
+}
+
+// collectWAFRows は signup_waf を 1 回集めた結果。cond は文の filter を Go で書いた物。
+func collectWAFRows(t *testing.T, c config.Checks, ev []cwlogstest.Event, cond func(map[string]string) bool) queryRun {
+	t.Helper()
 	sim := &cwlogstest.Sim{Events: ev}
 	f := &cwlogstest.Fake{}
-	f.On("sw_create", sim.Response(signupWAFCond(c)))
+	f.On("sw_create", sim.Response(cond))
 	col, err := New(wafSource(), c, f)
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +205,7 @@ func collectQueryIDs(t *testing.T, c config.Checks, ev []cwlogstest.Event) query
 	if err != nil {
 		t.Fatal(err)
 	}
-	return queryRun{sink.metrics(), parts, log.String(), sim.Rows(q.Query, day21(0, 0, 0), now, signupWAFCond(c))}
+	return queryRun{sink.metrics(), parts, log.String(), sim.Rows(q.Query, day21(0, 0, 0), now, cond)}
 }
 
 func isQueryIDMetric(k string) bool { return strings.Contains(k, "|query_id") }

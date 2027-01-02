@@ -14,7 +14,7 @@ var userIPMetrics = []string{
 	"user_watch_ips",
 	// login_followup の材料 (ADR 0163)。ログインの成功は利用者と送り元の組。操作・失敗は利用者と秒の時刻、端末の形は送り元と JA4 の要約を持つので、
 	// 同じ期限のある表に置く (長く残さない)
-	"followup_logins", "followup_resets", "followup_reset_self", "followup_heavy", "followup_light", "followup_fails", "followup_waf_ja4",
+	"followup_logins", "followup_resets", "followup_reset_self", "followup_heavy", "followup_light", "followup_fails", "followup_waf_ja4", "followup_waf_proxy",
 	// 送り元だけを key に持つ値 (利用者の ID は無い。ADR 0154)。IP を長く残さないために、同じ期限のある表に置く
 	"write_repeat_ip_hour", "long_activity_ip_hour", "long_activity_ip_top",
 	// WAF が止めた・CAPTCHA や Challenge を解けなかった送り元 (ADR 0158)

@@ -20,7 +20,7 @@ import (
 //   - sources・heavy・light・max_logins_per_day は日の値の形を決める集計条件。marks の new_device は signup_waf の文を変える (書かなければ 1 文字も変わらない)
 type LoginFollowup struct {
 	Sources   []string `yaml:"sources" unset:"数えない (チェックは skip)" desc:"ログインの成功と、その後の操作を読むソースの id。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources) で、request.user_id の user_state と request.auth の auth_kind・auth_id を取り出すもの。空なら数えない。集計条件"`
-	Marks     []string `yaml:"marks" unset:"sources を書いたら誤り (必須)" jsonschema:"enum=@LoginFollowupMarks" desc:"ログインに付ける印。書いた物だけを見る。強: foreign (ふだんの国の外)。中: new_source (初めての回線の会社)・dormant (長く動きの無かった利用者)・after_failures (直前の失敗の続き)・leaked (漏れたパスワードの印)・shared_login (同じ IP から 10 分に 3 人以上のログイン)。弱: new_device (いつもの会社だが初めての端末の形)・hosting (クラウド・匿名の出口)。new_device は signup_waf の文を変え、ログインの POST を全部残す (行が増える。今ある行を先に残す並べ替えも足す)"`
+	Marks     []string `yaml:"marks" unset:"sources を書いたら誤り (必須)" jsonschema:"enum=@LoginFollowupMarks" desc:"ログインに付ける印。書いた物だけを見る。強: foreign (ふだんの国の外)。中: new_source (初めての回線の会社)・dormant (長く動きの無かった利用者)・after_failures (直前の失敗の続き)・leaked (漏れたパスワードの印)・shared_login (同じ IP から 10 分に 3 人以上のログイン)。弱: new_device (いつもの会社だが初めての端末の形)・hosting (クラウド・匿名の出口)・proxy_label (踏み台の回線の印。proxy_labels)。new_device は signup_waf の文を変え、ログインの POST を全部残す (行が増える。今ある行を先に残す並べ替えも足す)"`
 	Countries []string `yaml:"countries" unset:"marks に foreign を書いたら誤り (必須)" pattern:"@userWatchCountry" maxItems:"@MaxUserWatchCountries" desc:"ふだんの国 (2 文字の大文字。例 [JP])。ログインの送り元の国がこれ以外で、その利用者のいつもの送り元でなければ foreign。国は ip_orgs の表で引く"`
 	// FollowWindow はログインの後の操作を見る窓。KnownAfter は、最初に見てから「いつもの」と数えるまでの時間。
 	FollowWindow   string `yaml:"follow_window" default:"60m" pattern:"@duration" desc:"ログインの後の操作を見る窓 (分の単位で 1m〜24h)"`
@@ -36,6 +36,10 @@ type LoginFollowup struct {
 	Use []FollowupRow `yaml:"light" unset:"軽い操作を見ない" maxItems:"@MaxSimpleRows" desc:"軽い操作の行 (例 [{ use: order_cancel, min_count: 20, known_source: skip }])。口は endpoints: の名前で、write_repeat が集める口 (メソッドと形を整えたパス) に当てる。1 つの要求は上から最初に当たった 1 行だけ。集計条件"`
 	// Reset は、パスワードの再設定の成功も起点にするか (ADR 0172)。
 	Reset bool `yaml:"reset" unset:"再設定の成功を起点にしない" desc:"true なら、パスワードの再設定の成功 (auth の via=reset) も起点にし、ログインとは別の指摘で出す。数える印は foreign・new_source・shared_login・hosting だけ (忘れた本人は、失敗の後に再設定し、久しぶりの人ほど忘れている)"`
+	// ProxyLabels は、踏み台の回線の印 (ADR 0177)。ResetUse は、その印を見る再設定の口の行。読み込みが ResetEntries に開く。
+	ProxyLabels  []string   `yaml:"proxy_labels" unset:"marks に proxy_label を書いたら誤り (必須)" pattern:"@wafManagedLabelPattern" maxItems:"@MaxFollowupProxyLabels" desc:"踏み台の回線 (住宅の回線を使う中継など) だと WAF のルールグループが付けるラベルの完全な名前 (awswaf: から)。既定は完全一致で、: で終わる行だけは、その名前で始まるラベルの全部に当てる (業者や回線の種類ごとに末尾の違うラベル)。広すぎる名前空間 (グループの名前までを書いていない行。aws のグループは、その下のもう 1 段まで) と、login_waf_risk.labels に当たる行は誤り。signup_waf の文が変わる"`
+	ResetUse     []UseRow   `yaml:"reset_endpoints" unset:"再設定では proxy_label を見ない" maxItems:"@MaxSimpleRows" desc:"proxy_label を見る再設定の口 (endpoints: の名前。例 [password_reset])。再設定のメールを申し込む口ではなく、新しいパスワードを送って入る口を書く。パスで当て、WAF のログの POST・PUT・PATCH のどれでも結ぶ (フォームの _method で、WAF には POST に見えるアプリがある)。reset: true と marks の proxy_label が要る"`
+	ResetEntries []Endpoint `yaml:"-"`
 	// Alone は、操作が無くても知らせる印の組 (ADR 0171)。
 	Alone             []FollowupAlone `yaml:"alone" unset:"操作が続いた時だけ知らせる" maxItems:"@MaxFollowupAlone" desc:"操作が無くても知らせる、印の組の行 (例 [{ marks: [leaked, dormant], severity: medium }])。組の印が全部付いたログインだけを、操作との組とは別の指摘で出す。印が 1 つだけの行は書けない"`
 	MaxLoginsPerDay   int             `yaml:"max_logins_per_day" default:"5000" minimum:"1" maximum:"@MaxLoginsPerDayLimit" desc:"1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件"`
@@ -92,10 +96,11 @@ const (
 	MarkSharedLogin   = "shared_login"
 	MarkNewDevice     = "new_device"
 	MarkHosting       = "hosting"
+	MarkProxyLabel    = "proxy_label"
 )
 
 // LoginFollowupMarks は marks に書ける名前 (強 → 中 → 弱の順。data の marks もこの順)。
-var LoginFollowupMarks = []string{MarkForeign, MarkNewSource, MarkDormant, MarkAfterFailures, MarkLeaked, MarkSharedLogin, MarkNewDevice, MarkHosting}
+var LoginFollowupMarks = []string{MarkForeign, MarkNewSource, MarkDormant, MarkAfterFailures, MarkLeaked, MarkSharedLogin, MarkNewDevice, MarkHosting, MarkProxyLabel}
 
 // LoginFollowupKnownSource は light の known_source に書ける値。
 var LoginFollowupKnownSource = []string{"count", "skip"}
@@ -113,6 +118,8 @@ const (
 	MaxFollowupLight = 64
 	// MaxFollowupAlone は alone の行の数の上限。
 	MaxFollowupAlone = 16
+	// MaxFollowupProxyLabels は proxy_labels の数の上限 (クエリの長さ)。
+	MaxFollowupProxyLabels = 20
 )
 
 // Enabled は数えるソースが書いてあるか。
@@ -124,12 +131,17 @@ func (l LoginFollowup) Covers(id string) bool { return containsString(l.Sources,
 // Has は印 mark を見るか。
 func (l LoginFollowup) Has(mark string) bool { return containsString(l.Marks, mark) }
 
-// Device は端末の形 (WAF の JA4) を読むか。true のときだけ signup_waf の文が変わる。
+// Proxy は踏み台の回線の印 (WAF のラベル) を読むか。true のとき signup_waf の文が変わる (ADR 0177)。
+func (l LoginFollowup) Proxy() bool {
+	return l.Enabled() && l.Has(MarkProxyLabel) && len(l.ProxyLabels) > 0
+}
+
+// Device は端末の形 (WAF の JA4) を読むか。true のとき signup_waf の文が変わる。
 func (l LoginFollowup) Device() bool { return l.Enabled() && l.Has(MarkNewDevice) }
 
-// NeedsWAF は WAF のログを読み終えるのを待つ印 (leaked・new_device) を見るか。
+// NeedsWAF は WAF のログを読み終えるのを待つ印 (leaked・new_device・proxy_label) を見るか。
 func (l LoginFollowup) NeedsWAF() bool {
-	return l.Enabled() && (l.Has(MarkLeaked) || l.Has(MarkNewDevice))
+	return l.Enabled() && (l.Has(MarkLeaked) || l.Has(MarkNewDevice) || l.Has(MarkProxyLabel))
 }
 
 // FollowWindowDuration・KnownAfterDuration・FailureWindowDuration は期間 (検証済みの前提。解釈できなければ 0)。
@@ -294,6 +306,9 @@ func (l LoginFollowup) validate() error {
 	if len(l.Alone) > MaxFollowupAlone {
 		return fmt.Errorf("alone: up to %d rows (got %d)", MaxFollowupAlone, len(l.Alone))
 	}
+	if err := validateProxyLabels(l.ProxyLabels); err != nil {
+		return fmt.Errorf("proxy_labels: %w", err)
+	}
 	groups := map[string]bool{}
 	for i, a := range l.Alone {
 		if err := a.validate(marks); err != nil {
@@ -316,8 +331,49 @@ func (l LoginFollowup) validate() error {
 		return fmt.Errorf("countries is required for the foreign mark (e.g. [JP])")
 	case marks[MarkAfterFailures] && (l.MinFailures < 1 || l.FailureWindow == ""):
 		return fmt.Errorf("min_failures and failure_window are required for the after_failures mark (no default)")
+	case marks[MarkProxyLabel] && len(l.ProxyLabels) == 0:
+		return fmt.Errorf("proxy_labels is required for the proxy_label mark (the labels your WAF rule group adds to requests from proxy networks; no default)")
+	case !marks[MarkProxyLabel] && (len(l.ProxyLabels) > 0 || l.ResetUse != nil):
+		return fmt.Errorf("proxy_labels and reset_endpoints are read only for the proxy_label mark (add proxy_label to marks, or remove them)")
+	case l.ResetUse != nil && !l.Reset:
+		return fmt.Errorf("reset_endpoints needs reset: true (a password reset is not a starting point without it)")
 	}
 	return nil
+}
+
+// validateProxyLabels は proxy_labels の行を確かめる。
+//
+// 決定 (ADR 0177): ":" で終わる行は前の部分の一致。名前空間が広すぎると、漏れたパスワードなどの別のラベルまで踏み台の印として数えるので、
+// ルールグループの名前までを必須にする。aws のグループは 1 つの中に違う種類の印を持つ (ATP の signal と aggregate など) ので、もう 1 段を必須にする。
+func validateProxyLabels(labels []string) error {
+	if len(labels) > MaxFollowupProxyLabels {
+		return fmt.Errorf("up to %d (got %d)", MaxFollowupProxyLabels, len(labels))
+	}
+	seen := map[string]bool{}
+	for _, s := range labels {
+		name, prefix := strings.CutSuffix(s, ":")
+		parts := strings.Split(name, ":")
+		if !ValidWAFManagedLabel(s) || slices.Contains(parts, "") {
+			return fmt.Errorf("%q must be a full label name starting with awswaf: (letters, digits, _, - and :)", s)
+		}
+		need := 4 // awswaf:managed:<vendor>:<group>: か awswaf:<account>:webacl:<name>:
+		if strings.HasPrefix(s, "awswaf:managed:aws:") {
+			need = 5
+		}
+		if prefix && len(parts) < need {
+			return fmt.Errorf("%q is too wide (a name ending with \":\" matches every label under it, and it would count labels that are not about proxies): write the namespace down to the rule group (awswaf:managed:<vendor>:<group>:), and one level more for the groups of aws", s)
+		}
+		if seen[s] {
+			return fmt.Errorf("%q is listed twice", s)
+		}
+		seen[s] = true
+	}
+	return nil
+}
+
+// ProxyLabelMatches は、proxy_labels の行 row がラベル label に当たるか (":" で終わる行は前の部分の一致、ほかは完全一致)。
+func ProxyLabelMatches(row, label string) bool {
+	return row == label || strings.HasSuffix(row, ":") && strings.HasPrefix(label, row)
 }
 
 // LoginFollowupUserSourcesDays は retention.user_sources の日数。
@@ -390,9 +446,16 @@ func (c *Config) validateLoginFollowup() error {
 	if l.Has(MarkHosting) && c.IPRanges == "" {
 		return fmt.Errorf("login_followup: marks: hosting needs ip_ranges (the ranges of cloud providers and anonymous exits)")
 	}
-	for _, m := range []string{MarkLeaked, MarkNewDevice} {
+	for _, m := range []string{MarkLeaked, MarkNewDevice, MarkProxyLabel} {
 		if l.Has(m) && !(ch.LoginWAFRisk.Enabled() && len(ch.SignupWAF.Sources) > 0) {
 			return fmt.Errorf("login_followup: marks: %s needs login_waf_risk (endpoints and labels) and signup_waf.sources: the sign-in requests in the WAF log are read by the signup_waf query with the paths written there", m)
+		}
+	}
+	for _, row := range l.ProxyLabels {
+		for _, label := range ch.LoginWAFRisk.Labels {
+			if ProxyLabelMatches(row, label) {
+				return fmt.Errorf("login_followup: proxy_labels: %q also matches %q of login_waf_risk.labels (one label would count as two marks)", row, label)
+			}
 		}
 	}
 	return nil
@@ -401,6 +464,9 @@ func (c *Config) validateLoginFollowup() error {
 // resolveLoginFollowup は light の行を、軽い操作の口に開く (ADR 0153)。口の当て方は write_repeat と同じ (アプリのログのメソッド、形を整えたパス)。
 func (c *Config) resolveLoginFollowup() error {
 	l := &c.Checks.LoginFollowup
+	if err := c.resolveFollowupResets(); err != nil {
+		return err
+	}
 	const where = "checks.login_followup.light"
 	if l.Use == nil {
 		return nil
@@ -440,6 +506,35 @@ func (c *Config) resolveLoginFollowup() error {
 				for _, p := range paths {
 					l.Light = append(l.Light, LoginFollowupLight{Name: t.Name, Path: p, Methods: methods, MinCount: row.MinCount, SkipKnown: row.KnownSource == "skip"})
 				}
+			}
+		}
+	}
+	return nil
+}
+
+// followupResetMethods は、再設定の要求として結ぶ WAF のログのメソッド (ADR 0177)。
+var followupResetMethods = []string{"POST", "PUT", "PATCH"}
+
+// resolveFollowupResets は reset_endpoints の行を、WAF のログに当てる口に開く。メソッドは口の定義に依らず followupResetMethods の全部
+// (アプリのログの PUT が、フォームの _method で WAF には POST に見える)。新しいパスワードを送れない口 (GET だけなど) は誤り。
+func (c *Config) resolveFollowupResets() error {
+	l := &c.Checks.LoginFollowup
+	const where = "checks.login_followup.reset_endpoints"
+	if l.ResetUse == nil {
+		return nil
+	}
+	targets, err := c.resolveRows(where, useRows(l.ResetUse))
+	if err != nil {
+		return err
+	}
+	l.ResetEntries = nil
+	for _, t := range targets {
+		for _, d := range t.Defs {
+			if m := d.MethodsSeen(true); len(m) > 0 && !slices.ContainsFunc(m, func(s string) bool { return slices.Contains(followupResetMethods, s) }) {
+				return fmt.Errorf("%s: %q: the endpoint matches only %v (write the endpoint that receives the new password: POST, PUT or PATCH)", where, t.Name, m)
+			}
+			for _, p := range d.Paths {
+				l.ResetEntries = append(l.ResetEntries, Endpoint{Methods: followupResetMethods, Path: p, AnyExtension: d.AnyExtension})
 			}
 		}
 	}

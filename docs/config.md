@@ -1032,7 +1032,7 @@ login_followup (ふだんと違うログインの成功の後に、アカウン�
 | 項目 | 型と範囲 | 書かないとき | 説明 |
 |---|---|---|---|
 | `sources` | 文字列の並び | 数えない (チェックは skip) | ログインの成功と、その後の操作を読むソースの id。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources) で、request.user_id の user_state と request.auth の auth_kind・auth_id を取り出すもの。空なら数えない。集計条件 |
-| `marks` | `foreign` / `new_source` / `dormant` / `after_failures` / `leaked` / `shared_login` / `new_device` / `hosting` の並び | sources を書いたら誤り (必須) | ログインに付ける印。書いた物だけを見る。強: foreign (ふだんの国の外)。中: new_source (初めての回線の会社)・dormant (長く動きの無かった利用者)・after_failures (直前の失敗の続き)・leaked (漏れたパスワードの印)・shared_login (同じ IP から 10 分に 3 人以上のログイン)。弱: new_device (いつもの会社だが初めての端末の形)・hosting (クラウド・匿名の出口)。new_device は signup_waf の文を変え、ログインの POST を全部残す (行が増える。今ある行を先に残す並べ替えも足す) |
+| `marks` | `foreign` / `new_source` / `dormant` / `after_failures` / `leaked` / `shared_login` / `new_device` / `hosting` / `proxy_label` の並び | sources を書いたら誤り (必須) | ログインに付ける印。書いた物だけを見る。強: foreign (ふだんの国の外)。中: new_source (初めての回線の会社)・dormant (長く動きの無かった利用者)・after_failures (直前の失敗の続き)・leaked (漏れたパスワードの印)・shared_login (同じ IP から 10 分に 3 人以上のログイン)。弱: new_device (いつもの会社だが初めての端末の形)・hosting (クラウド・匿名の出口)・proxy_label (踏み台の回線の印。proxy_labels)。new_device は signup_waf の文を変え、ログインの POST を全部残す (行が増える。今ある行を先に残す並べ替えも足す) |
 | `countries` | 文字列 (形 `^[A-Z]{2}$`) の並び (50 個まで) | marks に foreign を書いたら誤り (必須) | ふだんの国 (2 文字の大文字。例 [JP])。ログインの送り元の国がこれ以外で、その利用者のいつもの送り元でなければ foreign。国は ip_orgs の表で引く |
 | `follow_window` | 期間 | 既定 `60m` | ログインの後の操作を見る窓 (分の単位で 1m〜24h) |
 | `known_after` | 期間 | 既定 `24h` | 送り元 (回線の会社と端末の形) を、最初に見てから「いつもの」と数えるまでの時間 (時の単位で、follow_window 以上)。乗っ取ったセッションがそのまま使われても、すぐには「いつもの」にしない |
@@ -1046,8 +1046,11 @@ login_followup (ふだんと違うログインの成功の後に、アカウン�
 | `light[].min_count` | 整数 (1 以上) | **必須** | ログインの後の窓の中の、この行の口への通った書き込みがこの数以上なら、軽い操作として数える |
 | `light[].known_source` | `count` / `skip` | **必須** | いつもの送り元 (new_source も foreign も付かないログイン) の後の扱い。count は数える、skip は数えない (正規の一括の片付けがよくある口) |
 | `reset` | 真偽値 | 再設定の成功を起点にしない | true なら、パスワードの再設定の成功 (auth の via=reset) も起点にし、ログインとは別の指摘で出す。数える印は foreign・new_source・shared_login・hosting だけ (忘れた本人は、失敗の後に再設定し、久しぶりの人ほど忘れている) |
+| `proxy_labels` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) の並び (20 個まで) | marks に proxy_label を書いたら誤り (必須) | 踏み台の回線 (住宅の回線を使う中継など) だと WAF のルールグループが付けるラベルの完全な名前 (awswaf: から)。既定は完全一致で、: で終わる行だけは、その名前で始まるラベルの全部に当てる (業者や回線の種類ごとに末尾の違うラベル)。広すぎる名前空間 (グループの名前までを書いていない行。aws のグループは、その下のもう 1 段まで) と、login_waf_risk.labels に当たる行は誤り。signup_waf の文が変わる |
+| `reset_endpoints` | 文字列、または節の並び (20 個まで) | 再設定では proxy_label を見ない | proxy_label を見る再設定の口 (endpoints: の名前。例 [password_reset])。再設定のメールを申し込む口ではなく、新しいパスワードを送って入る口を書く。パスで当て、WAF のログの POST・PUT・PATCH のどれでも結ぶ (フォームの \_method で、WAF には POST に見えるアプリがある)。reset: true と marks の proxy_label が要る |
+| `reset_endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
 | `alone` | 節の並び (16 個まで) | 操作が続いた時だけ知らせる | 操作が無くても知らせる、印の組の行 (例 [{ marks: [leaked, dormant], severity: medium }])。組の印が全部付いたログインだけを、操作との組とは別の指摘で出す。印が 1 つだけの行は書けない |
-| `alone[].marks` | `foreign` / `new_source` / `dormant` / `after_failures` / `leaked` / `shared_login` / `new_device` / `hosting` の並び | **必須** | 全部付いたら知らせる印 (2 つ以上。login_followup.marks に書いた物だけ) |
+| `alone[].marks` | `foreign` / `new_source` / `dormant` / `after_failures` / `leaked` / `shared_login` / `new_device` / `hosting` / `proxy_label` の並び | **必須** | 全部付いたら知らせる印 (2 つ以上。login_followup.marks に書いた物だけ) |
 | `alone[].min_failures` | 整数 (1 以上) | login_followup.min_failures と同じ | この行の after_failures を、失敗が何回から付けるか。操作との組の判定は変えない |
 | `alone[].severity` | `medium` / `high` | **必須** | 報告の重大度 (medium・high) |
 | `max_logins_per_day` | 整数 (1〜100000) | 既定 `5000` | 1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件 |

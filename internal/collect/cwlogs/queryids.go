@@ -122,7 +122,7 @@ type queryIDSource struct {
 // 上限で落ちたのは番号だけの行なので、今までの読み手には「切れた」と伝えない。
 func foldQueryIDs(c config.Checks, start time.Time, rows []map[string]string, truncated bool) []map[string]string {
 	eps := c.UserIDEnumeration.QueryEndpoints
-	device := followupDevice(c)
+	device, added := followupDevice(c), followupAdded(c)
 	type key struct{ endpoint, ip string }
 	found := map[key]*queryIDSource{}
 	var out []map[string]string
@@ -169,7 +169,7 @@ func foldQueryIDs(c config.Checks, start time.Time, rows []map[string]string, tr
 		// 番号と印の列は、どの行からも落とす
 		x := make(map[string]string, len(r))
 		for k, v := range r {
-			if !strings.HasPrefix(k, "q_") && !strings.HasPrefix(k, "qv_") && k != queryIDLoginCount && (device || k != followupOldCount) {
+			if !strings.HasPrefix(k, "q_") && !strings.HasPrefix(k, "qv_") && k != queryIDLoginCount && (added || k != followupOldCount) {
 				x[k] = v
 			}
 		}
@@ -185,12 +185,12 @@ func foldQueryIDs(c config.Checks, start time.Time, rows []map[string]string, tr
 	if truncated && !onlyIDs {
 		// 今までの行 (か、足したログインの行) も落ちた
 		name := wafSignupTrunc
-		if device && anyWithoutOld(rows) {
+		if added && anyWithoutOld(rows) {
 			name = wafLoginCut
 		}
 		for _, r := range out {
 			r[name] = "1"
-			if device {
+			if added {
 				r[wafLoginCut] = "1"
 			}
 		}
@@ -241,6 +241,9 @@ func keptWithoutQueryIDs(c config.Checks, r map[string]string, device bool) bool
 	if flagOn(r["cp"]) && strings.EqualFold(r["method"], "POST") || flagOn(r["tp"]) {
 		return true
 	}
+	if followupProxy(c) && len(followupProxyOf(r)) > 0 {
+		return true
+	}
 	if c.LoginWAFRisk.Enabled() {
 		if flagOn(r[loginPostColumn]) {
 			if device {
@@ -268,9 +271,9 @@ func keptWithoutQueryIDs(c config.Checks, r map[string]string, device bool) bool
 	return false
 }
 
-// countColumn は、行を足し戻す時に足す列 (要求の数・ラベルの数・今までの行の数)。ほかの列は行の軸。
+// countColumn は、行を足し戻す時に足す列 (要求の数・ラベルの数・今までの行の数・踏み台の回線の印の数)。ほかの列は行の軸。
 func countColumn(name string) bool {
-	return name == "n" || name == followupOldCount || strings.HasPrefix(name, "rl_")
+	return name == "n" || name == followupOldCount || name == followupProxyCount || strings.HasPrefix(name, "rl_")
 }
 
 // axisKey は行の軸の値 (足す列を除いた全部)。

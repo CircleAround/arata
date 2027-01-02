@@ -82,7 +82,8 @@ func followRanges(t testing.TB) *ipranges.Table {
 func followCheck(t testing.TB, marks ...string) LoginFollowup {
 	c := config.DefaultChecks().LoginFollowup
 	if len(marks) == 0 {
-		marks = config.LoginFollowupMarks
+		// proxy_label は材料の要る設定 (proxy_labels) と一緒に login_followup_proxy_test.go で見る
+		marks = slices.DeleteFunc(slices.Clone(config.LoginFollowupMarks), func(m string) bool { return m == config.MarkProxyLabel })
 	}
 	c.Sources, c.Marks, c.Countries, c.MinFailures, c.FailureWindow = []string{"app"}, marks, []string{"JP"}, 3, "10m"
 	c.Heavy = []string{"email_change", "password_change"}

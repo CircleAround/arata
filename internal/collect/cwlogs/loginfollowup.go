@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/CircleAround/arata/internal/collect"
@@ -52,6 +54,21 @@ const (
 	MetricWAFFollowupDropped = "followup_waf_dropped" // key なし。followupWAFTop を超えて残さなかった組の数
 	MetricWAFFollowupParts   = "followup_waf_parts"   // key = <部品の始まりの UNIX 秒>。値は部品の長さ (分)
 	MetricWAFFollowupCut     = "followup_waf_cut"     // key = <部品の始まりの UNIX 秒>。行の上限で、ログインの POST の行が落ちた部品 (値 1)
+
+	// 踏み台の回線の印 (login_followup.proxy_labels。ADR 0177)。値は、印の付いた、WAF が通した要求の数
+	MetricWAFFollowupProxy        = "followup_waf_proxy"         // key = <送り元>|<分の頭の UNIX 秒>|<起点>。起点は FollowupProxyLogin・FollowupProxyReset
+	MetricWAFFollowupProxyRead    = "followup_waf_proxy_read"    // key = <部品の始まりの UNIX 秒>。値は部品の長さ (分)。今の設定の印を読んだ部品だけ
+	MetricWAFFollowupProxyDropped = "followup_waf_proxy_dropped" // key なし。followupWAFTop を超えて残さなかった組の数
+
+	FollowupProxyLogin = "login"
+	FollowupProxyReset = "reset"
+
+	// signup_waf に足す列 (proxyWAFParts) と、読んだ物の要約の印
+	followupReset      = "sw_reset"
+	followupResetCol   = "rp"
+	followupProxied    = "sw_px"
+	followupProxyCount = "px"
+	followupProxyDef   = "px_def"
 
 	// followupWAFTop は 1 日に残す、ログインの POST の (送り元, 分, 端末の形) の数。
 	followupWAFTop = 50000
@@ -402,6 +419,104 @@ func followupDevice(c config.Checks) bool {
 	return c.LoginFollowup.Device() && c.LoginWAFRisk.Enabled()
 }
 
+// followupProxy は signup_waf で踏み台の回線の印を読む設定か (ADR 0177)。
+func followupProxy(c config.Checks) bool {
+	return c.LoginFollowup.Proxy() && c.LoginWAFRisk.Enabled()
+}
+
+// followupAdded は、signup_waf の文が、今までは残さなかったログイン・再設定の行を足す設定か。足した行は、行の上限で先に落ちる。
+func followupAdded(c config.Checks) bool { return followupDevice(c) || followupProxy(c) }
+
+// proxyWAFParts は、踏み台の回線の印の部品。足すのは、印の付いたログインと再設定の要求だけ。書かない設定では空 (文は 1 文字も変わらない)。
+//
+// 決定 (ADR 0177): 再設定の口は、ほかの入口の正規表現と同じ字面にならないように括弧を 1 つ足す (名前だけが違う同じ parse を 2 度書くと、Insights は文を断る)。
+func proxyWAFParts(c config.Checks) loginWAFParts {
+	var out loginWAFParts
+	if !followupProxy(c) {
+		return out
+	}
+	var exact, prefix []string
+	for _, l := range c.LoginFollowup.ProxyLabels {
+		if strings.HasSuffix(l, ":") {
+			prefix = append(prefix, l)
+		} else {
+			exact = append(exact, l)
+		}
+	}
+	sort.Strings(exact)
+	sort.Strings(prefix)
+	var alts []string
+	if len(exact) > 0 {
+		alts = append(alts, "(?:"+joinAlt(exact)+`)"`)
+	}
+	out.parse = append(out.parse, `| parse @message /"name":"(?<`+followupProxied+`>`+joinAlt(append(alts, prefix...))+`)/`)
+	entry := "ispresent(sw_login)"
+	if es := c.LoginFollowup.ResetEntries; len(es) > 0 {
+		bodies := make([]string, len(es))
+		for i, e := range es {
+			bodies[i] = entryBody(e, "")
+		}
+		out.parse = append(out.parse, "| parse sw_mp /(?i)^(?<"+followupReset+">(?:"+joinAlt(bodies)+`))(?:[?#].*)?$/`)
+		out.fields = append(out.fields, "ispresent("+followupReset+") as "+followupResetCol)
+		out.group = append(out.group, followupResetCol)
+		entry = "(" + entry + " or ispresent(" + followupReset + "))"
+	}
+	out.filter = append(out.filter, "(ispresent("+followupProxied+") and "+entry+")")
+	return out
+}
+
+// followupProxyDefOf は、印として読む物 (ラベルとログイン・再設定の口) の要約。違う部品は「分からない」(読み直さない)。
+func followupProxyDefOf(c config.Checks) string {
+	labels := append([]string(nil), c.LoginFollowup.ProxyLabels...)
+	sort.Strings(labels)
+	paths := append([]string(nil), c.LoginWAFRisk.LoginPaths...)
+	sort.Strings(paths)
+	resets := make([]string, 0, len(c.LoginFollowup.ResetEntries))
+	for _, e := range c.LoginFollowup.ResetEntries {
+		resets = append(resets, entryBody(e, ""))
+	}
+	sort.Strings(resets)
+	return defOf([]string{joinComma(labels), joinComma(paths), joinComma(resets)})
+}
+
+// followupProxyStamp は、読んだ部品に残す、印の要約の行 (数の列 n を持たないので、ほかの読み手は読み飛ばす)。
+func followupProxyStamp(c config.Checks, start time.Time) map[string]string {
+	return map[string]string{"t": start.UTC().Format(partTimeLayout), followupProxyDef: followupProxyDefOf(c)}
+}
+
+// followupProxyOf は、行 r がログイン・再設定の、印の付いた要求を持つか (起点の名前の並び)。
+func followupProxyOf(r map[string]string) []string {
+	if !(num(r[followupProxyCount]) >= 1) {
+		return nil
+	}
+	var out []string
+	if flagOn(r[loginPostColumn]) {
+		out = append(out, FollowupProxyLogin)
+	}
+	if flagOn(r[followupResetCol]) {
+		out = append(out, FollowupProxyReset)
+	}
+	return out
+}
+
+// followupProxyRows は部品 1 つの行から、key (<送り元>|<分>|<起点>) → WAF が通した、印の付いた要求の数を作って out に足す。
+// 今の設定の印を読んでいない部品なら、足さずに false。
+func followupProxyRows(rows []map[string]string, def string, out map[string]float64) bool {
+	if !slices.ContainsFunc(rows, func(r map[string]string) bool { return r[followupProxyDef] == def }) {
+		return false
+	}
+	for _, raw := range rows {
+		r, ok := readSignupWAFRow(raw)
+		if !ok || r.ip == "" || raw["action"] != wafAllow {
+			continue
+		}
+		for _, origin := range followupProxyOf(raw) {
+			addFloatKey(out, riskMinuteKey(r.ip, r.t)+"|"+origin, math.Min(math.Floor(num(raw[followupProxyCount])), r.n))
+		}
+	}
+	return true
+}
+
 // followupWAFDays は signup_waf の行から、日 → key (<送り元>|<分>|<端末の形>) → WAF が通したログインの POST の数を作る。
 func followupWAFDays(rows []map[string]string) map[string]map[string]float64 {
 	out := map[string]map[string]float64{}
@@ -429,10 +544,19 @@ func (c *Collector) emitFollowupWAF(ctx context.Context, d time.Time, ja4 map[st
 	if err != nil {
 		return err
 	}
+	proxied, def := map[string]float64{}, ""
+	if followupProxy(c.checks) {
+		def = followupProxyDefOf(c.checks)
+	}
 	for _, p := range spans {
 		start := strconv.FormatInt(p.Start.Unix(), 10)
 		if err := emit(day, MetricWAFFollowupParts, start, p.Length.Minutes()); err != nil {
 			return err
+		}
+		if def != "" && followupProxyRows(p.Rows, def, proxied) {
+			if err := emit(day, MetricWAFFollowupProxyRead, start, p.Length.Minutes()); err != nil {
+				return err
+			}
 		}
 		for _, r := range p.Rows {
 			if r[wafLoginCut] == "1" {
@@ -443,24 +567,29 @@ func (c *Collector) emitFollowupWAF(ctx context.Context, d time.Time, ja4 map[st
 			}
 		}
 	}
-	if !followupDevice(c.checks) {
+	put := func(values map[string]float64, name, dropped string) error {
+		keys := sortedFloatKeys(values)
+		// 早い分から残す (ログインの成功も早い順に残すので、同じ側が残る)
+		sort.SliceStable(keys, func(i, j int) bool { return minuteOfKey(keys[i]) < minuteOfKey(keys[j]) })
+		if n := len(keys) - followupWAFTop; n > 0 {
+			if err := emit(day, dropped, "", float64(n)); err != nil {
+				return err
+			}
+			keys = keys[:followupWAFTop]
+		}
+		for _, k := range keys {
+			if err := emit(day, name, k, values[k]); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
-	keys := sortedFloatKeys(ja4)
-	// 早い分から残す (ログインの成功も早い順に残すので、同じ側が残る)
-	sort.SliceStable(keys, func(i, j int) bool { return minuteOfKey(keys[i]) < minuteOfKey(keys[j]) })
-	if n := len(keys) - followupWAFTop; n > 0 {
-		if err := emit(day, MetricWAFFollowupDropped, "", float64(n)); err != nil {
-			return err
-		}
-		keys = keys[:followupWAFTop]
-	}
-	for _, k := range keys {
-		if err := emit(day, MetricWAFFollowupJA4, k, ja4[k]); err != nil {
+	if followupDevice(c.checks) {
+		if err := put(ja4, MetricWAFFollowupJA4, MetricWAFFollowupDropped); err != nil {
 			return err
 		}
 	}
-	return nil
+	return put(proxied, MetricWAFFollowupProxy, MetricWAFFollowupProxyDropped)
 }
 
 // minuteOfKey は key (<送り元>|<分>|…) の分。読めなければ 0。
