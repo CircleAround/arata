@@ -43,6 +43,7 @@ func proxyWAFCond(c config.Checks) func(map[string]string) bool {
 
 func proxyEvents() []cwlogstest.Event {
 	at := func(m, s int) time.Time { return day21(10, m, s) }
+	const number = "recipient_id=952"
 	return []cwlogstest.Event{
 		qev(at(10, 1), "203.0.113.60", "POST", "/login", "", "ALLOW", "awswaf:x", proxyExact),
 		qev(at(10, 5), "203.0.113.60", "POST", "/login", "", "ALLOW"),
@@ -52,6 +53,10 @@ func proxyEvents() []cwlogstest.Event {
 		qev(at(14, 0), "203.0.113.64", "POST", "/password", "", "ALLOW", proxyExact),       // フォームの _method で、WAF には POST に見える
 		qev(at(14, 1), "203.0.113.65", "PUT", "/password", "", "ALLOW", proxyExact),
 		qev(at(14, 2), "203.0.113.66", "GET", "/password", "", "ALLOW", proxyExact),
+		// 番号の query の付いた要求 (番号ごとに割れた行を足し戻しても、数は変わらない)
+		qev(at(16, 0), "203.0.113.68", "POST", "/login", "recipient_id=950", "ALLOW", proxyExact),
+		qev(at(16, 1), "203.0.113.68", "POST", "/login", "recipient_id=951", "ALLOW", proxyExact),
+		qev(at(17, 0), "203.0.113.69", "POST", "/password", number, "ALLOW", proxyExact),
 		qev(at(15, 0), "203.0.113.67", "POST", "/users", "", "ALLOW", proxyExact), // 登録の POST に付いた印は数えない
 	}
 }
@@ -107,12 +112,13 @@ func TestProxyWAFQuery(t *testing.T) {
 // 印の付いたログイン・再設定だけを、送り元と分と起点ごとに残す。今までの読み手の日の値は 1 つも変わらない。
 func TestEmitProxyLabels(t *testing.T) {
 	ev := append(readerEvents(), proxyEvents()...)
-	login := []string{"203.0.113.60 login 1", "203.0.113.61 login 1"}
+	login := []string{"203.0.113.60 login 1", "203.0.113.61 login 1", "203.0.113.68 login 2"}
 	for _, device := range []bool{false, true} {
 		for _, ids := range []bool{false, true} {
 			base := readerChecks(device)
 			if ids {
-				base = withQueryIDs(base, messageNew(2), queryEndpoint("over_reset", "recipient_id", 2, config.Endpoint{Method: "GET", Path: "/password"}))
+				base = withQueryIDs(base, messageNew(2), queryEndpoint("over_reset", "recipient_id", 2, config.Endpoint{Methods: []string{"GET", "POST"}, Path: "/password"}),
+					queryEndpoint("over_login", "recipient_id", 2, config.Endpoint{Method: "POST", Path: "/login"}))
 			}
 			want := collectWAFRows(t, base, ev, signupWAFCond(base))
 			for _, reset := range []bool{false, true} {
@@ -122,6 +128,8 @@ func TestEmitProxyLabels(t *testing.T) {
 				values := login
 				if reset {
 					values = append(slices.Clone(login), "203.0.113.64 reset 1", "203.0.113.65 reset 1")
+					values = append(values, "203.0.113.69 reset 1")
+					slices.Sort(values)
 				}
 				if v := proxyValues(got.metrics); !slices.Equal(v, values) {
 					t.Errorf("%s: %v, want %v", name, v, values)
@@ -235,6 +243,21 @@ func TestProxyTruncation(t *testing.T) {
 				t.Errorf("ids=%v %s: 今までの印 %v・足した行の印 %v", ids, x.name, old, cut)
 			}
 		}
+	}
+}
+
+// 行の上限に当たるまで集めた時: 落ちたのは足した行だけなので、登録の検査には切れたと伝えず、印だけを切れたとする。
+func TestProxyTruncatedCollect(t *testing.T) {
+	ev := []cwlogstest.Event{qev(day21(10, 59, 0), "203.0.113.7", "POST", "/users", "", "ALLOW")}
+	for i := range MaxRows + 5 {
+		ev = append(ev, qev(day21(10, 1, 0), fmt.Sprintf("10.%d.%d.%d", i>>16, i>>8&255, i&255), "POST", "/login", "", "ALLOW", proxyExact))
+	}
+	got := collectProxy(t, withProxy(loginWAFChecks(), false), ev).metrics
+	if got["2026-10-21|"+MetricWAFSignupPostsTotal+"|"] != 1 || got["2026-10-21|"+MetricWAFSignupTruncated+"|"] != 0 {
+		t.Errorf("登録の検査: 数 %v・切れた印 %v", got["2026-10-21|"+MetricWAFSignupPostsTotal+"|"], got["2026-10-21|"+MetricWAFSignupTruncated+"|"])
+	}
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(got)), func(k string) bool { return strings.Contains(k, "|"+MetricWAFFollowupCut+"|") }) {
+		t.Error("足した行が落ちた事を残していない")
 	}
 }
 
