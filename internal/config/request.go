@@ -77,6 +77,10 @@ const (
 // `yields: http_user` と書けば、http_access を出さずにこれだけを出す (ADR 0075。入口のアクセスログを別のソースで読むとき、同じリクエストを二重に数えない)。
 const YieldsHTTPUser = "http_user"
 
+// YieldsHTTPUserActivity は、利用者を読まない request_lines のソースが、番号の無い書き込みの集計 (write_repeat・long_activity の subjects: [ip]) だけを
+// 出すときの種類 (record.KindHTTPUserActivity と同じ文字列。ADR 0154)。http_access を出さないので、ほかの検査はこのソースを読まない。
+const YieldsHTTPUserActivity = "http_user_activity"
+
 // RequestUserFields は request.user_id.regex の名前付きキャプチャ。user_kind と user_id は必須、by_kind と by_id は 2 つとも書くか書かないか。
 // user_state (任意) は、ふつうに使える状態でない利用者の状態 (ADR 0098 の 1 節)。
 var RequestUserFields = []string{"user_kind", "user_id", "user_state", "by_kind", "by_id"}
@@ -192,6 +196,10 @@ func (s *Source) validateRequest() error {
 	}
 	// 決定 (ADR 0075): http_user だけを出すソースは、ユーザー ID の取り方が要る (無ければ何も出さないソースになる)。
 	// auth の集計は http_user の metric なので、auth だけでも足りない
+	// 決定 (ADR 0154): http_user_activity だけを出すソースは、利用者を読まないソース (番号の無い書き込みの集計だけ)。利用者を読むソースの同じ集計は、クエリ A が出す
+	if s.Yields == YieldsHTTPUserActivity && !s.ReadsNoUser() {
+		return fmt.Errorf("yields http_user_activity is for a request_lines source without request.user_id, auth, signup, trap and suspension (it yields only the writes counted by ip for write_repeat and long_activity)")
+	}
 	if s.Yields == YieldsHTTPUser && s.UserIDFrom() == UserIDFromNone {
 		return fmt.Errorf("yields http_user needs request.user_id (from: app_line or debug_sql); without it the source yields nothing")
 	}
@@ -204,6 +212,13 @@ func (s Source) UserIDFrom() string {
 		return UserIDFromNone
 	}
 	return s.Request.UserID.From
+}
+
+// ReadsNoUser は、利用者を読まない request_lines のソースか (request の user_id・auth・signup・trap・suspension をどれも書いていない)。
+// 番号の無い書き込みを送り元で数える検査 (write_repeat・long_activity の subjects: [ip]) が、毎時の短い問い合わせで読む (ADR 0154 の (b))。
+func (s Source) ReadsNoUser() bool {
+	r := s.Request
+	return s.Kind == KindCloudWatchLogs && s.Format == FormatRequestLines && r != nil && r.UserID == nil && r.Auth == nil && r.Signup == nil && r.Trap == nil && r.Suspension == nil
 }
 
 // UserGroups は request.user_id を検証し、正規表現の名前付きキャプチャ (正規表現の中の順) を返す。取らない設定 (書いていない・from: none) なら nil。

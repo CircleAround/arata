@@ -1,0 +1,94 @@
+# AWS の中で動く監査 (deploy/ecs) が止まっていないかを、外 (GitHub) から 1 日 1 回確かめる見本 (ADR 0156)。
+# 監査のリポジトリの .github/workflows/ に置き、下の「直す」の値を変えて使う。
+#
+# 見るのは、タスクが最後に置いた印 (status/daily.json) だけ。次のどれでも、Slack に 1 行を送って失敗で終わる:
+#   - 印が古い・無い・読めない (AWS に入れないときを含む)
+#   - 最後の回の通知が、Slack に届いていない
+# 限界: 監査対象のアカウントで S3 に書ける者は、印を偽って書ける。止められたことには気づけるが、だまされないことまでは約束しない。
+name: ecs-heartbeat
+on:
+  schedule:
+    - cron: '40 3 * * *'   # 直す: daily が終わった後の時刻 (UTC)
+  workflow_dispatch: {}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash     # -eo pipefail で動く
+
+env:
+  AWS_REGION: ap-northeast-1                                   # 直す
+  ARATA_TARGET: prod                                           # 直す: 監査対象の名前
+  ARATA_OUTBOX_URL: s3://example-arata-store/outbox/prod       # 直す: タスク定義の ARATA_OUTBOX_URL と同じ値
+  MAX_AGE_HOURS: 26                                            # 直す: 最後の daily から、この時間を超えたら知らせる
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: audit    # 実行用ロールとトークンを持つ environment (main だけ)
+    concurrency:
+      group: ecs-heartbeat
+      cancel-in-progress: false
+    permissions:
+      id-token: write     # OIDC で実行用ロールを引き受ける
+    steps:
+      - id: aws
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.ARATA_RUNNER_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: ecs-heartbeat
+          mask-aws-account-id: true
+
+      - id: check
+        name: 最後の daily の印を確かめる
+        timeout-minutes: 2
+        run: |
+          status="$(aws s3 cp "$ARATA_OUTBOX_URL/status/daily.json" - 2>/dev/null)" || status=""
+          started="$(jq -r '.started_at | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' <<<"$status" 2>/dev/null)" || started=""
+          if [ -z "$started" ] || ! at="$(date -u -d "$started" +%s 2>/dev/null)"; then
+            echo "::error::印が無いか、読めない"
+            exit 1
+          fi
+          age=$(($(date -u +%s) - at))
+          echo "最後の daily: $started ($((age / 3600)) 時間前)"
+          # 先の時刻の印も信じない (時計のずれは 10 分まで)
+          if [ "$age" -gt $((MAX_AGE_HOURS * 3600)) ] || [ "$age" -lt -600 ]; then
+            echo "::error::daily が $MAX_AGE_HOURS 時間より前から動いていない"
+            exit 1
+          fi
+          if [ "$(jq -r '.notified == true' <<<"$status")" != true ]; then
+            echo "::error::最後の daily の通知が、Slack に届いていない"
+            exit 1
+          fi
+
+      - id: alert
+        name: 監査が止まっていることを知らせる
+        if: failure()
+        timeout-minutes: 3
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.ARATAM_SLACK_BOT_TOKEN }}
+          ALERT_CHANNEL: C0123456782   # 直す: 知らせのチャンネル ID
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          text="arata の定時の監査が動いていないか、通知が届いていません。対象: $ARATA_TARGET / $RUN_URL"
+          # トークンは秘密なので、ヘッダーは標準入力で渡し (引数に書かない)、curl の出力もエラーも出さない。前後の空白 (secret の末尾の改行) は除く。
+          token="$(printf '%s' "${SLACK_BOT_TOKEN:-}" | tr -d '[:space:]')"
+          if [ -z "$token" ]; then
+            echo "::error::ARATAM_SLACK_BOT_TOKEN が未登録なので、知らせを送れない (手元で arata repo check --github)"
+            exit 1
+          fi
+          body="$RUNNER_TEMP/arata-alert.json"
+          jq -n --arg channel "$ALERT_CHANNEL" --arg text "$text" '{channel: $channel, text: $text, unfurl_links: false, unfurl_media: false}' >"$body"
+          resp="$(printf 'Authorization: Bearer %s\n' "$token" |
+            curl --silent --fail --max-time 20 --retry 2 -H @- -H 'Content-Type: application/json; charset=utf-8' \
+              --data-binary "@$body" https://slack.com/api/chat.postMessage 2>/dev/null)" || resp=""
+          # Slack は失敗でも HTTP 200 を返す。応答の ok が true のときだけ、届いたとみなす
+          if [ "$(jq -r '.ok == true' <<<"$resp" 2>/dev/null)" != true ]; then
+            # error は、決まった形 (英小文字・数字・_) のときだけ出す (not_in_channel = bot を知らせのチャンネルに招待する、など)。応答の本文は出さない
+            err="$(jq -r '.error | strings | select(test("^[a-z0-9_]{1,64}$"))' <<<"$resp" 2>/dev/null)" || err=""
+            echo "::error::知らせを送れなかった (slack error=${err:-unknown})"
+            exit 1
+          fi

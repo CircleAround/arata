@@ -49,20 +49,6 @@ func TestUserMultiSourceInvalid(t *testing.T) {
 	}
 }
 
-// 収集の条件 (日の値の形を決める) と判定だけのパラメータ (ADR 0099 の 4 節・8 節)。
-func TestUserMultiSourceParams(t *testing.T) {
-	for _, k := range []string{"sources", "new_within"} {
-		if !CollectionParams[k] {
-			t.Errorf("%s は収集の条件", k)
-		}
-	}
-	for _, k := range []string{"high_wide", "critical_wide"} {
-		if CollectionParams[k] {
-			t.Errorf("%s は判定だけ", k)
-		}
-	}
-}
-
 // retention.ip_user_days (IP ごとの利用者の数。ADR 0099 の 7 節): 既定 15d。止める案の根拠 (評価する日の前の 14 日) に要る長さより短くできない。
 func TestIPUserDaysRetention(t *testing.T) {
 	if DefaultRetention.IPUserDaysRaw != "15d" {
@@ -97,8 +83,5 @@ func TestUserMultiSourceRelayRanges(t *testing.T) {
 	}
 	if !cfg.Checks.UserMultiSource.RelayRanges || !cfg.Checks.UserInactiveAccess.RelayRanges {
 		t.Fatalf("%+v %+v", cfg.Checks.UserMultiSource, cfg.Checks.UserInactiveAccess)
-	}
-	if CollectionParams["relay_ranges"] {
-		t.Error("relay_ranges は判定だけ")
 	}
 }

@@ -21,9 +21,6 @@ func TestUserInactiveAccessRelogin(t *testing.T) {
 	if !r.Enabled() || !r.Covers("locked") || r.Covers("withdrawn") || !r.AcceptsVia("oauth") || r.AcceptsVia("") || r.AcceptsVia("remember") || r.WindowDuration() != time.Hour {
 		t.Fatalf("relogin: %+v", r)
 	}
-	if !CollectionParams["relogin"] {
-		t.Error("relogin は日の値の形を決める (集計条件)")
-	}
 	replace := func(old, new string) string { return strings.Replace(relogin, old, new, 1) }
 	for _, c := range []struct{ name, src, checks, want string }{
 		{"states が無い", src, replace("states: [locked], ", ""), "states is required"},

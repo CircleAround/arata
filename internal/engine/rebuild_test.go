@@ -23,7 +23,7 @@ const rebuildSources = `  - id: trail2
 // run を重ねたストアと、その raw から rebuild したストアで、表の中身が一致する (ADR 0033)。
 // init (baseline)・再走査・同じ日の集計の引き直し・スナップショットの 0 件の置き換え・人の判断を通す。
 func TestRebuildMatchesRuns(t *testing.T) {
-	h := newHarnessWith(t, rebuildSources, weeklyProfiles)
+	h := newHarnessWith(t, rebuildSources, weeklyProfiles+loginEndpoint)
 	ctx := context.Background()
 	healthyAccount(h.acct, h.now)
 	h.acct.GDFindings = append(h.acct.GDFindings, accounttest.GDFinding("g1", "Recon:EC2/Portscan", 5, 1))

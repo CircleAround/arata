@@ -130,7 +130,7 @@ type Deps struct {
 	// Sleep は Insights のポーリングと、スロットル時の再試行の待ち。nil なら実時間で待つ。テストでは即時に返す関数を渡す。
 	Sleep  func(ctx context.Context, d time.Duration) error
 	Logger *slog.Logger
-	// Registry はチェック名と周期の一覧 (default-* の展開と CHECK_UNUSED)。評価はプロファイルの overrides を重ねて組み直す (Engine.registry)。
+	// Registry はチェック名と周期の一覧 (default-* の展開と CHECK_UNUSED)。評価は設定の値で組み直す (Engine.registry)。
 	Registry *checks.Registry
 	// User は approve の approved_by の既定。Git は approve --commit の git 実行。
 	User func() string
@@ -648,7 +648,7 @@ func (e *Engine) Collect(ctx context.Context, w collect.Window, o CollectOptions
 		}
 		if len(needs) == 0 && len(formatKinds(src)) == 0 && src.Kind == config.KindCloudWatchLogs {
 			// 決定 (ADR 0050): 種類を絞らない収集 (collect・init) は log_hygiene を流さない。format: text のソースには他に引くものが無い
-			e.log.Debug("source is read only by log_hygiene in a run of a profile that has it; skipping", "source", src.ID)
+			e.log.Debug("source has no format aggregates (it is read only in a run of a profile whose checks read it); skipping", "source", src.ID)
 			continue
 		}
 		res.attempted[src.ID] = true
@@ -949,12 +949,13 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			c.LastSeenRetentionDays = int(e.cfg.Retention.UserLastSeen / (24 * time.Hour))
 			// 再設定の後のアカウントの変更の送り元のまとまり (ADR 0115)。チェックが再設定の送り元に使うのと同じ表で中継を引く
 			c.SourceGroup = e.ranges.SourceGroup
+			c.GroupWith = e.ranges.GroupWith
 		}
 		if e.cfg.Checks.UserMultiSource.Covers(src.ID) {
 			// IP ごとの利用者の数 (ADR 0099 の 7 節)。user_multi_source の止める案の巻き添えの根拠
 			c.IPUsers = e.st
 			c.IPUsersRetentionDays = e.cfg.Retention.IPUserDaysDays()
-			// 日の値に残す窓を、チェックと同じ数え方で選ぶ (ADR 0104 の追記)。日の値は全プロファイルで共有するので、overrides でなく全体の checks: の値
+			// 日の値に残す窓を、チェックと同じ数え方で選ぶ (ADR 0104 の追記)。日の値は全プロファイルで共有するので、全体の checks: の値
 			c.MultiCount = checks.UserMultiSource{Config: e.cfg.Checks.UserMultiSource, Ranges: e.ranges}.Counter(e.al)
 			if e.cfg.MultiWindowsWanted() {
 				// 利用者ごとの 60 分の窓と IP (ADR 0129 の 3 節)。組織と国の判定を使う設定のときだけ、短い間だけ残す
@@ -973,6 +974,11 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 		if e.cfg.Checks.EndpointDeniedSpike.Covers(src.ID) {
 			// 束の拒否の送り元の数え方 (ADR 0112 の 4 節)。日の値に IP を残さないので、allowlist を収集の側で当てる
 			c.DeniedSource = deniedSourceKey(e.al)
+		}
+		if c.Write != nil && e.al != nil {
+			// 番号の無い書き込みを送り元で数える (ADR 0154)。allowlist の source_ips の送り元は数えない (平常帯の値に IP を残さないので、収集の側で外す)
+			al := e.al
+			c.Write.Counted = func(ip netip.Addr, _ time.Time) bool { return !al.SourceIPAllowed(ip.Unmap().String()) }
 		}
 		if e.cfg.Checks.DestFanout.Covers(src.ID) {
 			// 宛先の数の送り元のまとまり (ADR 0117 の 5 節)。source_ips・shared_sources・中継の出口はまとまりにしない
@@ -1048,6 +1054,8 @@ type EvalResult struct {
 	Proposals []schema.Proposal
 	// CoverageNotes はチェックが返した注記 (判定しなかった記録など。checks.Noter)。report.json の coverage.notes に出す。
 	CoverageNotes []string
+	// Resets は 1 件ずつの指摘にしなかった再設定の数 (checks.ResetCounter)。report.json の coverage.resets に出す。
+	Resets        []schema.ResetCount
 	ChecksRun     []string
 	ChecksSkipped []report.SkippedCheck
 	// Inputs は走ったチェックのうち材料を数えられるものの材料の数 (ADR 0118 の 2 節。report.json の coverage.inputs)。
@@ -1121,6 +1129,18 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 			var props []schema.Proposal
 			props, obs, err = p.Propose(ctx, q, w)
 			res.Proposals = append(res.Proposals, props...)
+		} else if n, ok := c.(checks.ResetCounter); ok {
+			var notes []string
+			var resets []schema.ResetCount
+			obs, notes, resets, err = n.EvaluateWithResets(ctx, q, w, e.al)
+			res.CoverageNotes = append(res.CoverageNotes, notes...)
+			// 決定 (ADR 0150): 件数の側は日次に出す。重大度の下限のあるプロファイル (hourly) は、下限より下の観測と同じく次の下限なしの run に任せる
+			if prof.MinSeverity == "" {
+				res.Resets = append(res.Resets, resets...)
+				for _, r := range resets {
+					res.CoverageNotes = append(res.CoverageNotes, r.Summary())
+				}
+			}
 		} else if n, ok := c.(checks.Noter); ok {
 			var notes []string
 			obs, notes, err = n.EvaluateWithNotes(ctx, q, w, e.al)
@@ -1251,13 +1271,19 @@ func (q excludeSources) Events(ctx context.Context, from, to time.Time, f store.
 	return q.Query.Events(ctx, from, to, f)
 }
 
-// registry はプロファイルで効くパラメータ (checks: に overrides を重ねたもの) でチェックを組んだ Registry。
+// registry はプロファイルで効くパラメータ (checks: の値。周期ごとの上書きは無い。ADR 0153) でチェックを組んだ Registry。
 func (e *Engine) registry(profileName string) *checks.Registry {
 	r := checks.NewRegistryFor(e.cfg.ChecksFor(profileName))
 	r.SetAuditLogGroups(e.cfg.AuditLogGroups())
 	r.SetUnusedRegionSources(e.cfg.UnusedRegionSources())
 	r.SetPathIDSources(e.cfg.PathIDSources())
 	r.SetHourlyWAFSources(e.cfg.HourlyWAFSources())
+	// 決定 (ADR 0154): 同じロググループを別のソースが IncomingLogEvents で見るソースは、source_volume_drop が比べない
+	same := map[string]string{}
+	for _, u := range VolumeSameGroupSources(e.cfg, e.deps.Registry) {
+		same[u.Source] = u.SameAs
+	}
+	r.SetVolumeSameGroup(same)
 	r.SetCloudRanges(e.ranges)
 	r.SetIPList(e.cfg.IPList)
 	r.SetOrgs(e.loadOrgs(profileName))
@@ -1368,7 +1394,9 @@ func formatKinds(src config.Source) []record.Kind {
 	case config.KindCloudTrailLookup, config.KindCloudTrailS3:
 		return []record.Kind{record.KindTrailEvent, record.KindPrincipalSeen}
 	case config.KindCloudWatchLogs:
-		if src.Yields == "" {
+		// 決定 (ADR 0154): yields: http_user_activity のソースは、形式の集計 (解釈率・http_access) を出さない。出すのは時の部品で
+		// 続きから読む番号の無い書き込みだけ (partKindsOf)。位置も追いつきも使わない (format: text のソースと同じ扱い)
+		if src.Yields == "" || src.Yields == config.YieldsHTTPUserActivity {
 			return nil
 		}
 		// ユーザー ID を取り出す設定のあるソースは http_user も出す (ADR 0051 の 2 節。0 件の run では collector が Unavailable で外す)。
@@ -1876,6 +1904,7 @@ func (e *Engine) buildReport(profileName, runID string, w collect.Window, now ti
 	// 決定 (ADR 0055): チェックが判定しなかった記録 (以前の版で集めた記録など) は、黙って捨てずに coverage.notes に出す
 	rep.Coverage.Notes = append(rep.Coverage.Notes, ev.CoverageNotes...)
 	rep.Coverage.SourcesUnjudged = ev.SourcesUnjudged
+	rep.Coverage.Resets = ev.Resets
 	rep.Coverage.IPRanges = e.ipRangesSources()
 	rep.Coverage.IPOrgs = IPOrgsSources(e.orgs)
 	return rep
@@ -1975,7 +2004,9 @@ func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {
 	if src.Yields == config.YieldsHTTPAccess && cfg.Checks.EndpointDeniedSpike.Covers(src.ID) {
 		out = append(out, record.KindHTTPDenied) // 同じ B の行から作る (ADR 0112 の 2 節)
 	}
-	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) || cfg.Checks.TrapHit.Covers(src.ID) {
+	// 利用者を読まないソースの、番号の無い書き込み (write_ip。ADR 0154 の (b)) も、時の単位で続きから読む
+	writeIP := cfg.Checks.WriteIPSource(src)
+	if cfg.Checks.UserInactiveAccess.Covers(src.ID) || cfg.Checks.UserMultiSource.Covers(src.ID) || cfg.Checks.TrapHit.Covers(src.ID) || writeIP {
 		out = append(out, record.KindHTTPUserActivity)
 	}
 	if src.Format == config.FormatWAFv2 && cfg.Checks.ClientMismatch.Covers(src.ID) && len(cfg.Checks.ClientMismatch.Families) > 0 {

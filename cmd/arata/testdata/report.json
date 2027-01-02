@@ -241,12 +241,17 @@
       },
       {
         "check": "login_bruteforce",
-        "reason": "no http_access source",
+        "reason": "checks.login_bruteforce.endpoints is empty (no sign-in endpoint to count; define it under the top-level endpoints: and list its name; see `arata help ai playbook login_bruteforce`)",
         "cause": "idle"
       },
       {
         "check": "login_waf_risk",
-        "reason": "checks.login_waf_risk.login_paths, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`)",
+        "reason": "checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`)",
+        "cause": "idle"
+      },
+      {
+        "check": "long_activity",
+        "reason": "checks.long_activity.sources is empty (nothing to count; see `arata help ai playbook long_activity`)",
         "cause": "idle"
       },
       {
@@ -337,6 +342,11 @@
       {
         "check": "waf_rule_shift",
         "reason": "checks.waf_rule_shift.rules is empty (nothing to judge; see `arata help ai playbook waf_rule_shift`)",
+        "cause": "idle"
+      },
+      {
+        "check": "write_repeat",
+        "reason": "checks.write_repeat.sources is empty (nothing to count; see `arata help ai playbook write_repeat`)",
         "cause": "idle"
       }
     ],

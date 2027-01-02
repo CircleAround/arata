@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:arata:schema:profiles:1",
+  "$id": "urn:arata:schema:profiles:2",
   "title": "profiles",
   "description": "arata profiles --format json の出力。プロファイルごとに実際に走るチェックとパラメータ (由来つき)、どのプロファイルにも入っていないチェック",
   "type": "object",
@@ -11,7 +11,7 @@
     },
     "schema_version": {
       "type": "integer",
-      "const": 1
+      "const": 2
     },
     "profiles": {
       "type": "array",

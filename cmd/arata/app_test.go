@@ -19,6 +19,8 @@ import (
 )
 
 // appConfig は trail + nginx (http_access) + waf (waf_action) の設定。
+// sign-in の口 (login) を定義して login_bruteforce が引く (ADR 0153: 口を書かなければ sign-in の失敗を数えない)。
+// 設定は checks.login_bruteforce で終わるので、ほかの検査を足すテストは、checks: を書かずに「  <検査>: ...」を続ける。
 func (c *cli) appConfig(extra string) {
 	c.writeConfig(fmt.Sprintf(`
 name: acme
@@ -42,6 +44,11 @@ sources:
   daily:
     window: 24h
     checks: [default-daily]
+endpoints:
+  login: [{ methods: [POST], paths: [/users/sign_in, /login, /signin] }]
+checks:
+  login_bruteforce:
+    endpoints: [login]
 `, c.dir, extra))
 }
 
@@ -254,16 +261,17 @@ func TestAppLayerRun(t *testing.T) {
 	c.assertCodesInVocabulary()
 }
 
-// TestProfileOverridesAndUnusedChecks はプロファイルの overrides が判定に効くこと、どのプロファイルにも入っていないチェックが CHECK_UNUSED で警告されることを確かめる。
-func TestProfileOverridesAndUnusedChecks(t *testing.T) {
+// TestCheckParamsAndUnusedChecks は checks: に書いた線が判定に効くこと、どのプロファイルにも入っていないチェックが CHECK_UNUSED で警告されることを確かめる。
+// (周期ごとの上書き overrides は ADR 0153 で無くなった。検査の値は checks: に 1 つ)
+func TestCheckParamsAndUnusedChecks(t *testing.T) {
 	c := newCLI(t)
 	c.appConfig("")
 	body, err := os.ReadFile(c.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 全体の既定 (min_count 20) なら web と rails の合算 180 件で鳴るが、daily だけ 200 に上げる
-	c.writeConfig(string(body) + "    overrides:\n      login_bruteforce: { min_count: 200 }\n")
+	// 既定 (min_count 20) なら web と rails の合算 180 件で鳴るが、200 に上げる (appConfig の設定は checks.login_bruteforce で終わる)
+	c.writeConfig(string(body) + "    min_count: 200\n")
 	c.logs.On("as lines_total", cwlogstest.Response{Rows: []map[string]string{cwlogstest.Rows("day", "2026-10-21 00:00:00.000", "lines_total", "1000", "lines_matched", "990")}})
 	if code := c.run("init", "--config", c.cfg, "--window", "1d"); code != 0 {
 		t.Fatalf("init exit %d: %s", code, c.stderr)
@@ -277,7 +285,7 @@ func TestProfileOverridesAndUnusedChecks(t *testing.T) {
 	}
 	var rep struct{ Summary struct{ New int } }
 	if err := json.Unmarshal(c.stdout.Bytes(), &rep); err != nil || rep.Summary.New != 0 {
-		t.Fatalf("overrides must raise the threshold: %v %s", err, c.stdout)
+		t.Fatalf("checks.login_bruteforce.min_count must raise the threshold: %v %s", err, c.stdout)
 	}
 	var warned map[string]any
 	for _, m := range c.logLines() {
@@ -285,7 +293,7 @@ func TestProfileOverridesAndUnusedChecks(t *testing.T) {
 			warned = m
 		}
 	}
-	if warned == nil || warned["level"] != "WARN" || fmt.Sprint(warned["checks"]) != "[root_usage ecs_exec unknown_assume_role oidc_assume_role credential_hygiene guardduty_findings posture access_analyzer waf_review log_hygiene signup_burst endpoint_denied_spike endpoint_error_spike dest_fanout user_inactive_access user_multi_source client_mismatch trap_hit account_suspension waf_label_spike waf_rule_shift waf_collateral signup_waf_risk login_waf_risk user_watch]" {
+	if warned == nil || warned["level"] != "WARN" || fmt.Sprint(warned["checks"]) != "[root_usage ecs_exec unknown_assume_role oidc_assume_role credential_hygiene guardduty_findings posture access_analyzer waf_review log_hygiene signup_burst endpoint_denied_spike endpoint_error_spike dest_fanout user_inactive_access user_multi_source client_mismatch trap_hit account_suspension waf_label_spike waf_rule_shift waf_collateral signup_waf_risk login_waf_risk user_watch write_repeat long_activity]" {
 		t.Fatalf("CHECK_UNUSED: %v", warned)
 	}
 	if code := c.run("evaluate", "--config", c.cfg, "--profile", "daily"); code != 0 || !strings.Contains(strings.Join(c.codes(), ","), "CHECK_UNUSED") {

@@ -31,6 +31,9 @@ import (
 //     (読めなかったことを「戻った」と誤らない。posture と同じ。止まったまま中央値が下がっても resolved にしない)
 type SourceVolumeDrop struct {
 	Config config.SourceVolumeDrop
+	// SameGroup は、量を比べないソース → 同じロググループを IncomingLogEvents で見るソース (engine が渡す。ADR 0154)。
+	// 同じ指標を 2 つのソースで比べると、同じ急落が 2 件になるため。
+	SameGroup map[string]string
 }
 
 // RiseKeyPrefix は急増の finding の Key の接頭辞 (rise:<ソース>。ADR 0138)。止まった・減ったの Key (ソースの名前) と別に開く。
@@ -133,6 +136,10 @@ func (c SourceVolumeDrop) EvaluateWithNotes(ctx context.Context, q store.Query, 
 	sources := append([]string(nil), cfg.Sources...)
 	sort.Strings(sources)
 	for _, src := range sources {
+		if first, ok := c.SameGroup[src]; ok && days[src] == nil {
+			notes = append(notes, fmt.Sprintf("source_volume_drop: ソース %s は %s と同じロググループなので、量は %s で見る", src, first, first))
+			continue
+		}
 		per := days[src]
 		day := ""
 		for i := len(dates) - 1; i >= 0; i-- {

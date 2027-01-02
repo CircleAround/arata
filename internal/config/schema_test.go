@@ -64,7 +64,7 @@ func TestDescListsTheKinds(t *testing.T) {
 }
 
 // 雛形のほかに、全部の項目を書いた設定で確かめる (スキーマのどの項目も、どれかの設定に出る)。
-var schemaCorpus = []string{"testdata/schema/app.yaml", "testdata/schema/trail-s3.yaml", "../../examples/arata.yaml", "../../examples/arata-trail-s3.yaml", "../../examples/audit-repo/aws/prod/arata.yaml", "../../examples/audit-repo/aws/staging/arata.yaml", "../scaffold/testdata/config.yaml"}
+var schemaCorpus = []string{"testdata/schema/app.yaml", "testdata/schema/trail-s3.yaml", "testdata/schema/app-ip.yaml", "../../examples/arata.yaml", "../../examples/arata-trail-s3.yaml", "../../examples/audit-repo/aws/prod/arata.yaml", "../../examples/audit-repo/aws/staging/arata.yaml", "../scaffold/testdata/config.yaml"}
 
 func TestSchemaAcceptsTheCorpus(t *testing.T) { schemaInput.Corpus(t, schemaCorpus...) }
 
@@ -84,6 +84,7 @@ func TestSchemaIsNotStricterThanLoad(t *testing.T) {
 
 // splitChecks は、設定を「checks: の無いもの」と「checks: の節 1 つだけのもの」に分ける (設定と、その中の変える所の組)。
 // 読む量を減らして速くするため。ほかの節が要る節 (1 つだけでは読めないもの) は、分けずに全部を持つ。
+// 口の定義 (endpoints:・endpoint_groups:。ADR 0153) は、その節が引く名前だけを残す (どの検査からも使われない口は誤りなので、全部は持てない)。
 func splitChecks(t *testing.T, root *yaml.Node) [][2]*yaml.Node {
 	t.Helper()
 	at := -1
@@ -95,21 +96,83 @@ func splitChecks(t *testing.T, root *yaml.Node) [][2]*yaml.Node {
 	if at < 0 {
 		return [][2]*yaml.Node{{root, root}}
 	}
-	none, checks := *root, root.Content[at+1]
-	none.Content = slices.Delete(slices.Clone(root.Content), at, at+2)
-	out := [][2]*yaml.Node{{&none, &none}}
+	checks := root.Content[at+1]
+	none := withEndpointsOf(root, at, nil)
+	out := [][2]*yaml.Node{{none, none}}
 	for i := 0; i < len(checks.Content); i += 2 {
-		one, section := *root, *checks
-		one.Content = slices.Clone(root.Content)
+		section := *checks
 		section.Content = []*yaml.Node{checks.Content[i], checks.Content[i+1]}
-		one.Content[at+1] = &section
-		if schemaInput.Load(t, schematest.Marshal(t, &one)) == nil {
-			out = append(out, [2]*yaml.Node{&one, &section})
+		one := withEndpointsOf(root, at, &section)
+		if schemaInput.Load(t, schematest.Marshal(t, one)) == nil {
+			out = append(out, [2]*yaml.Node{one, &section})
 		} else {
 			out = append(out, [2]*yaml.Node{root, checks.Content[i+1]})
 		}
 	}
 	return out
+}
+
+// withEndpointsOf は、root の checks: (at の位置) を section に替え (nil なら checks: を消す)、口と束の定義を section が引く名前だけにした設定を返す。
+func withEndpointsOf(root *yaml.Node, at int, section *yaml.Node) *yaml.Node {
+	used := map[string]bool{}
+	var collect func(n *yaml.Node)
+	collect = func(n *yaml.Node) {
+		if n.Kind == yaml.ScalarNode {
+			used[n.Value] = true
+		}
+		for _, c := range n.Content {
+			collect(c)
+		}
+	}
+	if section != nil {
+		collect(section)
+	}
+	// keep は、mapping n の、名前が used にある項目だけを残したもの (1 つも残らなければ nil)
+	keep := func(n *yaml.Node, each func(*yaml.Node)) *yaml.Node {
+		kept := *n
+		kept.Content = nil
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if used[n.Content[i].Value] {
+				kept.Content = append(kept.Content, n.Content[i], n.Content[i+1])
+				if each != nil {
+					each(n.Content[i+1])
+				}
+			}
+		}
+		if len(kept.Content) == 0 {
+			return nil
+		}
+		return &kept
+	}
+	part := map[string]*yaml.Node{}
+	for _, key := range []string{"endpoint_groups", "endpoints"} { // 束を先に: 束が引く口も残す
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if root.Content[i].Value == key {
+				each := collect
+				if key == "endpoints" {
+					each = nil
+				}
+				part[key] = keep(root.Content[i+1], each)
+			}
+		}
+	}
+	out := *root
+	out.Content = nil
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		k, v := root.Content[i], root.Content[i+1]
+		switch {
+		case i == at && section == nil:
+			continue
+		case i == at:
+			v = section
+		case k.Value == "endpoints" || k.Value == "endpoint_groups":
+			if v = part[k.Value]; v == nil {
+				continue
+			}
+		}
+		out.Content = append(out.Content, k, v)
+	}
+	return &out
 }
 
 // 例外は 3 つだけ (schematest.Input の asRead と、logsOnlyFields)。Load が通し、スキーマが断ることを、名指しで固定する (どちらかが変わったら例外から外す)。
@@ -136,19 +199,19 @@ func TestSchemaDefaultsAreWhatLoadUses(t *testing.T) {
 	seen := map[string]bool{}
 	for _, p := range schemaCorpus[:2] {
 		root := schematest.ReadNode(t, p)
-		var walk func(rt reflect.Type, n *yaml.Node, overrides bool)
-		walk = func(rt reflect.Type, n *yaml.Node, overrides bool) {
+		var walk func(rt reflect.Type, n *yaml.Node)
+		walk = func(rt reflect.Type, n *yaml.Node) {
 			for rt.Kind() == reflect.Pointer {
 				rt = rt.Elem()
 			}
 			switch {
 			case rt.Kind() == reflect.Map && n.Kind == yaml.MappingNode:
 				for i := 1; i < len(n.Content); i += 2 {
-					walk(rt.Elem(), n.Content[i], overrides)
+					walk(rt.Elem(), n.Content[i])
 				}
 			case rt.Kind() == reflect.Slice && n.Kind == yaml.SequenceNode:
 				for _, c := range n.Content {
-					walk(rt.Elem(), c, overrides)
+					walk(rt.Elem(), c)
 				}
 			case rt.Kind() == reflect.Struct && n.Kind == yaml.MappingNode && rt != reflect.TypeOf(yaml.Node{}):
 				fields, _ := jsonschema.YAMLFields(rt)
@@ -158,7 +221,7 @@ func TestSchemaDefaultsAreWhatLoadUses(t *testing.T) {
 							continue
 						}
 						tag, ok := f.Tag("default")
-						if ok && !overrides {
+						if ok {
 							ft := f.Field.Type
 							if ft.Kind() == reflect.Pointer {
 								ft = ft.Elem()
@@ -185,12 +248,12 @@ func TestSchemaDefaultsAreWhatLoadUses(t *testing.T) {
 								seen[at] = true
 							}
 						}
-						walk(f.Field.Type, n.Content[i+1], overrides || rt == reflect.TypeOf(Profile{}) && f.Name == "overrides")
+						walk(f.Field.Type, n.Content[i+1])
 					}
 				}
 			}
 		}
-		walk(reflect.TypeOf(Config{}), root, false)
+		walk(reflect.TypeOf(Config{}), root)
 	}
 	schemaInput.Each(t, func(owner, name string, p map[string]any, _ bool) {
 		if _, ok := p["default"]; ok && !seen[owner+"."+name] {

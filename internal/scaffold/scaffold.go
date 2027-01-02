@@ -36,7 +36,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"login_bruteforce":        "sign-in 失敗の IP 別件数が平常帯超え (medium)",
 	"probe_paths":             "機密パス探索の 403/404 が平常帯超え (low)",
 	"endpoint_abuse":          "設定した画面への多数の IP からの短時間の集中・「A のあと B」の連鎖がふだん超え。endpoints が空なら何もしない (medium / low)",
-	"unused_region_activity":  "ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。計算資源の作成は critical、試行は medium。deploy タグの主体なら 1 段下げる (critical / high / medium)",
+	"unused_region_activity":  "ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。計算資源の作成は critical、試行は medium。deploy タグの主体なら 1 段下げる。service_linked_read_prefixes を書けば、AWS のサービスリンクロールの読み取りは low (critical / high / medium / low)",
 	"cost_anomaly":            "AWS Cost Anomaly Detection の費用の異常を予想に対する増加の割合で (medium / high)。費用の削減の提案はしない",
 	"waf_block_trend":         "WAF の新しく鳴り始めたルール・Top IP の入れ替わり (low)",
 	"ai_path_usage":           "allowlist で tags: [ai] の主体の利用を主体 × 送信元 IP で毎回 1 行 (info。自己監査)",
@@ -61,6 +61,8 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"signup_waf_risk":         "危険のラベル (ACFP) の付いた作成の要求に、同じ送り元・近い時刻の登録の成功を結んだ (medium)。その利用者に後の動き (罠・広い送り元・無効な利用者の要求) があれば high。signup_waf と signup の行が要る (ADR 0106)",
 	"login_waf_risk":          "漏れたパスワードの印 (ATP) の付いたログインの成功 (low)。後にメール・連携・口座の変更や多くの送信が重なれば high、項目の分からないアカウントの変更だけなら account_update_severity。signup_waf と user_inactive_access のソースが要る。クエリを足さない (ADR 0140)",
 	"user_watch":              "決めた利用者 (運営の人など) の要求を時ごとに見張る。国外の送り元は 1 件から、要求の数と通った書き込みは利用者ごとの閾値を超えたら (重大度は書いた medium / high)。users・severity・countries・foreign_severity と、user_inactive_access などの sources、国の表 ip_orgs が要る。クエリを足さない (ADR 0144)",
+	"write_repeat":            "ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)",
+	"long_activity":           "1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)",
 	"user_multi_source":       "同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)",
 	"client_mismatch":         "TLS の指紋 (JA4) と User-Agent の名乗りの食い違い (アプリ・ブラウザのふりをした道具)。sources と families が要る。WAF のログのクエリが 1 本増える (high / medium。ADR 0100)",
 	"log_hygiene":             "アプリのログに残った秘密の値・署名付き URL・隠されていない送信項目・URL のクエリに残った項目・本番の debug の、種類ごとの行数 (値は取り出さない)。sources と kinds が空なら何も読まない (high / medium / low)",
@@ -85,8 +87,15 @@ var paramComments = config.ParamDescs()
 // 決定 (ADR 0126 の 1 節): signin_session.near_prefix も既定を持たない。守りを弱める側の切り替えなので、雛形には false を書く (見えるようにするだけで、勧めない)。
 // 決定 (ADR 0135 の 1 節): source_volume_drop は雛形で all を書く (設定の cloudwatch-logs のソースを全部見る。書かなければ何も見ないのは今までどおり)。
 // 決定 (ADR 0138): source_volume_drop.rise_ratio (急増) も既定を持たない。雛形には 5 を書く。
+// 決定 (ADR 0149): unused_region_activity.service_linked_read_prefixes も既定を持たない。雛形には [List, Describe, Get] を書く。
 // 値の本体は設定の型のタグの template (ADR 0137)。
-var noDefaultParams = config.TemplateParams()
+// 決定 (ADR 0153): login_bruteforce の sign-in の口も既定を持たない。雛形には、よくある sign-in の送信先の口 (TemplateLoginName) を書く。
+// 型のタグには書けない (口の定義と行の 2 か所に分かれる) ので、ここで足す。
+var noDefaultParams = func() map[string]any {
+	m := config.TemplateParams()
+	m["login_bruteforce.endpoints"] = []config.UseRow{{Use: config.Names{TemplateLoginName}}}
+	return m
+}()
 
 // RecommendedWAFLabels は雛形が書く、ATP と ACFP の推奨のラベル (本体は config。スキーマの x-arata-template にも出る)。
 var RecommendedWAFLabels = config.RecommendedWAFLabels
@@ -95,7 +104,13 @@ var RecommendedWAFLabels = config.RecommendedWAFLabels
 var noDefaultOptional = map[string]bool{"signin_session.near_prefix": true, "user_inactive_access.suspect_ip_reasons": true, "user_inactive_access.cloud_ranges": true,
 	"user_inactive_access.relay_ranges": true, "user_multi_source.relay_ranges": true, "user_multi_source.high_countries": true, "user_multi_source.high_orgs": true, "user_multi_source.high_hosting": true,
 	"user_inactive_access.strong_ip_reasons": true, "user_inactive_access.anonymous": true,
-	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true, "source_volume_drop.rise_ratio": true}
+	"dest_fanout.strong_ip_reasons": true, "dest_fanout.anonymous": true, "source_volume_drop.rise_ratio": true, "unused_region_activity.service_linked_read_prefixes": true}
+
+// 雛形が書く sign-in の口 (ADR 0153)。既定ではない: 設定に書いてあるから数える (ADR 0014)。パスは、よくある sign-in の送信先。
+const TemplateLoginName = "login"
+
+// TemplateLoginPaths は雛形が書く sign-in の口のパス。
+var TemplateLoginPaths = []string{"/users/sign_in", "/login", "/signin"}
 
 // templateParams は雛形に書くパラメータ (この版の既定値。既定を持たないものは noDefaultParams の値)。
 func templateParams() []config.Param {
@@ -104,6 +119,7 @@ func templateParams() []config.Param {
 		if v, ok := noDefaultParams[p.Check+"."+p.Key]; ok {
 			params[i].Value = v
 		}
+
 	}
 	return params
 }
@@ -364,10 +380,22 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 		}
 		if p.Name == "daily" {
 			cm("    # records: ["+config.YieldsHTTPUser+"]", "チェックが要らなくてもこの run で引く記録の種類。yields: http_user のソースの日次の集計を貯める (ADR 0075)")
-			cm("    # overrides:", "このプロファイルでだけ判定のパラメータを変える (書かなければ checks: の値)")
-			cm("    #   login_bruteforce: { min_count: 50 }", "集計条件 (paths / methods / statuses など) は変えられない")
 		}
 	}
+
+	// 名前付きの口 (ADR 0153)。sign-in の口だけは書いておく (既定のパスは持たない。書かなければ login_bruteforce は判定しない)
+	w("\n# 名前付きの口 (ADR 0153)。アプリの口 (メソッドとパス) は、ここに名前を付けて 1 回だけ書き、checks: の検査は名前で引く。\n")
+	w("# 口は、扱いを変えうる一番細かい単位で分ける (Web とアプリの口は分ける)。線・重大度・除外は、検査の行 ({ use: 名前, … }) に書く。\n")
+	w("# どの検査からも使われない口は誤りになる。効いている値は arata config show endpoints で見られる。\n")
+	w("endpoints:\n")
+	cm("  "+TemplateLoginName+": [{ methods: [POST], paths: ["+strings.Join(TemplateLoginPaths, ", ")+"] }]", "sign-in の送信先 (login_bruteforce が数える)。完全一致なので、実際のパスに合わせる")
+	cm("  # signup: [{ methods: [POST], paths: [/users] }]", "methods はアプリのログに出るメソッド。書かなければメソッドを問わない")
+	cm("  # profile_update: [{ methods: [PUT, PATCH], front_methods: [POST], paths: ['/users/:id'], any_extension: true }]", "Rails のフォームの更新・削除は、手前のログ (nginx・ALB・WAF) では POST に見える。手前で見えるメソッドは front_methods に書く")
+	cm("  # password_reset_web: [{ methods: [POST], paths: [/password] }]", "paths は glob の全体一致 (* は 1 区間か区間の一部、** は 0 区間以上、:id は数字か UUID)")
+	w("  # password_reset_app: [{ methods: [POST], paths: [/api/app/password] }]\n")
+	w("# 束: 口の名前の一覧。検査の行に束の名前を書くと、束の口をまとめて 1 つとして数える。\n")
+	w("# endpoint_groups:\n")
+	w("#   password_reset: [password_reset_web, password_reset_app]\n")
 
 	w("\n# チェックのパラメータ (すべてのプロファイルに効く)。下の値はこの版の既定値。\n")
 	w("checks:\n")
@@ -439,7 +467,7 @@ func GenerateWith(reg *checks.Registry, o Options) []byte {
 	cm("  user_last_seen: "+r.UserLastSeenRaw, "利用者の最後の活動の日 (user_inactive_access の休眠)。最後の活動がこれより古い利用者の行は消す。dormant_days より短くできない")
 	cm("  suspension_open: "+r.SuspensionOpenRaw, "凍結の状態 (request.suspension の行から作る。対象の ID・種類・時刻だけ)。最後の動きがこれより古い行は消し、解除されないまま消した数を日の値に残す")
 	cm("  ip_user_days: "+r.IPUserDaysRaw, "IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠。IP と数だけ)。これより前の日の行は消す。15d より短くできない")
-	cm(fmt.Sprintf("  user_ip_days: %dd", config.DefaultUserIPDays), "利用者の ID と IP の組 (user_multi_source・user_inactive_access・signup_burst・trap_hit・signup_waf_risk・login_waf_risk の材料)。これより前の日の行は run のたびに消す。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日を足す) より短くできない")
+	cm(fmt.Sprintf("  user_ip_days: %dd", config.DefaultUserIPDays), "利用者の ID と IP の組 (user_multi_source・user_inactive_access・signup_burst・trap_hit・signup_waf_risk・login_waf_risk・user_watch の waf_actions の材料)。これより前の日の行は run のたびに消す。プロファイルの window・max_catchup に最大の ingest_delay を足して日に切り上げ、前の日の 1 日を足した日数 (signup_waf_risk は follow_days − 1 日も足す)より短くできない")
 	return []byte(b.String())
 }
 

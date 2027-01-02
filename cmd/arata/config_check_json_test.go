@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -136,6 +137,9 @@ func TestConfigCheckHelpSecretsAccess(t *testing.T) {
 func TestConfigCheckIdleChecks(t *testing.T) {
 	c := newCLI(t)
 	c.offline()
+	// sign-in の口は書く (書かなければ、理由は口が無いことになる。ADR 0153)。ここで見るのは、口はあるが読むソースが無いときの理由
+	b, _ := os.ReadFile(c.cfg)
+	c.writeConfig(string(b) + "endpoints:\n  login: [{ methods: [POST], paths: [/users/sign_in] }]\nchecks:\n  login_bruteforce:\n    endpoints: [login]\n")
 	out := c.checkJSON(0)
 	got := map[string]configCheckRow{}
 	for _, r := range out.Rows {
@@ -194,17 +198,17 @@ checks:
 			found = &r
 		}
 	}
-	if found == nil || found.Status != "warn" || !strings.Contains(found.Message, "30d 残す (profile monthly: window 30d)") {
+	if found == nil || found.Status != "warn" || !strings.Contains(found.Message, "32d 残す (profile monthly: window 30d + ingest_delay 5m (31d) + previous day 1d)") {
 		t.Fatalf("%+v", found)
 	}
-	c.writeConfig(body("retention:\n  user_ip_days: 30d\n"))
+	c.writeConfig(body("retention:\n  user_ip_days: 32d\n"))
 	for _, r := range c.checkJSON(0).Rows {
 		if r.Item == "retention" {
 			t.Fatalf("書いた設定に出した: %+v", r)
 		}
 	}
-	c.writeConfig(body("retention:\n  user_ip_days: 29d\n"))
-	if out := c.checkJSON(2); out.OK || !strings.Contains(c.stdout.String(), "must be at least 30d (profile monthly: window 30d)") {
+	c.writeConfig(body("retention:\n  user_ip_days: 31d\n"))
+	if out := c.checkJSON(2); out.OK || !strings.Contains(c.stdout.String(), "must be at least 32d (profile monthly: window 30d + ingest_delay 5m (31d) + previous day 1d)") {
 		t.Fatalf("%+v", out)
 	}
 }
@@ -240,7 +244,11 @@ profiles:
   weekly:
     window: 7d
     checks: [log_hygiene]
+endpoints:
+  login: [{ methods: [POST], paths: [/users/sign_in] }]
 checks:
+  login_bruteforce:
+    endpoints: [login]
   log_hygiene:
     sources: [app]
     kinds: [secret_aws_access_key]
@@ -266,5 +274,67 @@ checks:
 	}
 	if !out.OK {
 		t.Fatalf("warn must not fail: %+v", out.Rows)
+	}
+}
+
+// 同じロググループを format: text と、番号の無い書き込みだけを出す request_lines の 2 つのソースで書いた設定 (ADR 0154):
+// 量を IncomingLogEvents で見るのは設定の順で最初の 1 つだけ。見ない側は「どのソースで見るか」を ok の行で出す。値はすべて架空。
+func TestConfigCheckVolumeSameGroup(t *testing.T) {
+	c := newCLI(t)
+	c.offline()
+	c.writeAllowlist("principals: []\n")
+	c.writeConfig(`
+name: acme
+store: dir://` + c.dir + `/store
+aws:
+  region: ap-northeast-1
+sources:
+  - id: applog
+    kind: cloudwatch-logs
+    log_group: prod-app
+    format: text
+  - id: app_writes
+    kind: cloudwatch-logs
+    log_group: prod-app
+    format: request_lines
+    yields: http_user_activity
+    request:
+      id: '\[(?P<request_id>[0-9a-f-]+)\]'
+      lines:
+        - { name: started, regex: 'Started (?P<method>[A-Z]+) "(?P<path>[^"]+)" for (?P<ip>\S+)' }
+        - { name: completed, regex: 'Completed (?P<status>\d+)' }
+profiles:
+  hourly:
+    window: 1h
+    checks: [write_repeat]
+  daily:
+    window: 24h
+    checks: [source_volume_drop]
+  weekly:
+    window: 7d
+    checks: [log_hygiene]
+checks:
+  write_repeat:
+    sources: [app_writes]
+    subjects: [ip]
+  log_hygiene:
+    sources: [applog]
+    kinds: [secret_aws_access_key]
+  source_volume_drop:
+    sources: all
+`)
+	out := c.checkJSON(0)
+	var vol []configCheckRow
+	for _, r := range out.Rows {
+		if r.Item == "source" && r.Check == "source_volume_drop" {
+			vol = append(vol, r)
+		}
+		if r.Code == "SOURCE_UNREAD" {
+			t.Fatalf("読むチェックのあるソースが、読まれないと出た: %+v", r)
+		}
+	}
+	if len(vol) != 2 || vol[0].Source != "applog" || !strings.Contains(vol[0].Message, "cloudwatch:GetMetricData") ||
+		vol[1].Source != "app_writes" || vol[1].Status != "ok" || !strings.Contains(vol[1].Message, "with applog (same log group") {
+		t.Fatalf("source_volume_drop rows: %+v", vol)
 	}
 }

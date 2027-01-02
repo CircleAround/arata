@@ -338,8 +338,31 @@ func TestCollectIPUserDays(t *testing.T) {
 	if len(m.keep) == 0 || m.keep[0] != "2026-10-06" {
 		t.Errorf("keepFrom (15 日): %v", m.keep)
 	}
-	// user_multi_source を書かないソースでは書かない
+	// signed_in (ADR 0158) を書いたときだけ、入れ終えた時の印を出す
+	hours := func(c config.Checks) map[string]float64 {
+		_, sink := multiCollector(t, c, &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{}})
+		out := map[string]float64{}
+		for k, v := range sink.metrics() {
+			if p := strings.SplitN(k, "|", 3); p[1] == MetricWAFCollateralUsersRead {
+				out[p[0]+"|"+p[2]] = v
+			}
+		}
+		return out
+	}
 	c := multiChecks(true)
+	if got := hours(c); len(got) != 0 {
+		t.Errorf("signed_in を書かない設定の印: %v", got)
+	}
+	c.WAFCollateral.Session = config.WAFCollateralSession{Match: config.WAFCollateralCookieHeader, SignedIn: config.WAFCollateralSignedIn{Sources: []string{"web"}, LookbackDays: 1}}
+	read := hours(c)
+	if v, ok := read["2026-10-21|02"]; !ok || v != 0 {
+		t.Errorf("読み終えた時の印: %v", read)
+	}
+	if _, ok := read["2026-10-21|"+activityNow.Format("15")]; ok {
+		t.Errorf("終わっていない時に印を出した: %v", read)
+	}
+	// user_multi_source を書かないソースでは書かない
+	c = multiChecks(true)
 	c.UserMultiSource.Sources = nil
 	col, _ = multiCollector(t, c, &memLastSeen{since: "2026-01-01", prev: map[string]string{}, last: map[string]string{}})
 	if len(col.IPUsers.(*memIPUsers).days) != 0 {

@@ -10,6 +10,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/report/schema"
 	"github.com/CircleAround/arata/internal/store"
 )
 
@@ -497,6 +498,11 @@ func (c OIDCAssumeRole) volume(ctx context.Context, q store.Query, w collect.Win
 // Noter は、観測のほかに coverage.notes に出す注記 (判定しなかった記録など。人が読む文) を返すチェックが満たす。engine は Evaluate の代わりに呼ぶ。
 type Noter interface {
 	EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error)
+}
+
+// ResetCounter は、1 件ずつ出さなかった再設定の数 (coverage.resets) も返すチェックが満たす (ADR 0150)。engine は EvaluateWithNotes の代わりに呼ぶ。
+type ResetCounter interface {
+	EvaluateWithResets(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, []schema.ResetCount, error)
 }
 
 // IsKnownOIDCLine は、finding が「報告しなかった引き受けをまとめた info の行」か。ロールの ARN も返す。

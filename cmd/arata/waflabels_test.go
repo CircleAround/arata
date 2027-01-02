@@ -34,7 +34,7 @@ func TestDoctorWAFLabels(t *testing.T) {
     max_scan_gb: 200
 `)
 		b, _ := os.ReadFile(c.cfg)
-		c.writeConfig(string(b) + "checks:\n  waf_managed_labels:\n    sources: [waf]\n    labels: " + labels + "\n")
+		c.writeConfig(string(b) + "  waf_managed_labels:\n    sources: [waf]\n    labels: " + labels + "\n")
 		c.logs.LogGroups = []string{"/app/nginx", "/app/rails", "aws-waf-logs-prod"}
 		c.logs.On("sort @timestamp desc", doctorRows(100, 0))
 		c.logs.On("as lines_total", cwlogstest.Response{BytesScanned: 4e9})

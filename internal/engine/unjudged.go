@@ -22,6 +22,8 @@ const VolumeDailyWindow = 24 * time.Hour
 type UnjudgedSource struct {
 	Source string
 	Reason string
+	// SameAs は、同じロググループ (同じリージョン) を先に見るソース (VolumeSameGroupSources だけが入れる)。
+	SameAs string
 }
 
 // profileReads は、プロファイル pname が引く記録の種類 (設定で組んだチェックの CollectKinds と records。engine.neededKinds と同じ判定)。
@@ -74,7 +76,32 @@ func volumeRuns(cfg *config.Config, reg *checks.Registry) bool {
 // VolumeUnjudgedSources は、source_volume_drop の見るソースのうち、窓が 24h 以下のどのプロファイルも形式を読まないものを、
 // 設定の順に返す (ADR 0135 の 2 節)。そのソースは日の行の数が残らず、量の急落を判定できない (止まっても知らせない)。
 // source_volume_drop が動かないなら空。設定だけで決まり、AWS にもストアにも繋がない。config check・doctor・run が同じ判定を使う。
+//
+// 決定 (ADR 0154): 同じロググループ (同じリージョン) を IncomingLogEvents で見るソースが 2 つ以上あれば、設定の順で最初の 1 つだけを返す
+// (同じ指標を 2 度読まず、同じ急落を 2 件にしない)。残りは VolumeSameGroupSources が返す。
 func VolumeUnjudgedSources(cfg *config.Config, reg *checks.Registry) []UnjudgedSource {
+	var out []UnjudgedSource
+	for _, u := range volumeUnjudged(cfg, reg) {
+		if u.SameAs == "" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// VolumeSameGroupSources は、IncomingLogEvents で量を見るはずのソースのうち、同じロググループを先に見るソース (SameAs) があるので
+// 見ないものを、設定の順に返す (ADR 0154)。量の急落は SameAs のソースの finding で知らせる。
+func VolumeSameGroupSources(cfg *config.Config, reg *checks.Registry) []UnjudgedSource {
+	var out []UnjudgedSource
+	for _, u := range volumeUnjudged(cfg, reg) {
+		if u.SameAs != "" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func volumeUnjudged(cfg *config.Config, reg *checks.Registry) []UnjudgedSource {
 	if !volumeRuns(cfg, reg) {
 		return nil
 	}
@@ -88,6 +115,7 @@ func VolumeUnjudgedSources(cfg *config.Config, reg *checks.Registry) []UnjudgedS
 		}
 	}
 	var out []UnjudgedSource
+	firstOf := map[string]string{} // リージョンとロググループ → 最初に見るソース
 	for _, src := range cfg.Sources {
 		if !cfg.Checks.SourceVolumeDrop.Covers(src.ID) || anyNeeded(formatKinds(src), daily) {
 			continue
@@ -96,10 +124,22 @@ func VolumeUnjudgedSources(cfg *config.Config, reg *checks.Registry) []UnjudgedS
 		if len(formatKinds(src)) == 0 {
 			reason = fmt.Sprintf("source %s has format text, so no check reads its lines with a format and its daily line count is not kept", src.ID)
 		}
+		if src.Yields == config.YieldsHTTPUserActivity {
+			reason = fmt.Sprintf("source %s yields only http_user_activity (no format aggregates), so its daily line count is not kept", src.ID)
+		}
 		if cfg.Checks.LogHygiene.Covers(src.ID) {
 			reason += " (log_hygiene reads it, but only for its own counts)"
 		}
-		out = append(out, UnjudgedSource{Source: src.ID, Reason: reason})
+		u := UnjudgedSource{Source: src.ID, Reason: reason}
+		if len(src.Regions) > 0 {
+			group := src.Regions[0] + "|" + src.LogGroup
+			if first, ok := firstOf[group]; ok {
+				u.SameAs = first
+			} else {
+				firstOf[group] = src.ID
+			}
+		}
+		out = append(out, u)
 	}
 	return out
 }

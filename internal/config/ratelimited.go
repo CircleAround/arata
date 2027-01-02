@@ -6,8 +6,8 @@ import (
 )
 
 // RateLimitedIP は rate_limited_ip (429 の集まった IP。ADR 0094 の 2 節) の設定。
-// statuses・paths・user_sources・ip_users_store_* は集計の条件 (日の値の形を決め、全プロファイルで共有する) なので、overrides では変えられない (CollectionParams)。
-// min_count・suggest_min_users は判定の閾値 (仮の値。実データで見直す) で、overrides で変えられる。
+// statuses・paths・user_sources・ip_users_store_* は集計の条件 (日の値の形を決め、全プロファイルで共有する) なので、周期ごとには変えられない。
+// min_count・suggest_min_users は判定の閾値 (仮の値。実データで見直す) で。
 //
 // 決定 (ADR 0094 の 2 節の実装):
 //   - 429 は http_access の http_hits のクエリ (sign_in_failures・probe_hits と同じ 1 本) の 3 つ目の選択肢として数える (rate_limited。ADR 0031)

@@ -34,7 +34,7 @@ type IdleCheck struct {
 	Reason   string
 }
 
-// configuredRegistry は、プロファイル profile の設定の値 (overrides を重ねたもの) と、ソースの設定から作る値で組んだチェックの一覧。
+// configuredRegistry は、プロファイル profile の設定の値 (checks:。どのプロファイルでも同じ。ADR 0153) と、ソースの設定から作る値で組んだチェックの一覧。
 // 設定が空かどうか (checks.Disabler) は、これに聞く (既定値の Registry では分からない)。
 func configuredRegistry(cfg *config.Config, profile string) *checks.Registry {
 	r := checks.NewRegistryFor(cfg.ChecksFor(profile))

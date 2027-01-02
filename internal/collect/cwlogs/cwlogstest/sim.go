@@ -57,13 +57,18 @@ var (
 	captureName = regexp.MustCompile(`\(\?<[A-Za-z_][A-Za-z0-9_]*>`)
 	statsLine   = regexp.MustCompile(`^stats (.*?)(?: by (.*))?$`)
 	binExpr     = regexp.MustCompile(`^bin\((\d+)([dhm])\) as (\S+)$`)
-	aggExpr     = regexp.MustCompile(`^(count|sum|min|max|earliest|latest)\(([^)]*)\) as (\S+)$`)
+	aggExpr     = regexp.MustCompile(`^(count_distinct|count|sum|min|max|earliest|latest)\(([^()]*|\w+\+0\*coalesce\(\w+,\w+\))\) as (\S+)$`)
+	// maskedArg は、どちらかの項目のある行だけの時刻 (min の中だけ)。本物は、数の形の文字列に 0 を掛けて時刻に足せ、どちらも無い行は min が飛ばし、
+	// 全部の行で無ければ列を返さない (2027-01-01 に確かめた。ADR 0160)
+	maskedArg   = regexp.MustCompile(`^(\w+)\+0\*coalesce\((\w+),(\w+)\)$`)
 	ifExpr      = regexp.MustCompile(`^fields if\((.+), "([^"]*)", ([A-Za-z_]\w*)\) as (\S+)$`)
 	coalesceIf  = regexp.MustCompile(`^fields coalesce\((\S+), if\((\S+) > 0, "([^"]*)", ""\)\) as (\S+)$`)
 	presentExpr = regexp.MustCompile(`^filter ispresent\((\S+)\)$`)
 	absentExpr  = regexp.MustCompile(`^filter not ispresent\((\S+)\)$`)
 	sortLine    = regexp.MustCompile(`^sort (\S+) desc$`)
-	inExpr      = regexp.MustCompile(`^filter (\S+) in \[("[^"\\]*"(?:, "[^"\\]*")*)\]$`)
+	inExpr      = regexp.MustCompile(`^filter (\S+) in \[("[^"\\]*"(?:, ?"[^"\\]*")*)\]$`)
+	// presentOrIn は「値がある、または、別の項目が並びのどれか」(クエリ A の、番号の無い書き込みも残す filter。ADR 0154)。
+	presentOrIn = regexp.MustCompile(`^filter ispresent\((\S+)\) or (\S+) in \[("[^"\\]*"(?:, ?"[^"\\]*")*)\]$`)
 	inItem      = regexp.MustCompile(`^"([^"\\]*)"$`)
 	// laterTimeAgg は 2 段目以降の stats で使えない集計 (行の時刻を暗に使う)。
 	laterTimeAgg = regexp.MustCompile(`(?:^|[ ,])(?:earliest|latest)\(`)
@@ -217,17 +222,13 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 		case sortLine.MatchString(line) && seenStats == nStats && seenStats > 0:
 			// 最後の stats の後の sort は、その項目の降順 (書かなければ最後の stats の最初の集計の降順)
 			sortField = sortLine.FindStringSubmatch(line)[1]
+		case presentOrIn.MatchString(line):
+			m := presentOrIn.FindStringSubmatch(line)
+			present, name, set := m[1], m[2], inSet(m[3])
+			ops = append(ops, keep(func(f map[string]string) bool { v, ok := f[name]; return f[present] != "" || ok && set[v] }))
 		case inExpr.MatchString(line):
 			m := inExpr.FindStringSubmatch(line)
-			set := map[string]bool{}
-			for _, it := range strings.Split(m[2], ", ") {
-				im := inItem.FindStringSubmatch(it)
-				if im == nil {
-					panic("sim: unsupported item in `in [...]`: " + it)
-				}
-				set[im[1]] = true
-			}
-			name := m[1]
+			name, set := m[1], inSet(m[2])
 			ops = append(ops, keep(func(f map[string]string) bool { v, ok := f[name]; return ok && set[v] }))
 		case strings.HasPrefix(line, "filter "):
 			if firstStats >= 0 {
@@ -305,6 +306,19 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 	return out
 }
 
+// inSet は `in [...]` の中身 ("a", "b" か "a","b") の集合。
+func inSet(list string) map[string]bool {
+	set := map[string]bool{}
+	for _, it := range strings.Split(list, ",") {
+		im := inItem.FindStringSubmatch(strings.TrimSpace(it))
+		if im == nil {
+			panic("sim: unsupported item in `in [...]`: " + it)
+		}
+		set[im[1]] = true
+	}
+	return set
+}
+
 // statsOp は stats の 1 段。last は最後の段か (時刻の出し方が変わる)。返す名前は最初の集計の名前 (結果の並び順に使う)。
 func statsOp(aggList, byList string, last, later bool, define func(string)) (simOp, string) {
 	var aggs []agg
@@ -335,6 +349,7 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 		at       time.Time
 		min, max time.Time
 		has      bool
+		set      map[string]bool // count_distinct の値
 	}
 	type acc struct {
 		row simRow
@@ -369,11 +384,29 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 			for i, ag := range aggs {
 				st := &a.st[i]
 				v, present := r.f[ag.arg]
+				if m := maskedArg.FindStringSubmatch(ag.arg); m != nil {
+					if ag.fn != "min" || !later {
+						panic("sim: " + ag.fn + "(" + ag.arg + ") is not confirmed on Insights; only min() after the first stats is")
+					}
+					if v = r.f[m[1]]; r.f[m[2]] == "" && r.f[m[3]] == "" {
+						v = ""
+					}
+					present = true
+				}
 				present = present && v != ""
 				switch {
 				case ag.fn == "count" && ag.arg == "*":
 					st.sum += r.n
 					st.has = true
+				case ag.fn == "count_distinct":
+					// 異なる値の数 (本物は数が多いと概数。ここでは正確に数える)。値の無い行は数えない
+					if present {
+						if st.set == nil {
+							st.set = map[string]bool{}
+						}
+						st.set[v] = true
+						st.has = true
+					}
 				case ag.fn == "count":
 					if present {
 						st.sum += r.n
@@ -426,6 +459,8 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 				st := a.st[i]
 				switch {
 				case !st.has:
+				case ag.fn == "count_distinct":
+					a.row.f[ag.name] = strconv.Itoa(len(st.set))
 				case ag.fn == "count" || ag.fn == "sum":
 					a.row.f[ag.name] = strconv.FormatFloat(st.sum, 'f', -1, 64)
 				case ag.arg == "@timestamp":

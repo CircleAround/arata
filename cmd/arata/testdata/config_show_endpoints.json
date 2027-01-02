@@ -1,0 +1,640 @@
+{
+  "schema": "arata-config-endpoints",
+  "schema_version": 1,
+  "endpoints": [
+    {
+      "name": "all_writes",
+      "defs": [
+        {
+          "methods": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "paths": [
+            "/**"
+          ]
+        }
+      ],
+      "groups": [],
+      "uses": [
+        {
+          "check": "write_repeat",
+          "where": "checks.write_repeat.endpoints",
+          "row": "all_writes",
+          "values": [
+            {
+              "key": "min_count",
+              "value": 100,
+              "origin": "default"
+            },
+            {
+              "key": "high_count",
+              "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
+              "key": "min_subjects",
+              "value": 3,
+              "origin": "endpoint"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "card_register",
+      "defs": [
+        {
+          "methods": [
+            "POST"
+          ],
+          "paths": [
+            "/cards*"
+          ]
+        }
+      ],
+      "groups": [],
+      "uses": [
+        {
+          "check": "endpoint_abuse",
+          "where": "checks.endpoint_abuse.endpoints",
+          "row": "card_register",
+          "values": [
+            {
+              "key": "min_count",
+              "value": 40,
+              "origin": "endpoint"
+            },
+            {
+              "key": "min_distinct_ips",
+              "value": 10,
+              "origin": "default"
+            }
+          ]
+        },
+        {
+          "check": "write_repeat",
+          "where": "checks.write_repeat.endpoints",
+          "row": "all_writes",
+          "values": [
+            {
+              "key": "min_count",
+              "value": 100,
+              "origin": "default"
+            },
+            {
+              "key": "high_count",
+              "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
+              "key": "min_subjects",
+              "value": 3,
+              "origin": "endpoint"
+            }
+          ],
+          "by_path": true
+        }
+      ]
+    },
+    {
+      "name": "login",
+      "defs": [
+        {
+          "methods": [
+            "POST"
+          ],
+          "paths": [
+            "/sign_in"
+          ]
+        }
+      ],
+      "groups": [],
+      "uses": [
+        {
+          "check": "endpoint_abuse",
+          "where": "checks.endpoint_abuse.endpoints",
+          "row": "login",
+          "values": [
+            {
+              "key": "min_count",
+              "value": 25,
+              "origin": "checks"
+            },
+            {
+              "key": "min_distinct_ips",
+              "value": 10,
+              "origin": "default"
+            }
+          ]
+        },
+        {
+          "check": "write_repeat",
+          "where": "checks.write_repeat.endpoints",
+          "row": "all_writes",
+          "values": [
+            {
+              "key": "min_count",
+              "value": 100,
+              "origin": "default"
+            },
+            {
+              "key": "high_count",
+              "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
+              "key": "min_subjects",
+              "value": 3,
+              "origin": "endpoint"
+            }
+          ],
+          "by_path": true
+        },
+        {
+          "check": "login_bruteforce",
+          "where": "checks.login_bruteforce.endpoints",
+          "row": "login",
+          "values": []
+        }
+      ]
+    },
+    {
+      "name": "password_reset_app",
+      "defs": [
+        {
+          "methods": [
+            "POST"
+          ],
+          "paths": [
+            "/api/app/password"
+          ]
+        }
+      ],
+      "groups": [
+        "password_reset"
+      ],
+      "uses": [
+        {
+          "check": "endpoint_abuse",
+          "where": "checks.endpoint_abuse.endpoints",
+          "row": "password_reset",
+          "values": [
+            {
+              "key": "min_count",
+              "value": 25,
+              "origin": "checks"
+            },
+            {
+              "key": "min_distinct_ips",
+              "value": 10,
+              "origin": "default"
+            }
+          ]
+        },
+        {
+          "check": "write_repeat",
+          "where": "checks.write_repeat.endpoints",
+          "row": "password_reset_app",
+          "values": [
+            {
+              "key": "min_count",
+              "value": 50,
+              "origin": "endpoint"
+            },
+            {
+              "key": "high_count",
+              "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
+              "key": "min_subjects",
+              "value": 3,
+              "origin": "default"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "password_reset_web",
+      "defs": [
+        {
+          "methods": [
+            "POST"
+          ],
+          "paths": [
+            "/password"
+          ]
+        }
+      ],
+      "groups": [
+        "password_reset"
+      ],
+      "uses": [
+        {
+          "check": "endpoint_abuse",
+          "where": "checks.endpoint_abuse.endpoints",
+          "row": "password_reset",
+          "values": [
+            {
+              "key": "min_count",
+              "value": 25,
+              "origin": "checks"
+            },
+            {
+              "key": "min_distinct_ips",
+              "value": 10,
+              "origin": "default"
+            }
+          ]
+        },
+        {
+          "check": "write_repeat",
+          "where": "checks.write_repeat.endpoints",
+          "row": "password_reset",
+          "values": [
+            {
+              "key": "min_count",
+              "value": 70,
+              "origin": "group"
+            },
+            {
+              "key": "high_count",
+              "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
+              "key": "min_subjects",
+              "value": 3,
+              "origin": "default"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "payment_notify",
+      "defs": [
+        {
+          "methods": [
+            "POST"
+          ],
+          "paths": [
+            "/webhooks/pay"
+          ]
+        }
+      ],
+      "groups": [],
+      "uses": [
+        {
+          "check": "write_repeat",
+          "where": "checks.write_repeat.endpoints",
+          "row": "payment_notify",
+          "values": [
+            {
+              "key": "exclude",
+              "value": true,
+              "origin": "endpoint"
+            },
+            {
+              "key": "min_count",
+              "value": 100,
+              "origin": "default"
+            },
+            {
+              "key": "high_count",
+              "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
+              "key": "min_subjects",
+              "value": 3,
+              "origin": "default"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "name": "password_reset",
+      "members": [
+        "password_reset_web",
+        "password_reset_app"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "check": "endpoint_abuse",
+      "where": "checks.endpoint_abuse.endpoints",
+      "rows": [
+        {
+          "name": "login",
+          "kind": "endpoint",
+          "members": [
+            "login"
+          ],
+          "values": [
+            {
+              "key": "min_count",
+              "value": 25,
+              "origin": "checks"
+            },
+            {
+              "key": "min_distinct_ips",
+              "value": 10,
+              "origin": "default"
+            }
+          ],
+          "covers": []
+        },
+        {
+          "name": "password_reset",
+          "kind": "group",
+          "members": [
+            "password_reset_web",
+            "password_reset_app"
+          ],
+          "values": [
+            {
+              "key": "min_count",
+              "value": 25,
+              "origin": "checks"
+            },
+            {
+              "key": "min_distinct_ips",
+              "value": 10,
+              "origin": "default"
+            }
+          ],
+          "covers": []
+        },
+        {
+          "name": "card_register",
+          "kind": "endpoint",
+          "members": [
+            "card_register"
+          ],
+          "values": [
+            {
+              "key": "min_count",
+              "value": 40,
+              "origin": "endpoint"
+            },
+            {
+              "key": "min_distinct_ips",
+              "value": 10,
+              "origin": "default"
+            }
+          ],
+          "covers": []
+        }
+      ],
+      "unlisted": "not_counted",
+      "unlisted_endpoints": [
+        "all_writes",
+        "payment_notify"
+      ]
+    },
+    {
+      "check": "write_repeat",
+      "where": "checks.write_repeat.endpoints",
+      "rows": [
+        {
+          "name": "payment_notify",
+          "kind": "endpoint",
+          "members": [
+            "payment_notify"
+          ],
+          "values": [
+            {
+              "key": "exclude",
+              "value": true,
+              "origin": "endpoint"
+            },
+            {
+              "key": "min_count",
+              "value": 100,
+              "origin": "default"
+            },
+            {
+              "key": "high_count",
+              "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
+              "key": "min_subjects",
+              "value": 3,
+              "origin": "default"
+            }
+          ],
+          "covers": []
+        },
+        {
+          "name": "password_reset_app",
+          "kind": "endpoint",
+          "members": [
+            "password_reset_app"
+          ],
+          "values": [
+            {
+              "key": "min_count",
+              "value": 50,
+              "origin": "endpoint"
+            },
+            {
+              "key": "high_count",
+              "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
+              "key": "min_subjects",
+              "value": 3,
+              "origin": "default"
+            }
+          ],
+          "covers": []
+        },
+        {
+          "name": "password_reset",
+          "kind": "group",
+          "members": [
+            "password_reset_web"
+          ],
+          "values": [
+            {
+              "key": "min_count",
+              "value": 70,
+              "origin": "group"
+            },
+            {
+              "key": "high_count",
+              "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
+              "key": "min_subjects",
+              "value": 3,
+              "origin": "default"
+            }
+          ],
+          "covers": []
+        },
+        {
+          "name": "all_writes",
+          "kind": "endpoint",
+          "members": [
+            "all_writes"
+          ],
+          "values": [
+            {
+              "key": "min_count",
+              "value": 100,
+              "origin": "default"
+            },
+            {
+              "key": "high_count",
+              "value": 300,
+              "origin": "default"
+            },
+            {
+              "key": "subjects",
+              "value": [
+                "user"
+              ],
+              "origin": "default"
+            },
+            {
+              "key": "min_subjects",
+              "value": 3,
+              "origin": "endpoint"
+            }
+          ],
+          "covers": [
+            "card_register",
+            "login"
+          ]
+        }
+      ],
+      "unlisted": "check_values",
+      "unlisted_endpoints": []
+    },
+    {
+      "check": "login_bruteforce",
+      "where": "checks.login_bruteforce.endpoints",
+      "rows": [
+        {
+          "name": "login",
+          "kind": "endpoint",
+          "members": [
+            "login"
+          ],
+          "values": [],
+          "covers": []
+        }
+      ],
+      "unlisted": "not_counted",
+      "unlisted_endpoints": [
+        "all_writes",
+        "card_register",
+        "password_reset_app",
+        "password_reset_web",
+        "payment_notify"
+      ]
+    }
+  ],
+  "check_sources": [
+    {
+      "check": "endpoint_abuse",
+      "auto": false,
+      "sources": [
+        {
+          "id": "web",
+          "yields": [
+            "http_access"
+          ]
+        }
+      ]
+    },
+    {
+      "check": "login_bruteforce",
+      "auto": true,
+      "sources": [
+        {
+          "id": "web",
+          "yields": [
+            "http_access"
+          ]
+        }
+      ]
+    }
+  ]
+}

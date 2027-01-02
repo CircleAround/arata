@@ -7,14 +7,19 @@
 対象のリージョンは `cloudtrail-unused-regions` のソースが毎回 `account:ListRegions` (opt-in の状態) から決める。
 
 - 重大度: 成功した書き込みは high、計算資源の作成 (`checks.unused_region_activity.compute_apis`。`ec2:RunInstances`・`lambda:CreateFunction`・`ecs:RunTask` など) を含めば critical。
-  計算資源の作成の試行 (拒否など、失敗したもの) は medium。それ以外の失敗は報告しない。allowlist で `tags: [deploy]` の承認済み主体なら 1 段下げる (info にはしない)
+  計算資源の作成の試行 (拒否など、失敗したもの) は medium。それ以外の失敗は報告しない。allowlist で `tags: [deploy]` の承認済み主体なら 1 段下げる (info にはしない)。
+  サービスリンクロールの読み取りだけなら low (下)
 - AWS のサービスの主体と `ignore_event_sources` (IAM・STS などのグローバルサービス。記録は us-east-1) は数えない
-- Key は `<リージョン>|<主体>`。同じリージョン・主体で操作の種類が増えるか重大度が上がれば changed
+- Key は `<リージョン>|<主体>`。同じリージョン・主体で重大度が上がれば changed (操作の種類が増えただけでは知らせない)
 - data: `region`、`principal`、`principal_kind`、`apis` (`<サービス>:<操作>`)、`compute_apis`、`failed` (失敗した件数)、`known_deploy_principal`、
   `service_linked_role` / `service_linked_service` (主体がサービスリンクロールのとき。そのロールを使う AWS のサービス名)、
+  `service_linked_read` (サービスリンクロールの読み取りだけのとき true)、`last_write_time` (サービスリンクロールの、読み取りでない最後の記録の時刻。`service_linked_read_prefixes` を書いたときだけ)、
   `count`、`event_names`、`ips`、`first_time`、`last_time`
 - 主体がサービスリンクロール (`role/aws-service-role/<サービス>/…`。見出しに「サービスリンクロール」と出る) の書き込みは、利用者が機能を有効にした結果として
-  AWS のサービスが行うことが多い (人の操作に付随する)。重大度は下げない (有効にしたのが正規の人かは別に確かめる)
+  AWS のサービスが行うことが多い (人の操作に付随する)。書き込みの重大度は下げない (有効にしたのが正規の人かは別に確かめる)
+- サービスリンクロールの読み取り (low。ADR 0149): AWS は、一覧を返すだけの API を CloudTrail に書き込み (`readOnly: false`) と記録することがある (例 `sagemaker:ListMlflowApps`)。
+  主体がサービスリンクロールで、成功していて、API の名前が `checks.unused_region_activity.service_linked_read_prefixes` の語 (雛形は List・Describe・Get) で始まるものだけなら low。
+  設定に書かなければ下げない。人と普通のロールの List・Get、サービスリンクロールのほかの名前の操作は high、計算資源の作成は critical のまま。書き込みが 1 件でも混ざればその重大度
 
 ## まず確かめること
 
@@ -28,7 +33,8 @@
    同じ時間帯に初めての送信元から使われていれば、認証情報の漏洩の疑いが強い
 4. サービスリンクロール (`service_linked_role`) のとき: 同じ時間帯 (`first_time` の前後) に、人がその機能 (`service_linked_service` のサービス) を有効にしたかを確かめる。
    ふだん使うリージョンの CloudTrail で、そのサービスの設定の操作 (有効化・作成) と `iam:CreateServiceLinkedRole` を探し、誰が・どこから行ったかを見る。
-   正規の人の作業なら付随する書き込みとして扱い、有効にした人が見つからない・既知外の主体なら、その主体の操作として下の「要対応」で判断する
+   正規の人の作業なら付随する書き込みとして扱い、有効にした人が見つからない・既知外の主体なら、その主体の操作として下の「要対応」で判断する。
+   low (`service_linked_read: true`) でも確かめることは同じ (何かのサービスが有効になった手がかり)。急がない
 5. 費用: cost_anomaly の指摘、Cost Explorer の日ごとの費用 (リージョン別)
 6. 作業の記録 (検証・移行・DR の準備など) と、利用者の事情 (context_file) に説明があるか
 
@@ -58,11 +64,12 @@
 | 重大度 | 上がる余地 | 許す操作 |
 |---|---|---|
 | critical・high | なし | snooze・resolve |
-| medium | あり | ack・snooze・resolve |
+| medium・low | あり | ack・snooze・resolve |
 
-上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・Fingerprint の部分・最後の記録の時刻 (`through`)・日。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
+上がる余地は、同じ Key のまま、より重い重大度で観測されうるか。ack を許すのは余地のある行だけ (ack 中に出直すのは重大度が上がったときだけ)。このチェックは event 型 (観測されなくても解消にならない)。 証拠 (ADR 0103): 重大度・Fingerprint の部分・最後の記録の時刻 (`through`)・サービスリンクロールの読み取りでない最後の記録の時刻 (`write_through`。`service_linked_read_prefixes` を書いたときだけ)・日。片付けの後は、片付けた時点に無い証拠でだけ新規として出直す。開いている間の同じ重大度での増加は通知しない。
 
-- ack: medium (拒否された計算資源の作成の試行) だけ。同じ主体がそのリージョンで作成に成功すれば重大度が上がって出直す
+- ack: medium (拒否された計算資源の作成の試行) と low (サービスリンクロールの読み取り) だけ。同じ主体がそのリージョンで作成に成功すれば、low なら書き込みが 1 件でも来れば、重大度が上がって出直す
+- 開いたままの high に後から読み取りだけが来ると、重大度は high のまま、見出しと data は読み取りになる。high の中身は CloudTrail で確かめ、終わったら resolve する
 - resolve: 作業として確かめた 1 回の書き込み (作った資源を確かめた・消した)。また起きれば新規として報告される
 - snooze: 作業が続く間だけ
 - 表で許さない ack は arata が止める (`ACK_REFUSED`)。終わった出来事だと確かめたうえでどうしても ack するなら、人が `--force --reason "<理由>"` を付ける (記録に force が残り、週次の報告に出る)。LLM は `--force` を提案しない
@@ -71,6 +78,7 @@
 
 - 「使っていないリージョンだから影響は無い」と判断しない。費用と足場はどのリージョンでも同じ
 - 資源の停止や削除を確かめずに ack しない。LLM が資源を止めない・消さない (提案まで)
+- `service_linked_read_prefixes` に Create・Put・Update・Run などの、変更を伴う語を足さない。LLM が語を足すことを勧めない (検出を弱める切り替え。人が決める)
 - 正規の利用を見つけたとき、`compute_apis` や `ignore_event_sources` から外して黙らせない (`regions` に足すか ack する)
 
 ## 関連する事例

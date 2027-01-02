@@ -28,7 +28,7 @@ import (
 //     (クエリ 1' に送り元の軸が無く、解いたかを結べない)。COUNT と ALLOW は数えない
 //   - CAPTCHA・Challenge は、次の時を読み終えてから数える (waf_collateral_hours_read。23 時は同じ日の次の時が無いので待たない)。
 //     待つ間は BLOCK だけで判定し、by_hour に challenge_pending を出す。後で解いた送り元は取り消さず、solved_later_ips に出す
-//   - 重大度は設定に書いた値のまま。endpoints と labels は min_count、session の行は min_count (要求の数) か min_ips (送り元の数) のどちらかを超えたら
+//   - 重大度は設定に書いた値のまま (下げるのは session.signed_in の absent: lower だけ)。endpoints と labels は min_count、session の行は min_count (要求の数) か min_ips (送り元の数) のどちらかを超えたら
 //   - 送り元の値そのものは data に出さない (件数だけ)。ログ由来の終了ルールの名前は形を確かめて写す (合わなければ OTHER)
 //
 // 決定 (ADR 0142 の追記。labels[].exclude_rules):
@@ -40,6 +40,14 @@ import (
 //     coverage の注記に出す (除きすぎに気づけるように)
 //   - 評価する範囲の waf_lines (waf_rule_hour) に 1 度も出ていない名前は coverage の注記に出す。重大度は付けない (めったに当たらないルールもある)。
 //     その範囲の waf_lines を 1 時も読み終えていなければ (waf_rule_hours_read が無い) 言わない
+//
+// 決定 (ADR 0157。session の数え方):
+//   - exclude_paths のパスへの要求は数えない。除いた数は by_hour の excluded・excluded_ips と data の excluded に出す
+//   - 別のパスで解いた送り元は、解けなかったに数えない。数は solved_elsewhere_ips と報告の文に出す。同じ送り元の別の人が解いたのかもしれない
+//     (携帯の回線などは 1 つの IP を多くの人が分け合う)
+//   - どちらも、数えていれば線を超えていた時は、鳴らさなくても coverage の注記に出す (黙って消さない)
+//
+// session.signed_in (ADR 0158。止めた送り元にログイン中の人がいたか) の決定は waf_collateral_signed.go。
 //
 // 決定 (実装): wafv2 のソースが 2 つ以上あるときは、ソースごとに次の時を読み終えたかを見て、数を足す (送り元の数も足す。異なりの数ではない)。
 type WAFCollateral struct {
@@ -73,13 +81,25 @@ type collHour struct {
 	IssuedIPs      float64            `json:"issued_ips,omitempty"`  // 出した送り元の数
 	SolvedIPs      float64            `json:"solved_ips,omitempty"`  // 出した送り元のうち、次の時の終わりまでに解いた数
 	UnsolvedIPs    float64            `json:"unsolved_ips,omitempty"`
-	SolvedLaterIPs float64            `json:"solved_later_ips,omitempty"`  // 解けなかったに数えた送り元のうち、その日の後で解いた数 (取り消さない)
-	Excluded       float64            `json:"excluded,omitempty"`          // label: exclude_rules の終了ルールで除いた数 (Count には入っていない)
-	IPs            float64            `json:"ips,omitempty"`               // session: 止めた送り元と解けなかった送り元の異なりの数 (min_ips に比べる)
-	Actions        map[string]float64 `json:"actions,omitempty"`           // action ごとの要求の数
-	Rules          []string           `json:"rules,omitempty"`             // 終了ルール
-	Pending        bool               `json:"challenge_pending,omitempty"` // 次の時を読み終えていないので、CAPTCHA・Challenge を数えていない
-	LowerBound     bool               `json:"lower_bound,omitempty"`       // 行数の上限で切れた時 (数は下限)
+	SolvedLaterIPs float64            `json:"solved_later_ips,omitempty"`     // 解けなかったに数えた送り元のうち、その日の後で解いた数 (取り消さない)
+	Elsewhere      float64            `json:"solved_elsewhere_ips,omitempty"` // session: 同じ送り元の誰かが別のパスで解いたので、解けなかったに数えない送り元の数
+	Excluded       float64            `json:"excluded,omitempty"`             // label: exclude_rules、session: exclude_paths で除いた要求の数 (Count には入っていない)
+	ExcludedIPs    float64            `json:"excluded_ips,omitempty"`         // session: 除いた送り元の数 (CAPTCHA・Challenge は、そのうち解けなかった送り元だけ)
+	IPs            float64            `json:"ips,omitempty"`                  // session: 止めた送り元と解けなかった送り元の異なりの数 (min_ips に比べる)
+	Actions        map[string]float64 `json:"actions,omitempty"`              // action ごとの要求の数
+	Rules          []string           `json:"rules,omitempty"`                // 終了ルール
+	Pending        bool               `json:"challenge_pending,omitempty"`    // 次の時を読み終えていないので、CAPTCHA・Challenge を数えていない
+	LowerBound     bool               `json:"lower_bound,omitempty"`          // 行数の上限で切れた時 (数は下限)
+	// SignedIn・NoUser・UnknownIPs は、IPs のうち、その日か前の日にログイン中の人がいた・いなかった・分からない送り元の数 (session.signed_in。ADR 0158)。
+	SignedIn float64 `json:"signed_in_ips,omitempty"`
+	// SignedInToday は SignedIn のうち、前の日にはいたと分からず、その日だけにいた送り元の数。
+	SignedInToday float64 `json:"signed_in_today_only_ips,omitempty"`
+	NoUser        float64 `json:"no_user_ips,omitempty"`
+	UnknownIPs    float64 `json:"unknown_ips,omitempty"`
+	// BelowLine は、いなかった送り元を除くと線を超えない時 (この時だけで absent: lower なら、重大度を 1 段下げる)。
+	BelowLine bool `json:"below_line_without_no_user,omitempty"`
+	// masked・maskedIPs は、除かなければ Count・IPs に足された数の上限 (session は除いた分と別のパスで解いた分。注記の判定だけに使う)。
+	masked, maskedIPs float64
 }
 
 // maxCollCount はストアの値の上限 (信用しない。足しても JSON に書ける範囲に収める)。
@@ -98,6 +118,7 @@ type collSlot struct{ src, date, hour string }
 type collPart struct {
 	action, rule                      string
 	n, ips, unsolved, later, hasUnsol float64
+	elsewhere, excl, exclIPs          float64 // session だけ
 }
 
 // collInput は判定の材料。
@@ -159,7 +180,10 @@ func (c WAFCollateral) load(ctx context.Context, q store.Query, from, to string)
 		{"session", []field{{cwlogs.MetricWAFCollateralSession, func(p *collPart, v float64) { p.n += v }},
 			{cwlogs.MetricWAFCollateralSessionIPs, func(p *collPart, v float64) { p.ips += v }},
 			{cwlogs.MetricWAFCollateralSessionUnsolved, func(p *collPart, v float64) { p.unsolved += v; p.hasUnsol = 1 }},
-			{cwlogs.MetricWAFCollateralSessionSolvedLater, func(p *collPart, v float64) { p.later += v }}}},
+			{cwlogs.MetricWAFCollateralSessionSolvedLater, func(p *collPart, v float64) { p.later += v }},
+			{cwlogs.MetricWAFCollateralSessionElsewhere, func(p *collPart, v float64) { p.elsewhere += v }},
+			{cwlogs.MetricWAFCollateralSessionExcluded, func(p *collPart, v float64) { p.excl += v }},
+			{cwlogs.MetricWAFCollateralSessionExcludedIPs, func(p *collPart, v float64) { p.exclIPs += v }}}},
 	} {
 		for _, f := range kind.fields {
 			if err := get(f.metric, func(m record.Metric) {
@@ -285,6 +309,17 @@ func (c WAFCollateral) hour(in *collInput, target, d, h string) (out collHour, f
 			}
 		}
 		for _, p := range in.parts[target][at] {
+			if p.excl > 0 {
+				found = true
+				out.Excluded += p.excl
+				out.ExcludedIPs += p.exclIPs
+				out.maskedIPs += p.exclIPs
+				if p.action == "BLOCK" {
+					out.masked += p.excl
+				} else {
+					out.masked += p.exclIPs
+				}
+			}
 			if p.n == 0 && p.ips == 0 {
 				continue
 			}
@@ -293,6 +328,7 @@ func (c WAFCollateral) hour(in *collInput, target, d, h string) (out collHour, f
 				p.n -= e
 				excl[p.action] -= e
 				out.Excluded += e
+				out.masked += e
 			}
 			found = true
 			if label && p.n == 0 {
@@ -321,6 +357,10 @@ func (c WAFCollateral) hour(in *collInput, target, d, h string) (out collHour, f
 				out.Pending = true
 				continue
 			}
+			elsewhere := min(p.elsewhere, p.ips)
+			out.Elsewhere += elsewhere
+			out.masked += elsewhere
+			out.maskedIPs += elsewhere
 			unsol := min(p.unsolved, p.ips)
 			out.UnsolvedIPs += unsol
 			out.SolvedIPs += p.ips - unsol
@@ -364,6 +404,10 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 	if err != nil {
 		return nil, nil, err
 	}
+	signed, err := c.loadSigned(ctx, q, dates[0], dates[len(dates)-1])
+	if err != nil {
+		return nil, nil, err
+	}
 	type target struct {
 		kind, name, sev string
 		hit             func(collHour) bool
@@ -387,6 +431,9 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 	for _, l := range s.Lines {
 		l := l
 		data := map[string]any{"estimated": true, "match": s.Match}
+		if len(s.ExcludePaths) > 0 {
+			data["exclude_paths"] = s.ExcludePaths
+		}
 		if len(s.Countries) > 0 {
 			data["countries"] = s.Countries
 		}
@@ -399,6 +446,9 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 		if l.MinIPs > 0 {
 			data["min_ips"] = l.MinIPs
 		}
+		if signed != nil {
+			data["signed_in"] = map[string]any{"sources": s.SignedIn.Sources, "lookback_days": s.SignedIn.LookbackDays, "absent": s.SignedIn.Absent}
+		}
 		targets = append(targets, target{"session", l.Name, l.Severity, func(b collHour) bool {
 			return l.MinCount > 0 && b.Count >= float64(l.MinCount) && b.Count > 0 || l.MinIPs > 0 && b.IPs >= float64(l.MinIPs) && b.IPs > 0
 		}, data})
@@ -407,29 +457,66 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 	for _, t := range targets {
 		for _, d := range dates {
 			over := map[string]collHour{}
-			var masked []string // 除かなければ鳴っていた時
-			var maskedN float64
+			var masked, elsewhere []string // 除かなければ・別のパスで解いたのを認めなければ、鳴っていた時
+			var maskedN, elsewhereN float64
+			low := signed != nil && t.kind == "session" // 鳴らした時が全部、下げてよい時か
+			var unread []string
 			for _, h := range hoursOfDay {
 				b, ok := c.hour(in, t.kind+"|"+t.name, d, h)
 				if !ok {
 					continue
 				}
 				if t.hit(b) {
+					if signed != nil && t.kind == "session" {
+						var rest collHour
+						b, rest = signed.apply(in, c.Sources, t.name, d, h, b)
+						b.BelowLine = !t.hit(rest)
+						low = low && b.BelowLine
+						if b.UnknownIPs > 0 && !signed.complete(d, h) {
+							unread = append(unread, h)
+						}
+					}
 					over[h] = b
 					continue
 				}
-				if before := b; b.Excluded > 0 {
-					before.Count += b.Excluded
-					if t.hit(before) {
-						masked = append(masked, h)
-						maskedN += b.Excluded
-					}
+				before := b
+				before.Count += b.masked
+				before.IPs += b.maskedIPs
+				if b.masked+b.maskedIPs == 0 || !t.hit(before) {
+					continue
+				}
+				if b.Excluded > 0 {
+					masked = append(masked, h)
+					maskedN += b.Excluded
+				}
+				if b.Elsewhere > 0 {
+					elsewhere = append(elsewhere, h)
+					elsewhereN += b.Elsewhere
 				}
 			}
 			if len(over) > 0 {
-				obs = append(obs, c.observe(t.kind, t.name, t.sev, d, over, t.data))
+				sev := t.sev
+				if low && s.SignedIn.Lowers() {
+					sev = lowered(sev)
+				}
+				o := c.observe(t.kind, t.name, sev, d, over, t.data)
+				if signed != nil && t.kind == "session" {
+					o.Summary += signedText(over, low, s.SignedIn.Lowers())
+				}
+				obs = append(obs, o)
 			}
-			if len(masked) > 0 && own[d] {
+			if len(unread) > 0 && own[d] {
+				notes = append(notes, unreadNote(t.name, d, unread))
+			}
+			if len(masked) > 0 && own[d] && t.kind == "session" {
+				notes = append(notes, fmt.Sprintf("%s: session の行 %s の %s の時 %s は、exclude_paths で除いた要求 (計 %.0f) を数えていれば鳴っていた (画面まで除いていないかを確かめる)",
+					wafCollateralName, t.name, d, strings.Join(masked, "・"), maskedN))
+			}
+			if len(elsewhere) > 0 && own[d] {
+				notes = append(notes, fmt.Sprintf("%s: session の行 %s の %s の時 %s は、CAPTCHA や Challenge を解けなかった送り元 (時ごとの計 %.0f) を、同じ送り元の誰かが別のパスで解いたので数えなかった (数えていれば鳴っていた。1 つの回線を多くの人で分け合うと、解いたのは別の人のことがある)",
+					wafCollateralName, t.name, d, strings.Join(elsewhere, "・"), elsewhereN))
+			}
+			if len(masked) > 0 && own[d] && t.kind == "label" {
 				notes = append(notes, fmt.Sprintf("%s: ラベル %s の %s の時 %s は、exclude_rules で除いた数 (計 %.0f) を除かなければ鳴っていた (除きすぎていないかを確かめる)",
 					wafCollateralName, t.name, d, strings.Join(masked, "・"), maskedN))
 			}
@@ -506,9 +593,10 @@ func (c WAFCollateral) observe(kind, name, sev, date string, over map[string]col
 	}
 	sort.Strings(hours)
 	data := map[string]any{"kind": kind, "name": name, "date": date, "hours": hours, "by_hour": over}
-	var excluded float64
+	var excluded, elsewhere float64
 	for _, b := range over {
 		excluded += b.Excluded
+		elsewhere += b.Elsewhere
 	}
 	if excluded > 0 {
 		data["excluded"] = excluded // 鳴らした時に除いた数の和 (時ごとは by_hour の excluded)
@@ -517,7 +605,11 @@ func (c WAFCollateral) observe(kind, name, sev, date string, over map[string]col
 		data[k] = v
 	}
 	s := Severity(sev)
+	var also string
+	if elsewhere > 0 {
+		also = fmt.Sprintf("。ほかに送り元 %.0f は、同じ送り元の誰かが別のパスで解いたので数えていない", elsewhere)
+	}
 	return Observation{Check: wafCollateralName, Key: kind + "|" + name + "|" + date, Severity: s,
-		Summary:     fmt.Sprintf("WAF が%sを止めた・解けない CAPTCHA や Challenge を出した: %s の %s (時 %s、計 %.0f)", collKinds[kind], date, name, strings.Join(hours, "・"), total),
-		Fingerprint: fingerprint(s, nil), Data: data}
+		Summary:     fmt.Sprintf("WAF が%sを止めた・解けない CAPTCHA や Challenge を出した: %s の %s (時 %s、計 %.0f)", collKinds[kind], date, name, strings.Join(hours, "・"), total) + also,
+		Fingerprint: fingerprint(s, nil), Data: data, grow: growCollateral}
 }

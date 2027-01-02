@@ -40,7 +40,6 @@ func TestSourceVolumeDrop(t *testing.T) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}
 	}
-	// 判定のパラメータは overrides で変えられる (sources は全部のチェックで共通の収集の条件の名前なので、変えられない)
 	// 急増 (rise_ratio) は書かなければ見ない (0)。2〜1000 の倍率
 	if d.RiseRatio != 0 {
 		t.Fatalf("rise_ratio の既定は 0 (見ない): %v", d.RiseRatio)
@@ -48,15 +47,10 @@ func TestSourceVolumeDrop(t *testing.T) {
 	if cfg, err := Load(write(t, logsSource("    format: nginx_access\n")+"checks:\n"+vol+"    rise_ratio: 5\n")); err != nil || cfg.Checks.SourceVolumeDrop.RiseRatio != 5 {
 		t.Fatalf("rise_ratio: 5: %v", err)
 	}
-	for _, k := range []string{"drop_ratio", "stop_ratio", "min_lines", "weekday_weeks", "min_weekday_points", "rise_ratio"} {
-		if CollectionParams[k] {
-			t.Errorf("%s は収集の条件ではない", k)
-		}
-	}
 }
 
 // sources: all は、設定の cloudwatch-logs のソースを全部見る (ADR 0135 の 1 節)。書いた物だけが動く (ADR 0014) はそのままで、
-// 書かなければ今までどおり何も見ない。all をほかの名前と混ぜる・overrides に書く・all 以外の文字列は誤り。
+// 書かなければ今までどおり何も見ない。all をほかの名前と混ぜる・all 以外の文字列は誤り。
 func TestSourceVolumeDropAll(t *testing.T) {
 	two := strings.Replace(logsSource("    format: nginx_access\n"), "profiles:", "  - id: app\n    kind: cloudwatch-logs\n    log_group: /app/rails\n    format: text\nprofiles:", 1)
 	cfg, err := Load(write(t, two+"checks:\n  source_volume_drop:\n    sources: all\n"))
@@ -70,7 +64,7 @@ func TestSourceVolumeDropAll(t *testing.T) {
 	if got := strings.Join(v.Sources, ","); got != "web,app" {
 		t.Fatalf("設定の順: %s", got)
 	}
-	// プロファイルの値 (overrides を重ねた物) も同じ
+	// プロファイルの値も同じ
 	if p := cfg.ChecksFor("daily").SourceVolumeDrop; !p.Covers("app") {
 		t.Fatalf("ChecksFor: %+v", p)
 	}
@@ -93,13 +87,8 @@ func TestSourceVolumeDropAll(t *testing.T) {
 	for _, c := range []struct{ name, body, want string }{
 		{"all とほかの名前", "checks:\n  source_volume_drop:\n    sources: [all, web]\n", "all"},
 		{"all 以外の文字列", "checks:\n  source_volume_drop:\n    sources: web\n", "all"},
-		{"overrides に all", "", "overrides cannot change collection conditions"},
 	} {
-		body := logsSource("    format: nginx_access\n") + c.body
-		if c.body == "" {
-			body = strings.Replace(logsSource("    format: nginx_access\n"), "    window: 24h\n", "    window: 24h\n    overrides:\n      source_volume_drop: { sources: all }\n", 1)
-		}
-		_, err := Load(write(t, body))
+		_, err := Load(write(t, logsSource("    format: nginx_access\n")+c.body))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}

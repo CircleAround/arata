@@ -7,7 +7,8 @@
 このチェックは束の合計の件数と、異なる送り元の数で見る。
 
 - 材料は、クエリ B が数える束の拒否の行から作った日の値 (`endpoint_denied_window` など。From は `http_denied`)。束・数えるステータス・ソースは `checks.endpoint_denied_spike` の
-  `groups`・`statuses`・`sources` (既定は空で、書かなければ判定しない)。alb_access はターゲットのステータスで数える (WAF の BLOCK と ALB 自身の 400 は数えない)
+  `endpoints`・`statuses`・`sources` (既定は空で、書かなければ判定しない)。`endpoints` の行は、設定の最上位の `endpoints:` に定義した口 (メソッドとパス) か、
+  口をまとめた束 (`endpoint_groups:`) の名前。行ごとに 1 つの束として数える (下の「束」は、この行のこと)。1 つの要求は、上から最初に当たった 1 行にだけ数える。1 行 (束) に、メソッドの違う口や `any_extension` の口も入れられる。alb_access はターゲットのステータスで数える (WAF の BLOCK と ALB 自身の 400 は数えない)
 - 窓は 60 分で、部品の格子 (1 時間か 15 分) の上を滑らせる。平常帯は、直近 `baseline_days` (既定 14) 日のうち B を読んだ日の、同じ UTC の時の値の**最大**
   (正時をまたぐ窓は 2 つの時の大きいほう)
 - **medium** (`volume`): 窓の件数が `min_count` (既定 30) 以上かつ平常帯の `band_factor` (既定 3) 倍以上
@@ -47,8 +48,10 @@
 2. **承認**: 正規の増加 (リリースの不具合・失効) なら、原因を直して片付ける (下の「片付け」)
 3. **expected_denied**: 対象外
 4. **片付け**: 下の「片付け」の節
-5. **設定の修正**: ふだんの量に合わないなら `min_count`・`band_factor`・`min_sources`・`sources_factor`・`min_day_count`・`day_factor` を見直す (overrides で変えられる)。
-   束の分け方・数えるステータス・ソースは `groups`・`statuses`・`sources` (集計の条件。overrides で変えられない)。404 と 429 は書けない (404 は巡回・探りで揺れ、429 は rate_limited_ip が見る)
+5. **設定の修正**: ふだんの量に合わないなら `min_count`・`band_factor`・`min_sources`・`sources_factor`・`min_day_count`・`day_factor` を見直す (値は `checks:` に書く。どのプロファイルでも同じ)。
+   束の分け方・数えるステータス・ソースは `endpoints`・`statuses`・`sources` (集計の条件)。束に入るパスとメソッドは最上位の `endpoints:` の口の定義で、束にまとめるなら `endpoint_groups:` に書く
+   (例: `endpoints: { login: [{ methods: [POST], paths: [/sign_in] }] }` と `checks.endpoint_denied_spike.endpoints: [login, password_reset]`)。どの口がどの行に入っているかは `arata config show endpoints` で見る。
+   **平常帯は行に書いた名前ごとに貯まる。名前を変える・口を束にまとめる・束から口を出すと、その名前の平常帯は 0 から始まり、`min_baseline_days` が貯まるまで判定しない。**口のパス・メソッド・並びを変えた後の最初の回は、貯めた分を読み直す (収集の窓の前の日の頭から。日次と毎時を続けて流すと、多くて 3 日分。ADR 0155)。404 と 429 は書けない (404 は巡回・探りで揺れ、429 は rate_limited_ip が見る)
 
 ## 片付け
 

@@ -114,14 +114,16 @@ func TestConfigRows(t *testing.T) {
 	for _, tc := range []struct{ md, key, want string }{
 		{inactive, "dormant_days", "| 整数 (1〜365) | 既定 `90` |"},
 		{inactive, "reset_window", "| 期間 | 既定 `1h` |"},
-		{inactive, "flow.update[].methods", "の並び (5 個まで) | method に書く"},
+		{inactive, "flow.update", "文字列、または節の並び (20 個まで)"}, // 行は、名前だけか { use: … } (ADR 0153)
+		{inactive, "flow.update[].use", "| **必須** |"},
+		{configMarkdown(t, "endpoints"), "endpoints.<名前>[].methods", "の並び (8 個まで) | メソッドを問わない"},
+		{configMarkdown(t, "write_repeat"), "endpoints[].min_count", "write_repeat.min_count"},
 		{inactive, "suspect_ip_reasons", "`waf_block` / `probe` / `sign_in_failure` の並び"},
 		{sources, "sources[].id", "| **必須** |"},
 		{sources, "sources[].expected_match_rate", "| 数 (0 より大きく、1 以下) | 既定 `0.8` |"},
 		{sources, "sources[].request.lines[].set", "名前 → 整数 (100〜599)"},
 		{sources, "sources[].max_scan_gb", "| 数 (0 以上) | 上限なし |"},
 		{profiles, "profiles.<名前>.window", "| 期間 | **必須** |"},
-		{profiles, "profiles.<名前>.overrides", "`checks` と同じ形"},
 		{configMarkdown(t, "source_volume_drop"), "sources", "`all`、または文字列の並び"},
 		{configMarkdown(t, "aws"), "aws.region", "既定 `ap-northeast-1`"},
 		{configMarkdown(t, ""), "name", "**必須**"},
@@ -130,8 +132,12 @@ func TestConfigRows(t *testing.T) {
 			t.Errorf("%s: %s\nwant %s", tc.key, r, tc.want)
 		}
 	}
-	if strings.Contains(profiles, "dormant_days") {
-		t.Error("overrides must not repeat the sections of the checks")
+	// 周期ごとの上書きは無い (ADR 0153)
+	if strings.Contains(profiles, "dormant_days") || strings.Contains(profiles, "overrides") {
+		t.Error("the profiles section must not show the overrides")
+	}
+	if !strings.Contains(inactive, "周期ごとの上書きは無い") {
+		t.Error("the place must say that the values are the same in every profile")
 	}
 }
 

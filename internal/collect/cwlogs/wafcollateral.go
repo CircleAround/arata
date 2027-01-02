@@ -35,21 +35,28 @@ import (
 //   - CAPTCHA・Challenge の「解けなかった送り元」は、出した送り元のうち、同じ日・同じ WebACL・同じ method とパス・同じ種類のトークンが、
 //     出した時の次の時の終わりまでに受理されなかった送り元 (waf_challenge_solved_ips と同じ結び方を時で区切ったもの)。
 //     次の時を読み終えるまでは値が減りうる。判定は次の時を読み終えてから (チェックの側。読み終えた時の印 waf_collateral_hours_read)
+//   - session の「解けなかった送り元」は、さらに、出した時か次の時に、同じ WebACL・同じ種類のトークンが別のパスで受理された送り元を除く
+//     (画像に出た Challenge はその画像では解けないが、画面で解いていれば困っていない)。除いた数は _solved_elsewhere_ips に残す (ADR 0157)
+//   - session は exclude_paths のパスを数えない (BLOCK も CAPTCHA・Challenge も)。除いた数は _excluded・_excluded_ips に残す (ADR 0157)。
+//     入口 (endpoints) と、WAF のログから作るほかの値には効かない
 //   - BLOCK は正規の送信元 (trusted_cidrs) も数える (正規の送信元を止めたのは巻き添え)。CAPTCHA・Challenge は 3' が正規の送信元を除いて読むので数えない
 const (
-	MetricWAFCollateralEndpoint            = "waf_collateral_endpoint"                  // key = <入口の名前>|<action>|<終了ルール>|<時 00〜23>。要求の数
-	MetricWAFCollateralEndpointIPs         = "waf_collateral_endpoint_ips"              // 同じ key の送り元の数
-	MetricWAFCollateralEndpointUnsolved    = "waf_collateral_endpoint_unsolved_ips"     // 同じ key (CAPTCHA・CHALLENGE だけ) の、次の時の終わりまでに解けなかった送り元の数
-	MetricWAFCollateralEndpointSolvedLater = "waf_collateral_endpoint_solved_later_ips" // 同じ key の、その後 (同じ日) に解いた送り元の数
-	MetricWAFCollateralSession             = "waf_collateral_session"                   // key = <行の名前>|<action>|<終了ルール>|<時>。要求の数
-	MetricWAFCollateralSessionIPs          = "waf_collateral_session_ips"               // 同じ key の送り元の数
-	MetricWAFCollateralSessionUnsolved     = "waf_collateral_session_unsolved_ips"      // 入口と同じ
-	MetricWAFCollateralSessionSolvedLater  = "waf_collateral_session_solved_later_ips"  // 入口と同じ
-	MetricWAFCollateralSessionHourIPs      = "waf_collateral_session_hour_ips"          // key = <行の名前>|<時>。止めた送り元と解けなかった送り元を合わせた異なりの数 (min_ips)
-	MetricWAFCollateralSessionBlockIPs     = "waf_collateral_session_block_ips"         // key = <行の名前>|<時>。止めた送り元の異なりの数 (次の時を待つ間の min_ips)
-	MetricWAFCollateralHoursRead           = "waf_collateral_hours_read"                // key = <時>。2' と 3' を読み終えた時の印。値は行数の上限で切れた分 (0 なら切れていない)
-	MetricWAFLabelActionHour               = "waf_label_action_hour"                    // key = <WebACL>|<ラベル>|<action>|<時> (waf_managed_labels の collect: hourly のソースだけ)
-	MetricWAFLabelRuleHour                 = "waf_label_rule_hour"                      // key = <WebACL>|<ラベル>|<action>|<終了ルール>|<時> (同じソースの BLOCK・CAPTCHA・CHALLENGE だけ。exclude_rules の材料)
+	MetricWAFCollateralEndpoint            = "waf_collateral_endpoint"                     // key = <入口の名前>|<action>|<終了ルール>|<時 00〜23>。要求の数
+	MetricWAFCollateralEndpointIPs         = "waf_collateral_endpoint_ips"                 // 同じ key の送り元の数
+	MetricWAFCollateralEndpointUnsolved    = "waf_collateral_endpoint_unsolved_ips"        // 同じ key (CAPTCHA・CHALLENGE だけ) の、次の時の終わりまでに解けなかった送り元の数
+	MetricWAFCollateralEndpointSolvedLater = "waf_collateral_endpoint_solved_later_ips"    // 同じ key の、その後 (同じ日) に解いた送り元の数
+	MetricWAFCollateralSession             = "waf_collateral_session"                      // key = <行の名前>|<action>|<終了ルール>|<時>。要求の数
+	MetricWAFCollateralSessionIPs          = "waf_collateral_session_ips"                  // 同じ key の送り元の数
+	MetricWAFCollateralSessionUnsolved     = "waf_collateral_session_unsolved_ips"         // 入口と同じ
+	MetricWAFCollateralSessionSolvedLater  = "waf_collateral_session_solved_later_ips"     // 入口と同じ
+	MetricWAFCollateralSessionElsewhere    = "waf_collateral_session_solved_elsewhere_ips" // 同じ key (CAPTCHA・CHALLENGE だけ) の、同じパスでは解けず、別のパスで解いたので解けなかったに数えない送り元の数
+	MetricWAFCollateralSessionExcluded     = "waf_collateral_session_excluded"             // 同じ key の、exclude_paths で除いた要求の数
+	MetricWAFCollateralSessionExcludedIPs  = "waf_collateral_session_excluded_ips"         // 同じ key の、除いた送り元の数 (CAPTCHA・CHALLENGE は、そのうち解けなかった送り元だけ)
+	MetricWAFCollateralSessionHourIPs      = "waf_collateral_session_hour_ips"             // key = <行の名前>|<時>。止めた送り元と解けなかった送り元を合わせた異なりの数 (min_ips)
+	MetricWAFCollateralSessionBlockIPs     = "waf_collateral_session_block_ips"            // key = <行の名前>|<時>。止めた送り元の異なりの数 (次の時を待つ間の min_ips)
+	MetricWAFCollateralHoursRead           = "waf_collateral_hours_read"                   // key = <時>。2' と 3' を読み終えた時の印。値は行数の上限で切れた分 (0 なら切れていない)
+	MetricWAFLabelActionHour               = "waf_label_action_hour"                       // key = <WebACL>|<ラベル>|<action>|<時> (waf_managed_labels の collect: hourly のソースだけ)
+	MetricWAFLabelRuleHour                 = "waf_label_rule_hour"                         // key = <WebACL>|<ラベル>|<action>|<終了ルール>|<時> (同じソースの BLOCK・CAPTCHA・CHALLENGE だけ。exclude_rules の材料)
 )
 
 // session の印の列の名前 (部品の行の列。保存する。値は 1 か 0)。
@@ -112,6 +119,9 @@ type collCell struct {
 	n                       float64
 	challenge               bool // CAPTCHA・CHALLENGE (解けなかった送り元を数える)
 	ips, unsolved, solvedLt map[string]bool
+	elsewhere, exclIPs      map[string]bool    // session だけ: 別のパスで解いた送り元・exclude_paths で除いた送り元
+	excl                    float64            // session だけ: exclude_paths で除いた要求の数
+	byIP                    map[string]float64 // session の BLOCK だけ: 送り元 → 止めた要求の数 (ADR 0158)
 }
 
 // collAgg は巻き添えの時の値の集計。
@@ -119,13 +129,27 @@ type collAgg struct {
 	cells map[string]map[string]*collCell                  // 日 → <metric の頭>|<名前>|<action>|<ルール>|<時> → 数
 	hour  map[string]map[string]map[string]map[string]bool // 日 → <行>|<時> → block・all → 送り元の集合
 	sol   map[string]map[string]map[string]int             // 日 → <WebACL>|<種類>|<method>|<パス> → 送り元 → 最初に受理された時
+	any   map[string]map[string]map[string]uint32          // 日 → <WebACL>|<種類> → 送り元 → 受理された時 (パスを問わない。時 h は 1<<h)
 }
 
 func newCollAgg() *collAgg {
-	return &collAgg{cells: map[string]map[string]*collCell{}, hour: map[string]map[string]map[string]map[string]bool{}, sol: map[string]map[string]map[string]int{}}
+	return &collAgg{cells: map[string]map[string]*collCell{}, hour: map[string]map[string]map[string]map[string]bool{}, sol: map[string]map[string]map[string]int{}, any: map[string]map[string]map[string]uint32{}}
 }
 
+// solve は、key (<WebACL>|<種類>|<method>|<パス>) のトークンが時 h に ips で受理されたことを覚える。
 func (a *collAgg) solve(day, key string, h int, ips ...string) {
+	if p := strings.SplitN(key, "|", 3); len(p) == 3 {
+		if a.any[day] == nil {
+			a.any[day] = map[string]map[string]uint32{}
+		}
+		k := p[0] + "|" + p[1]
+		if a.any[day][k] == nil {
+			a.any[day][k] = map[string]uint32{}
+		}
+		for _, ip := range ips {
+			a.any[day][k][ip] |= 1 << h
+		}
+	}
 	if a.sol[day] == nil {
 		a.sol[day] = map[string]map[string]int{}
 	}
@@ -139,6 +163,44 @@ func (a *collAgg) solve(day, key string, h int, ips ...string) {
 			m[ip] = h
 		}
 	}
+}
+
+// solvedAnywhere は、送り元 ip が、時 h か次の時に、同じ WebACL・同じ種類のトークンをどこかのパスで受理されたか。
+// 決定 (ADR 0157): 同じパスの結び方と違い、その日のもっと前の受理は数えない (1 つの回線を分け合う別の人の、古い受理で消さない)。
+func (a *collAgg) solvedAnywhere(ev collEvent, ip string) bool {
+	return a.any[ev.day][ev.acl+"|"+ev.kind][ip]&(3<<ev.h) != 0
+}
+
+// cell は (key, 時) の集計の置き場。
+func (a *collAgg) cell(ev collEvent, target, rule string) *collCell {
+	if a.cells[ev.day] == nil {
+		a.cells[ev.day] = map[string]*collCell{}
+	}
+	k := target + "|" + strings.ToUpper(ev.kind) + "|" + rule + "|" + ev.hour
+	cell := a.cells[ev.day][k]
+	if cell == nil {
+		cell = &collCell{challenge: ev.kind != "block", ips: map[string]bool{}, unsolved: map[string]bool{}, solvedLt: map[string]bool{},
+			elsewhere: map[string]bool{}, exclIPs: map[string]bool{}, byIP: map[string]float64{}}
+		a.cells[ev.day][k] = cell
+	}
+	return cell
+}
+
+// sets は session の行 line の時の送り元の集合 (無ければ空で作る)。
+func (a *collAgg) sets(ev collEvent, line string) map[string]map[string]bool {
+	if a.hour[ev.day] == nil {
+		a.hour[ev.day] = map[string]map[string]map[string]bool{}
+	}
+	k := line + "|" + ev.hour
+	if a.hour[ev.day][k] == nil {
+		a.hour[ev.day][k] = map[string]map[string]bool{"block": {}, "all": {}}
+	}
+	return a.hour[ev.day][k]
+}
+
+// collateralExcluded は、glob で当てる形のパスが session.exclude_paths のどれかに当たるか (ADR 0157)。
+func (c *Collector) collateralExcluded(path string) bool {
+	return slices.ContainsFunc(c.checks.WAFCollateral.Session.ExcludePaths, func(g string) bool { return MatchGlob("", g, path) })
 }
 
 // collEvent は、止めた・出した組 1 つ (部品の行かまとめた行から)。
@@ -155,31 +217,12 @@ type collEvent struct {
 	sessionOnly bool
 }
 
-// add は ev を、当たる入口と session の行に足す。
+// addCollateral は ev を、当たる入口と session の行に足す。
 func (c *Collector) addCollateral(a *collAgg, ev collEvent) {
 	w := c.checks.WAFCollateral
-	action := strings.ToUpper(ev.kind)
 	rule := collateralRule(ev.rule)
-	var targets []string
 	glob := denormalizeIDs(ev.path)
-	for _, e := range w.Endpoints {
-		if !ev.sessionOnly && slices.Contains(e.Endpoint().MethodList(), ev.method) && MatchGlob("", e.Path, glob) {
-			targets = append(targets, MetricWAFCollateralEndpoint+"|"+e.Name)
-		}
-	}
-	var lines []string
-	if ev.session && w.Session.Enabled() {
-		for _, l := range w.Session.Lines {
-			if l.Watches(ev.rule) {
-				targets = append(targets, MetricWAFCollateralSession+"|"+l.Name)
-				lines = append(lines, l.Name)
-			}
-		}
-	}
-	if len(targets) == 0 {
-		return
-	}
-	var unsolved, later []string
+	var unsolved, later []string // 同じメソッドとパスで見た、解けなかった送り元
 	if ev.kind != "block" {
 		solved := a.sol[ev.day][ev.acl+"|"+ev.kind+"|"+ev.method+"|"+ev.path]
 		for _, ip := range ev.ips {
@@ -192,45 +235,67 @@ func (c *Collector) addCollateral(a *collAgg, ev collEvent) {
 			}
 		}
 	}
-	if a.cells[ev.day] == nil {
-		a.cells[ev.day] = map[string]*collCell{}
-	}
-	for _, t := range targets {
-		k := t + "|" + action + "|" + rule + "|" + ev.hour
-		cell := a.cells[ev.day][k]
-		if cell == nil {
-			cell = &collCell{challenge: ev.kind != "block", ips: map[string]bool{}, unsolved: map[string]bool{}, solvedLt: map[string]bool{}}
-			a.cells[ev.day][k] = cell
-		}
-		cell.n += ev.n
-		for _, ip := range ev.ips {
-			cell.ips[ip] = true
-		}
-		for _, ip := range unsolved {
-			cell.unsolved[ip] = true
-		}
-		for _, ip := range later {
-			cell.solvedLt[ip] = true
+	for _, e := range w.Endpoints {
+		if !ev.sessionOnly && slices.Contains(e.Endpoint().MethodList(), ev.method) && MatchGlob("", e.Path, glob) {
+			a.cell(ev, MetricWAFCollateralEndpoint+"|"+e.Name, rule).add(ev, unsolved, later)
 		}
 	}
-	for _, l := range lines {
-		if a.hour[ev.day] == nil {
-			a.hour[ev.day] = map[string]map[string]map[string]bool{}
-		}
-		k := l + "|" + ev.hour
-		if a.hour[ev.day][k] == nil {
-			a.hour[ev.day][k] = map[string]map[string]bool{"block": {}, "all": {}}
-		}
-		set := unsolved
-		if ev.kind == "block" {
-			set = ev.ips
-			for _, ip := range ev.ips {
-				a.hour[ev.day][k]["block"][ip] = true
+	if !ev.session || !w.Session.Enabled() {
+		return
+	}
+	// session は、別のパスで解いた送り元を「解けなかった」から除く (ADR 0157)
+	var still, stillLater, elsewhere []string
+	for _, ip := range unsolved {
+		switch {
+		case a.solvedAnywhere(ev, ip):
+			elsewhere = append(elsewhere, ip)
+		default:
+			still = append(still, ip)
+			if slices.Contains(later, ip) {
+				stillLater = append(stillLater, ip)
 			}
 		}
-		for _, ip := range set {
-			a.hour[ev.day][k]["all"][ip] = true
+	}
+	stopped := still // 止めた送り元か、解けなかった送り元
+	if ev.kind == "block" {
+		stopped = ev.ips
+	}
+	excluded := c.collateralExcluded(glob)
+	for _, l := range w.Session.Lines {
+		if !l.Watches(ev.rule) {
+			continue
 		}
+		// 除いた時も、集計の置き場は 0 で作る (除く前に貯めた値を 0 で上書きする)
+		cell, sets := a.cell(ev, MetricWAFCollateralSession+"|"+l.Name, rule), a.sets(ev, l.Name)
+		if excluded {
+			cell.excl += ev.n
+			addAll(cell.exclIPs, stopped)
+			continue
+		}
+		cell.add(ev, still, stillLater)
+		addAll(cell.elsewhere, elsewhere)
+		for _, ip := range ev.ips {
+			if ev.kind == "block" { // BLOCK の行の送り元は 1 つ
+				cell.byIP[ip] += ev.n
+			}
+		}
+		addAll(sets["all"], stopped)
+		if ev.kind == "block" {
+			addAll(sets["block"], stopped)
+		}
+	}
+}
+
+func (cell *collCell) add(ev collEvent, unsolved, later []string) {
+	cell.n += ev.n
+	addAll(cell.ips, ev.ips)
+	addAll(cell.unsolved, unsolved)
+	addAll(cell.solvedLt, later)
+}
+
+func addAll(set map[string]bool, ips []string) {
+	for _, ip := range ips {
+		set[ip] = true
 	}
 }
 
@@ -344,6 +409,13 @@ func (c *Collector) emitCollateral(ctx context.Context, a *collAgg, qs []MergedQ
 				out.add(day, metric+"_unsolved_ips\x00"+rest, float64(len(cell.unsolved)))
 				out.add(day, metric+"_solved_later_ips\x00"+rest, float64(len(cell.solvedLt)))
 			}
+			if metric == MetricWAFCollateralSession {
+				if cell.challenge {
+					out.add(day, MetricWAFCollateralSessionElsewhere+"\x00"+rest, float64(len(cell.elsewhere)))
+				}
+				out.add(day, MetricWAFCollateralSessionExcluded+"\x00"+rest, cell.excl)
+				out.add(day, MetricWAFCollateralSessionExcludedIPs+"\x00"+rest, float64(len(cell.exclIPs)))
+			}
 		}
 	}
 	for day, hours := range a.hour {
@@ -374,6 +446,7 @@ func (c *Collector) emitCollateral(ctx context.Context, a *collAgg, qs []MergedQ
 			out.add(at.Format(record.DateLayout), MetricWAFCollateralHoursRead+"\x00"+at.Format("15"), read[at])
 		}
 	}
+	c.addStoppedIPs(a, out)
 	for _, day := range sortedDays(out) {
 		keys := sortedNames(out[day])
 		sort.Strings(keys)

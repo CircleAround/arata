@@ -18,12 +18,15 @@ import (
 func TestWAFCollateralEndToEnd(t *testing.T) {
 	src := strings.Replace(wafSources, "    format: wafv2\n", "    format: wafv2\n    collect: hourly\n", 1)
 	profiles := func(check string) string {
-		return "  hourly:\n    window: 1h\n    min_severity: high\n    checks: [root_usage, " + check + "]\n" + `checks:
+		return "  hourly:\n    window: 1h\n    min_severity: high\n    checks: [root_usage, " + check + "]\n" + `endpoints:
+  payment-notify: [{ methods: [POST], paths: [/webhooks/payment] }]
+  qr: [{ methods: [GET], paths: ["/qr/:id"] }]
+checks:
   waf_rule_shift: { rules: [{ rule: block-example, direction: drop, severity: high }] }
   waf_collateral:
     endpoints:
-      - { name: payment-notify, method: POST, path: /webhooks/payment, severity: high }
-      - { name: qr, method: GET, path: "/qr/:id", severity: medium }
+      - { use: payment-notify, severity: high }
+      - { use: qr, severity: medium }
 `
 	}
 	run := func(check string) (*RunResult, []string) {

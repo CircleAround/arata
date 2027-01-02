@@ -12,7 +12,7 @@ WAF のマネージドのルールグループ (ATP・ACFP など) が要求に�
 - 平常帯に数える日は、ソースを読んだ日のうち、そのソースが時の値を書き始めた日以後で、かつラベルの名前空間 (`atp`・`acfp`) のどれかのラベルが初めて付いた日 (`baseline_start`) 以後
   (ルールグループを入れる前の 0 で平常を下げない)。数えた日が `min_baseline_days` (既定 7) に満たない間は判定せず、`coverage.notes` に残りの日数を出す
 - data: `label`・`namespace`・`date`・`hours` (平常帯を超えた時)・`by_hour` (時ごとの `count`・`baseline_median`・`threshold`)・`baseline_start`・
-  `related: [signup_burst]` (同じ日に登録の集中があるとき)・`with_signup_burst` (ACFP のラベルで、同じ日に登録の集中があるとき)
+  `related: [signup_burst]` (同じ日に登録の集中があるとき)・`with_signup_burst` (ACFP のラベルで、同じ日に登録の集中があるとき)。未対応のまま同じ日の別の時が増えると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えず、前から在る時の数は変わらない。ADR 0161)
 - ACFP のラベルは登録のページの GET にも作成の POST にも付く。急増は「登録の数」ではない。`signal:registration_page`・`signal:creation_page` の数で、どちらの要求かを読む
 - **Web だけが見える**。アプリの登録はふつう ACFP の範囲の外で、ラベルが付かない。アプリの登録は signup_burst の登録の方法 (`via=app`) で見る
 
@@ -38,7 +38,7 @@ WAF のマネージドのルールグループ (ATP・ACFP など) が要求に�
 2. **承認**: 正規の増加なら、片付けて終わる (下の「片付け」)
 3. **expected_denied**: 対象外
 4. **片付け**: 下の「片付け」の節
-5. **設定の修正**: ふだんの量に合わないなら `factor`・`min_count` を見直す (overrides で変えられる)。見るラベルの選び直しは `labels` (overrides で変えられない)
+5. **設定の修正**: ふだんの量に合わないなら `factor`・`min_count` を見直す (値は `checks:` に書く。どのプロファイルでも同じ)。見るラベルの選び直しは `labels` (集計の条件)
 
 ## 片付け
 

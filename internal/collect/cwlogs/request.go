@@ -217,6 +217,13 @@ type mark struct {
 	re   func(name string) string
 }
 
+// 短い形 (Profile.compact) の、問い合わせと # の後ろを落としたパスの列・印の接頭辞・落とせる末尾。
+const (
+	compactPath   = "a_p"
+	compactMark   = "m"
+	compactSuffix = `(?:[?#].*)?$`
+)
+
 // markKeyName は印の正規表現を比べるときに入れる名前 (名前付きグループの名前の違いを消す)。
 const markKeyName = "mk"
 
@@ -285,7 +292,16 @@ func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, use
 		}
 	}
 	b.WriteString("\n| fields bin(" + bin + ") as " + rlBin)
+	markPrefix := rlMark
+	if p.compact && len(uniq) > 0 {
+		markPrefix = compactMark
+		b.WriteString("\n| parse " + rlPrefix + "path /^(?<" + compactPath + ">[^?#]*)/")
+	}
 	for _, m := range uniq {
+		if p.compact {
+			b.WriteString("\n| parse " + compactPath + " /" + strings.TrimSuffix(m.re(markPrefix+m.name), compactSuffix) + "$/")
+			continue
+		}
 		b.WriteString("\n| parse " + rlPrefix + "path /" + m.re(rlMark+m.name) + "/")
 	}
 	paths := pc != noPaths && p.paths != nil
@@ -322,7 +338,7 @@ func (p Profile) head(bin, binName, cond string, marks []mark, lines, first, use
 		}
 	}
 	for _, m := range marks {
-		aggs = append(aggs, "earliest("+rlMark+of[m.name]+") as "+m.name)
+		aggs = append(aggs, "earliest("+markPrefix+of[m.name]+") as "+m.name)
 	}
 	if paths {
 		aggs = append(aggs, "earliest("+pathids.TemplateField+") as "+rlTemplate)

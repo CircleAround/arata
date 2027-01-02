@@ -35,8 +35,8 @@ func reloginCollector(t testing.TB, c config.Checks) *Collector {
 	return col
 }
 
-// クエリ A は relogin を書いても 1 文字も変わらない (要る列はもともと行にある)。
-func TestActivityQueryReloginUnchanged(t *testing.T) {
+// クエリ A は、relogin を書いたときだけ、通った要求の最初の時刻の列 (a_tp) が 1 つ増える。ほかは 1 文字も変わらない (ADR 0160)。
+func TestActivityQueryReloginColumn(t *testing.T) {
 	with := reloginChecks(true)
 	without := with
 	without.UserInactiveAccess.Relogin = config.Relogin{}
@@ -45,8 +45,33 @@ func TestActivityQueryReloginUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := reloginCollector(t, without).activityQuery()
-	if err != nil || a.Query != b.Query {
-		t.Fatalf("A が変わった (%v):\n%s\n%s", err, a.Query, b.Query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const column = ", min(rl_first+0*coalesce(a_ok,a_pr)) as a_tp"
+	if strings.Count(a.Query, column) != 1 || strings.Replace(a.Query, column, "", 1) != b.Query {
+		t.Fatalf("列 1 つのほかが変わった:\n%s\n%s", a.Query, b.Query)
+	}
+}
+
+// reloginQueryLen は、下のテストの設定の A の、a_tp を足す前 (v0.86.1) の長さ。
+const reloginQueryLen = 6724
+
+// 取り合いの見方 (長さの上限に近い設定) では、列を足しても、文は足す前 (v0.86.1) より長くならない。
+func TestActivityQueryReloginLength(t *testing.T) {
+	c := contentionChecks()
+	c.UserInactiveAccess.Relogin = reloginChecks(true).UserInactiveAccess.Relogin
+	c.UserInactiveAccess.AfterReset = config.AfterReset{
+		AccountUpdate:  []config.Endpoint{{Method: "PATCH", Path: "/a"}, {Method: "PATCH", Path: "/b"}},
+		PasswordChange: []config.Endpoint{{Method: "PUT", Path: "/c"}},
+		LinkChange:     reloginLinks,
+		Outbound:       []config.Endpoint{{Method: "POST", Path: "/d"}, {Method: "POST", Path: "/e"}},
+		PayoutChange:   []config.Endpoint{{Method: "POST", Path: "/f"}},
+		AccountClose:   []config.Endpoint{{Method: "POST", Path: "/g"}, {Method: "POST", Path: "/h"}},
+	}
+	q := contentionQuery(t, c, "/unauthenticated")
+	if n := len(q); n > reloginQueryLen {
+		t.Errorf("A の長さ %d (足す前は %d)", n, reloginQueryLen)
 	}
 }
 
@@ -92,6 +117,31 @@ func TestCollectActivityRelogin(t *testing.T) {
 	login(2, 0, ip, "99", "oauth") // 79: ほかの利用者の auth
 	use(2, 5, ip, "79")
 
+	// 80: アプリが古い token で拒まれ (401)、外部の ID で入り直してから使う (ADR 0160)
+	add(day21(2, 9, 5), "GET", "/api/me", ip, 401, "actor kind=user id=80 state=locked")
+	login(2, 10, ip, "80", "oauth")
+	use(2, 11, ip, "80")
+	use(2, 50, ip, "80")
+	// 81: 画面が古い cookie で拒まれ (GET の 302)、ログインの戻りの要求にも state が付く
+	add(day21(2, 8, 0), "GET", "/mypage", ip, 302, "actor kind=user id=81 state=locked")
+	add(day21(2, 10, 0), "GET", "/auth/callback", ip, 302, "auth result=success kind=user id=81 via=oauth", "actor kind=user id=81 state=locked")
+	use(2, 11, ip, "81")
+	// 82: 拒まれた要求の後、ログインの前に 1 件でも通っていれば下げない
+	add(day21(2, 7, 0), "GET", "/api/me", ip, 401, "actor kind=user id=82 state=locked")
+	use(2, 8, ip, "82")
+	login(2, 10, ip, "82", "oauth")
+	use(2, 11, ip, "82")
+	// 83: 拒まれた後、別の IP の入り直し
+	add(day21(2, 7, 0), "GET", "/api/me", ip, 401, "actor kind=user id=83 state=locked")
+	login(2, 10, "198.51.100.8", "83", "oauth")
+	use(2, 11, ip, "83")
+	// 84: 拒まれた後、入り直さずに通る
+	add(day21(2, 7, 0), "GET", "/api/me", ip, 401, "actor kind=user id=84 state=locked")
+	use(2, 11, ip, "84")
+	// 番号の無い書き込み (口の軸で行が割れる形でも同じ答え)
+	add(day21(2, 7, 0), "POST", "/login", "192.0.2.77", 401)
+	add(day21(2, 12, 0), "POST", "/items", ip, 200, "actor kind=user id=80 state=locked")
+
 	run := func(c config.Checks) map[string]float64 {
 		f := &cwlogstest.Fake{}
 		f.On("as "+activityHits, (&cwlogstest.Sim{Events: ev}).Response(nil))
@@ -101,6 +151,9 @@ func TestCollectActivityRelogin(t *testing.T) {
 		}
 		col.Now = func() time.Time { return activityNow }
 		col.Parts = &memParts{}
+		if len(c.WriteRepeat.Sources) > 0 {
+			col.Write = ipPlan()
+		}
 		// 前の日は読んである (行なし)
 		for h := day21(0, 0, 0).AddDate(0, 0, -2); h.Before(day21(0, 0, 0)); h = h.Add(time.Hour) {
 			if err := col.Parts.PutPart(t.Context(), "web", ActivityPartsQuery, h, time.Hour, nil, 0); err != nil {
@@ -127,11 +180,18 @@ func TestCollectActivityRelogin(t *testing.T) {
 		return relogin, rest
 	}
 	got, rest := split(run(reloginChecks(true)))
-	if want := map[string]float64{"user:70|locked": 2, "user:77|locked": 1}; !maps.Equal(got, want) {
+	if want := map[string]float64{"user:70|locked": 2, "user:77|locked": 1, "user:80|locked": 3, "user:81|locked": 1}; !maps.Equal(got, want) {
 		t.Errorf("入り直しの後 %v, want %v", got, want)
 	}
 	if rest["2026-10-21|"+MetricInactivePassed+"|user:70|locked"] != 3 || rest["2026-10-21|"+MetricInactivePassedExempt+"|user:70|locked"] != 1 {
 		t.Errorf("通った数と除外の数は今のまま: %v", rest)
+	}
+	// 取り合いの見方と、口ごとに行の割れる形 (write_repeat・番号の無い書き込み) でも同じ
+	wide := reloginChecks(true)
+	wide.UserInactiveAccess.Contention = contentionConfig()
+	wide.WriteRepeat = writeRepeatCfg()
+	if w, _ := split(run(wide)); !maps.Equal(w, got) {
+		t.Errorf("取り合いと書き込みの口を足すと変わった: %v, want %v", w, got)
 	}
 	// 書かなければ出さず、ほかの日の値 (R・N・D など) は書いても変わらない
 	c := reloginChecks(true)
@@ -219,6 +279,12 @@ func TestReloginRows(t *testing.T) {
 		}
 		return r
 	}
+	ms := func(t time.Time) string { return strconv.FormatInt(t.UnixMilli(), 10) }
+	// early は、最初の要求 (拒まれた) が 10:05、ログイン (late) が 10:10、通った要求の最初が passed の行
+	late := authRow(at(10, 10, 0), ip)
+	early := func(passed time.Time) map[string]string {
+		return edit(lockedRow(at(10, 5, 0), at(10, 30, 0), ip), activityFirstPassed, ms(passed), "a_n", "3")
+	}
 	var manyLinks, manyAuths []map[string]string
 	for i := 0; i < maxSignalSpans; i++ {
 		// 窓の外の古い行で上限まで埋める
@@ -244,6 +310,16 @@ func TestReloginRows(t *testing.T) {
 		{"最後の時刻が読めない要求", []map[string]string{base[0], edit(base[1], "a_t2", "")}, nil, 0, 0},
 		{"最初の時刻が読めない要求", []map[string]string{base[0], edit(base[1], "a_t", "x")}, nil, 0, 0},
 		{"時刻の読めない auth", []map[string]string{edit(base[0], "a_t", ""), base[1]}, nil, 0, 0},
+
+		// 通った要求の最初の時刻 (a_tp。ADR 0160)。拒まれた要求だけがログインの前なら下げ、読めない・範囲の外なら行の最初 (a_t) に戻る
+		{"拒まれた要求だけがログインの前", []map[string]string{late, early(at(10, 11, 0))}, nil, 2, 2},
+		{"通った要求もログインの前", []map[string]string{late, early(at(10, 9, 0))}, nil, 0, 0},
+		{"ログインの前の要求があり、a_tp の無い旧い部品", []map[string]string{late, edit(early(at(10, 11, 0)), activityFirstPassed, "")}, nil, 0, 0},
+		{"a_tp が読めない", []map[string]string{late, edit(early(at(10, 11, 0)), activityFirstPassed, "x")}, nil, 0, 0},
+		{"a_tp が行の最初より前", []map[string]string{late, early(at(10, 4, 0))}, nil, 0, 0},
+		{"a_tp が行の最後より後", []map[string]string{late, early(at(10, 31, 0))}, nil, 0, 0},
+		{"拒まれた要求が窓の外", []map[string]string{authRow(at(9, 55, 0), ip), edit(lockedRow(at(10, 5, 0), at(10, 56, 0), ip), activityFirstPassed, ms(at(10, 6, 0)))}, nil, 0, 0},
+		{"連携の変更は、拒まれた要求の前の 24h から見る", []map[string]string{late, early(at(10, 11, 0)), linkRow(prev(10, 8))}, nil, 0, 2},
 
 		{"前の 24h の連携の変更", with(linkRow(prev(10, 30))), nil, 0, 2},
 		{"24h より前の連携の変更", with(linkRow(prev(10, 4))), nil, 2, 2},
@@ -362,11 +438,13 @@ func TestReloginStoreOrder(t *testing.T) {
 // 規則 (ADR 0123): 下げるのは、書いた状態の行で、同じ利用者・同じ IP の oauth の成功が、行の最初の分以前・最後の分から窓の中にあり、
 // 前の 24h に連携の変更が無いときだけ。数は、通った数から除外の数を引いた残りを超えない。
 func FuzzRelogin(f *testing.F) {
-	f.Add(int16(0), int16(5), int16(30), int16(-3000), "198.51.100.7", "198.51.100.7", "oauth", "locked", "3", "1", "0", true)
-	f.Add(int16(0), int16(5), int16(30), int16(-60), "198.51.100.7", "198.51.100.7", "oauth", "locked", "3", "1", "1", true)
-	f.Add(int16(0), int16(5), int16(5), int16(0), "198.51.100.7", "198.51.100.8", "remember", "withdrawn", "1e308", "NaN", "", false)
-	f.Add(int16(-20), int16(59), int16(59), int16(0), "::ffff:192.0.2.1", "192.0.2.1", "oauth", "locked", "2", "-1", "x", true)
-	f.Fuzz(func(t *testing.T, authAt, first, last, linkAt int16, authIP, useIP, via, state, ok, exempt, links string, link bool) {
+	f.Add(int16(0), int16(5), int16(30), int16(-3000), "198.51.100.7", "198.51.100.7", "oauth", "locked", "3", "1", "0", true, int16(6), true)
+	f.Add(int16(10), int16(5), int16(30), int16(-3000), "198.51.100.7", "198.51.100.7", "oauth", "locked", "3", "1", "0", true, int16(11), true)
+	f.Add(int16(10), int16(5), int16(30), int16(-3000), "198.51.100.7", "198.51.100.7", "oauth", "locked", "3", "1", "0", true, int16(9), true)
+	f.Add(int16(0), int16(5), int16(30), int16(-60), "198.51.100.7", "198.51.100.7", "oauth", "locked", "3", "1", "1", true, int16(0), false)
+	f.Add(int16(0), int16(5), int16(5), int16(0), "198.51.100.7", "198.51.100.8", "remember", "withdrawn", "1e308", "NaN", "", false, int16(700), true)
+	f.Add(int16(-20), int16(59), int16(59), int16(0), "::ffff:192.0.2.1", "192.0.2.1", "oauth", "locked", "2", "-1", "x", true, int16(-700), true)
+	f.Fuzz(func(t *testing.T, authAt, first, last, linkAt int16, authIP, useIP, via, state, ok, exempt, links string, link bool, passedAt int16, withPassed bool) {
 		base := day21(12, 0, 0)
 		clamp := func(m int16, lo, hi int) time.Time {
 			return base.Add(time.Duration(max(lo, min(hi, int(m)))) * time.Minute)
@@ -379,6 +457,15 @@ func FuzzRelogin(f *testing.F) {
 		}
 		a, u, l := authRow(at, authIP), lockedRow(t0, t1, useIP), linkRow(tl)
 		a["a_avia"], u["user_state"], u["a_n"], u["a_n_ok"], u[activityExempt], l["a_n_link_change"] = via, state, "5", ok, exempt, links
+		// 通った要求の最初の時刻。行の最初と最後の間にあるときだけ使い、ほかは行の最初 (a_t) で決める (ADR 0160)
+		from := t0
+		if withPassed {
+			p := clamp(passedAt, -700, 700)
+			u[activityFirstPassed] = strconv.FormatInt(p.UnixMilli(), 10)
+			if !p.Before(t0) && !p.After(t1) {
+				from = p
+			}
+		}
 		got := emitRelogin(t, reloginChecks(link), []map[string]string{a, u, l})
 		if got == 0 {
 			return
@@ -392,8 +479,8 @@ func FuzzRelogin(f *testing.F) {
 		if err1 != nil || err2 != nil || x.Unmap() != y.Unmap() || via != "oauth" || !(state == "locked") {
 			t.Fatalf("送り元 %q %q・手段 %q・状態 %q で下げた", authIP, useIP, via, state)
 		}
-		if t0.Before(at) || t1.After(at.Add(time.Hour)) {
-			t.Fatalf("auth %v、要求 %v〜%v で下げた", at, t0, t1)
+		if from.Before(at) || t1.After(at.Add(time.Hour)) {
+			t.Fatalf("auth %v、通った要求 %v〜%v で下げた", at, from, t1)
 		}
 		// 値の無い列は 0 件。数でない値・負の値は、変更があったとみなす
 		n, err := strconv.ParseFloat(strings.TrimSpace(links), 64)

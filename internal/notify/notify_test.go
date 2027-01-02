@@ -237,6 +237,28 @@ func TestRunQuiet(t *testing.T) {
 	}
 }
 
+// 未対応の high に同じ日の別の時が足された (evidence_grown。ADR 0159) だけの報告は、静かな報告と同じ扱いで送らない。
+func TestRunGrownIsQuiet(t *testing.T) {
+	g := nf("g", "waf_collateral", "high")
+	g.EvidenceGrown = true
+	g.Data = map[string]any{"hours": []string{"05", "09"}, "by_hour": map[string]any{"05": map[string]any{"count": 2}, "09": map[string]any{"count": 4}}}
+	for name, put := range map[string]func(r *schema.Report){
+		"still_open":       func(r *schema.Report) { r.Findings.StillOpen = []schema.Finding{g} },
+		"already_reported": func(r *schema.Report) { r.AlreadyReported = []schema.Finding{g} },
+	} {
+		r := goldenRun(t)
+		r.Summary = schema.Summary{StillOpen: 1, CollectErrors: []schema.CollectError{}}
+		r.Findings.New, r.Findings.Changed, r.Findings.Recurred = nil, nil, nil
+		r.Coverage.SourcesFailed = []schema.SourceFailure{}
+		put(r)
+		s := &fakeSender{}
+		res, _ := run(t, inputDir(t, marshal(t, r), ""), s, func(o *Options) { o.Rules.OnQuiet = "silent" })
+		if res.Exit != ExitOK || res.Sent || len(s.got) != 0 {
+			t.Fatalf("%s: 送った: %+v %v", name, res, s.got)
+		}
+	}
+}
+
 // report.json が無い・読めない・古い → 緊急用に直接送って終了コード 4。
 func TestRunInputProblems(t *testing.T) {
 	stale := goldenRun(t)

@@ -41,6 +41,14 @@ type Config struct {
 	// IPOrgs は IP の組織 (AS の会社名) と国の表 (`arata iporgs build` の出力。ADR 0129)。設定のファイルからの相対。書かなければ引かない。
 	// 読めなくても run は止めない (user_multi_source を今までの判定に倒す)。config check は ng を出す
 	IPOrgs string `yaml:"ip_orgs" unset:"引かない (user_multi_source は high を絞らない。user_watch は国外を判定できない)" desc:"IP の組織 (会社名) と国の表 (arata iporgs build の出力。ADR 0129)。相対パスはこの設定ファイルから"`
+	// Endpoints は名前付きの口 (ADR 0153)。アプリの口 (メソッドとパス) を 1 回だけ書き、検査は名前で引く。
+	Endpoints map[string][]EndpointDef `yaml:"endpoints" unset:"口を定義しない (口を引く検査は書けない)" desc:"名前付きの口。key は口の名前 (英数字・_・- の 64 文字まで。検査によっては小文字と _ だけ)、値は [{ methods, front_methods, paths, any_extension }] (例 { login: [{ methods: [POST], paths: [/sign_in] }] })。口は、扱いを変えうる一番細かい単位で分ける (Web とアプリの口は分ける)。線・単位・除外・重大度・ソースは書けない (検査の行に書く)。同じメソッドとパスを 2 回定義すると誤り。どの検査からも使われない口も誤り"`
+	// EndpointGroups は束 (口の名前の一覧。ADR 0153)。検査の行に束を書くと、束の口をまとめて 1 つとして数える。
+	EndpointGroups map[string][]string `yaml:"endpoint_groups" unset:"束を定義しない" desc:"束。key は束の名前、値は口の名前の一覧 (例 { password_reset: [password_reset_web, password_reset_app] })。束の中に束は書けない。口と同じ名前は付けられない。1 つの口を 2 つ以上の束に入れてよい"`
+	// endpointUse は、口・束の名前 → 使った検査の行の場所 (どこからも使われない名前を誤りにし、config show endpoints が出す)。
+	endpointUse map[string][]string
+	// endpointRows は、検査の行を開いた結果 (書いた順。config show endpoints が出す)。
+	endpointRows []endpointRowSet
 	// Checks はアプリ層チェックのパス・閾値 (省略時は既定値)。
 	Checks Checks `yaml:"checks" desc:"チェックの条件と閾値。すべてのプロファイルに効く。ここに書いてもチェックは実行されない (実行するものは profiles に書く)"`
 	// checksRaw は既定値を埋める前の checks: (パラメータの由来の判定に使う)。
@@ -90,7 +98,7 @@ type Source struct {
 	StreamPrefix string            `yaml:"stream_prefix" kinds:"cloudwatch-logs" unset:"すべてのストリームを読む" desc:"読むログストリームの名前の接頭辞 (例 web/)。混在したロググループを絞る。cloudwatch-logs 用"`
 	Format       string            `yaml:"format" kinds:"cloudwatch-logs" jsonschema:"enum=@formats" unset:"cloudwatch-logs では誤り (必須)" desc:"ログの形式。nginx_access・alb_access・wafv2 は決まった形、json は fields、regex は regex、request_lines は request で読み方を書く。text は行を解釈せず log_hygiene だけが読む。cloudwatch-logs 用"`
 	Regex        string            `yaml:"regex" kinds:"cloudwatch-logs" unset:"format: regex では誤り (必須)" desc:"format: regex の、行を読む正規表現 (RE2)。名前付きキャプチャ (?P<ip>...) と (?P<path>...) は必須"`
-	Yields       string            `yaml:"yields" kinds:"cloudwatch-logs" jsonschema:"enum=@yields" unset:"形式が出す種類の 1 つ目 (request_lines は http_access)" desc:"ソースが出す記録の種類。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)"`
+	Yields       string            `yaml:"yields" kinds:"cloudwatch-logs" jsonschema:"enum=@yields" unset:"形式が出す種類の 1 つ目 (request_lines は http_access)" desc:"ソースが出す記録の種類 (ソースが何を出せるか)。検査の名前は書かない。どの検査が読むかは、検査の sources で決まる。request_lines だけが選べ、http_user ならユーザー ID の集計だけを出す (ADR 0075)。http_user_activity なら、利用者を読まないソースの、番号の無い書き込みの集計 (write_repeat・long_activity の subjects: [ip]) だけを出す (ADR 0154。ほかの検査はこのソースを読まない。解釈率は測らないので、ログの形が変わって読めなくなると 0 件に見える。形は arata doctor で確かめる)"`
 	Fields       map[string]string `yaml:"fields" kinds:"cloudwatch-logs" unset:"format: json では誤り (ip と path が必須)" desc:"format: json の、項目の対応表。key は arata の項目 (ip・path・method・status・ua・duration・time・user_id)、値はログの項目の名前"`
 	// ExpectedMatchRate は解釈率の閾値 (既定 0.8)。下回ると FORMAT_MISMATCH。
 	ExpectedMatchRate    float64  `yaml:"-"`
@@ -101,6 +109,9 @@ type Source struct {
 	// StripPathPrefix は wafv2 のログの httpRequest.uri の前に付く接頭辞 (API Gateway の REST API のステージ名 `/prod` など)。
 	// 探索パス・パスの群の判定とパスの正規化の前に外す (ADR 0023)。集計条件。wafv2 のときだけ。
 	StripPathPrefix string `yaml:"strip_path_prefix" kinds:"cloudwatch-logs" unset:"何も外さない" pattern:"@stripPathPrefix" desc:"パスの判定の前に外す接頭辞 (例 /prod。API Gateway の REST API のステージの名前)。/ で始まり / で終わらない。集計条件。format: wafv2 用"`
+	// MethodView は、このソースのログに出るメソッドの見え方 (ADR 0153)。nginx_access・alb_access・wafv2 は front、request_lines は app と決まっているので書かない。
+	// json・regex のソースで、front_methods を書いた口を当てるときだけ要る (書かなければ誤りにして、どちらかを選ばせる)。
+	MethodView string `yaml:"method_view" kinds:"cloudwatch-logs" jsonschema:"enum=@methodViews" unset:"形式から決める (nginx_access・alb_access・wafv2 は front、request_lines は app)。json・regex は、front_methods を書いた口を当てる検査があれば誤り" desc:"ログに出るメソッドの見え方。front はアプリの手前のログ (_method 付きのフォームの送信が POST に見える)、app はアプリのログ (PUT・PATCH・DELETE に読み替えた後)。format が json・regex のソース用"`
 	// Resources は wafv2 のログのうち集計する資源 (httpSourceId の完全一致か、`*` / `?` の glob)。空なら全部。
 	// 1 つの WebACL を本番と staging の資源が共有するときに本番だけを監査する (ADR 0028)。集計条件。スキャン量 (費用) は減らない。
 	Resources []string `yaml:"resources" kinds:"cloudwatch-logs" unset:"すべての資源を集計する" pattern:"@resourcePattern" desc:"集計する資源 (ログの httpSourceId。glob 可。例 [\"app/app-alb/*\"])。WebACL を本番と staging で共有するときに絞る。読む量と費用は減らない。集計条件。format: wafv2 用"`
@@ -162,9 +173,6 @@ type Profile struct {
 	// repo check --flash と config init --diff が同じに見えるように)。
 	MinSeverity    string    `yaml:"-"`
 	MinSeverityRaw yaml.Node `yaml:"min_severity" jsonschema:"nonempty,enum=@MinSeverities" unset:"下限なし" desc:"重大度の下限。これより下の観測は、この run では記録も報告もしない (ADR 0082)。event 型のチェックだけのプロファイルに書ける。空の値は誤り"`
-	// Overrides はこのプロファイルでだけ変える判定パラメータ (書かなければ全体の checks: の値)。
-	// 決定: 集計条件 (CollectionParams) は書けない (params.go)。
-	Overrides Checks `yaml:"overrides" desc:"このプロファイルでだけ変える、チェックの判定のパラメータ。書いた項目だけが checks: の値に代わる (書かない項目は既定値でなく checks: の値)。集計条件 (sources・paths・statuses など) は変えられない"`
 }
 
 // DefaultMaxCatchup は max_catchup の既定値。
@@ -202,7 +210,7 @@ type Retention struct {
 	IPListRaw         string `yaml:"ip_list" default:"30d" pattern:"@duration" desc:"怪しい IP の一覧。これより前の日の行は書くときに消す。ip_list.active より短くできない"`
 	UserLastSeenRaw   string `yaml:"user_last_seen" default:"400d" pattern:"@duration" desc:"利用者の最後の活動の日 (user_inactive_access の休眠の材料)。日の単位。dormant_days より短くできない"`
 	IPUserDaysRaw     string `yaml:"ip_user_days" default:"15d" pattern:"@duration" desc:"IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠)。日の単位で 15d 以上"`
-	UserIPDaysRaw     string `yaml:"user_ip_days" unset:"15 日。プロファイルの window・max_catchup (signup_waf_risk は follow_days − 1 日、login_waf_risk は 1 日を足す) のほうが長ければ、その日数" pattern:"@duration" desc:"利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131)"`
+	UserIPDaysRaw     string `yaml:"user_ip_days" unset:"15 日。プロファイルの window・max_catchup に最大の ingest_delay を足して日に切り上げ、前の日の 1 日を足した日数 (signup_waf_risk は follow_days − 1 日も足す)のほうが長ければ、その日数" pattern:"@duration" desc:"利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131)"`
 	SuspensionOpenRaw string `yaml:"suspension_open" default:"400d" pattern:"@duration" desc:"解除されていない凍結の状態。日の単位。最後の動きがこれより古い行は消す"`
 }
 
@@ -250,6 +258,10 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
+	// 前の書き方 (ADR 0153 より前) は、新しい書き方を添えて誤りにする (「知らない鍵」とだけ出さない)
+	if err := oldForms(b); err != nil {
+		return nil, fmt.Errorf("config: %s: %w", abs, err)
+	}
 	var cfg Config
 	dec := yaml.NewDecoder(strings.NewReader(string(b)))
 	dec.KnownFields(true)
@@ -257,6 +269,10 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: parse %s: %w", abs, err)
 	}
 	cfg.Path = abs
+	// 名前付きの口を、検査の内部の形に開く (ADR 0153)。既定値と検証は、開いた後の形を読む
+	if err := cfg.resolveEndpoints(); err != nil {
+		return nil, err
+	}
 	// 読み込みが使わない行 (ADR 0139)。止めずに残し、config check と run が warn にする
 	if cfg.Ignored, err = ignoredKeys(b); err != nil {
 		return nil, fmt.Errorf("config: parse %s: %w", abs, err)
@@ -578,6 +594,12 @@ func (c *Config) Validate() error {
 	if err := c.validateUserWatch(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
+	if err := c.validateWriteRepeat(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
+	if err := c.validateLongActivity(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
 	if err := c.validateSignupSources(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
@@ -605,19 +627,6 @@ func (c *Config) Validate() error {
 		}
 		if len(p.Checks) == 0 {
 			return fmt.Errorf("config: profile %s: checks is required", name)
-		}
-		if err := validateOverrides(p.Overrides); err != nil {
-			return fmt.Errorf("config: profile %s: %w", name, err)
-		}
-		eff := c.ChecksFor(name)
-		if err := eff.validate(); err != nil {
-			return fmt.Errorf("config: profile %s: overrides: %w", name, err)
-		}
-		if err := c.validateWAFRuleShift(eff.WAFRuleShift); err != nil {
-			return fmt.Errorf("config: profile %s: overrides: %w", name, err)
-		}
-		if err := c.validateWAFCollateral(eff.WAFCollateral); err != nil {
-			return fmt.Errorf("config: profile %s: overrides: %w", name, err)
 		}
 		if err := c.validateRecords(p.Records); err != nil {
 			return fmt.Errorf("config: profile %s: %w", name, err)

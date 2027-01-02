@@ -47,12 +47,14 @@ func deniedPred(c config.Checks, statusCol string) func(map[string]string) bool 
 			return false
 		}
 		for _, g := range c.EndpointDeniedSpike.Groups {
-			if len(g.Methods) > 0 && !strIn(f["method"], g.Methods) {
-				continue
-			}
-			for _, p := range g.Paths {
-				if MatchGlob("", p, f["path"]) {
-					return true
+			for _, pt := range g.PathParts() {
+				if len(pt.Methods) > 0 && !strIn(f["method"], pt.Methods) {
+					continue
+				}
+				for _, p := range pt.Paths {
+					if regexp.MustCompile(partPathRegex("", p, pt.AnyExtension)).MatchString(f["path"]) {
+						return true
+					}
 				}
 			}
 		}

@@ -249,5 +249,6 @@ func (c WAFLabelSpike) observe(label, ns, date, start string, over map[string]ho
 			data["with_signup_burst"] = true
 		}
 	}
-	return Observation{Check: wafLabelSpikeName, Key: label + "|" + date, Severity: Medium, Summary: summary, Fingerprint: fingerprint(Medium, nil), Data: data}
+	return Observation{Check: wafLabelSpikeName, Key: label + "|" + date, Severity: Medium, Summary: summary, Fingerprint: fingerprint(Medium, nil), Data: data,
+		grow: growHours(over, nil, func(all map[string]hourBand) Observation { return c.observe(label, ns, date, start, all, burst) })}
 }

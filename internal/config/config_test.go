@@ -31,6 +31,14 @@ func write(t *testing.T, body string) string {
 	return p
 }
 
+// eps は、口の定義 (一番上の endpoints: の中身。ADR 0153) を、設定の前に置く形にする。空なら何も足さない (どの検査からも使われない口は誤りなので、使う分だけ書く)。
+func eps(defs string) string {
+	if defs == "" {
+		return ""
+	}
+	return "endpoints:\n" + defs
+}
+
 func TestLoadDefaults(t *testing.T) {
 	cfg, err := Load(write(t, minimal))
 	if err != nil {
@@ -213,18 +221,20 @@ func TestCloudWatchLogsSource(t *testing.T) {
 }
 
 func TestChecksConfig(t *testing.T) {
-	cfg, err := Load(write(t, minimal))
+	// sign-in の口に既定は無い (ADR 0153)。口を書けば、そのパスとメソッドを数える。判定の値の既定は変わらない
+	const login = "endpoints:\n  login: [{methods: [POST], paths: [/users/sign_in, /login, /signin]}]\nchecks:\n  login_bruteforce:\n    endpoints: [login]\n"
+	cfg, err := Load(write(t, minimal+login))
 	if err != nil {
 		t.Fatal(err)
 	}
 	lb := cfg.Checks.LoginBruteforce
-	if strings.Join(lb.Paths, ",") != "/users/sign_in,/login,/signin" || lb.Baseline.BaselineDays != 14 || lb.Baseline.Factor != 3 || lb.Baseline.MinCount != 20 {
+	if strings.Join(lb.Paths, ",") != "/users/sign_in,/login,/signin" || strings.Join(lb.Methods, ",") != "POST" || lb.Baseline.BaselineDays != 14 || lb.Baseline.Factor != 3 || lb.Baseline.MinCount != 20 {
 		t.Fatalf("login_bruteforce defaults: %+v", lb)
 	}
 	if cfg.Checks.WAFBlockTrend.TopN != 5 || len(cfg.Checks.ProbePaths.Paths) == 0 || cfg.Checks.ProbePaths.Baseline.MinCount != 10 {
 		t.Fatalf("defaults: %+v", cfg.Checks)
 	}
-	cfg, err = Load(write(t, minimal+"checks:\n  login_bruteforce:\n    paths: [/session]\n    factor: 5\n    min_count: 3\n  probe_paths:\n    exclude_paths: [/admin/assets]\n"))
+	cfg, err = Load(write(t, minimal+"endpoints:\n  session: [{methods: [POST], paths: [/session]}]\nchecks:\n  login_bruteforce:\n    endpoints: [session]\n    factor: 5\n    min_count: 3\n  probe_paths:\n    exclude_paths: [/admin/assets]\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,63 +325,38 @@ func TestAccessDeniedConfig(t *testing.T) {
 			t.Fatalf("expected error for %q", body)
 		}
 	}
-	// error_codes は保存する (events に残す) 条件なので overrides では変えられない
-	body := strings.Replace(minimal, "    checks: [default-daily, root_usage]\n", "    checks: [default-daily, root_usage]\n    overrides:\n      access_denied: { error_codes: [AccessDenied] }\n", 1)
-	if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), "access_denied.error_codes") {
-		t.Fatalf("want collection condition error, got %v", err)
-	}
 }
 
-func TestProfileOverrides(t *testing.T) {
+// 効いている値の出どころは「検査の既定」か「checks: に書いた値」の 2 つだけ。どのプロファイルでも同じ値になる (ADR 0153)。
+func TestParamsOrigin(t *testing.T) {
 	body := strings.Replace(minimal, "    checks: [default-daily, root_usage]\n",
-		"    checks: [default-daily, root_usage]\n    overrides:\n      login_bruteforce: { factor: 5, min_count: 50 }\n  weekly:\n    window: 7d\n    checks: [new_principal]\n", 1) +
+		"    checks: [default-daily, root_usage]\n  weekly:\n    window: 7d\n    checks: [new_principal]\n", 1) +
 		"checks:\n  login_bruteforce:\n    min_count: 30\n    top_ip_min_count: 8\n"
 	cfg, err := Load(write(t, body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := cfg.ChecksFor("daily").LoginBruteforce
-	if d.Baseline.Factor != 5 || d.Baseline.MinCount != 50 || d.TopIPMinCount != 8 || d.Baseline.BaselineDays != 14 {
-		t.Fatalf("daily: %+v", d)
-	}
-	// 上書きしないプロファイルは全体の checks: の値 (全体の値は変わらない)
-	if w := cfg.ChecksFor("weekly").LoginBruteforce; w.Baseline.Factor != 3 || w.Baseline.MinCount != 30 {
-		t.Fatalf("weekly: %+v", w)
-	}
-	if cfg.Checks.LoginBruteforce.Baseline.MinCount != 30 {
-		t.Fatalf("global must not change: %+v", cfg.Checks.LoginBruteforce)
-	}
-	origin := map[string]string{}
-	for _, p := range cfg.ParamsFor("daily") {
-		if p.Check == "login_bruteforce" {
-			origin[p.Key] = p.Origin + "=" + fmt.Sprint(p.Value)
+	for _, name := range []string{"daily", "weekly"} {
+		if d := cfg.ChecksFor(name).LoginBruteforce; d.Baseline.Factor != 3 || d.Baseline.MinCount != 30 || d.TopIPMinCount != 8 || d.Baseline.BaselineDays != 14 {
+			t.Fatalf("%s: %+v", name, d)
 		}
-	}
-	want := map[string]string{"factor": "overrides=5", "min_count": "overrides=50", "top_ip_min_count": "checks=8", "baseline_days": "default=14", "paths": "default=[/users/sign_in /login /signin]"}
-	for k, v := range want {
-		if origin[k] != v {
-			t.Errorf("%s: got %q want %q", k, origin[k], v)
-		}
-	}
-
-	bad := []struct{ name, overrides, want string }{
-		{"collection condition", "      login_bruteforce: { paths: [/x] }\n      probe_paths: { exclude_paths: [/admin] }\n", "login_bruteforce.paths, probe_paths.exclude_paths"},
-		{"invalid merged", "      login_bruteforce: { min_baseline_days: 30 }\n", "overrides"},
-		{"unknown check", "      root_usage: {}\n", "root_usage"},
-	}
-	for _, tc := range bad {
-		t.Run(tc.name, func(t *testing.T) {
-			body := strings.Replace(minimal, "    checks: [default-daily, root_usage]\n", "    checks: [default-daily, root_usage]\n    overrides:\n"+tc.overrides, 1)
-			_, err := Load(write(t, body))
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("want error containing %q, got %v", tc.want, err)
+		origin := map[string]string{}
+		for _, p := range cfg.ParamsFor(name) {
+			if p.Check == "login_bruteforce" {
+				origin[p.Key] = p.Origin + "=" + fmt.Sprint(p.Value)
 			}
-		})
+		}
+		want := map[string]string{"factor": "default=3", "min_count": "checks=30", "top_ip_min_count": "checks=8", "baseline_days": "default=14"}
+		for k, v := range want {
+			if origin[k] != v {
+				t.Errorf("%s: %s: got %q want %q", name, k, origin[k], v)
+			}
+		}
 	}
 }
 
 func TestParamChecks(t *testing.T) {
-	if got := strings.Join(ParamChecks(), ","); got != "login_bruteforce,probe_paths,waf_block_trend,waf_review,access_denied,defense_evasion,public_exposure,principal_new_source,secret_access,signin_session,oidc_assume_role,endpoint_abuse,unused_region_activity,cost_anomaly,user_denied,user_id_enumeration,user_path_breadth,rate_limited_ip,signup_burst,endpoint_denied_spike,endpoint_error_spike,user_inactive_access,user_multi_source,trap_hit,dest_fanout,account_suspension,client_mismatch,waf_managed_labels,waf_label_spike,waf_rule_shift,waf_collateral,signup_waf,signup_waf_risk,login_waf_risk,user_watch,credential_hygiene,posture,log_hygiene,source_volume_drop" {
+	if got := strings.Join(ParamChecks(), ","); got != "login_bruteforce,probe_paths,waf_block_trend,waf_review,access_denied,defense_evasion,public_exposure,principal_new_source,secret_access,signin_session,oidc_assume_role,endpoint_abuse,unused_region_activity,cost_anomaly,user_denied,user_id_enumeration,user_path_breadth,rate_limited_ip,signup_burst,endpoint_denied_spike,endpoint_error_spike,user_inactive_access,user_multi_source,trap_hit,dest_fanout,account_suspension,client_mismatch,waf_managed_labels,waf_label_spike,waf_rule_shift,waf_collateral,signup_waf,signup_waf_risk,login_waf_risk,user_watch,write_repeat,long_activity,credential_hygiene,posture,log_hygiene,source_volume_drop" {
 		t.Fatalf("got %s", got)
 	}
 }
@@ -446,11 +431,6 @@ func TestWAFReviewConfig(t *testing.T) {
 	if c, err := Load(write(t, minimal+"checks:\n  waf_review:\n    intended_block_rules: [block-geo-example, AWS-AWSManagedRulesCommonRuleSet/SizeRestrictions_BODY]\n")); err != nil ||
 		strings.Join(c.Checks.WAFReview.IntendedBlockRules, ",") != "block-geo-example,AWS-AWSManagedRulesCommonRuleSet/SizeRestrictions_BODY" {
 		t.Fatal(err)
-	}
-	// 集計条件は overrides で変えられない
-	ov := strings.Replace(minimal, "    checks: [default-daily, root_usage]\n", "    checks: [default-daily, root_usage]\n    overrides:\n      waf_review: { trusted_cidrs: [203.0.113.0/24] }\n", 1)
-	if _, err := Load(write(t, ov)); err == nil || !strings.Contains(err.Error(), "waf_review.trusted_cidrs") {
-		t.Fatalf("overrides: %v", err)
 	}
 }
 
@@ -556,9 +536,9 @@ func TestEndpointAbuseConfig(t *testing.T) {
 	if ea.WindowDuration() != 10*time.Minute {
 		t.Fatalf("window: %v", ea.WindowDuration())
 	}
-	good := "checks:\n  endpoint_abuse:\n    endpoints:\n" +
-		"      - { name: signup, paths: [/signup], methods: [POST], sources: [web] }\n" +
-		"      - { name: message, paths: [/messages, \"/messages/*\", \"/**/messages\", \"/users/:id/messages\"], methods: [POST] }\n" +
+	good := "endpoints:\n  signup: [{ methods: [POST], paths: [/signup] }]\n" +
+		"  message: [{ methods: [POST], paths: [/messages, \"/messages/*\", \"/**/messages\", \"/users/:id/messages\"] }]\n" +
+		"checks:\n  endpoint_abuse:\n    sources: [web]\n    endpoints: [signup, message]\n" +
 		"    follow_ups:\n      - { from: signup, to: message }\n"
 	cfg, err = Load(write(t, logsSource("    format: nginx_access\n")+good))
 	if err != nil {
@@ -573,21 +553,25 @@ func TestEndpointAbuseConfig(t *testing.T) {
 		t.Fatalf("follow_up defaults: %+v", f)
 	}
 
-	ep := func(s string) string { return "checks:\n  endpoint_abuse:\n    endpoints:\n" + s }
+	// defs は口の定義 (endpoints: の中身)、rows は検査の行、rest は endpoint_abuse のほかの項目
+	ep := func(defs, rows, rest string) string {
+		return "endpoints:\n" + defs + "checks:\n  endpoint_abuse:\n    endpoints: " + rows + "\n" + rest
+	}
+	const a, b = "  a: [{ paths: [/a] }]\n", "  b: [{ paths: [/b] }]\n"
 	bad := []struct{ name, body, want string }{
-		{"no name", ep("      - { paths: [/signup] }\n"), "name"},
-		{"dup name", ep("      - { name: a, paths: [/a] }\n      - { name: a, paths: [/b] }\n"), "duplicate"},
-		{"bad name", ep("      - { name: \"a|b\", paths: [/a] }\n"), "name"},
-		{"no paths", ep("      - { name: a }\n"), "paths"},
-		{"relative path", ep("      - { name: a, paths: [signup] }\n"), "must start with /"},
-		{"unknown source", ep("      - { name: a, paths: [/a], sources: [nope] }\n"), "nope"},
-		{"not http source", ep("      - { name: a, paths: [/a], sources: [trail] }\n"), "trail"},
-		{"wafv2 source", ep("      - { name: a, paths: [/a], sources: [waf] }\n"), "not support yet"},
+		{"no name", ep(a, "[{ min_count: 5 }]", ""), "use is required"},
+		{"dup name", ep(a, "[a, a]", ""), "already listed in row 0"},
+		{"bad name", ep("  \"a|b\": [{ paths: [/a] }]\n", "[\"a|b\"]", ""), "name"},
+		{"no paths", ep("  a: [{ methods: [POST] }]\n", "[a]", ""), "paths"},
+		{"relative path", ep("  a: [{ paths: [signup] }]\n", "[a]", ""), "must start with /"},
+		{"unknown source", ep(a, "[a]", "    sources: [nope]\n"), "nope"},
+		{"not http source", ep(a, "[a]", "    sources: [trail]\n"), "trail"},
+		{"wafv2 source", ep(a, "[a]", "    sources: [waf]\n"), "not support yet"},
 		{"window not dividing a day", "checks:\n  endpoint_abuse:\n    window: 7m\n", "window"},
 		{"window too long", "checks:\n  endpoint_abuse:\n    window: 2h\n", "window"},
 		{"window seconds", "checks:\n  endpoint_abuse:\n    window: 90s\n", "window"},
-		{"follow unknown", ep("      - { name: a, paths: [/a] }\n") + "    follow_ups:\n      - { from: a, to: b }\n", "follow_ups"},
-		{"follow within", ep("      - { name: a, paths: [/a] }\n      - { name: b, paths: [/b] }\n") + "    follow_ups:\n      - { from: a, to: b, within: 2d }\n", "within"},
+		{"follow unknown", ep(a, "[a]", "    follow_ups:\n      - { from: a, to: b }\n"), "follow_ups"},
+		{"follow within", ep(a+b, "[a, b]", "    follow_ups:\n      - { from: a, to: b, within: 2d }\n"), "within"},
 		{"min_baseline_days", "checks:\n  endpoint_abuse:\n    min_baseline_days: 20\n", "endpoint_abuse"},
 		{"min_distinct_ips", "checks:\n  endpoint_abuse:\n    min_distinct_ips: -1\n", "endpoint_abuse"},
 	}
@@ -600,17 +584,6 @@ func TestEndpointAbuseConfig(t *testing.T) {
 				t.Fatalf("want error containing %q, got %v", tc.want, err)
 			}
 		})
-	}
-	// endpoints / window / follow_ups は日次集計の条件なので overrides では変えられない。閾値は変えられる
-	body := strings.Replace(logsSource("    format: nginx_access\n"), "    checks: [default-daily, root_usage]\n",
-		"    checks: [default-daily, root_usage]\n    overrides:\n      endpoint_abuse: { window: 5m }\n", 1)
-	if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), "endpoint_abuse.window") {
-		t.Fatalf("want collection condition error, got %v", err)
-	}
-	body = strings.Replace(logsSource("    format: nginx_access\n"), "    checks: [default-daily, root_usage]\n",
-		"    checks: [default-daily, root_usage]\n    overrides:\n      endpoint_abuse: { min_distinct_ips: 30 }\n", 1)
-	if cfg, err := Load(write(t, body)); err != nil || cfg.ChecksFor("daily").EndpointAbuse.MinDistinctIPs != 30 {
-		t.Fatalf("override threshold: %v", err)
 	}
 }
 
@@ -676,6 +649,10 @@ func TestUnusedRegionAndCostAnomalySources(t *testing.T) {
 	if !contains(ur.ComputeAPIs, "ec2:RunInstances") || !contains(ur.ComputeAPIs, "lambda:CreateFunction") || !contains(ur.IgnoreEventSources, "iam.amazonaws.com") {
 		t.Fatalf("unused_region_activity defaults: %+v", ur)
 	}
+	// サービスリンクロールの読み取りを下げる名前は、書かなければ空 (下げない。ADR 0014・0149)
+	if len(ur.ServiceLinkedReadPrefixes) != 0 {
+		t.Fatalf("service_linked_read_prefixes must have no default: %v", ur.ServiceLinkedReadPrefixes)
+	}
 	if ca != (CostAnomaly{LookbackDays: 7, MinImpactUSD: 10, MediumImpactRatio: 0.5, HighImpactRatio: 1.0}) {
 		t.Fatalf("cost_anomaly defaults: %+v", ca)
 	}
@@ -693,15 +670,14 @@ func TestUnusedRegionAndCostAnomalySources(t *testing.T) {
 		minimal + "checks:\n  cost_anomaly:\n    lookback_days: 100\n",
 		minimal + "checks:\n  unused_region_activity:\n    compute_apis: [RunInstances]\n",
 		minimal + "checks:\n  unused_region_activity:\n    ignore_event_sources: [\"\"]\n",
+		// 空の文字列は全部の名前に当たる。語でない書き方 (*・小文字) も止める
+		minimal + "checks:\n  unused_region_activity:\n    service_linked_read_prefixes: [\"\"]\n",
+		minimal + "checks:\n  unused_region_activity:\n    service_linked_read_prefixes: [\"List*\"]\n",
+		minimal + "checks:\n  unused_region_activity:\n    service_linked_read_prefixes: [list]\n",
 	} {
 		if _, err := Load(write(t, b)); err == nil {
 			t.Fatalf("expected error for %q", b)
 		}
-	}
-	// 収集の条件 (GetAnomalies の範囲と下限) は overrides で変えられない
-	ov := minimal + "    overrides:\n      cost_anomaly:\n        lookback_days: 3\n"
-	if _, err := Load(write(t, ov)); err == nil {
-		t.Fatal("lookback_days must not be overridable")
 	}
 }
 

@@ -122,7 +122,7 @@ func reviewWAF(t *testing.T, st *store.Dir) ([]schema.Proposal, []Observation) {
 	t.Helper()
 	cfg := config.DefaultChecks()
 	cfg.WAFReview = wafReviewConfig()
-	c := WAFReview{Config: cfg.WAFReview, SignInPaths: cfg.LoginBruteforce.Paths, ProbePaths: cfg.ProbePaths.Paths}
+	c := WAFReview{Config: cfg.WAFReview, SignInPaths: testSignInPaths, ProbePaths: cfg.ProbePaths.Paths}
 	props, obs, err := c.Propose(context.Background(), st, weekly())
 	if err != nil {
 		t.Fatal(err)
@@ -391,7 +391,7 @@ func TestWAFReviewChallengeTopRules(t *testing.T) {
 	}
 	cfg := config.DefaultChecks()
 	cfg.WAFReview.ChallengeTopRules = 2
-	c := WAFReview{Config: cfg.WAFReview, SignInPaths: cfg.LoginBruteforce.Paths, ProbePaths: cfg.ProbePaths.Paths}
+	c := WAFReview{Config: cfg.WAFReview, SignInPaths: testSignInPaths, ProbePaths: cfg.ProbePaths.Paths}
 	props, _, err := c.Propose(context.Background(), st, weekly())
 	if err != nil {
 		t.Fatal(err)
@@ -490,7 +490,7 @@ func TestWAFReviewIntendedBlock(t *testing.T) {
 	}
 	cfg := config.DefaultChecks()
 	cfg.WAFReview.IntendedBlockRules = []string{"block-config-example", "AWS-AWSManagedRulesSQLiRuleSet/SQLi_QUERYARGUMENTS", "AWS-AWSManagedRulesKnownBadInputsRuleSet"}
-	c := WAFReview{Config: cfg.WAFReview, SignInPaths: cfg.LoginBruteforce.Paths, ProbePaths: cfg.ProbePaths.Paths}
+	c := WAFReview{Config: cfg.WAFReview, SignInPaths: testSignInPaths, ProbePaths: cfg.ProbePaths.Paths}
 	props, obs, err := c.Propose(context.Background(), st, weekly())
 	if err != nil {
 		t.Fatal(err)
@@ -560,3 +560,6 @@ func TestWAFReviewIntendedBlock(t *testing.T) {
 		t.Fatalf("config: %+v", o)
 	}
 }
+
+// testSignInPaths は sign-in のパス (設定に既定は無い。ADR 0153。テストでは架空の口を渡す)。
+var testSignInPaths = []string{"/users/sign_in", "/login", "/signin"}

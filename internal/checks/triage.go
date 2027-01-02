@@ -75,8 +75,9 @@ var triageTable = map[string][]TriageRow{
 	// signin_session (ADR 0092): low の new_prefix は、同じセッションが平常帯の外の /24 に移れば high で出直す。medium は平常帯が短い間の high
 	// 決定 (ADR 0126 の 5 節): near_prefix の medium は同じ Key のまま high に上がりうるが、平常帯が短い間の medium は上がらないので、守りの側に倒して「なし」のまま
 	// (TestSigninSessionNearPrefixThenOutside)
-	"signin_session":         {row(false, noAck, High, Medium), row(true, withAck, Low)},
-	"unused_region_activity": {row(false, noAck, Critical, High), row(true, withAck, Medium)},
+	"signin_session": {row(false, noAck, High, Medium), row(true, withAck, Low)},
+	// unused_region_activity の low はサービスリンクロールの読み取り (ADR 0149)。同じ Key のまま、書き込みが来れば high に上がる
+	"unused_region_activity": {row(false, noAck, Critical, High), row(true, withAck, Medium, Low)},
 	"cost_anomaly":           {row(false, noAck, High, Medium)},
 	"public_exposure":        {row(false, noAck, High, Medium, Low, Info)}, // info は Public Access Block を締めた操作 (ADR 0086)
 	"login_bruteforce":       {row(false, apNoAck, Medium)},                // approve は --shared だけ (人の多い送信元。ADR 0094 の 1 節)
@@ -103,7 +104,8 @@ var triageTable = map[string][]TriageRow{
 	// user_inactive_access (ADR 0098 の 2 節): critical は ack できない。medium (すべて拒まれた) は同じ日に通った要求が来れば critical に上がる。
 	// unknown_state (state の値ごと) は上がる余地が無いので ack できない (片付けは states か ignore_states に書いて resolve)。
 	// 印の組 (ADR 0107) の high も ack できない (high 以上の ack は止める。ADR 0068)。弱い印 1 つの medium は、同じ日に印が増えれば high に上がるので ack できる
-	"user_inactive_access": {row(false, noAck, Critical, High), keyRow(unknownStateKeyPrefix, noAck, Medium), row(true, withAck, Medium)},
+	// 急増 (reset_surge。ADR 0150) も medium のまま上がらない
+	"user_inactive_access": {row(false, noAck, Critical, High), keyRow(unknownStateKeyPrefix, noAck, Medium), keyRow(resetSurgeKeyPrefix, noAck, Medium), row(true, withAck, Medium)},
 	// user_multi_source (ADR 0099): high と critical の ack は止める (ADR 0068)。medium (組織と国で絞ったとき。ADR 0129) は、同じ日に海外・クラウドの窓が増えれば
 	// 同じ Key のまま high に上がるので ack できる
 	"user_multi_source": {row(false, noAck, Critical, High), row(true, withAck, Medium)},
@@ -123,9 +125,13 @@ var triageTable = map[string][]TriageRow{
 	// waf_rule_shift (ADR 0141): 重大度は設定に書いた値のままで上がらない (Key にルール・日・向きが入る)
 	"waf_rule_shift": {row(false, noAck, High, Medium)},
 	// waf_collateral (ADR 0142): 重大度は設定に書いた値のままで上がらない (Key に種類・名前・日が入る)
-	"waf_collateral": {row(false, noAck, High, Medium)},
+	"waf_collateral": {row(false, noAck, High, Medium, Low)},
 	// user_watch (ADR 0144): 重大度は設定に書いた値のままで上がらない (Key に利用者・日・種類が入る)
 	"user_watch": {row(false, noAck, High, Medium)},
+	// write_repeat (ADR 0151): high は ack を止める。medium と low (対象の散った形) は、同じ日の後の時に件数が増えれば同じ Key のまま上がるので ack できる
+	"write_repeat": {row(false, noAck, High), row(true, withAck, Medium, Low)},
+	// long_activity (ADR 0152): high だけ。続きが伸びても重大度は変わらない
+	"long_activity": {row(false, noAck, High)},
 	// endpoint_denied_spike (ADR 0112 の 4 節): high (送り元の数も増えた) は ack を止める。medium は同じ Key のまま high に上がりうるので ack できる
 	"endpoint_denied_spike": {row(false, noAck, High), row(true, withAck, Medium)},
 	// endpoint_error_spike (ADR 0145): 片付けは endpoint_denied_spike と同じ。medium (件数だけ・新しい種類) は送り元が増えれば同じ Key のまま high に上がる

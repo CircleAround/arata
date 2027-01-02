@@ -12,7 +12,7 @@
 - 増えは「時の数 > max(中央値 × `factor`, `min_count`)」、減りは「中央値 ≥ `drop_min_median` で、時の数 ≤ 中央値 × `drop_ratio`」。
   中央値は、直近 `baseline_days` (既定 14) 日のうち、その時を読み終えた日の、同じ時の数 (ルールの行が無ければ 0)。Key は `<ルール>|<日>|<rise か drop>`
 - 判定は、時を読み終えてから。行数の上限で切れた時は数が下限なので、減りを判定しない (増えは判定し、`lower_bound: true` が付く)
-- data: `rule`・`direction`・`date`・`hours` (超えた時)・`by_hour` (時ごとの `count`・`baseline_median`・`threshold`・`actions` (action ごとの数)・`lines` (その時のログの行の数。全部のルール))・`since` (書いたとき)
+- data: `rule`・`direction`・`date`・`hours` (超えた時)・`by_hour` (時ごとの `count`・`baseline_median`・`threshold`・`actions` (action ごとの数)・`lines` (その時のログの行の数。全部のルール))・`since` (書いたとき)。未対応のまま同じ日の別の時が増えると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えず、前から在る時の数は変わらない。ADR 0161)
 - `coverage.notes` に出るもの: 平常の蓄積待ち (残りの日数)、「ルールの名前がログに無い」(名前の書き誤りか、ルールを消した・止まった)、`since` が先の日付
 - ルールグループで止めたときの終了ルールは、WebACL に置いたグループの名前。COUNT のルールは終了ルールにならないので、数えない
 
@@ -40,7 +40,7 @@
 2. **承認**: わざとの変更なら、そのルールの行に `since: <変えた日>` を書く。平常をその日から数え直し、`min_baseline_days` が貯まるまで静かになる。設定から行を外さない (戻し忘れると見なくなる)
 3. **expected_denied**: 対象外
 4. **片付け**: 下の「片付け」の節
-5. **設定の修正**: ルールの名前を変えたら `rules` の `rule` も直す。ふだんの量に合わないなら `factor`・`min_count`・`drop_ratio`・`drop_min_median` を見直す (どれも overrides で変えられる)。
+5. **設定の修正**: ルールの名前を変えたら `rules` の `rule` も直す。ふだんの量に合わないなら `factor`・`min_count`・`drop_ratio`・`drop_min_median` を見直す (値は `checks:` に書く。どのプロファイルでも同じ)。
    1 時間に数十件以下のルールは揺れで鳴りやすいので、`rules` に書かない
 
 ## 片付け

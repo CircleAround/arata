@@ -751,7 +751,7 @@ name: prod                                # 通知に出す名前。アカウン
    | `reason` | 理由 (必須、1 行、300 文字まで)。ストアに残り、`arata review` と報告に出ます。ARN やアカウント ID は書かないでください (リポジトリを読める人に見えます) |
    | `until` | `snooze` の期日 (`YYYY-MM-DD`。その日の 0 時 UTC まで)。`snooze` のときだけ |
    | `force` | `ack` のときだけ。片付けの表が ack を許さない finding も ack する (既定は false。下の「ack できないもの」) |
-   | `dry_run` | 試し (既定は false)。検査 (ID・期日・片付けの表) だけ行い、何をどう変えるかを Summary に出す。ストアは変えない |
+   | `dry_run` | 試し (既定は false)。検査 (ID・期日・片付けの表) だけ行い、何をどう変えるかを Summary に出す (ログにも、ID ごとに結果・可否・重大度・状態を 1 行。`gh run view --log` で読める)。ストアは変えない |
 
 3. 誰が (実行した人の GitHub のハンドル)・どの finding を・どうしたか・理由が、ストアと実行の Summary に残ります。
    Summary には、ID ごとに、操作の前の指摘の中身 (check・重大度・状態・初出・要約・Key) と結果 (`changed`・`would_change`・`refused` と code・`not_written`) が出ます

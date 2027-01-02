@@ -11,7 +11,7 @@ import (
 // 決定 (ADR 0123):
 //   - 既定は空 (ADR 0014)。書くなら states・via・window の 3 つとも要る
 //   - via は oauth だけ。remember はロックの前に取られた cookie でも成功になり、ほかの手段も「本人が今、外部の ID で確かめられた」とは言えない
-//   - 判定は収集の側 (日の値 inactive_passed_relogin) なので、収集の条件 (overrides では変えられない)
+//   - 判定は収集の側 (日の値 inactive_passed_relogin) なので、収集の条件 (周期ごとには変えられない)
 type Relogin struct {
 	// States は下げてよい状態 (user_inactive_access.states の部分集合)。
 	States []string `yaml:"states,omitempty" unset:"relogin のほかの項目を書いたら誤り (必須)" pattern:"@stateValue" desc:"下げてよい状態 (例 [locked])。user_inactive_access.states に書いたもの"`

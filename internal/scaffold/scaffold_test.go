@@ -100,6 +100,8 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	}
 	want := config.DefaultChecks()
 	want.SigninSession.SessionLookback = "3d" // 既定を持たない値は、雛形に案の値を書く (noDefaultParams)
+	// sign-in の口は既定を持たない。雛形が、口の定義と行を書く (ADR 0153)
+	want.LoginBruteforce.Use, want.LoginBruteforce.Paths, want.LoginBruteforce.Methods = []config.UseRow{{Use: config.Names{"login"}}}, TemplateLoginPaths, []string{"POST"}
 	want.UserInactiveAccess.States = []string{"withdrawn", "suspended", "deleted"}
 	want.UserInactiveAccess.SuspectIPReasons, want.UserInactiveAccess.CloudRanges = []string{"waf_block", "probe", "sign_in_failure"}, true
 	want.UserInactiveAccess.RelayRanges, want.UserMultiSource.RelayRanges = true, true                                // ADR 0104
@@ -113,6 +115,7 @@ func TestGenerateMatchesDefaults(t *testing.T) {
 	want.LoginWAFRisk.AccountUpdateSeverity = "medium"                                                                // ADR 0140
 	want.UserWatch.Severity, want.UserWatch.ForeignSeverity = "high", "high"                                          // ADR 0144
 	want.SourceVolumeDrop.RiseRatio = 5                                                                               // ADR 0138
+	want.UnusedRegionActivity.ServiceLinkedReadPrefixes = []string{"List", "Describe", "Get"}                         // ADR 0149
 	if !reflect.DeepEqual(normalize(got), normalize(want)) {
 		t.Fatalf("template checks differ from DefaultChecks:\n got %+v\nwant %+v", got, want)
 	}
@@ -163,8 +166,6 @@ profiles:
     window: 24h
     checks: [default-daily, secret_access_unknown]
     overide: {}
-    overrides:
-      login_bruteforce: { min_count: 99 }
 checks:
   login_bruteforce:
     min_count: 30
@@ -209,12 +210,14 @@ checks:
 		"unused_check signup_waf_risk |hourly, fast, daily",
 		"unused_check login_waf_risk |hourly, fast, daily",
 		"unused_check user_watch |hourly, fast, daily",
-		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch",
-		"missing_profile profiles.fast |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch",
+		"unused_check write_repeat |hourly, fast, daily",
+		"unused_check long_activity |hourly, fast, daily",
+		"missing_profile profiles.hourly |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch, write_repeat, long_activity",
+		"missing_profile profiles.fast |root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch, write_repeat, long_activity",
 		"missing_profile profiles.weekly |credential_hygiene, guardduty_findings, posture, access_analyzer, waf_review, log_hygiene",
 		"param_changed checks.login_bruteforce.min_count 30|20",
 		// 節のあるチェックで、書いていないパラメータ (missing_param)。節の無いチェック (secret_access など) は出さない
-		"missing_param checks.login_bruteforce.paths |[/users/sign_in, /login, /signin]",
+		"missing_param checks.login_bruteforce.endpoints |[login]", // 既定が無いので、書くまで skip (ADR 0153)
 		"missing_param checks.login_bruteforce.failure_statuses |[401, 403, 422]",
 		"missing_param checks.login_bruteforce.baseline_days |14",
 		"missing_param checks.login_bruteforce.min_baseline_days |7",
@@ -227,14 +230,16 @@ checks:
 		"missing_param checks.probe_paths.min_count |10",
 		"missing_param checks.probe_paths.min_baseline_days |7",
 		"missing_param checks.probe_paths.top_ip_min_count |5",
-		"missing_param checks.signin_session.session_lookback |3d", // 既定が無いので節ごと無くても出す (ADR 0092)
-		"missing_param checks.signin_session.near_prefix |false",   // 書くまで使わない (ADR 0126)
-		"missing_param checks.source_volume_drop.sources |all",     // 書くまで skip (ADR 0135 の 1 節)
-		"missing_param checks.source_volume_drop.rise_ratio |5",    // 書くまで急増を見ない (ADR 0138)
+		"missing_param checks.signin_session.session_lookback |3d",                                        // 既定が無いので節ごと無くても出す (ADR 0092)
+		"missing_param checks.signin_session.near_prefix |false",                                          // 書くまで使わない (ADR 0126)
+		"missing_param checks.unused_region_activity.service_linked_read_prefixes |[List, Describe, Get]", // 書くまで下げない (ADR 0149)
+		"missing_param checks.source_volume_drop.sources |all",                                            // 書くまで skip (ADR 0135 の 1 節)
+		"missing_param checks.source_volume_drop.rise_ratio |5",                                           // 書くまで急増を見ない (ADR 0138)
 		"missing_key audit_account |\"<12 桁のアカウント ID>\" か none",
 		"missing_key ip_list |active: 7d, reasons: waf_block / probe / sign_in_failure",
 		"missing_key retention.user_ip_days |15d",
 		"unknown_key profiles.daily.overide |",
+		"unknown_key checks.login_bruteforce.methods |", // 前の書き方の鍵 (ADR 0153 で無くなった) も、知らない鍵として出る
 		"unknown_key checks.probe_paths.bogus |",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

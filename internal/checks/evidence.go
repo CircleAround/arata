@@ -210,12 +210,16 @@ var evidenceSpecs = map[string]evidenceSpec{
 		addSet(e, "reasons", evStrings(d["reasons"])...)
 	}},
 	// state・印 (R・N・D・X・S)・送り元・X の理由。通ったか (すべて拒まれた 0 / 通った 1。ADR 0098)
-	"user_inactive_access": {names: []string{"states", "signals", "sources", "x_reasons", "passed"}, extra: func(d map[string]any, e *Evidence) {
+	"user_inactive_access": {names: []string{"states", "signals", "sources", "x_reasons", "shapes", "passed"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "states", evStrings(d["states"])...)
 		addSet(e, "states", evStr(d, "state"))
 		addSet(e, "signals", evStrings(d["signals"])...)
 		addSet(e, "sources", evStr(d, "first_ip"), evStr(d, "reset_ip"), evStr(d, "use_ip"))
 		addSet(e, "x_reasons", evStrings(d["x_reasons"])...)
+		// 取り合いの見方の形 (ADR 0150)。同じ重さのまま別の形が足されたら、片付けた後でも知らせ直す
+		if ct, ok := d["contention"].(map[string]any); ok {
+			addSet(e, "shapes", evStrings(ct["shapes"])...)
+		}
 		if n, ok := evNum(d["passed"]); ok {
 			setLevel(e, "passed", min(n, 1))
 		}
@@ -253,6 +257,13 @@ var evidenceSpecs = map[string]evidenceSpec{
 		addSet(e, "hours", evStrings(d["hours"])...)
 		addSet(e, "countries", evStrings(d["foreign_countries"])...)
 	}},
+	// 口のくり返しは知らせた時と理由 (ADR 0151)。利用者・日・口は Key に入る。件数は data にだけ置く
+	"write_repeat": {names: []string{"hours", "reasons"}, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "hours", evStrings(d["hours"])...)
+		addSet(e, "reasons", evStr(d, "reason"))
+	}},
+	// 長い連続は、連続の終わり (through。data の last_time) だけ (ADR 0152)。利用者と始まりは Key に入る。伸びた連続は新しい証拠になる
+	"long_activity": {},
 	// 入口の拒否の急増は平常帯を超えた窓の始まりと理由 (ADR 0112 の 4 節)。件数と送り元の数は data にだけ置く
 	"endpoint_denied_spike": {names: []string{"hours", "reasons"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)
@@ -288,6 +299,13 @@ var evidenceSpecs = map[string]evidenceSpec{
 			if mn, ok := evNum(d["min_count"]); ok && mn > 0 {
 				setLevel(e, "window_steps", mx/mn)
 			}
+		}
+	}},
+	// サービスリンクロールの、読み取りでない最後の記録の時刻 (ADR 0149)。読み取り (low) が進めた through に、遅れて届いた書き込みを埋もれさせない。
+	// 段が無い前の証拠 (読み取りだけ・この版より前) には覆われない
+	"unused_region_activity": {names: []string{"write_through"}, extra: func(d map[string]any, e *Evidence) {
+		if t, err := time.Parse(time.RFC3339, evStr(d, "last_write_time")); err == nil {
+			setLevel(e, "write_through", t.Unix())
 		}
 	}},
 	// 最後の記録の時刻と成功の有無 (ADR 0103 の 4 節の線)。Fingerprint のセッションの要約は回の窓に依るので使わない

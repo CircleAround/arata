@@ -100,6 +100,8 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 - 決定 (ADR 0050): 行を解釈しない形式 `text` を足す (正規化レコードを出さない。7 章の log_hygiene だけが読む)。下の決定は `text` 以外の形式のもの。
 - 実装したプロファイルは `nginx_access` (combined 形式) / `alb_access` / `wafv2` / `json` / `regex` / `request_lines` (2-4)。`cloudtrail` (CloudWatch Logs 配信版) は未実装 (`cloudtrail-lookup` で足りるため後回し)。
 - `region` は 1 つ (既定 `aws.region`)。ロググループはリージョンに属するため、`cloudtrail-lookup` のような us-east-1 の自動追加はしない。
+- `yields` はソースが出す種類だけを書く (検査の名前は書かない。どの検査が読むかは、検査の `sources` で決まる。`arata config show endpoints` の `check_sources` で見える)。
+  `request_lines` の `yields: http_user_activity` は、利用者を読まないソースの、番号の無い書き込みの集計だけを出す (ADR 0154)
 - `yields` の既定は形式ごとに決まる (`nginx_access` / `alb_access` / `json` / `regex` / `request_lines` → `http_access`、`wafv2` → `waf_action`)。
 - `http_access` の必須フィールドは `ip` と `path`。`method` / `status` / `ua` / `duration` は任意で、無ければそのフィールドを使う集計が 0 件になる。
   `json` の `fields` と `regex` の名前付きキャプチャは必須フィールドを含まなければ `CONFIG_INVALID`。`fields.time` は受け付けるが使わない (Insights の `@timestamp` で日を切る)。
@@ -198,7 +200,11 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `waf_rule_hours_read` | `<時 00〜23>` | その時を読み終えた印。値はその時のログの行の数 (行が無ければ 0)。行数の上限で切れた時は書かない (ADR 0141)。`collect: hourly` のソースだけ |
 | `waf_collateral_endpoint` / `_ips` / `_unsolved_ips` / `_solved_later_ips` | `<入口の名前>\|<action>\|<終了ルール>[/<グループの中のルール>]\|<時 00〜23>` | `waf_collateral.endpoints` の入口に当たった (メソッドとパス) BLOCK・CAPTCHA・CHALLENGE の要求の数 / 送り元の数 / (CAPTCHA・CHALLENGE だけ) 次の時の終わりまでに解けなかった送り元の数 / そのうちその日の後で解いた数 (ADR 0142 の 2・3 節)。`waf_blocks`・`waf_challenges` の部品の行から作る。`collect: hourly` のソースだけ |
 | `waf_collateral_session` / `_ips` / `_unsolved_ips` / `_solved_later_ips` | `<行の名前>\|<action>\|<終了ルール>\|<時>` | 同じ数の、セッションの印のある要求で、行の `rules` に当たったもの (ADR 0142 の 4 節。`session` を書いたときだけ) |
+| `waf_collateral_session_solved_elsewhere_ips` | `<行の名前>\|<action>\|<終了ルール>\|<時>` | (CAPTCHA・CHALLENGE だけ) 同じパスでは解けず、同じ時か次の時に別のパスで解いたので、`_unsolved_ips` に入れない送り元の数 (ADR 0157) |
+| `waf_collateral_session_excluded` / `_excluded_ips` | 同じ key | `session.exclude_paths` で除いた要求の数 / 送り元の数 (CAPTCHA・CHALLENGE は、そのうち解けなかった送り元だけ。ADR 0157) |
 | `waf_collateral_session_hour_ips` / `_block_ips` | `<行の名前>\|<時>` | 止めた送り元と解けなかった送り元を合わせた異なりの数 / 止めた送り元の異なりの数 (`min_ips` の材料) |
+| `waf_collateral_session_stopped_ip` / `_unsolved_ip` | `<行の名前>\|<時>\|<送り元>` | 送り元ごとの、BLOCK で止めた要求の数 / CAPTCHA・CHALLENGE を解けなかった (action, 終了ルール) の組の数 (次の時を読み終えてから出す)。`session.signed_in` を書いたときだけ。期限 (`retention.user_ip_days`) のある `user_ip_metrics` に置き、原本の JSONL には書かない。1 日に多い順に 2,000 まで (ADR 0158) |
+| `waf_collateral_users_read` | `<時>` | (`signed_in.sources` のソース、`http_user_activity`) その時の利用者を `ip_user_days` に入れ終えた印。値は、A が行の上限で切れた時が 1、ほかは 0 (ADR 0158) |
 | `waf_collateral_hours_read` | `<時>` | `waf_blocks`・`waf_challenges` の両方を読み終えた時の印。値は行数の上限で切れた分 (0 なら切れていない)。CAPTCHA・Challenge の判定は次の時のこの印を待つ |
 | `waf_block_path` / `_ips` | `<WebACL>\|<ルール>[/<グループの中のルール>]\|<method>\|<正規化パス>` | BLOCK の件数 / 異なり IP 数。探索パスは除く。日ごとに上位 `top_paths` (既定 50) |
 | `waf_allow_probe` / `_ips` | `<WebACL>\|<正規化パス>` | 探索パス (probe_paths) への ALLOW の件数 / 異なり IP 数。上位 `top_paths` |
@@ -239,13 +245,13 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
   「同じ日に別のリクエストで BLOCK された IP からの、許可されたリクエストへの一致」は数えない (ip の軸が要り、行数の上限に当たるため。オーナーの判断、2026-11-16)。
   BLOCK の側で除くもの (レートベースのルール・既定の action・sign-in のパス・正規の送信元) と、その理由は次の決定のまま
 - 決定 (カウントの一致の suspect の「BLOCK された IP」。ADR 0067 の前): 専用のクエリ (保存しない) で、レートベースのルール (`terminatingRuleType` が RATE_BASED)・既定の action (`Default_Action`)・
-  sign-in のパス (`login_bruteforce.paths`) での BLOCK を除いた BLOCK の IP を日ごとに取る。正規の利用者も一時的にレート制限に当たり得て (決済などリクエストが多いのが仕様の画面がある)、
+  sign-in のパス (`login_bruteforce.endpoints` の口) での BLOCK を除いた BLOCK の IP を日ごとに取る。正規の利用者も一時的にレート制限に当たり得て (決済などリクエストが多いのが仕様の画面がある)、
   それを「悪い IP」とみなすと、正規の利用者に当たっている COUNT ルールを「怪しい通信ばかり」と見せてしまう (危ない方向に間違える)。sandbox で、/login のレート制限で止まった 1 IP のせいで
   COUNT の一致が 100% suspect になって判明した。count_rule_status の evidence に `suspect_blocked_ip_excludes` (除いた BLOCK) を残す
 - 決定 (1 IP あたりの件数): `stats count(*) as n by bin(5m), acl, grp, ip | stats pct(n, 50), pct(n, 99), max(n) by acl, grp` を UTC の 1 日ずつ流す (2 段目で日を切る書き方に頼らない。
   1 日ずつでもスキャン量は同じ)。2 段の stats と pct は sandbox で確認済み
 - 決定: `checks.waf_review.trusted_cidrs` (監視・開発会社など) は `isIpInSubnet` で `waf_rule_action` 以外の新しい集計から外す (`waf_rule_action` は「使われていないルール」の判定に使うので外さない)。
-  `top_paths` / `rate_path_groups` / `trusted_cidrs` は集計条件なので overrides では変えられない
+  `top_paths` / `rate_path_groups` / `trusted_cidrs` は集計条件 (周期ごとには変えられない)
 - 決定 (`strip_path_prefix`): API Gateway の REST API では `httpRequest.uri` の前にステージ名が付く (`/prod/login`。sandbox で確認。ALB・CloudFront では付かない)。
   wafv2 ソースの `strip_path_prefix` (`/` で始まり `/` で終わらない) を、探索パス・パスの群の判定では必須の接頭辞として正規表現の前に付け、正規化の前に外す (`/prod` は `/prod/x` と `/prod` だけを外し、`/products` は外さない)。集計条件
 - 決定 (ADR 0067。下の ADR 0031 の分け方を置き換える): 行の多い種類 (CAPTCHA・カウントの一致の ip) を BLOCK と同じクエリに置かない。
@@ -342,6 +348,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `NO_LOG_LINES` / `LOG_GROUP_UNVERIFIED` | 決定 (ADR 0054): 窓の中にログの行が無い (警告) / ロググループの保存期間などを確かめられないまま問い合わせた (範囲の確認をしていない。警告) |
 | `TRAIL_FILE_INVALID` | 決定 (ADR 0063): `cloudtrail-s3` で trail の S3 のファイルを読めず (gzip・JSON の誤り、大きさの上限)、飛ばした (警告。`key` にオブジェクトのキー)。他のファイルは読み続ける |
 | `AGGREGATE_TRUNCATED` / `REQUESTS_UNTAGGED` | 決定 (ADR 0054): 集計が行の上限で切れ、件数が下限になった (警告) / request id の無い最初の行を数えていない (警告) |
+| `PARTS_REREAD_LIMITED` | 決定 (ADR 0155): 口の設定を変えた後の、貯めた部品の読み直しを、1 回の量の上限で止めた (警告。残りは次の回が読む) |
 | `USER_ID_MISSING` / `USER_ID_INVALID` | 決定 (ADR 0054): ユーザー ID の付いたリクエストが無く、要るチェックを skip した (警告) / 形に合わないユーザー ID・ログインの結果を捨てた (警告) |
 | `WAF_RESOURCES_UNKNOWN` / `WAF_LABELS_UNKNOWN` | 決定 (ADR 0054): WebACL に付いた資源の一覧を取れず、不明として扱った (予定どおりの不明 = その種類のサービス側の権限が無い拒否・リージョンで使えない種類は INFO で WebACL ごとに 1 行 (`reasons`)。予定外の失敗は種類ごとに警告 (`resource_type`・`reason`)。ADR 0023) / 決定 (ADR 0070): マネージドのルールグループのラベルの名前空間を読めず (`wafv2:DescribeManagedRuleGroup`)、その中の COUNT のルールが目印のルールかを見分けられない (警告。今までどおり BLOCK にするかの材料として出す) |
 | `MATCH_RATE_HISTORY_UNAVAILABLE` | 決定 (ADR 0054): 直近の解釈率を読めず、急落 (`FORMAT_DRIFT`) の判定をしていない (警告)。続くと「見ていない」状態が隠れるので、INFO にしない |
@@ -627,7 +634,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - **流す条件** (決定。開発リードの判断、2026-11-26): ソースを `checks.user_denied` / `user_id_enumeration` / `user_path_breadth` のどれかの `sources` に書き、
   この run に `http_user` の要るチェックがあるときだけ (暗黙の既定を持たない。ADR 0014)。U1 は `user_denied` か `user_path_breadth` (`path_ids` のあるソース)、
   U2 は `user_id_enumeration` (`path_ids` のあるソース) が要るとき。`path_ids` が無ければ U1 は拒否の件数だけを数える
-- **集計の条件** (`sources`・`user_denied.statuses`・`user_id_enumeration.success_statuses`・`denied_statuses`・各 `store_min`・`store_top`) は、日の値の形を決めるので overrides では変えられない。
+- **集計の条件** (`sources`・`user_denied.statuses`・`user_id_enumeration.success_statuses`・`denied_statuses`・各 `store_min`・`store_top`) は、日の値の形を決めるので、周期ごとには変えられない。
   `user_denied.statuses` は 4xx・5xx だけ (3xx は誤り)。`denied_statuses` は 4xx・5xx と 301・302・303・307・308 で、3xx は GET と HEAD のときだけ拒否に数える (ADR 0087 の 7 節)。
   3xx を書くなら、`sources` のソースは `request.lines` でメソッドを取り出す必要がある (取り出さなければ 3xx が 1 件も数えられないので `config check` の誤り)
 - **クエリ**: 範囲の中の UTC の 1 日ずつ流す (行の上限が 1 日ごとにかかる)。request_lines の 1 段目 (request_id のまとめ) の後に 2 段の `stats`。
@@ -777,7 +784,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (チェック): `user_inactive_access` は `states` の状態で通った要求があれば critical、すべて拒まれたら medium、`states` にも `ignore_states` にも無い値は `unknown_state=<値>|<日>` (medium)。
   `states` は既定を持たない (アプリが決める値。雛形に `[withdrawn, suspended, deleted]` を案として書く)。
   `passed_exempt` (既定は空) の入口 (状態, メソッド, glob のパスの全体一致) に当たって通った要求は passed に数えず data の `passed_exempt` に残し、除外の分しか通っていない組は medium。
-  `relogin` (既定は空。ADR 0123) に書いた状態では、外部の ID の連携で入り直した後に通った要求も passed に数えず data の `passed_relogin` に残す。A の行の全体が、同じ利用者・同じ IP の `via=oauth` の成功から `window` の中にあり、
+  `relogin` (既定は空。ADR 0123) に書いた状態では、外部の ID の連携で入り直した後に通った要求も passed に数えず data の `passed_relogin` に残す。A の行の通った要求の最初 (列 `a_tp`。拒まれた要求は含めない。ADR 0160) から行の最後までが、同じ利用者・同じ IP の `via=oauth` の成功から `window` の中にあり、
   前の 24h に `after_reset.link_change` の通った要求が無いときだけ。材料 (時刻・部品) が欠けたら下げない。`link_change` を変える前に読んだ部品は、行に書き添えた印 `a_link_read` (入口の組の当たり方のハッシュ) で見分け、欠けた部品と同じに扱う。A は変えず、部品を最大 24h 遡る (R・N・`user_multi_source` に渡す範囲は変えない)。
   クエリ A は 1 段目で規則ごとのパスの印 `ix<i>` を付け、2 段目で `concat(通った印の数字, メソッド, state, 印の並び)` を規則の和の 1 つの `parse` で `a_ex` にし、`count(a_ex) as a_n_ex` を足す (ADR 0105)。`signup_burst` は `sources` と `path_sources` の両方を読み、data に `created_ids`・`via`
 - doctor: queries の行に A、`activity_cost` の行に読むプロファイルと「1 日に読むのは 1 日分」
@@ -816,6 +823,11 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   決定 (ADR 0134): `flow.link_elsewhere_window` (1m〜15m、`link_window` 以下。書かなければ見ない) を書くと、同じまとまりにリンクが無い再設定で、[再設定の分 − 窓, 再設定の分] の中に別のまとまりのリンクがあり、
   その分以前の窓の中に再設定かそのリンクと同じまとまりからの申し込みがあれば、`no_link` (強い) の代わりに `link_elsewhere` (弱い) にする。本人の形は no のまま (X を下げない)。`request_elsewhere` は重ねない。
   data の `flow` に数・窓・秒 (`link_elsewhere`・`link_elsewhere_window`・`link_elsewhere_lag_seconds`) を足し、指摘の文に「リンクは別の送り元で開かれている」と秒を出す。別のまとまりの送り元は出さない。材料は `reset_flow_steps` だけでクエリは変わらない
+  決定 (ADR 0150): `contention` (`ipv4_prefix`・`ipv6_prefix`・`surge_*`。全部必須。書かなければ今までの見方で、A の文・日の値・指摘は変わらない) を書くと、R の重さを出来事で決める。
+  再設定の成功ごとに、取り合い (別の場所からの、後 24h のログインの失敗か、前後 24h の別の再設定) とアカウントの変更か退会で high、別の場所からの変更で high、取り合いと `outbound` だけで medium。匿名の出口と `reset_many` は 0107 のまま。
+  ほかは 1 件ずつ出さず、下限の無いプロファイルの `coverage.resets` と coverage.notes に出す。`no_link`・`update_repeat` は過去の日の最大との比べで急増だけ medium (`reset_surge=<印>|<日>`)。
+  A に失敗の相手の列 `a_fid` を足し、意味の同じ短い形にする (`activity_compact.go`)。日の値は `inactive_reset_events` (key = `<kind>:<id>|<種類>|<最初の秒>|<最後の秒>|<まとまり>`。`user_ip_metrics`。IP は書かない)・`inactive_reset_read_hours`
+  (この見方で読めた時の数。足りない分は「分からない」)・`inactive_reset_dropped`。`after_reset` に `payout_change` (アカウントの変更) と `account_close` (変更とは別) を足し、合計の上限は 16、種類ごとは 10。`login_waf_risk` はこの 2 つを読まない (WAF の入口で数える)
   決定 (coverage): `coverage.formats[].reset_flow` に段ごとの要求の数 (`steps`)・日の数・時の数・残さなかった数、`coverage.formats[].after_reset` に数えた利用者の数・書き込みの和・種類ごとの和を出す
   (この run が日の値を作り直した日の和。送り元・時刻・利用者の ID は出さない。解釈率を測ったソースだけ。init は足さずに最後の日の分を残す)。監査のリポジトリの user-coverage の段が数だけを出す`client_mismatch` との重なりは次の段。
   決定 (ADR 0124): 当たると重くなる側 (`after_reset` と `flow.update`) の行には、`methods` (5 個まで。`method` とどちらか 1 つ) と `any_extension: true` を書ける。`any_extension` の行は、パスの印の最後の区間の後ろに `(?:\.[^\/.?#]+)?` を足し、
@@ -864,7 +876,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   data の `corroboration` に重なった印の名前。2 つのソースでは、critical、N だけの high、ほかの順に採り、重なりはどのソースの物でも数える
 - 決定 (チェック): その日の最も多い時の広い送り元が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・new_id・R・N・D) があれば critical。
   2 つのソースは足さずに、critical になる方、多い方の順に 1 つ。allowlist の `source_ips` の送り元は、残した IP が全部のときだけ数え直して除く。クラウドの範囲と怪しい IP の一覧は `sources[]` に添えるだけ。
-  `high_wide`・`critical_wide` は判定だけのパラメータ (overrides で変えられる)、`sources`・`new_within` は集計条件
+  `high_wide`・`critical_wide` は判定だけのパラメータ、`sources`・`new_within` は集計条件
 - 決定 (X の multi_source。ADR 0099 の 6 節): 収集は R・N の候補の再設定と利用の送り元ごとに、その時のその利用者の広い送り元の数を `inactive_signal_ip_wide`
   (key = `<kind>:<id>|<reset か use>|<送り元>`。3 以上のときだけ) に出す。`user_multi_source` も同じソースを読むときだけ。
   user_inactive_access のチェックは、その数が `user_multi_source.critical_wide` 以上の送り元に X の理由 `multi_source` を付ける (allowlist の `source_ips` の送り元は付けない)
@@ -890,6 +902,32 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   止めた要求は数えない。key に利用者が無いので `metrics` に置く)・`user_watch_waf_hours_read` (key = `<時>`。行の上限で切れた時は 1)。
   アプリの側は A の部品の行から `user_watch_ips` (key = `<kind>:<id>|<時>|<送り元>`、値 = 同じ時・同じ送り元の A の行のほかの利用者の数) を作り、組なので `user_ip_metrics` に置く (ADR 0131)。
   結ぶのはチェックで、A と signup_waf の両方の時を読み終えてから。`waf_actions` を書かなければ、signup_waf の文も A の文も 1 バイトも変わらない。書いたときの文の長さの上限は `config check` と doctor が止める
+- 決定 (口のくり返し。ADR 0151): `write_repeat.sources` に書いたソースの A にだけ、口の値 `a_wk` (書き込みのメソッドとパス。数字はクエリの中で落とす) を集計の軸の最後に足し、
+  列 `a_nd` (異なる実パスの数。`count_distinct`)・`a_n4`・`a_n5` (4xx・5xx の数) を足す。文は約 400 文字増え、クエリの本数も範囲も増えない。書かなければ文は 1 文字も変わらない。
+  口の軸で割れた行は、部品に置く前に口を形に整え (UUID・長い 16 進は `:id`、パスに使わない文字・24 文字より長い値は `:x`。英小文字の語を `_` でつないだ名前は、各語 20 文字・全体 64 文字まで残す)、今までの読み手に渡す前に、口以外の軸が同じ行どうしを足し戻す
+  (和: 件数と印の列。最小: 最初の時刻。最大: 最後の時刻。順は順位の高い順 → 最初の要求の早い順)。足し戻した行は、口を書かないときの行と同じ値になる。
+  口を読んだ時の部品には印 (`a_wr_read`) を付け、印の無い時 (書く前に読んだ時) からは日の値を作らない。日の値 (From は `http_user_activity`): `write_repeat_hour`
+  (key = `<kind>:<id>|<時>|<n・paths・s4・s5>|<口>`。線に届きうる組だけ、日に 2,000 組まで)・`write_repeat_peak` (key = `<口>`、値 = 1 利用者・1 時間の件数の最大。`store_min` 以上、日に 500 まで)・
+  `write_repeat_subjects` (key = `<口>`、値 = `subject_min` 以上の利用者の数の時ごとの最大)・`write_repeat_floor` (key = `peak`・`subjects`。残っていない口の値)・
+  `write_repeat_hours_read` (key = `<時>`。行の上限で切れた時は 1)・`write_repeat_dropped` (上限で残さなかった数)。key に IP が無いので `metrics` に置く。
+  異なる実パスの数は、送り元や部品をまたいで足せないので、同じ形の行の間は最大・違う形の間は和にした下限を使う (low に下げる向きにだけ使うので、見落としの向きに倒れない)
+- 決定 (長い連続。ADR 0152): `long_activity.sources` に書いたソース (A が通った書き込み `a_n_w` を数えるソースだけ) の、A の部品の行 (口の軸を足し戻した後) から日の値を作る。A の文は変えない。
+  同じ時・同じ利用者の行の `a_n_w` を足し、`active_writes` 以上の時だけ `long_activity_hour` (key = `<kind>:<id>|<時>`。日に 5,000 組まで) に残す。
+  `long_activity_hours_read` (key = `<時>`。行の上限で切れた時は 1)・`long_activity_dropped` (残さなかった組の数) も出す。key に IP が無いので `metrics` に置く。利用者の無い行は読まない
+- 決定 (長い連続の、多い口): 稼働した時として残した組には、通った書き込みの多い口を時ごとに 5 つまで `long_activity_top` (key = `<kind>:<id>|<時>|<口>`)・`long_activity_ip_top` (key = `<送り元>|<時>|<口>`。期限のある表) に残し、
+  finding の `top_endpoints` に、連続の間の和の多い 3 つを出す。口の列のある部品 (`write_repeat` も書いたソース・送り元の単位) の行をそのまま使うので、クエリの文も読む量も変わらない。
+  判定・Key・証拠には使わない (版を上げても、同じ連続が新しい指摘にならない)。時ごとに切った値の和なので、数は下限。却下: チェックが部品の行を直に読む (チェックは日の値だけを読む形を崩す)
+- 決定 (送り元の単位。ADR 0154): `write_repeat`・`long_activity` の `subjects` に `ip` を書いたソースだけ、**利用者の番号の無い書き込み**を送り元 (IPv4 はアドレス、IPv6 は /64) で数える。
+  書かなければ (`[user]`)、クエリの文も日の値も結果も変わらない。材料は 2 つの形で、部品の行の形は同じ:
+  - (a) 利用者を読むソース: A の filter を `ispresent(a_any) or method in ["POST","PUT","PATCH","DELETE"]` に広げる (問い合わせは増やさない。条件はこれより伸ばさない)。
+    足した番号の無い行は、今までの読み手に渡す前に外す (今までの値は 1 つも変わらない)。印 (`a_ip_read`) の無い旧い部品は、送り元の単位では「読んでいない時」
+  - (b) 利用者を読まない `request_lines` のソース (`request.user_id`・`auth`・`signup`・`trap`・`suspension` が無い): 毎時の短い問い合わせ `write_ip` を 1 本足す。`subjects` は `[ip]` だけ (`user` は誤り)。
+    `yields: http_user_activity` なら出すのはこの集計だけで、形式の集計 (解釈率) を流さず、位置も追いつきも使わない (`format: text` のソースと同じ扱い。解釈率は測らないので、形は doctor で確かめる)
+  - 日の値は単位ごとに別: 平常帯 (`write_repeat_ip_peak`・`_subjects`・`_floor`・`_hours_read`・`_dropped`、`long_activity_ip_hours_read`・`_dropped`) に IP は残さない。
+    線に届きうる組 `write_repeat_ip_hour` (key = `<送り元>|<時>|<n・paths・s4・s5>|<口>`) と稼働した時 `long_activity_ip_hour` (key = `<送り元>|<時>`) だけ、期限のある表 (`retention.user_ip_days`) に置く。
+    利用者の番号と IP の組は作らない。allowlist の `source_ips` は収集の側で外す。`ip` を選んでいない口・除外した口は、IP の付いた値にも残さない
+  - 量の急落: `yields: http_user_activity` のソースは日の行の数を残さないので、`IncomingLogEvents` で見る (ADR 0136)。同じロググループ (同じリージョン) をそう見るソースが 2 つ以上あれば、
+    指標を読むのも知らせるのも設定の順で最初の 1 つだけ (`config check` と `coverage.notes` に出す)
 - 未確認 (実データで確かめる): 正規の利用者の広い送り元の分布 (`multi_source_dist`)、`high_wide`・`critical_wide` の値 (仮の値)、`new_within` の長さ、IP の 256・残す利用者の 500 で足りるか
 
 ### 2-13. TLS の指紋と UA の名乗りの数 (client_mix。ADR 0100)
@@ -960,7 +998,7 @@ ATP・ACFP などのマネージドのルールグループが付けたラベル
 | `waf_label` | `<WebACL>\|<ラベル>\|<action>` | 設定のラベルの付いた要求の数 (action は終わりの action。Count のラベルは多くが `ALLOW`)。0 は書かない |
 | `waf_label_hour` | `<WebACL>\|<ラベル>\|<時 00〜23>` | 同じ数の時ごとの内訳 (急増の時間帯ごとの平常帯の材料)。`collect: hourly` のソースだけ |
 | `waf_label_action_hour` | `<WebACL>\|<ラベル>\|<action>\|<時 00〜23>` | 同じ数の action ごと・時ごとの内訳 (`waf_collateral` の `labels` の材料。ADR 0142 の 3 節)。`collect: hourly` のソースだけ |
-| `waf_label_rule_hour` | `<WebACL>\|<ラベル>\|<action>\|<終了ルール>\|<時 00〜23>` | 同じ数の終了ルールごとの内訳。BLOCK・CAPTCHA・CHALLENGE だけ (`waf_collateral` の `labels[].exclude_rules` の材料。ADR 0142 の追記)。`collect: hourly` のソースだけ。決定: 設定の `exclude_rules` に限らずどの終了ルールも残す (後から書いても前の日を除いて数え直せる。`exclude_rules` は判定だけで overrides で変えられる)。終了ルールの形が合わなければ `OTHER` |
+| `waf_label_rule_hour` | `<WebACL>\|<ラベル>\|<action>\|<終了ルール>\|<時 00〜23>` | 同じ数の終了ルールごとの内訳。BLOCK・CAPTCHA・CHALLENGE だけ (`waf_collateral` の `labels[].exclude_rules` の材料。ADR 0142 の追記)。`collect: hourly` のソースだけ。決定: 設定の `exclude_rules` に限らずどの終了ルールも残す (後から書いても前の日を除いて数え直せる。`exclude_rules` は判定だけ)。終了ルールの形が合わなければ `OTHER` |
 | `waf_label_ns` | `<WebACL>\|<名前空間 atp・acfp>` | missing_credential の割合の分母。ATP はどれかの ATP のラベルが付いた要求、ACFP は `signal:creation_page` を書いていればその要求 |
 
 - 決定 (クエリ): wafv2 の 1 本目のクエリ (`waf_lines`) に列を足す。`fields strcontains(@message, '"name":"<ラベル>"') as lf_<h>` と `sum(lf_<h>) as wl_<h>`。
@@ -973,7 +1011,7 @@ ATP・ACFP などのマネージドのルールグループが付けたラベル
 - 決定 (doctor の `waf_labels`): 名前を、ログの宛先がこのロググループの WebACL のマネージドのグループの付けうるラベル (`DescribeManagedRuleGroup` の `AvailableLabels`。名前空間と同じ API で、権限は増えない。doctor だけが読み、snapshot には書かない) と突き合わせる。
   応答の検査のラベルを CloudFront でない WebACL のソースに書いたら warn。費用の実測の 1 本を、ラベルの列を足した形で流し、直近 24h にどのラベルも付いていなければ warn、
   missing_credential が「ほぼ全部」なら warn (下)。`--no-measure-scan` は数を見ない
-- 決定 (doctor の `waf_collateral_rules`。ADR 0142 の追記): `waf_collateral.labels[].exclude_rules` (checks: とプロファイルの overrides) の名前を、ログの宛先がこのロググループの WebACL のルールの名前 (`waf_labels` と同じ 1 回の `GetWebACL`) と突き合わせ、
+- 決定 (doctor の `waf_collateral_rules`。ADR 0142 の追記): `waf_collateral.labels[].exclude_rules` (checks:) の名前を、ログの宛先がこのロググループの WebACL のルールの名前 (`waf_labels` と同じ 1 回の `GetWebACL`) と突き合わせ、
   無い名前があれば warn「名前の誤りの疑い」(断定しない)。ログは新しく読まない。`Default_Action` はどの WebACL にもあるとみなす。対象は `collect: hourly` で `waf_managed_labels` の数えるソース。
   WebACL の設定を読めない・宛先の合う WebACL が無いときは「確かめられない」を **ok** の行に書く: doctor の状態は ok・warn・ng の閉じた語彙で (ADR 0054)、足せば `schema_version` が上がる。
   読めないことそのものは同じ読み取りの `waf_labels` の行が warn にするので、warn を重ねない
@@ -1016,7 +1054,7 @@ ATP・ACFP などのマネージドのルールグループが付けたラベル
 
 ### 2-17. WAF のログとの突き合わせ (`signup_waf`・`waf_signup`。ADR 0106 の 3 節の 3 段目・4 節・1 節。実装の 6 段目)
 
-wafv2 のソースに 1 本足すクエリ。`checks.signup_waf` (sources・creation_paths) を書いたソースだけで流れる。読むのは signup_burst の JA4 (段 6 の最初の PR)、
+wafv2 のソースに 1 本足すクエリ。`checks.signup_waf` (sources・endpoints) を書いたソースだけで流れる。読むのは signup_burst の JA4 (段 6 の最初の PR)、
 signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から日の値を足すだけで、クエリは変えない)。例の値は架空。
 
 ```
@@ -1033,7 +1071,7 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
 - 決定 (パス): 作成のパスと罠の入口のパスは glob の全体一致で、大小文字を問わない。書き方はほかのクエリの paths と同じ (`*`・`**`・`:id`。問い合わせとフラグメントは見ない)。
   前方一致にしない (`/users` を書いて `/users/password` の POST を作成に数えない。`FuzzSignupWAFPathRegex`)。`/` で始まり、英数字と `/_.~%:@*-` だけ (クエリの /…/ と '…' から抜け出せない。`FuzzWAFPath`)。
   wafv2 の `strip_path_prefix` は付けない (WAF が見た URI のまま)。作成は POST だけ、罠の入口はメソッドを問わない (罠は GET でも踏まれる)。終わりの action は問わない
-- 決定 (危険のラベル): `signup_waf_risk.labels` を列にする (名前のハッシュ。waf_managed_labels と同じ)。クエリの形を決めるので、overrides で変えられない
+- 決定 (危険のラベル): `signup_waf_risk.labels` を列にする (名前のハッシュ。waf_managed_labels と同じ)。クエリの形を決めるので、周期ごとには変えられない
 - 日の値 (From は `waf_signup`): `signup_waf_hours`・`signup_waf_truncated`・`signup_waf_posts_total` (作成の POST の数)・`signup_waf_posts` (key = `<JA4>`。多い順に 200)・
   `signup_waf_ja4_window_max`・`…_at`・`…_window_ips`・`signup_waf_ja4_count`・`signup_waf_ja4_ips` (key = `<JA4>|<送り元>`。上位 20)。JA4 の束ねの値は、その日に 2 つ以上の送り元から作成の POST のあった JA4 だけ。
   JA4 の無い・形の合わない作成の POST は合計にだけ数える。窓は signup_burst の `window` で、日をまたぐ窓は始まりの日 (前の日も作り直す)
@@ -1068,6 +1106,8 @@ signup_waf_risk と trap_hit の JA4 の related (後の PR。部分の行から
   登録の無い組の `s_mark` は列なしで返るので、`coalesce` で 0 にしてから足す (無いと順位が値なしになり、束の拒否の行が件数の順に並ばない。2026-12-10)
 - 決定 (ステータス): alb_access はターゲットのステータス (`app_status`。parse に名前付きの捕獲を 1 つ足した。`-` はターゲットに届いていない) で数える。ほかの形式は `status`
 - 決定 (束への振り分け): Go で、設定の順で最初に印が付きメソッドも合う束に入れる (二重に数えない)。印の正規表現は glob の全体一致 (`MatchGlob` と同じ意味。`FuzzDeniedMarks`)
+- 決定 (印の定義。ADR 0155): 印は設定の並びの番号なので、部品ごとに番号の指す物の要約 (`p_def`) を残す。違う・無い部品は数えずに読み直し、読み直した日は値の無い窓に 0 を書く
+  (前の番号で数えた値を残さない)。`collect: hourly` のソースの `endpoint_abuse` も同じ
 - 決定 (送り元): netip で読める IP を正規の形で数え、allowlist の `source_ips` は数えず、`shared_sources` (期限内) はその範囲を 1 つの送り元にする。
   日の値に IP を残さないので、engine が allowlist を収集に渡す (`DeniedSource`。client_mismatch の `ClientAllowed` と同じ形)
 - 日の値 (From は `http_denied`。読んだ日だけ。key の `<束>` は設定の名前、`<HH:MM>` は窓の始まり (UTC)): `endpoint_denied_hours`・`endpoint_denied_truncated` (行の上限に当たった部品の数。key なし)、
@@ -1350,7 +1390,7 @@ profiles:
 - `arata config init --diff` は現在の設定と最新の雛形の差分を出す: どのプロファイルにも入っていないチェック (`unused_check`)、
   プロファイルに書かれているがこの版に無いチェック (`unknown_check`)、雛形にあって設定に無いプロファイル (`missing_profile`)、
   `checks:` に書いた値がこの版の既定値と違うパラメータ (`param_changed`)、雛形が書くのに設定のそのチェックの節に無いパラメータ (`missing_param`)、
-  雛形が必ず書くのに設定に無いキー (`missing_key`。`audit_account`。ADR 0045)、arata が知らないキー (`unknown_key`)。設定は Load せずに緩く読む (未知のキーで読めない設定にも使える)。overrides は意図した上書きなので比べない。
+  雛形が必ず書くのに設定に無いキー (`missing_key`。`audit_account`。ADR 0045)、arata が知らないキー (`unknown_key`)。設定は Load せずに緩く読む (未知のキーで読めない設定にも使える)。
   決定 (2026-11-20。以前の「`checks:` に書いていないパラメータは差分にしない」を置き換え): 版を上げて増えた既定値 (例: `secret_access.bulk_exempt_within`) は、
   既存の設定のままでは見えないまま効く (ADR 0014 の「新しい既定値は `config init --diff` で見える」を満たさない)。そこで、設定にそのチェックの節があり、
   どれかのプロファイルで動くチェックについて、雛形が書くのに節に無いパラメータを `missing_param` (`template` に雛形の値) で出す。
@@ -1383,7 +1423,7 @@ profiles:
   - 決定 (ADR 0139): 書いてあるが読み込みが使わない行 (キーが null の行、ソースの kind が読まない項目。対応は `Source` の型のタグ `kinds`) は、行ごとに `warn`
     (`code: CONFIG_IGNORED`・`line`・`key`)。arata.yaml と allowlist.yaml の両方。`run` / `evaluate` は WARN を 1 行 (`keys`)。終了コードは変えない (段 A。誤りに上げるかは別に決める)
 - `arata profiles [--format table|json]` は、プロファイルごとに実際に走るチェック (省略記法は展開済み、`via` に explicit / default-<cadence>) と、
-  そのチェックのパラメータの値と由来 (`overrides` / `checks:` / 既定値) を出す。どのプロファイルにも入っていないチェックも示す。
+  そのチェックのパラメータの値と由来 (`checks:` / 既定値。スキーマの版 2。ADR 0153 で `overrides` が無くなった) を出す。どのプロファイルにも入っていないチェックも示す。
 - どのプロファイルにも入っていないチェックがあれば、`run` / `evaluate` は標準エラーに WARN (`code: CHECK_UNUSED`、`checks` に名前) を出し、`doctor` は表に warn 行を出す。終了コードは変えない。
 - 決定 (ADR 0118): プロファイルに入っているが、設定のせいで何も見ないチェック (idle) は、黙って 0 件にしない。idle は (a) 設定が空で何も見ない (`checks.Disabler`。
   `endpoint_abuse` の `endpoints` が空、`log_hygiene` の `sources` が空など)、(b) 要る記録 (`Needs`、保存済みの集計だけを読むものは `StoredNeeds`) を出すソースが設定に 1 つも無い、のどちらか。
@@ -1399,10 +1439,31 @@ profiles:
   `zero_days` は窓の終わりの日から遡って、収集した日で材料が 0 の日が続いた数 (7 で止め、収集していない日で途切れる)。7 なら WARN を 1 行
   (`code: CHECK_NO_INPUT`、`profile`、`checks`)。日数は規則で固定 (設定にしない)。導入の直後 (収集した日が 7 日に満たない) は出ない。
   CloudTrail のチェックのように 0 が平常そのものの材料は数えない。終了コードは変えない
-- プロファイル内でチェックのパラメータを上書きできる (`profiles.<name>.overrides.<check>: {...}`)。書かなければ全体の `checks:` の値。
-  **上書きできるのは判定のパラメータだけ** (baseline_days / factor / min_count / min_baseline_days / top_ip_min_count / top_n / new_rule_min_count)。
-  集計条件 (paths / methods / failure_statuses / statuses / exclude_paths) は Logs Insights の集計クエリに使われ、metrics は (date, source, metric, key) で
-  全プロファイル共有・置き換え保存なので、プロファイルごとに変えると交互に別条件の値で上書きして平常帯が壊れる。overrides に書いたら CONFIG_INVALID (「checks: で変える」と案内)。
+- 決定 (ADR 0153): **チェックのパラメータは、どのプロファイルでも同じ値** (全体の `checks:`)。周期ごとの上書き (`profiles.<name>.overrides`) は無い。書いたら CONFIG_INVALID
+  (「検査の値は `checks:` に書く。周期で変えられるのは checks・window・min_severity など」と案内)。
+  値を継ぐ層は「検査の値 (`checks:` に書いた値か既定値) → その検査の行 (口ごとの上書き)」の 2 つだけにする。周期で絞りたいときは、検査の値は 1 つにして、`min_severity` (ADR 0082) で絞る。
+  集計条件 (口・ステータス・ソースなど) を周期ごとに変えられないのは前からの決まり: Logs Insights の集計クエリに使われ、metrics は (date, source, metric, key) で
+  全プロファイル共有・置き換え保存なので、プロファイルごとに変えると交互に別条件の値で上書きして平常帯が壊れる。
+- 決定 (ADR 0153): **アプリの口 (メソッドとパス) は、最上位の `endpoints:` に名前を付けて 1 回だけ書き、検査は名前で引く。** 束は `endpoint_groups:` (口の名前の一覧)。
+  - 口の定義は `methods` (アプリのログに出るメソッド。書かなければ全部)・`front_methods` (手前のログ (nginx・ALB・WAF) で見えるメソッド。フォームの更新・削除は手前では POST)・
+    `paths` (glob の全体一致。`*` は 1 区間か区間の一部、`**` は 0 区間以上、`:id` は数字か UUID)・`any_extension`。線・重大度・除外・ソースは書けない
+  - 検査の行は、名前だけか `{ use: 名前か名前の並び, 上書き… }`。`use: [a, b]` は別々に同じ扱いで、束はまとめて 1 つ。貯めた値の鍵と表示は、行に書いた名前
+  - 1 つの要求は、上から最初に当たった 1 行だけ。上の行で使った口は、下の束から除く。全部に当たる口 (`/**`) を最後の行に置ける
+  - 誤り: 無い名前、口と束の名前の重なり、束の中の束、同じメソッドとパスの二重の定義、前の行に全部隠れた行 (言い切れる形だけ)、書けない上書き、
+    どこからも使われない口・束、古い書き方 (新しい書き方を案内する)。`endpoint_abuse` の重なる 2 行も誤りにせず、上から最初の 1 行に数える (今までは両方で数えていた)。
+    `endpoint_abuse`・`endpoint_denied_spike` の 1 行には、メソッドの組の違う口と `any_extension` の口を入れられる (行を、メソッドの組ごとの部分の並びで持つ。
+    部分が 1 つの行のクエリの文は変わらない)
+  - 手前のソースを読む検査は `methods` + `front_methods` で当て、アプリのログを読む検査 (`write_repeat`・`after_reset`・`passed_exempt`) は `methods` だけで当てる。
+    見え方は形式で決まり (`nginx_access`・`alb_access`・`wafv2` は手前、`request_lines` はアプリ)、`json`・`regex` は `sources[].method_view` に書く
+  - `any_extension` の口は、広げると見逃す側 (`flow.request`・`flow.link`・`passed_exempt`) では使えない
+  - 既定の口は無い (ADR 0014)。`login_bruteforce.endpoints` を書かなければ sign-in を数えず、チェックは idle (CHECK_IDLE)。雛形は口 `login` とその行を書く
+  - 作り: 読み込み (`config.Load`) が、行の名前を内部の形 (パスとメソッドの並び) に開く (`internal/config/endpoints.go`・`endpoints_checks.go`)。収集と判定は内部の形だけを読むので、
+    同じ意味の新旧の設定から、クエリの文は 1 文字も変わらない (`internal/collect/cwlogs/endpoints_form_test.go` が、前の版で作った文と比べる)
+  - `arata config show endpoints [--format text|json]` は、口ごと・検査ごとの行と最終の値、値を書いた場所 (`endpoint`・`group`・`checks`・`default`)、
+    どの行にも書いていない口の扱い (`write_repeat` は検査の値で数える、ほかは数えない) を出す。json のスキーマは `arata-config-endpoints`。
+    口を引く検査ごとに、読むソースとそのソースが出す種類も出す (`check_sources`。`sources` を書かず自動で選ばれたものは `auto: true`。ADR 0154)
+  - 平常帯: `endpoint_abuse`・`endpoint_denied_spike`・`endpoint_error_spike` の値の鍵は行の名前。名前を変える・束にまとめる・束から出すと、その名前の平常帯は 0 から始まる。
+    `write_repeat` の鍵はログから作った口のままなので、行を書き換えても続く
 
 ## 4. 全体構成
 
@@ -1488,7 +1549,7 @@ type Observation struct {
     **settled** (finding を変えず、報告には `summary.settled_seen` の数だけ)。覆われなければ new で開き直し、data に `reopened`・`new_evidence` (片付け済みの証拠に無かった部分) を足す。
     片付け済みの証拠が無い (schema 12 より前・古い版で片付けた) 行は今までどおり new
   - event 型の open: 重大度が上がれば changed。覆われない観測は、記録の日が前の証拠の日にもその前の日にも無ければ recurred、それ以外は still_open に
-    `evidence_grown` を付ける (通知しない)。同じ重大度の Fingerprint の変化では changed にしない (data を書き直すのは Fingerprint が変わったときだけ。重大度は重い側を保つ)
+    `evidence_grown` を付ける (通知しない)。同じ重大度の Fingerprint の変化では changed にしない (data を書き直すのは Fingerprint が変わったときだけ。重大度は重い側を保つ。`waf_collateral`・`waf_rule_shift`・`waf_label_spike`・`user_watch`・`write_repeat` と `signup_burst` の方法の偏りは、data に無い時の数だけを足す。ADR 0159・0161)
   - 決定: recurred を記録の日で決める (前回の窓の始まりで決めると、窓の短い hourly だけが同じ日に再発を出す)。前の証拠か観測に日が無い (移行の前の行、日の分からない観測) ときは下の last_seen の境界
   - 決定: 窓の中の記録だけを見る event 型は、ADR 0103 の表の `records` (記録の識別子) の代わりに `through` を使う。同じ記録を別の窓 (hourly と daily) で評価し直しても変わらず、
     片付けの後の新しい記録は進む。片付けの前に遅れて届いた古い時刻の記録は、片付けの後に来ても覆われる (見落としうるのは片付けた時刻より前の記録だけ)
@@ -1556,7 +1617,7 @@ retention:
 
 **まだ消えないもの**: `raw_jsonl`・`events`・`metrics`・`findings`・`runs`。これらを期限で消す `prune` は**まだ無い** (設定の値は読むだけで、何も消さない。`docs/roadmap.md`)。
 
-決定 (ADR 0131): `user_ip_days` は、組を読むチェックのあるプロファイルの max(`window`, `max_catchup`) (`signup_waf_risk` は `follow_days` − 1 日、`login_waf_risk` は 1 日を足す) より短くできない (設定の誤り)。
+決定 (ADR 0131): `user_ip_days` は、要る日数より短くできない (設定の誤り)。要る日数は、組を読むチェックのあるプロファイルの max(`window`, `max_catchup`) に最大の `ingest_delay` を足して日に切り上げ、前の日の 1 日を足した日数 (hourly のチェックはいつも前の日も読む。ADR 0147)。`signup_waf_risk` は `follow_days` − 1 日も足す。
 書かなければ 15d で、要る日数がそれより長ければ、その日数まで延ばす (延ばしたときは `config check` と doctor が、実際の日数と、決めたプロファイルと値を warn で出す)。残すのは「今日 − N 日」の日から。
 消した行の中身がファイルの空いた所に残らないように、SQLite は `secure_delete` で開く。クエリ A の時の部品 (`user_activity`。生の行に組が入る) は、設定から外したソースの分も同じ期限で消す
 (どれかのプロファイルの追いつきが読む日と、その前の 3 日は残す)。
@@ -1967,7 +2028,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | new_principal | daily | principal_seen | allowlist にも principals にも無い主体。決定: principals.status が unknown / expired の主体を毎回観測する (承認されるまで still_open として残る)。root は root_usage が扱うので対象外 | medium |
 | principal_new_source (決定: 当初の new_source_ip を置き換え。国の判定はしない) | daily | trail_event, principal_seen (+ 主体の活動の日次集計) | 既知の主体の初めての送信元 (/24・/48)・書き込みのリージョン。決定: ADR 0027 | low / medium / high |
 | signin_session | daily | trail_event, principal_seen (+ 主体の活動の日次集計) | aws login のログインのセッションの出し直しが、そのセッションでまだ見ていない送信元から来た・失敗した出し直し・1 日のセッションの数の増加。決定: ADR 0092 | high (主体の平常帯の外。平常帯が短い間は medium。`near_prefix: true` なら平常帯と同じ /16・/32 の内は medium。ADR 0126) / low |
-| unused_region_activity (決定: 当初の foreign_region を置き換え) | daily | unused_region_event (`cloudtrail-unused-regions`) | ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。決定: ADR 0032 | critical / high / medium |
+| unused_region_activity (決定: 当初の foreign_region を置き換え) | daily | unused_region_event (`cloudtrail-unused-regions`) | ふだん使わないリージョン (有効なリージョン − cloudtrail-lookup の regions) での書き込み。サービスリンクロールの読み取りだけなら low (ADR 0149)。決定: ADR 0032 | critical / high / medium / low |
 | cost_anomaly | daily | cost_anomaly (`cost-anomaly`) | AWS Cost Anomaly Detection の異常を予想に対する増加の割合で。決定: ADR 0032 | high / medium |
 | public_exposure (決定: 当初の network_exposure を置き換え) | daily | trail_event | SG の 0.0.0.0/0・::/0 開放、S3 の公開 (ポリシー・ACL・Public Access Block)、RDS PubliclyAccessible、スナップショット / AMI の公開共有、Lambda の Principal `*`。決定: ADR 0026。Public Access Block は前の状態と比べる (ADR 0086。posture の snapshot はあれば使う) | high / medium / low / info (deploy タグでも下げない) |
 | ecs_exec | hourly | trail_event | 本番のコンテナでシェルを開く操作 (ECS Exec の `ExecuteCommand`) を、主体 × クラスター × コンテナ × UTC の日でまとめて毎回報告する。決定: ADR 0072 | high (知らない主体。root・承認の期限切れを含む) / medium (既知の主体。知らない主体の全部失敗した試行) / low (既知の主体の全部失敗した試行)。deploy タグでも下げない |
@@ -1981,7 +2042,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | rate_limited_ip | daily | http_access (+ `user_sources` を書けば http_user) | アプリの回数の制限 (既定 429) が 1 日に `min_count` (既定 20) 以上返った IP。同じ IP からログインできた利用者の数 (`ip_users`) を添える。平常帯は持たない。決定: ADR 0094 の 2 節 | low |
 | signup_burst | hourly | http_signup (`path_sources`・`sources` のソース) | 同じ IP から `window` (既定 10 分) の中に `min_count` (既定 3) 件以上の登録の成功。平常帯は持たない。同じ /24・/48 の束の集中 (`prefix_min_count`。2 つ以上の送り元) は medium、同じ日に方法の偏り・罠の当たりが重なれば high。方法 (`via`) ごとの時の数の平常帯超えは medium。`signup_waf` を書けば、平常で珍しい JA4 の作成の POST の集中も medium (束に重なれば束を high)。hourly と daily の両方に入る。決定: ADR 0098 の 3 節・0106 の 4 節 | high |
 | endpoint_denied_spike | hourly | http_denied (`sources` の http_access のソースで、`groups`・`statuses` を書いたとき。日の値 `endpoint_denied_window` など) | 束ごとの 60 分の窓の件数が `min_count` 以上かつ同じ UTC の時の平常帯 (直近 `baseline_days` の読んだ日の最大。超えた印のある日は外す。半分以上なら入れる) の `band_factor` 倍以上で medium、異なる送り元の数も `min_sources` 以上かつ平常帯の `sources_factor` 倍以上で high。読み終えた日の件数が `min_day_count` 以上かつ中央値の `day_factor` 倍を超えたら medium。hourly と daily の両方に入る。決定: ADR 0112 | high |
-| endpoint_error_spike | hourly | http_denied (`endpoint_denied_spike` の `sources`・`groups` に、`error_statuses` を書いたとき。日の値 `endpoint_error_window` など) | 窓・平常帯・日の判定は endpoint_denied_spike と同じで、5xx を別の系列で数える。件数で medium、送り元の数も超えれば high。`group_overrides` の束は `min_count` (平常帯の 1 の下支えを外す) と `severity` を変えられる。平常帯の日に 1 度も出ていないステータスが窓に `new_status_min_count` 以上で medium (日が足りない間は鳴らさない)。同じ窓で `merge_min_groups` 以上の束が超えたら 1 つにまとめる。件数と送り元の数を必ず両方出す。hourly と daily の両方に入る。決定: ADR 0145 | high |
+| endpoint_error_spike | hourly | http_denied (`endpoint_denied_spike` の `sources`・`endpoints` に、`error_statuses` を書いたとき。日の値 `endpoint_error_window` など) | 窓・平常帯・日の判定は endpoint_denied_spike と同じで、5xx を別の系列で数える。件数で medium、送り元の数も超えれば high。`endpoint_error_spike.endpoints` の行は `min_count` (平常帯の 1 の下支えを外す) と `severity` を変えられる。平常帯の日に 1 度も出ていないステータスが窓に `new_status_min_count` 以上で medium (日が足りない間は鳴らさない)。同じ窓で `merge_min_groups` 以上の束が超えたら 1 つにまとめる。件数と送り元の数を必ず両方出す。hourly と daily の両方に入る。決定: ADR 0145 | high |
 | dest_fanout | hourly | http_dest (`sources` の request_lines のソースで、`request.dest` を書いたとき。日の値 `dest_window_max` など) | 1 つの IP の 60 分の窓の宛先の数 (アプリの dest の行の 16 ビットの値の異なり) が `min_dests` (案 3) 以上で medium、`high_dests` (案 6) 以上か、匿名のネットワークの出口 (`anonymous`)・怪しい IP の一覧の強い理由 (`strong_ip_reasons`) に当たれば high。`shared_sources` は `shared_min_dests` (案 15) で medium (上げない)。/24・/64 のまとまり (IP が 2 つ以上、中継の出口・shared_sources を除く) は `group_min_dests` (案 8) で medium (まとまりの IP が IP の finding なら出さない)。平常帯は持たない。hourly と daily の両方に入る。決定: ADR 0117 | high |
 | user_inactive_access | hourly | http_user_activity (`sources` のソース) | 有効でない利用者 (`states`) の要求。通った要求があれば critical、すべて拒まれたら medium。`states`・`ignore_states` に無い state は medium。`passed_exempt` の入口と、入り直しの後 (`relogin`) だけが通った組は medium。hourly と daily の両方に入る。決定: ADR 0098 の 2 節・0105・0123 | critical |
 | user_multi_source | hourly | http_user_activity (`sources` のソース) | 同じ利用者の 1 時間の広い送り元 (/16・/32) が `high_wide` (既定 5) 以上で high、`critical_wide` (既定 4) 以上で印 (state・作ったばかり・R・N・D) があれば critical。N だけなら、重なり (国外・クラウドなどの出どころか、同じ日と窓の始まりから 24 時間のアカウントの変更) があるときだけ critical で、無ければ high (ADR 0099 の追記)。`high_countries`・`high_orgs` を書けば、クラウド・Tor・国・会社のどれにも当たらない high を medium にする (ADR 0129)。`high_hosting` も書けば、ホスティングの事業者の IP を含むものは high に残す (ADR 0130)。hourly と daily の両方に入る。決定: ADR 0099 | critical |
@@ -1991,9 +2052,11 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_waf_risk | hourly | waf_signup (`signup_waf.sources` の wafv2 のソース) と http_signup (signup の行で数えるソースの `signup_ids`) | 危険のラベル (`labels`) の付いた作成の POST の (送り元, 分) と、同じ送り元で前後 `join_window` の中の登録の成功を結んだ。登録の日から `follow_days` の間に、その利用者に trap_hit の当たり・user_multi_source か user_inactive_access の finding があれば high (related)。決定: ADR 0106 の 3 節の 3 段目と追記 | medium / high |
 | login_waf_risk | hourly | waf_signup (`signup_waf.sources` の wafv2 のソース) と http_user_activity (`login_ids`・`login_writes`) | 漏れたパスワードの印 (`labels`) の付いたログインの POST と、同じ送り元で前後 `join_window` の中のログインの成功を結んだ (low)。同じ回の評価で、ログインの後 `follow_window` の中の動きを重ねる: メール・連携の変更、別の送り元からの変更、アカウントの変更の後の確かめのリンク、`outbound_min` 件以上の送信、口座の変更、多い退会は high。項目の分からないアカウントの変更だけなら `account_update_severity`。決定: ADR 0140 | low / medium / high |
 | user_watch | hourly | http_user_activity (日の値 `user_watch_hour`・`user_watch_country`・`user_watch_hours_read`) | 設定に書いた利用者 (`users`) の時ごとの要求。`countries` に無い国の送り元が 1 つでもあれば `foreign_severity` (国を引けない送り元は国外にせず、数を送り元の全体の数と並べて出す)。要求の数が利用者ごとの `max_requests` を、通った書き込みが `max_writes` (任意) を超えたら `severity`。A が行の上限で切れた時は数が下限で、超えていなければ「分からない」と注記する。`waf_actions` (任意) を書いたら、WAF のログの入口の数 (`user_watch_waf`) を同じ時・同じ送り元 (`user_watch_ips`) で結んで、種類ごとの数が `max_actions` を、結ばない全体の数が `max_total` を超えたら `severity` (共有の送り元でも下げず、`shared_source` とほかの利用者の数を出す。送り元は出さない)。決定: ADR 0144・0146 | 設定に書いた値 (medium / high) |
+| write_repeat | hourly | http_user_activity (日の値 `write_repeat_hour`・`write_repeat_peak`・`write_repeat_subjects`・`write_repeat_floor`・`write_repeat_hours_read`・`write_repeat_dropped`) | ログインした利用者の、同じ書き込みの口 (POST・PUT・PATCH・DELETE + 形を整えたパス) の 1 時間のくり返し。口を設定に書かなくてよい。1 人の件数が `min_count` 以上かつ口ごとの平常帯の `factor` 倍を超えたら medium、`high_count` 以上か平常帯の `high_factor` 倍以上なら high、件数 ÷ 異なる実パスの数が `scatter_ratio` 未満なら low (`one_subject`)。同じ時・同じ口で `subject_min` 以上の利用者が `min_subjects` 以上かつふだんの `factor` 倍を超えたら high (`many_subjects`。対象が散っていても下げない)。線を超えた日は平常帯から外し、半分以上の日で超えた口は新しいふだんにする。平常帯が貯まる前は、one_subject は件数の線だけ、many_subjects は `endpoints` の行に `min_subjects` を書いた口だけ。`sources` が空なら skip (ADR 0151)。`subjects` に `ip` を書けば、利用者の番号の無い書き込みを送り元ごとに同じ線で見る (平常帯は別。日の値は `write_repeat_ip_*`。ADR 0154) |
+| long_activity | hourly | http_user_activity (日の値 `long_activity_hour`・`long_activity_hours_read`・`long_activity_dropped`) | 1 人の利用者が、UTC の 1 時間に `active_writes` 回以上の通った書き込みをした時 (稼働した時) が、`min_hours` 以上続いたら high (日をまたいでも 1 つの連続。medium の段は無い)。書き込みの数は A が今も数えている `a_n_w` で、`user_inactive_access.after_reset` を書いたソースだけ。読んでいない時・行の上限で切れて線に届かなかった時は連続を切り、挟めば届く利用者の数を注記する。`sources` が空なら skip (ADR 0152)。`subjects` に `ip` を書けば、利用者の番号の無い通った書き込みを送り元ごとに同じ線で見る (日の値は `long_activity_ip_*`。さかのぼるのは 7 日まで。ADR 0154) |
 | waf_label_spike | hourly | waf_action (`waf_managed_labels.sources` の `collect: hourly` の wafv2 のソース。日の値 `waf_label_hour`) | `labels` のラベルの時の数 (WebACL をまたいで足す) が、同じ時の平常帯 (収集した日のうち、ラベルの名前空間が初めて付いた日以後の中央値 × `factor`、下限 `min_count`) を超えた。`min_baseline_days` に満たない間は判定しない。同じ日の signup_burst を related。決定: ADR 0106 の 3 節 | medium |
 | waf_rule_shift | hourly | waf_action (`collect: hourly` の wafv2 のソース。日の値 `waf_rule_hour`・`waf_rule_hours_read`) | `rules` に書いた終了ルールの時の数 (WebACL と action をまたいで足す) が、同じ時の平常 (その時を読み終えた日の中央値。`since` より前は数えない) より増えた (> 中央値 × `factor`、下限 `min_count`) か、減った (中央値 ≥ `drop_min_median` で ≤ 中央値 × `drop_ratio`)。向きは `rise`・`drop`・`both`。読み終えていない時・行数の上限で切れた時は減りを判定しない。ソースが 2 つ以上なら、そのルールの行が出るソースの全部が読み終えた時だけを読み終えたとする (片方の読み遅れを 0 と数えない)。`min_baseline_days` に満たない間は判定しない。決定: ADR 0141 | rules に書いた値 (medium / high) |
-| waf_collateral | hourly | waf_action (`collect: hourly` の wafv2 のソース。日の値 `waf_collateral_*`・`waf_label_action_hour`) | 止めてはいけない入口 (`endpoints`。メソッドとパス)・ラベル (`labels`)・ログイン中らしい要求 (`session`。セッションの Cookie の印で推定、`countries` で国を絞る) が、BLOCK された・CAPTCHA や Challenge を出された。時の数は BLOCK の要求の数と、入口と session では次の時の終わりまでに解けなかった送り元の数 (ラベルは出した数)。CAPTCHA・Challenge は次の時を読み終えてから数える (23 時は待たない)。`endpoints`・`labels` は `min_count`、session の行は `min_count` か `min_ips`。`labels[].exclude_rules` の終了ルールの行はそのラベルの数に入れない (`waf_label_rule_hour` から引く。除いた数は data の `excluded`、除かなければ鳴っていた時と、評価した範囲の `waf_rule_hour` に 1 度も出ていない名前は coverage の注記。重大度は付けない)。決定: ADR 0142 (と追記) | 設定に書いた値 (medium / high) |
+| waf_collateral | hourly | waf_action (`collect: hourly` の wafv2 のソース。日の値 `waf_collateral_*`・`waf_label_action_hour`) | 止めてはいけない入口 (`endpoints`。メソッドとパス)・ラベル (`labels`)・ログイン中らしい要求 (`session`。セッションの Cookie の印で推定、`countries` で国を絞る) が、BLOCK された・CAPTCHA や Challenge を出された。時の数は BLOCK の要求の数と、入口と session では次の時の終わりまでに解けなかった送り元の数 (ラベルは出した数)。CAPTCHA・Challenge は次の時を読み終えてから数える (23 時は待たない)。`endpoints`・`labels` は `min_count`、session の行は `min_count` か `min_ips`。`labels[].exclude_rules` の終了ルールの行はそのラベルの数に入れない (`waf_label_rule_hour` から引く。除いた数は data の `excluded`、除かなければ鳴っていた時と、評価した範囲の `waf_rule_hour` に 1 度も出ていない名前は coverage の注記。重大度は付けない)。session は `exclude_paths` (既定はアイコンと `/.well-known/*`) の要求を数えず、別のパスで解いた送り元を解けなかったに数えない (除いた数は data と coverage の注記に残す。ADR 0157)。`session.signed_in` を書けば、止めた送り元から、その日か前の日にログイン中の人がアプリを使っていたか (`ip_user_days`) を数えて添える。`absent: lower` なら、いなかったと分かった送り元を除くと線を超えない時に 1 段下げる。アプリのログを読み終えていない時は「分からない」とし、下げない (ADR 0158)。決定: ADR 0142 (と追記)・0157・0158 | 設定に書いた値 (medium / high)。`absent: lower` で下げた時は 1 段下 |
 | client_mismatch | hourly | waf_client (`sources` の wafv2 のソースで、`families` を書いたとき) | アプリを名乗り UA の形が `shape` に合わないか JA4 が `ja4` の一覧に無い (A) で high、ブラウザを名乗り JA4 の ALPN が `00`・`h1` (B) で、前の `baseline_days` 日に無かった束 (新顔) は medium、あった束 (常連) と前の日の記録が `min_baseline_days` に満たない間は low。A・B とも (系統, a 部と b 部) で束ね、束の 1 時間の件数が `min_count` (仮 20) 未満なら判定しない。hourly と daily の両方に入る。決定: ADR 0100 | high |
 | request_burst | daily | http_access | IP 別件数が平常帯超え (決済画面など除外パスを設定可) | low |
 | waf_block_trend | daily | waf_action | 新規に鳴り始めたルール、Top IP 入れ替わり | low |
@@ -2045,7 +2108,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | endpoint_denied_spike | event | `<ソース>:<束>\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | 材料は 2-18 の日の値。日をまたぐ一続きは最初の窓の日の Key。超えた印は日の値から日の順に作り直す (finding・片付けに依らない。`retention.metrics` は 2 × `baseline_days` + 2 日以上を config check が確かめる)。件数だけの medium は同じ Key のまま high に上がる |
 | endpoint_error_spike | event | `<ソース>:<束>\|<日>`、まとめは `<ソース>:*\|<日>` | 重大度・超えた窓の始まり (`hours`)・理由 (`reasons`。数は入れない) | endpoint_denied_spike と同じ部品 (`internal/checks/endpoint_spike.go`)。まとめた窓に入った束の、その窓に続く (始まりの差が 60 分以内の) 窓と、同じ日の日の判定も、まとめに入れる |
 | dest_fanout | event | `<ip>\|<日>`、`group=<まとまり>\|<日>` | 重大度 + 理由 (`reasons`。数は入れない) | 材料は 2-19 の日の値。複数のソースは足さずに大きい方。`source_ips` は対象外。決定: まとまりの Key は `via=`・`ja4=` と同じ `<種類>=` の形にする (片付けの表の Key の接頭辞に `\|` を書けないため)。同じ日の同じ送り元の signup_burst と `related` で指し合う。IP の medium は同じ日に `high_dests` に届けば同じ Key のまま high に上がる |
-| user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
+| user_inactive_access | event | `<kind>:<id>\|<日>`、`unknown_state=<値>\|<日>`、`reset_surge=<印>\|<日>` | 重大度 + state の組 (件数は入れない) | 材料は 2-11 の日の値。同じ日の複数のソース・state は 1 つにまとめる。通った要求が来れば同じ Key のまま critical に上がる |
 | user_multi_source | event | `<kind>:<id>\|<日>` | 重大度 + 印の理由 (数は入れない) | 材料は 2-12 の日の値。同じ利用者の複数のソースは広い送り元の多い方。印が後から付けば (N だけの high に、同じ日の後の変更が重なったときも) 同じ Key のまま critical に上がる。会社と国で絞った medium も、同じ日に重い窓が加われば同じ Key のまま high に上がる (ADR 0129) |
 | trap_hit | event | `ip\|<ip>\|<日>` | 重大度 + shared か (件数は入れない) | 材料は 2-14 の日の値。複数のソースは足す。`source_ips` は対象外、`shared_sources` は数えて印を付ける。同じ /24・/48 の別の送り元の当たりを `related`・`same_prefix_ips` で指す。record の後に lock が来れば同じ Key のまま high に上がる。証拠の集合 (`names`・`kinds`・`results`・`ids`) を data に置く (ADR 0106 の 6 節) |
 | account_suspension | event | `spike\|<種類>\|<日>`、`api_key\|<鍵の ID>\|<日>` | 重大度だけ (数は入れない) | 材料は 2-16 の日の値。複数のソースは足す。同じ Key で重大度は上がらない (ack は止める)。証拠は時 (`hours`) と、API の鍵の日の数の段 (`count`) |
@@ -2053,6 +2116,8 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | signup_waf_risk | event | `<kind>:<id>\|<登録の日>` | 重大度・付いていたラベル (`labels`)・後の動きの印 (`later`) | 推定の結びつき (`estimated`)。同じ分に同じ送り元の作成の POST か結んだ登録が複数なら `ambiguous`。後の動きは前の run までに記録した finding を見る |
 | login_waf_risk | event | `<kind>:<id>\|<ログインの日>` | 重大度・付いていたラベル (`labels`)・後の動きの印 (`later`) | 推定の結びつき (`estimated`)。評価する日の前の日のログインから見直し、同じ日のログインはまとめて重い方を取る。分からないことは `later_unknown` に出し、重大度は下げない |
 | user_watch | event | `<kind>:<id>\|<日>\|<requests・writes・foreign・action:<種類>>`、`*\|<日>\|total:<種類>` | 重大度だけ (数は入れない) | 材料は 2-12 の時の値。証拠は知らせた時 (`hours`) と国外の国 (`countries`)。`by_hour` に要求・書き込み・国ごとの送り元の数、操作の数 (`count`・`shared_source`・`other_users`)。送り元の値は出さない (ADR 0146) |
+| write_repeat | event | `one_subject\|<ソース>\|<利用者>\|<日>\|<口>`、`many_subjects\|<ソース>\|<日>\|<口>` | 重大度だけ (数は入れない) | 材料は 2-12 の時の値。証拠は知らせた時 (`hours`) と理由 (`reasons`)。`by_hour` に件数・異なる実パスの数・その比・ステータスの内訳、`baseline` に平常帯 (使っていなければ `none`)。同じ日の後の時で重大度が上がりうる (medium・low は ack できる)。利用者の単位では送り元の値は出さない (ADR 0151)。送り元の単位 (`subjects` の `ip`) の Key は `one_subject\|<ソース>\|ip:<送り元>\|<日>\|<口>`・`many_subjects\|<ソース>\|ip\|<日>\|<口>` で、data に `subject: ip` と `ip` を出し `user` は出さない (ADR 0154) |
+| long_activity | event | `<ソース>\|<利用者>\|<連続の始まりの時 (UTC。2006-01-02T15)>` | 重大度だけ | 材料は 2-12 の時の値。続きが伸びても Key は同じ。証拠は連続の終わり (`through`) で、片付けの後に伸びれば出直す。`by_hour` に時ごとの書き込みの数 (最後の 48 時間)。始まりは 31 日前までさかのぼり、超える連続は切って `start_truncated` (Key は日ごとに変わる)。利用者の単位では送り元の値は出さない (ADR 0152)。送り元の単位の Key は `<ソース>\|ip:<送り元>\|<連続の始まりの時>` で、さかのぼるのは 7 日まで (ADR 0154) |
 | waf_label_spike | event | `<ラベル>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_label_hour`。証拠は超えた時 (`hours`)。ACFP のラベルで同じ日に signup_burst があれば `with_signup_burst` |
 | waf_rule_shift | event | `<ルール>\|<日>\|<rise か drop>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_rule_hour` と `waf_rule_hours_read`。証拠は超えた時 (`hours`)。`by_hour` に数・中央値・しきい値・action ごとの数・その時の行の数 |
 | waf_collateral | event | `<endpoint・label・session>\|<名前>\|<日>` | 重大度だけ (数は入れない) | 材料は wafv2 の `waf_collateral_*` と `waf_label_action_hour` (`exclude_rules` を書けば `waf_label_rule_hour`)。証拠は鳴らした時 (`hours`)。`by_hour` に止めた・出した・解いた・解けなかった数と終了ルール。送り元の値は出さない。session は `estimated: true` |
@@ -2095,7 +2160,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 
 - 評価するのは窓のイベント (再走査で遅れて届いた分を含む。ADR 0013)。UTC の日では分けない (日をまたぐ列挙が割れないように)。平常帯は窓の始まりの日の前日から baseline_days 日のうち CloudTrail を収集した日 (収集し終えた日と記録のある日。ADR 0090) の、その主体自身の日ごとの件数・種類 (収集した日で拒否の無い日は 0) の中央値 × factor。拒否のある過去日が min_baseline_days 未満なら平常帯 0
 - 決定: 平常帯は丸 1 日と比べるので、daily (窓 24h) を前提とする。窓が 24h より短いプロファイル (hourly に入れた場合) では窓が短い分だけ鳴りにくい (いまは daily だけ。hourly は将来の課題)
-- 決定: error_codes は保存 (events) の条件なので overrides では変えられない。後から足したコードは、足す前の拒否が保存されていないので平常帯 0 から始まる
+- 決定: error_codes は保存 (events) の条件なので、周期ごとには変えられない。後から足したコードは、足す前の拒否が保存されていないので平常帯 0 から始まる
 - 決定 (ADR 0027 で見直し、変えない): 平常帯を使うかは「拒否のある過去日」で数えたまま (principal_new_source / secret_access の「収集し終えた日」にしない)。拒否の少ない主体は収集済みの日で数えても中央値 0 で同じ閾値になり、拒否の多い主体は拒否のある日が min_baseline_days に届くので結果は実質変わらない (足りない間は平常帯 0 = 絶対の閾値で、鳴りやすい側に倒れる)
 - 決定 (ADR 0022): 想定済みの拒否 (allowlist の `expected_denied`。窓の終わりの時点で期限内の項目) は数える前に除く。窓にも平常帯の過去分にも同じく適用する (平常帯に残すと、ふだんの想定内の拒否で平常帯が膨らみ想定外の拒否を吸収するため)。窓で除いた件数は Data の `expected_denied_excluded`
 - 決定: サービスリンクロール (主体の ARN が `:role/aws-service-role/` を含む。AWS のサービスだけが引き受け、権限は利用者が変えられない) の拒否は窓にも平常帯にも数えない。仕様由来のノイズ (例: AWS Config のロールが毎日多数の API で拒否される) で、盗んだ認証情報による権限の探索に当たらないため。どの利用者でも同じなので設定にせず固定の規則とする (ADR 0021 の延長)。events への保存は変えない
@@ -2131,7 +2196,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 - 決定 (ADR 0026 の追記): 想定済みの短い保持期間は `checks.defense_evasion.expected_log_retention` (`[{ log_group, principal, min_days }]`。既定は空) に書く。3 つとも必須で、全部合う PutRetentionPolicy だけを
   low に下げる (消さない。Data に `expected_retention: true` と当たった項目 `expected_log_retention`)。deploy タグと重なっても low のまま。監査対象のロググループ・ほかの操作・`min_days` より短い保持は下げない。
   `log_group` は glob、`principal` は ARN か allowlist の `arn_pattern` と同じ形 (どちらも `allowlist.MatchPattern`)。固定の部分の無い glob (`*`・`/*`・`role/*`)・重複・`min_log_retention_days` 以上の `min_days`・100 件超は読み込みで誤り。
-  判定のパラメータ (overrides でも書ける)
+  判定のパラメータ
 - 決定 (ADR 0026 の追記): 1 つの Key に重さの違う操作が集まったら、最も重い 1 件の重大度・理由・Data にする (想定済みの 30 日の後に付いた 1 日を low に隠さない)。同じ重さなら後の 1 件。件数・時刻・IP は全件
 - 片付けの表: critical・high・medium は snooze・resolve、low は ack も許す (low は、書いた下限より短い保持が同じ Key に来れば重くなって出直す)
 
@@ -2234,13 +2299,19 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 
 | チェック | Mode | Key | Fingerprint | 判定 |
 |---|---|---|---|---|
-| unused_region_activity | event | `<リージョン>\|<主体 ARN>` | 重大度 + 操作 (`<サービス>:<操作>`) の集合 | `cloudtrail-unused-regions` のソースのイベントのうち、サービスの主体と `ignore_event_sources` を除いた書き込み。成功すれば high、`compute_apis` (計算資源の作成) なら critical。計算資源の作成の失敗 (試行) は medium、他の失敗は報告しない。deploy タグの承認済み主体なら 1 段下げる |
+| unused_region_activity | event | `<リージョン>\|<主体 ARN>` | 重大度 + 操作 (`<サービス>:<操作>`) の集合 | `cloudtrail-unused-regions` のソースのイベントのうち、サービスの主体と `ignore_event_sources` を除いた書き込み。成功すれば high、`compute_apis` (計算資源の作成) なら critical。計算資源の作成の失敗 (試行) は medium、他の失敗は報告しない。deploy タグの承認済み主体なら 1 段下げる。サービスリンクロールの読み取りだけなら low (ADR 0149) |
 | cost_anomaly | event | 異常の ID | 重大度 | 直近 `lookback_days` (7) 日に終わった異常で、影響額が `min_impact_usd` (10 USD) 以上。予想に対する増加の割合 (TotalImpactPercentage、無ければ影響額 / 予想額) が `medium_impact_ratio` (0.5) 以上で medium、`high_impact_ratio` (1.0) 以上で high。予想額が無ければ medium。Feedback が NO / PLANNED_ACTIVITY のものは報告しない |
 
 - 決定: 主体がサービスリンクロール (`arn:aws:iam::<アカウント>:role/aws-service-role/<サービス名>/<ロール名>`。`record.ServiceLinkedRole`) のとき、
   見出しの末尾に「主体は `<サービス名>` のサービスリンクロール (人の操作に付随することが多い)」と書き、data に `service_linked_role`・`service_linked_service` を出す。
-  利用者が機能を有効にした結果として AWS が書き込むことが多いが、重大度は下げない (有効にしたのが正規の人かはこのチェックでは分からない。確かめ方は対処手順に書く)。
+  利用者が機能を有効にした結果として AWS が書き込むことが多いが、書き込みの重大度は下げない (有効にしたのが正規の人かはこのチェックでは分からない。確かめ方は対処手順に書く)。
   Fingerprint にも入れない。ロールの ARN がセッションの ARN からの復元 (パスが落ちる) のときは見分けられない
+- 決定 (ADR 0149): 主体がサービスリンクロールで、成功していて、API の名前が `service_linked_read_prefixes` の語で始まる (語の切れ目まで見る) イベントだけなら low にし、data に `service_linked_read: true` を付ける
+  (AWS が一覧の API を `readOnly: false` で記録することがあるため)。`compute_apis` を先に見る。書き込みが 1 件でもあればその重大度。
+  既定を持たない (ADR 0014)。雛形は `[List, Describe, Get]` を書き、`config init --diff` は無ければ `missing_param` で出す
+  - low で出た後 (開いたまま・ack・snooze・resolve) に書き込みが来れば high で知らせる。読み取りが進めた `through` に、遅れて届いた書き込みが埋もれないよう、
+    証拠に書き込みだけの最後の時刻 `write_through` (data の `last_write_time`) を持つ。どちらも設定を書いたときだけ
+  - 周期は daily のまま。雛形の hourly には入らないので、high は次の日次で出る。hourly の `checks` に書けば毎時に出る
 - 決定: ふだん使わないリージョンは毎回 `account:ListRegions` (ENABLED / ENABLED_BY_DEFAULT) から全 cloudtrail-lookup の `regions` を除いて決める (設定に active_regions を書かせない。opt-in したリージョンは次の run から対象)。
   cloudtrail-lookup のソースが無ければ設定の誤り。各リージョンで LookupEvents を `ReadOnly=false` で窓 (再走査を含む) の分だけ引く (使っていないリージョンはふつう 1 回。レート制限は共有)
 - 決定: 未使用リージョンのイベントは events に残すが、source 列 (`cloudtrail-unused-regions` のソースの ID) で分け、unused_region_activity だけが見る。
@@ -2249,7 +2320,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 - 決定: cost_anomaly の重大度は固定の金額ではなく予想に対する増加の割合で決める (同じ 100 USD でもサービスの規模で意味が変わる)。金額は小さすぎる異常を除く下限にだけ使う (1 USD → 5 USD の +400% のような誤報を防ぐ)。
   Data と Summary に予想額・実際の額・割合・影響額を並べる。critical は出さない (費用だけでは侵害と言えない)。費用の削減の提案はしない
 - 決定: cost-anomaly はスナップショット (ADR 0015)。モニターが無ければ Unavailable でチェックを skip し、GetAnomalies は呼ばない。`lookback_days` と `min_impact_usd` は GetAnomalies の問い合わせの条件
-  (`min_impact_usd` はサーバー側の TotalImpact の絞り込み) なので overrides では変えられない。連結アカウントの名前 (LinkedAccountName) は残さない (ID だけ)
+  (`min_impact_usd` はサーバー側の TotalImpact の絞り込み) なので、周期ごとには変えられない。連結アカウントの名前 (LinkedAccountName) は残さない (ID だけ)
 - 費用: LookupEvents は無料。Cost Explorer の API は公式の料金表で 1 リクエスト 0.01 USD (GetAnomalies / GetAnomalyMonitors が対象かは明記が無いので対象とみなす)。
   1 回の run で GetAnomalyMonitors 1 回 + GetAnomalies 1 ページ (多くは 1 ページ) = 約 0.02 USD、daily だけなら月 0.6 USD ほど。doctor も約 0.02 USD。SDK のリトライの再試行も課金されうる
 
@@ -2295,14 +2366,14 @@ arata は LLM を使わず候補だけを作り、aratam の LLM は候補を文
   (書いたままの設定は `config init --diff` で unknown_key と出る。Load は未知のキーで止まるので消す)
 - 決定: 「迷ったら提案しない」。設定と突き合わせられない (WebACL が waf-config に無い・同じ名前の WebACL が複数ある・ルールが設定に無い)、scope-down を解釈できない、
   IP 以外の集約のレートベースのルール、複数の条件の scope-down、群の一部だけを受け持つルール、データの日数が足りない、のどれでも提案しない
-- 決定: 誤検知の候補から外すもの: 探索パス、sign-in のパス (`login_bruteforce.paths`。多数の IP からの BLOCK はクレデンシャルスタッフィングかもしれない)、
+- 決定: 誤検知の候補から外すもの: 探索パス、sign-in のパス (`login_bruteforce.endpoints` の口。多数の IP からの BLOCK はクレデンシャルスタッフィングかもしれない)、
   レートベースのルール (レート制限の候補で扱う)、送信元の評判で止めるグループ (`IpReputation` / `AnonymousIp`)、既定の action (`Default_Action`)
 - 決定 (ADR 0084): 前提で止める自作のルール (waf-config の `block_basis: premise`。国・IP セット・Host 名の照合を、止める条件に必ず含む) も外し、observation (`excluded_by_rule`) に残す。
   Or の一部だけが前提のもの (`premise_partial`) と文を読めないもの (`unknown`) は、どの条件で止めたか分からないので提案せず observation (`undetermined`)。
   `checks.waf_review.intended_block_rules` (ルール名か `<グループ>/<中のルール>`。既定は空) に書いたルールも外し、observation (`excluded_by_config`)。
   決定 (ADR 0084 の追記): あるパスだけが意図なら `checks.waf_review.intended_block_paths` (`[{ rule, path, method }]`。既定は空) に書く。当たった BLOCK (ルール × パス、method があればそれも) だけを外し、
   observation (`excluded_by_config`) に残す。同じルールが止めたほかのパスは候補のまま。`path` は完全一致で、候補に出るパスの形 (`strip_path_prefix` を外し、クエリを落とし、数字・UUID の区間を `:id` にした形) で書く
-  (glob・接頭辞・クエリ・数字の区間は読み込みで誤り)。`method` は任意 (無ければ全メソッド)。100 件まで。ほかの項目や `intended_block_rules` に含まれて意味を失う項目は誤り。判定のパラメータ (overrides でも書ける)。
+  (glob・接頭辞・クエリ・数字の区間は読み込みで誤り)。`method` は任意 (無ければ全メソッド)。100 件まで。ほかの項目や `intended_block_rules` に含まれて意味を失う項目は誤り。判定のパラメータ。
   パスの照合だけで止める自作のルール (`block_basis: path`) は提案を `review` に下げ (「止めるのが意図かを見直す」。COUNT は勧めない)、low の finding にしない。
   evidence に `block_basis`・`statement_kinds` を添える。前の版の snapshot (項目が無い) は今までどおり。2xx / 3xx を返したパスだけを正規らしいとする案は別の ADR で扱う
 - 決定 (不審な事実は必ず伝える): 規則が提案に至らなかったが不審な観測があれば、`kind: observation` で理由 (`below_threshold` 閾値未満 / `undetermined` 判断できない /
@@ -2332,7 +2403,7 @@ arata は LLM を使わず候補だけを作り、aratam の LLM は候補を文
 
 - 設定は `checks.log_hygiene` の `sources` (cloudwatch-logs のソースの id)・`kinds`・`param_fields`。既定は 3 つとも空で、空ならチェックは skip
   (理由は `checks.log_hygiene.sources is empty` のように、何を書けば動くかを書く。doctor の「skip される」の行も同じ)。
-  3 つとも収集の条件なので `overrides` では変えられない (スナップショットは全プロファイルで共有)
+  3 つとも収集の条件なので、周期ごとには変えられない (スナップショットは全プロファイルで共有)
 - 決定: `kinds` に `unfiltered_param` があって `param_fields` が空、またはその逆は `CONFIG_INVALID`。前者は何も数えないのに「0 件」に見え、
   後者は書いた項目名が見られていないのに見ているように読める。`url_param` と `url_param_fields` も同じ (ADR 0114)
 - 決定 (url_param。ADR 0114): `url_param_fields` (既定は空) に書いた名前が、URL のクエリ (`?` / `&` の後ろ) に値付きで残っている行を数える (medium)。
@@ -2610,6 +2681,7 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
 | オンプレ cron | `cron → arata run → 終了コードと report.json で Slack 投稿 / claude -p で要約` | CircleAround が運用を預かる顧客。監視対象の外で動く |
 | Lambda | `EventBridge Scheduler → arata-lambda (S3 ストア) → SNS` | 顧客アカウント内で完結させたい顧客。**ストアと SNS は別の監査用アカウントか Object Lock バケット**に置き、侵害時に改ざんされにくくする |
 | GitHub Actions | `schedule → arata run (S3 ストア。5-5) → aratam notify` | サーバーを持たずに定期実行したい顧客。ストアのバケットは監査対象とは別のアカウントが望ましい。同時実行は `concurrency:` でも止める (衝突しても後のほうが失敗するだけ)。見本は [examples/github-actions](../examples/github-actions/README.md)、実行の仕組みは `deploy/github-actions/runner.yaml` |
+| ECS の定時のタスク | `EventBridge Scheduler → ECS (Fargate) のタスク → arata run / aratam notify / arata collect (S3 ストア)` | AWS の中で完結させたく、コンテナの基盤をすでに持つ顧客。報告は別の置き場へ写し、止まったことには外 (GitHub Actions) から気づく。ひな形は [deploy/ecs](../deploy/ecs/README.md) (ADR 0156) |
 | AgentConsole タイマー | 一時的な追跡のみ | 恒常運用には使わない |
 
 決定 (GitHub Actions のワークフロー。`arata repo init` が書き出す): 認証は OIDC の実行用ロール 1 つから分ける。監査は `aws.profile` で読み取り専用ロールへ連鎖し、ストアは `store_profile` を書かず実行用ロールのまま書く (`credential_source` は `role_arn` なしでは使えない)。

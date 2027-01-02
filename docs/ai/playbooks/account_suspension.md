@@ -45,7 +45,7 @@
 2. **承認**: 予定の一括の対処なら、片付けて終わる (下の「片付け」)
 3. **expected_denied**: 対象外
 4. **片付け**: 下の「片付け」の節
-5. **設定の修正**: ふだんの量に合わないなら `factor`・`min_count`・`api_key_min_count` を見直す (overrides で変えられる)。`system` の急増が続くなら、罠の置き方を見直す (trap_hit)
+5. **設定の修正**: ふだんの量に合わないなら `factor`・`min_count`・`api_key_min_count` を見直す (値は `checks:` に書く。どのプロファイルでも同じ)。`system` の急増が続くなら、罠の置き方を見直す (trap_hit)
 
 ## 片付け
 

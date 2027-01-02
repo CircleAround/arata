@@ -10,12 +10,12 @@ import (
 const deniedSpike = `  endpoint_denied_spike:
     sources: [web]
     statuses: [400, 401, 403, 422]
-    groups:
-      - name: login
-        paths: ['/users/sign_in', '/api/v1/sessions']
-        methods: [POST]
-      - name: app_api
-        paths: ['/api/v1/**']
+    endpoints: [login, app_api]
+`
+
+// deniedEP は deniedSpike が引く口の定義 (ADR 0153)。一番上の endpoints: の下に置く。
+const deniedEP = `  login: [{methods: [POST], paths: ['/users/sign_in', '/api/v1/sessions']}]
+  app_api: [{paths: ['/api/v1/**']}]
 `
 
 func TestEndpointDeniedSpikeDefaults(t *testing.T) {
@@ -45,7 +45,7 @@ func TestEndpointDeniedSpikeJudgmentInvalid(t *testing.T) {
 		{"    day_factor: -1\n", "day_factor"},
 		{"    baseline_days: 400\n", "baseline_days"},
 	} {
-		_, err := Load(write(t, logsSource("    format: nginx_access\n")+"checks:\n"+deniedSpike+c.add))
+		_, err := Load(write(t, logsSource("    format: nginx_access\n")+"endpoints:\n"+deniedEP+"checks:\n"+deniedSpike+c.add))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: want %q, got %v", c.add, c.want, err)
 		}
@@ -54,11 +54,11 @@ func TestEndpointDeniedSpikeJudgmentInvalid(t *testing.T) {
 
 // 超えた印を作り直すのに、平常帯の 2 倍の日数の窓の値が要る (ADR 0112 の追記 3 節)。保持がそれより短ければ誤り。
 func TestEndpointDeniedSpikeRetention(t *testing.T) {
-	body := logsSource("    format: nginx_access\n") + "checks:\n" + deniedSpike + "retention:\n  metrics: 20d\n"
+	body := logsSource("    format: nginx_access\n") + "endpoints:\n" + deniedEP + "checks:\n" + deniedSpike + "retention:\n  metrics: 20d\n"
 	if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), "retention") {
 		t.Fatalf("got %v", err)
 	}
-	body = logsSource("    format: nginx_access\n") + "checks:\n" + deniedSpike + "retention:\n  metrics: 30d\n"
+	body = logsSource("    format: nginx_access\n") + "endpoints:\n" + deniedEP + "checks:\n" + deniedSpike + "retention:\n  metrics: 30d\n"
 	if _, err := Load(write(t, body)); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestEndpointDeniedSpikeRetention(t *testing.T) {
 
 func TestEndpointDeniedSpikeLoad(t *testing.T) {
 	for _, src := range []string{railsRequest, "    format: nginx_access\n", "    format: alb_access\n"} {
-		cfg, err := Load(write(t, logsSource(src)+"checks:\n"+deniedSpike))
+		cfg, err := Load(write(t, logsSource(src)+"endpoints:\n"+deniedEP+"checks:\n"+deniedSpike))
 		if err != nil {
 			t.Fatalf("%s: %v", src, err)
 		}
@@ -97,9 +97,6 @@ func TestEndpointDeniedSpikeGroupsEmpty(t *testing.T) {
 }
 
 func TestEndpointDeniedSpikeInvalid(t *testing.T) {
-	group := func(name string) string {
-		return "      - name: " + name + "\n        paths: ['/x']\n"
-	}
 	many := func(n int, f func(i int) string) string {
 		var b strings.Builder
 		for i := 0; i < n; i++ {
@@ -107,27 +104,32 @@ func TestEndpointDeniedSpikeInvalid(t *testing.T) {
 		}
 		return b.String()
 	}
-	for _, c := range []struct{ name, body, want string }{
-		{"知らないソース", strings.Replace(deniedSpike, "[web]", "[nope]", 1), `source "nope"`},
-		{"cloudwatch-logs でないソース", strings.Replace(deniedSpike, "[web]", "[trail]", 1), "cloudwatch-logs"},
-		{"同じソースを 2 回", strings.Replace(deniedSpike, "[web]", "[web, web]", 1), "twice"},
-		{"statuses が無い", strings.Replace(deniedSpike, "    statuses: [400, 401, 403, 422]\n", "", 1), "statuses is required"},
-		{"404 は誤り", strings.Replace(deniedSpike, "403, 422", "403, 404", 1), "404"},
-		{"429 は誤り", strings.Replace(deniedSpike, "403, 422", "403, 429", 1), "429"},
-		{"4xx でない", strings.Replace(deniedSpike, "403, 422", "403, 500", 1), "400-499"},
-		{"同じステータスを 2 回", strings.Replace(deniedSpike, "403, 422", "403, 403", 1), "twice"},
-		{"束の名前の形", strings.Replace(deniedSpike, "name: login", "name: Login", 1), "name"},
-		{"束の名前の重なり", strings.Replace(deniedSpike, "name: app_api", "name: login", 1), "twice"},
-		{"パスの無い束", strings.Replace(deniedSpike, "        paths: ['/api/v1/**']\n", "", 1), "paths"},
-		{"/ で始まらないパス", strings.Replace(deniedSpike, "'/api/v1/**'", "'api'", 1), "must start with /"},
-		{"抜け出せる文字", strings.Replace(deniedSpike, "'/api/v1/**'", `'/a"b'`, 1), "must start with /"},
-		{"空のメソッド", strings.Replace(deniedSpike, "[POST]", "['']", 1), "methods"},
-		{"束が多すぎる", "  endpoint_denied_spike:\n    sources: [web]\n    statuses: [401]\n    groups:\n" + many(9, func(i int) string { return group("g" + string(rune('a'+i))) }), "up to 8"},
-		{"パスが多すぎる", "  endpoint_denied_spike:\n    sources: [web]\n    statuses: [401]\n    groups:\n      - name: g\n        paths: [" +
-			strings.TrimSuffix(many(11, func(i int) string { return "'/p" + string(rune('a'+i)) + "', " }), ", ") + "]\n", "up to 10"},
+	// 9 つの口と、それを全部引く行
+	nine := many(9, func(i int) string {
+		return "  g" + string(rune('a'+i)) + ": [{paths: ['/x" + string(rune('a'+i)) + "']}]\n"
+	})
+	nineRows := "[" + strings.TrimSuffix(many(9, func(i int) string { return "g" + string(rune('a'+i)) + ", " }), ", ") + "]"
+	for _, c := range []struct{ name, ep, body, want string }{
+		{"知らないソース", deniedEP, strings.Replace(deniedSpike, "[web]", "[nope]", 1), `source "nope"`},
+		{"cloudwatch-logs でないソース", deniedEP, strings.Replace(deniedSpike, "[web]", "[trail]", 1), "cloudwatch-logs"},
+		{"同じソースを 2 回", deniedEP, strings.Replace(deniedSpike, "[web]", "[web, web]", 1), "twice"},
+		{"statuses が無い", deniedEP, strings.Replace(deniedSpike, "    statuses: [400, 401, 403, 422]\n", "", 1), "statuses is required"},
+		{"404 は誤り", deniedEP, strings.Replace(deniedSpike, "403, 422", "403, 404", 1), "404"},
+		{"429 は誤り", deniedEP, strings.Replace(deniedSpike, "403, 422", "403, 429", 1), "429"},
+		{"4xx でない", deniedEP, strings.Replace(deniedSpike, "403, 422", "403, 500", 1), "400-499"},
+		{"同じステータスを 2 回", deniedEP, strings.Replace(deniedSpike, "403, 422", "403, 403", 1), "twice"},
+		{"束の名前の形", strings.Replace(deniedEP, "  login:", "  Login:", 1), strings.Replace(deniedSpike, "[login, app_api]", "[Login, app_api]", 1), "name"},
+		{"束の名前の重なり", deniedEP, strings.Replace(deniedSpike, "[login, app_api]", "[login, app_api, login]", 1), "already listed in row 0"},
+		{"パスの無い束", strings.Replace(deniedEP, "[{paths: ['/api/v1/**']}]", "[{methods: [GET]}]", 1), deniedSpike, "paths"},
+		{"/ で始まらないパス", strings.Replace(deniedEP, "'/api/v1/**'", "'api'", 1), deniedSpike, "must start with /"},
+		{"抜け出せる文字", strings.Replace(deniedEP, "'/api/v1/**'", `'/a"b'`, 1), deniedSpike, "must be a glob"},
+		{"空のメソッド", strings.Replace(deniedEP, "[POST]", "['']", 1), deniedSpike, "methods"},
+		{"束が多すぎる", nine, "  endpoint_denied_spike:\n    sources: [web]\n    statuses: [401]\n    endpoints: " + nineRows + "\n", "up to 8"},
+		{"パスが多すぎる", "  g: [{paths: [" + strings.TrimSuffix(many(11, func(i int) string { return "'/p" + string(rune('a'+i)) + "', " }), ", ") + "]}]\n",
+			"  endpoint_denied_spike:\n    sources: [web]\n    statuses: [401]\n    endpoints: [g]\n", "up to 10"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := Load(write(t, logsSource("    format: nginx_access\n")+"checks:\n"+c.body))
+			_, err := Load(write(t, logsSource("    format: nginx_access\n")+"endpoints:\n"+c.ep+"checks:\n"+c.body))
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("want %q, got %v", c.want, err)
 			}
@@ -138,7 +140,7 @@ func TestEndpointDeniedSpikeInvalid(t *testing.T) {
 func TestEndpointDeniedSpikeSourceFields(t *testing.T) {
 	// ステータスを取り出さない json のソースは数えられない
 	src := "    format: json\n    fields: {ip: ip, path: path, method: method}\n"
-	_, err := Load(write(t, logsSource(src)+"checks:\n"+deniedSpike))
+	_, err := Load(write(t, logsSource(src)+"endpoints:\n"+deniedEP+"checks:\n"+deniedSpike))
 	if err == nil || !strings.Contains(err.Error(), "status") {
 		t.Fatalf("got %v", err)
 	}
@@ -148,21 +150,13 @@ func TestEndpointDeniedSpikeSignupStatuses(t *testing.T) {
 	// 同じソースで登録の成功と束の拒否のステータスが重なると、B の行で見分けられない
 	body := signupPaths + deniedSpike
 	body = strings.Replace(body, "success_statuses: [201, 302]", "success_statuses: [201, 422]", 1)
-	_, err := Load(write(t, logsSource("    format: nginx_access\n")+"checks:\n"+body))
+	_, err := Load(write(t, logsSource("    format: nginx_access\n")+"endpoints:\n"+signupEP+deniedEP+"checks:\n"+body))
 	if err == nil || !strings.Contains(err.Error(), "422") {
 		t.Fatalf("got %v", err)
 	}
 	// 重ならなければよい
-	if _, err := Load(write(t, logsSource("    format: nginx_access\n")+"checks:\n"+signupPaths+deniedSpike)); err != nil {
+	if _, err := Load(write(t, logsSource("    format: nginx_access\n")+"endpoints:\n"+signupEP+deniedEP+"checks:\n"+signupPaths+deniedSpike)); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestEndpointDeniedSpikeNotOverridable(t *testing.T) {
-	for _, k := range []string{"groups", "statuses", "sources"} {
-		if !CollectionParams[k] {
-			t.Fatalf("%s は集計の条件 (overrides で変えられない)", k)
-		}
 	}
 }
 

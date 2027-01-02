@@ -38,6 +38,10 @@ type MergedQuery struct {
 	SubHour bool
 	// Stamp は、時の部品に置くとき、部品ごとに 1 行だけ足す印 (行の無い部品にも残る。部品の始まりを t に入れる)。空なら足さない (errors.go)。
 	Stamp map[string]string
+	// Def は結果の列が設定の並びの番号の印 (ed0・ep0_0) のとき、印の指す物の要約。定義の違う部品は数えず、読み直す (partdef.go。ADR 0155)。
+	Def string
+	// misread は、前の定義の部品の行を今の番号で数えたときに書いた、値で決まる key の一覧 (読み直した後に 0 を書く。nil なら無い)。
+	misread func(rows []map[string]string) []string
 }
 
 // http_access のまとめた集計の名前 (保存しない。クエリの列名)。
@@ -102,6 +106,9 @@ func HTTPHitsQuery(p Profile, c config.Checks) string {
 		inList("path", quoteAll(lb.Paths)),
 		inList("status", intsToStrings(lb.FailureStatuses)),
 	)
+	if len(lb.Paths) == 0 {
+		signIn = "" // sign-in の口を書いていない設定 (ADR 0153): 数えない。パスの条件が無いまま、全部のパスの失敗を数えない
+	}
 	probe := and(
 		inList("status", intsToStrings(pp.Statuses)),
 		"path like /^("+prefixAlternation(pp.Paths)+")/",
@@ -113,6 +120,12 @@ func HTTPHitsQuery(p Profile, c config.Checks) string {
 	cond := ""
 	if signIn != "" && probe != "" {
 		cond = "(" + signIn + ") or (" + probe + ")"
+		if rate := rateCond(rl); rate != "" {
+			cond += " or (" + rate + ")"
+		}
+	} else if len(lb.Paths) == 0 && probe != "" {
+		// sign-in を数えない設定: 探索と 429 の行だけに絞る
+		cond = "(" + probe + ")"
 		if rate := rateCond(rl); rate != "" {
 			cond += " or (" + rate + ")"
 		}

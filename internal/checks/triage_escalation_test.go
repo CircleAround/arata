@@ -73,6 +73,12 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			heavy := unusedRegionObs(t, "")                      // 作成の成功
 			return key, light[key], heavy[key]
 		},
+		Low: func(t *testing.T) (string, Observation, Observation) {
+			key := "eu-west-1|" + slrArn
+			light := slrObs(t, slrCheck(slrPrefixes), &allowlist.List{}, slrEv{name: "ListMlflowApps"}) // サービスリンクロールの読み取り (ADR 0149)
+			heavy := slrObs(t, slrCheck(slrPrefixes), &allowlist.List{}, slrEv{name: "ListMlflowApps"}, slrEv{name: "CreateApp"})
+			return key, light[key], heavy[key]
+		},
 	},
 	"defense_evasion": {
 		Low: func(t *testing.T) (string, Observation, Observation) {
@@ -172,6 +178,15 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			light := spikeEscalationObs(t, 3)
 			heavy := spikeEscalationObs(t, 25)
 			return key, light[key], heavy[key]
+		},
+	},
+	// 同じ利用者・同じ口・同じ日の Key に、後の時の件数が重なれば上がる (ADR 0151): medium → high、対象の散った low → medium
+	"write_repeat": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			return wrOne("user:300", wrPay), writeEscalationObs(t, 120, 1, 0), writeEscalationObs(t, 120, 1, 400)
+		},
+		Low: func(t *testing.T) (string, Observation, Observation) {
+			return wrOne("user:300", wrPay), writeEscalationObs(t, 120, 110, 0), writeEscalationObs(t, 120, 110, 150)
 		},
 	},
 	// 件数だけの 5xx の増加 (medium) が、同じ日に送り元の数も増えれば同じ Key のまま high (ADR 0145 の 1 節)
@@ -373,4 +388,17 @@ func destEscalationObs(t *testing.T, dests float64) map[string]Observation {
 	putDest(metricSeed{st, t}, "2026-10-21", "app", "192.0.2.200", dests, destAt(21, 1, 0), dests, nil)
 	got, _ := evalDest(t, DestFanout{Config: destConfig("app")}, st)
 	return got
+}
+
+// writeEscalationObs は write_repeat の 06 時 (n 件・異なる実パス paths) と、later が 0 でなければ 07 時 (同じ対象に later 件) を置いて判定する。
+func writeEscalationObs(t *testing.T, n, paths, later float64) Observation {
+	t.Helper()
+	m := metricSeed{newStore(t), t}
+	m.wrHistory(wrPay, 30)
+	m.wrHour("user:300", wrPay, n, paths)
+	if later > 0 {
+		m.wrHourAt(wrDay, "07", "user:300", wrPay, later, 1)
+	}
+	got, _ := runWriteRepeat(t, m, writeRepeatCheck())
+	return got[wrOne("user:300", wrPay)]
 }

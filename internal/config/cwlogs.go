@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -32,7 +33,8 @@ var formatYields = map[string][]string{
 	FormatJSON:        {YieldsHTTPAccess},
 	FormatRegex:       {YieldsHTTPAccess},
 	// request_lines は request.go (ADR 0051)。http_user だけを出す指定もできる (ADR 0075)
-	FormatRequestLines: {YieldsHTTPAccess, YieldsHTTPUser},
+	// 利用者を読まないソースは、番号の無い書き込みの集計だけを出す指定もできる (ADR 0154)
+	FormatRequestLines: {YieldsHTTPAccess, YieldsHTTPUser, YieldsHTTPUserActivity},
 	FormatText:         {},
 }
 
@@ -113,6 +115,9 @@ func (s *Source) validateLogs() error {
 	}
 	if err := s.CompilePathIDs(); err != nil {
 		return err
+	}
+	if s.MethodView != "" && !slices.Contains(MethodViews, s.MethodView) {
+		return fmt.Errorf("method_view %q: must be front (a log in front of the app: nginx, ALB, WAF) or app (the app's own log)", s.MethodView)
 	}
 	if s.StripPathPrefix != "" {
 		if s.Format != FormatWAFv2 {

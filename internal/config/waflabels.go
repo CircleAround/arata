@@ -15,7 +15,7 @@ import (
 //   - 名前は完全な名前 (awswaf: から) を形で受ける (`awswaf:[A-Za-z0-9_:-]{1,200}`)。引用符・逆斜線・空白を入れないので、
 //     クエリの文字列 ('"name":"<ラベル>"') から抜け出せない (FuzzWAFManagedLabel)
 //   - 暗黙の既定を持たない (ADR 0014)。sources と labels は既定が空で、書かなければクエリは今の形のまま。雛形が ATP と ACFP の推奨を書き出す
-//   - sources と labels は集計条件 (クエリの列と日の値の key を決める。overrides で変えられない)。割合の閾値は判定にだけ使う
+//   - sources と labels は集計条件 (クエリの列と日の値の key を決める)。割合の閾値は判定にだけ使う
 type WAFManagedLabels struct {
 	// Sources はラベルを数える wafv2 のソースの id。空なら数えない。
 	Sources []string `yaml:"sources" unset:"数えない" desc:"マネージドのルールグループのラベルの件数を数える wafv2 のソースの id。空なら数えない (クエリは今の形のまま)。チェックではない (日の値 waf_label と coverage の waf_labels。ADR 0106)。集計条件"`

@@ -28,7 +28,8 @@ posture               posture                    permission  ok      -          
 -                     -                          check       warn    CHECK_IDLE     endpoint_error_spike は skip される: checks.endpoint_error_spike.error_statuses is empty (nothing to count; see `arata help ai playbook endpoint_error_spike`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     log_hygiene は skip される: checks.log_hygiene.sources is empty (nothing to read; see `arata help ai playbook log_hygiene`) (profile weekly)
 -                     -                          check       warn    CHECK_IDLE     login_bruteforce は skip される: no http_access source (profile daily)
--                     -                          check       warn    CHECK_IDLE     login_waf_risk は skip される: checks.login_waf_risk.login_paths, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`) (profile daily, fast, hourly)
+-                     -                          check       warn    CHECK_IDLE     login_waf_risk は skip される: checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`) (profile daily, fast, hourly)
+-                     -                          check       warn    CHECK_IDLE     long_activity は skip される: checks.long_activity.sources is empty (nothing to count; see `arata help ai playbook long_activity`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     probe_paths は skip される: no http_access source (profile daily)
 -                     -                          check       warn    CHECK_IDLE     rate_limited_ip は skip される: no http_access source (profile daily)
 -                     -                          check       warn    CHECK_IDLE     signup_burst は skip される: checks.signup_burst.sources and path_sources are empty (nothing to read; see `arata help ai playbook signup_burst`) (profile daily, fast, hourly)
@@ -46,8 +47,9 @@ posture               posture                    permission  ok      -          
 -                     -                          check       warn    CHECK_IDLE     waf_label_spike は skip される: checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     waf_review は skip される: no waf_config source (profile weekly)
 -                     -                          check       warn    CHECK_IDLE     waf_rule_shift は skip される: checks.waf_rule_shift.rules is empty (nothing to judge; see `arata help ai playbook waf_rule_shift`) (profile daily, fast, hourly)
+-                     -                          check       warn    CHECK_IDLE     write_repeat は skip される: checks.write_repeat.sources is empty (nothing to count; see `arata help ai playbook write_repeat`) (profile daily, fast, hourly)
   記録の集め方: arata help ai logs (「チェックと記録の対応」)
 
 必要な IAM action: access-analyzer:ListAnalyzers, access-analyzer:ListFindings, account:ListRegions, cloudtrail:DescribeTrails, cloudtrail:GetTrailStatus, cloudtrail:LookupEvents, elasticloadbalancing:DescribeLoadBalancers, guardduty:GetDetector, guardduty:GetFindings, guardduty:ListDetectors, guardduty:ListFindings, iam:GenerateCredentialReport, iam:GetAccountPasswordPolicy, iam:GetAccountSummary, iam:GetCredentialReport, s3:GetAccountPublicAccessBlock, wafv2:GetWebACLForResource
   (iam:GenerateCredentialReport だけは書き込み系: 認証情報レポートの生成のみ。拒否されても 4 時間以内に生成済みのレポートがあれば使う)
-結果: ng 2 / warn 28
+結果: ng 2 / warn 30

@@ -68,6 +68,10 @@ type Observation struct {
 	// count / first_time / last_time のように毎回変わる値は Data に残し Fingerprint には入れない。
 	Fingerprint string
 	Data        map[string]any // 根拠。個人特定値は入れない
+
+	// grow は、時ごとの数を持つチェックの、未対応の finding の data に無い時だけを今回の観測から足したものを作る (ADR 0159・0161。無ければ足さない)。
+	// 返す bool は、足す物があったか。o は見出し・data を足し終えた後のこの観測。
+	grow func(f store.Finding, o Observation) (Observation, bool)
 }
 
 // Check は 1 チェック。
@@ -124,9 +128,9 @@ func NewRegistryFor(c config.Checks) *Registry {
 		TrapHit{Config: c.TrapHit, WAF: c.SignupWAF}, AccountSuspension{Config: c.AccountSuspension}, AccountSuspensionOpen{Config: c.AccountSuspension}, SourceVolumeDrop{Config: c.SourceVolumeDrop},
 		WAFLabelSpike{Config: c.WAFLabelSpike, Managed: c.WAFManagedLabels, Signup: c.SignupBurst},
 		WAFRuleShift{Config: c.WAFRuleShift}, WAFCollateral{Config: c.WAFCollateral},
-		SignupWAFRisk{Config: c.SignupWAFRisk, WAF: c.SignupWAF, Signup: c.SignupBurst},
+		SignupWAFRisk{Config: c.SignupWAFRisk, WAF: c.SignupWAF, Signup: c.SignupBurst, Inactive: legacyInactive(c)},
 		LoginWAFRisk{Config: c.LoginWAFRisk, WAF: c.SignupWAF, After: c.UserInactiveAccess.AfterReset, Activity: c.ActivitySource, Inactive: c.UserInactiveAccess.Covers},
-		UserWatch{Config: c.UserWatch, Activity: c.ActivitySource, WAF: c.SignupWAF.Enabled}} {
+		UserWatch{Config: c.UserWatch, Activity: c.ActivitySource, WAF: c.SignupWAF.Enabled}, WriteRepeat{Config: c.WriteRepeat}, LongActivity{Config: c.LongActivity}} {
 		r.Register(ch)
 	}
 	return r
@@ -157,6 +161,14 @@ func (r *Registry) SetHourlyWAFSources(ids []string) {
 	}
 	if c, ok := r.byName[wafCollateralName].(WAFCollateral); ok {
 		c.Sources = append([]string(nil), ids...)
+		r.byName[c.Name()] = c
+	}
+}
+
+// SetVolumeSameGroup は source_volume_drop に、量を比べないソース (同じロググループを別のソースが見る。ADR 0154) を渡す。
+func (r *Registry) SetVolumeSameGroup(same map[string]string) {
+	if c, ok := r.byName["source_volume_drop"].(SourceVolumeDrop); ok {
+		c.SameGroup = same
 		r.byName[c.Name()] = c
 	}
 }

@@ -46,6 +46,15 @@ func newHarness(t *testing.T) *harness {
 	return newHarnessWith(t, "", "")
 }
 
+// withEndpoints は、profiles (プロファイルの並びと checks:) に、口の定義 (一番上の endpoints: の中身。ADR 0153) を足す。
+// もう endpoints: があればその中に、無ければ checks: の前に置く。
+func withEndpoints(profiles, defs string) string {
+	if strings.Contains(profiles, "\nendpoints:\n") {
+		return strings.Replace(profiles, "\nendpoints:\n", "\nendpoints:\n"+defs, 1)
+	}
+	return strings.Replace(profiles, "\nchecks:\n", "\nendpoints:\n"+defs+"checks:\n", 1)
+}
+
 // newHarnessWith は trail に加えて sources (YAML の配列要素) と profiles を足した設定で harness を作る。
 func newHarnessWith(t *testing.T, sources, profiles string) *harness {
 	t.Helper()
@@ -60,7 +69,7 @@ sources:
 %sprofiles:
   daily:
     window: 24h
-    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch]
+    checks: [default-daily, root_usage, ecs_exec, unknown_assume_role, oidc_assume_role, signup_burst, endpoint_denied_spike, endpoint_error_spike, dest_fanout, user_inactive_access, user_multi_source, client_mismatch, trap_hit, account_suspension, waf_label_spike, waf_rule_shift, waf_collateral, signup_waf_risk, login_waf_risk, user_watch, write_repeat, long_activity]
   weekly:
     window: 7d
     checks: [default-weekly]
@@ -314,7 +323,7 @@ func TestPartialFailureExit3(t *testing.T) {
 	if sf := r.Report.Coverage.SourcesFailed[0]; sf.Source != "trail" || sf.Code != "ACCESS_DENIED" || sf.CoveredFrom != "" {
 		t.Fatalf("sources_failed: %+v", sf)
 	}
-	if len(r.Report.Coverage.ChecksRun) != 0 || len(r.Report.Coverage.ChecksSkipped) != 40 || r.Report.Coverage.ChecksSkipped[0].Reason != "source trail failed" || r.Report.Coverage.ChecksSkipped[0].Cause != CauseFailed {
+	if len(r.Report.Coverage.ChecksRun) != 0 || len(r.Report.Coverage.ChecksSkipped) != 42 || r.Report.Coverage.ChecksSkipped[0].Reason != "source trail failed" || r.Report.Coverage.ChecksSkipped[0].Cause != CauseFailed {
 		t.Fatalf("coverage: %+v", r.Report.Coverage)
 	}
 	if codes := h.logCodes(t); strings.Join(codes, ",") != "ACCESS_DENIED" {
@@ -556,6 +565,15 @@ const nginxSource = `  - id: web
     format: nginx_access
 `
 
+// loginEndpoint は sign-in の口と、それを引く login_bruteforce (ADR 0153: 口を書かなければ sign-in の失敗を数えない)。
+// checks: を書いていない profiles の最後に足す。
+const loginEndpoint = `endpoints:
+  login: [{ methods: [POST], paths: [/users/sign_in, /login, /signin] }]
+checks:
+  login_bruteforce:
+    endpoints: [login]
+`
+
 const hourlyProfile = `  hourly:
     window: 1h
     checks: [root_usage, ecs_exec, unknown_assume_role, oidc_assume_role]
@@ -566,7 +584,7 @@ func linesRows(day string, total, matched int) cwlogstest.Response {
 }
 
 func TestCloudWatchLogsSource(t *testing.T) {
-	h := newHarnessWith(t, nginxSource, hourlyProfile)
+	h := newHarnessWith(t, nginxSource, hourlyProfile+loginEndpoint)
 	ctx := context.Background()
 	h.logs.On("as lines_total", linesRows("2026-10-21", 1000, 950))
 	h.logs.On("as http_hits", cwlogstest.Response{Rows: []map[string]string{

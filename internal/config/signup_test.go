@@ -12,10 +12,12 @@ import (
 
 const signupPaths = `  signup_burst:
     path_sources: [web]
-    paths: [/users, /api/signup]
-    methods: [POST]
+    endpoints: [signup]
     success_statuses: [201, 302]
 `
+
+// signupEP は signupPaths が引く口の定義 (ADR 0153)。一番上の endpoints: の下に置く。
+const signupEP = "  signup: [{methods: [POST], paths: [/users, /api/signup]}]\n"
 
 func TestSignupBurstDefaults(t *testing.T) {
 	s := DefaultChecks().SignupBurst
@@ -29,7 +31,7 @@ func TestSignupBurstDefaults(t *testing.T) {
 
 func TestSignupBurstPathSources(t *testing.T) {
 	for _, src := range []string{railsRequest, "    format: nginx_access\n", "    format: alb_access\n"} {
-		cfg, err := Load(write(t, logsSource(src)+"checks:\n"+signupPaths))
+		cfg, err := Load(write(t, logsSource(src)+"endpoints:\n"+signupEP+"checks:\n"+signupPaths))
 		if err != nil {
 			t.Fatalf("%s: %v", src, err)
 		}
@@ -50,22 +52,26 @@ func TestSignupBurstInvalid(t *testing.T) {
 		}
 		return strings.Join(out, "\n")
 	}
-	for _, c := range []struct{ name, body, want string }{
-		{"知らないソース", "  signup_burst:\n    path_sources: [nope]\n    paths: [/users]\n    methods: [POST]\n    success_statuses: [201]\n", `source "nope"`},
-		{"cloudwatch-logs でないソース", strings.Replace(signupPaths, "[web]", "[trail]", 1), "cloudwatch-logs"},
-		{"同じソースを 2 回", strings.Replace(signupPaths, "[web]", "[web, web]", 1), "twice"},
-		{"paths が無い", without("paths"), "paths is required"},
-		{"methods が無い", without("methods"), "methods is required"},
-		{"success_statuses が無い", without("success_statuses"), "success_statuses is required"},
-		{"/ で始まらないパス", strings.Replace(signupPaths, "/users,", "users,", 1), "must start with /"},
-		{"空のメソッド", strings.Replace(signupPaths, "[POST]", `[""]`, 1), "methods"},
-		{"範囲の外のステータス", strings.Replace(signupPaths, "[201, 302]", "[99]", 1), "100-599"},
-		{"window が 1 時間を超える", signupPaths + "    window: 2h\n", "window"},
-		{"window が分の単位でない", signupPaths + "    window: 90s\n", "window"},
-		{"min_count が 1", signupPaths + "    min_count: 1\n", "min_count"},
-		{"shared_min_count が min_count より小さい", signupPaths + "    min_count: 5\n    shared_min_count: 4\n", "shared_min_count"},
+	for _, c := range []struct{ name, ep, body, want string }{
+		{"知らないソース", signupEP, "  signup_burst:\n    path_sources: [nope]\n    endpoints: [signup]\n    success_statuses: [201]\n", `source "nope"`},
+		{"cloudwatch-logs でないソース", signupEP, strings.Replace(signupPaths, "[web]", "[trail]", 1), "cloudwatch-logs"},
+		{"同じソースを 2 回", signupEP, strings.Replace(signupPaths, "[web]", "[web, web]", 1), "twice"},
+		{"paths が無い", "", without("endpoints"), "paths is required"},
+		{"methods が無い", "  signup: [{paths: [/users, /api/signup]}]\n", signupPaths, "methods is required"},
+		{"success_statuses が無い", signupEP, without("success_statuses"), "success_statuses is required"},
+		{"/ で始まらないパス", strings.Replace(signupEP, "/users,", "users,", 1), signupPaths, "must start with /"},
+		{"空のメソッド", strings.Replace(signupEP, "[POST]", `[""]`, 1), signupPaths, "methods"},
+		{"範囲の外のステータス", signupEP, strings.Replace(signupPaths, "[201, 302]", "[99]", 1), "100-599"},
+		{"window が 1 時間を超える", signupEP, signupPaths + "    window: 2h\n", "window"},
+		{"window が分の単位でない", signupEP, signupPaths + "    window: 90s\n", "window"},
+		{"min_count が 1", signupEP, signupPaths + "    min_count: 1\n", "min_count"},
+		{"shared_min_count が min_count より小さい", signupEP, signupPaths + "    min_count: 5\n    shared_min_count: 4\n", "shared_min_count"},
 	} {
-		_, err := Load(write(t, logsSource(railsRequest)+"checks:\n"+c.body))
+		ep := ""
+		if c.ep != "" {
+			ep = "endpoints:\n" + c.ep
+		}
+		_, err := Load(write(t, logsSource(railsRequest)+ep+"checks:\n"+c.body))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want containing %q", c.name, err, c.want)
 		}
@@ -80,7 +86,7 @@ func TestSignupBurstNeedsFields(t *testing.T) {
 		{"regex で method が無い", "    format: regex\n    regex: '^(?P<ip>\\S+) (?P<path>\\S+) (?P<status>\\d+)$'\n", "method"},
 		{"http_user だけのソース", railsRequest + userBlock("app_line", actorRegex) + "    yields: http_user\n", "http_access"},
 	} {
-		_, err := Load(write(t, logsSource(c.src)+"checks:\n"+signupPaths))
+		_, err := Load(write(t, logsSource(c.src)+"endpoints:\n"+signupEP+"checks:\n"+signupPaths))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want containing %q", c.name, err, c.want)
 		}
@@ -90,30 +96,8 @@ func TestSignupBurstNeedsFields(t *testing.T) {
 		"    format: json\n    fields: { ip: remote_ip, path: path, method: method, status: status }\n",
 		"    format: regex\n    regex: '^(?P<ip>\\S+) (?P<method>[A-Z]+) (?P<path>\\S+) (?P<status>\\d+)$'\n",
 	} {
-		if _, err := Load(write(t, logsSource(src)+"checks:\n"+signupPaths)); err != nil {
+		if _, err := Load(write(t, logsSource(src)+"endpoints:\n"+signupEP+"checks:\n"+signupPaths)); err != nil {
 			t.Errorf("%s: %v", src, err)
-		}
-	}
-}
-
-// 集計の条件 (path_sources・paths・methods・success_statuses・window) は overrides で変えられない。判定の閾値は変えられる。
-func TestSignupBurstOverrides(t *testing.T) {
-	for _, key := range []string{"path_sources: [web]", "paths: [/x]", "methods: [PUT]", "success_statuses: [200]", "window: 5m"} {
-		var o Checks
-		if err := yaml.Unmarshal([]byte("signup_burst:\n  "+key+"\n"), &o); err != nil {
-			t.Fatal(err)
-		}
-		if err := validateOverrides(o); err == nil {
-			t.Errorf("%s: overrides で変えられてしまう", key)
-		}
-	}
-	for _, key := range []string{"min_count: 5", "shared_min_count: 30"} {
-		var o Checks
-		if err := yaml.Unmarshal([]byte("signup_burst:\n  "+key+"\n"), &o); err != nil {
-			t.Fatal(err)
-		}
-		if err := validateOverrides(o); err != nil {
-			t.Errorf("%s: %v", key, err)
 		}
 	}
 }

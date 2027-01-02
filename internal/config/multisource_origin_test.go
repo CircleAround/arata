@@ -41,12 +41,4 @@ func TestUserMultiSourceOrigin(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	// 判定だけの設定なので overrides で書ける。収集は、どれかのプロファイルが使えば窓を残す
-	cfg, err = load("  narrowed:\n    window: 24h\n    checks: [user_multi_source]\n    overrides:\n      user_multi_source: {high_countries: 3, high_orgs: 8}\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Checks.UserMultiSource.OriginEnabled() || !cfg.ChecksFor("narrowed").UserMultiSource.OriginEnabled() || !cfg.MultiWindowsWanted() {
-		t.Fatal("overrides")
-	}
 }

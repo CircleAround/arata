@@ -112,11 +112,11 @@ func TestRunMultiSourceNLaterChange(t *testing.T) {
         regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?$'
       signup:
 `, 1)
-	h := newHarnessWith(t, src, multiProfiles+`  user_inactive_access:
+	h := newHarnessWith(t, src, withEndpoints(multiProfiles, "  email_change: [{ methods: [PATCH], paths: [/account/email] }]\n")+`  user_inactive_access:
     sources: [web]
     states: [withdrawn]
     after_reset:
-      email_change: [{ method: PATCH, path: /account/email }]
+      email_change: [email_change]
 `)
 	h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "1", "rl_user_lines", "1", "rl_kind_user", "1000")))
 	rows := multiHits("90", 2, "", "10.1.0.1", "10.2.0.1", "10.3.0.1", "10.4.0.1", "10.5.0.1")
@@ -160,11 +160,11 @@ func TestRunMultiSourceNNextDayChange(t *testing.T) {
         regex: ' -- : \[[A-Za-z0-9_@-]{1,255}\] auth result=(?P<auth_result>success|failure) kind=(?P<auth_kind>[a-z_]{1,32}) id=(?P<auth_id>[A-Za-z0-9_-]{1,64})(?: via=(?P<auth_via>[a-z_]{1,32}))?$'
       signup:
 `, 1)
-	h := newHarnessWith(t, src, multiProfiles+`  user_inactive_access:
+	h := newHarnessWith(t, src, withEndpoints(multiProfiles, "  email_change: [{ methods: [PATCH], paths: [/account/email] }]\n")+`  user_inactive_access:
     sources: [web]
     states: [withdrawn]
     after_reset:
-      email_change: [{ method: PATCH, path: /account/email }]
+      email_change: [email_change]
 `)
 	h.logs.On("as lines_total", userRows(userRow("1000", "rl_kind_2", "1", "user_kind", "user", "rl_users", "1", "rl_user_lines", "1", "rl_kind_user", "1000")))
 	at := func(day, hh, mm int) time.Time { return time.Date(2026, 10, day, hh, mm, 0, 0, time.UTC) }

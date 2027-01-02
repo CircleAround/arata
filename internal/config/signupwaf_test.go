@@ -24,7 +24,8 @@ func TestSignupWAF(t *testing.T) {
 		t.Fatalf("signup_waf_risk の既定 (7 節): %+v", r)
 	}
 	waf := logsSource("    format: wafv2\n")
-	body := waf + "checks:\n  signup_waf:\n    sources: [web]\n    creation_paths: [/users, /api/signup]\n" +
+	const signup = "  signup: [{ methods: [POST], paths: [/users] }]\n"
+	body := eps("  signup: [{ methods: [POST], paths: [/users, /api/signup] }]\n") + waf + "checks:\n  signup_waf:\n    sources: [web]\n    endpoints: [signup]\n" +
 		"  signup_waf_risk:\n    labels: [" + acfpRisk + "]\n  trap_hit:\n    waf_paths: [/fake-admin]\n"
 	cfg, err := Load(write(t, body))
 	if err != nil {
@@ -35,27 +36,31 @@ func TestSignupWAF(t *testing.T) {
 		strings.Join(c.SignupWAFRisk.Labels, ",") != acfpRisk || !c.SignupWAFRisk.Enabled() || strings.Join(c.TrapHit.WAFPaths, ",") != "/fake-admin" {
 		t.Fatalf("%+v %+v %+v", c.SignupWAF, c.SignupWAFRisk, c.TrapHit)
 	}
-	for _, x := range []struct{ name, src, checks, want string }{
-		{"wafv2 でないソース", logsSource("    format: nginx_access\n"), "  signup_waf:\n    sources: [web]\n    creation_paths: [/users]\n", "wafv2"},
-		{"無いソース", waf, "  signup_waf:\n    sources: [nope]\n    creation_paths: [/users]\n", "not defined"},
-		{"重なったソース", waf, "  signup_waf:\n    sources: [web, web]\n    creation_paths: [/users]\n", "twice"},
-		{"作成のパスが無い", waf, "  signup_waf:\n    sources: [web]\n", "creation_paths"},
-		{"/ で始まらない", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [users]\n", "creation_paths"},
-		{"正規表現の文字", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [\"/users(.*)\"]\n", "creation_paths"},
-		{"引用符", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [\"/a'b\"]\n", "creation_paths"},
-		{"罠の入口の形", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [/users]\n  trap_hit:\n    waf_paths: [\"/a b\"]\n", "waf_paths"},
-		{"読まない罠の入口", waf, "  trap_hit:\n    waf_paths: [/fake-admin]\n", "signup_waf.sources"},
-		{"危険のラベルの形", waf, "  signup_waf:\n    sources: [web]\n    creation_paths: [/users]\n  signup_waf_risk:\n    labels: [risk_score:high]\n", "awswaf:"},
-		{"読まない危険のラベル", waf, "  signup_waf_risk:\n    labels: [" + acfpRisk + "]\n", "signup_waf.sources"},
-		{"突き合わせの幅", waf, "  signup_waf_risk:\n    join_window: 30s\n", "join_window"},
-		{"突き合わせの幅が広い", waf, "  signup_waf_risk:\n    join_window: 20m\n", "join_window"},
-		{"後の動きの日数", waf, "  signup_waf_risk:\n    follow_days: 30\n", "follow_days"},
-		{"後の動きの日数が負", waf, "  signup_waf_risk:\n    follow_days: -1\n", "follow_days"},
-		{"JA4 の割合", waf, "  signup_burst:\n    ja4_common_share: 1.5\n", "ja4_common_share"},
-		{"JA4 の送り元", waf, "  signup_burst:\n    ja4_min_ips: 1\n", "ja4_min_ips"},
-		{"JA4 の日数", waf, "  signup_burst:\n    ja4_min_baseline_days: 20\n", "ja4_min_baseline_days"},
+	// as は、口 signup のパスを書き換えた定義
+	as := func(paths string) string { return "  signup: [{ methods: [POST], paths: [" + paths + "] }]\n" }
+	const use = "  signup_waf:\n    sources: [web]\n    endpoints: [signup]\n"
+	for _, x := range []struct{ name, src, defs, checks, want string }{
+		{"wafv2 でないソース", logsSource("    format: nginx_access\n"), signup, use, "wafv2"},
+		{"無いソース", waf, signup, "  signup_waf:\n    sources: [nope]\n    endpoints: [signup]\n", "not defined"},
+		{"重なったソース", waf, signup, "  signup_waf:\n    sources: [web, web]\n    endpoints: [signup]\n", "twice"},
+		{"作成のパスが無い", waf, "", "  signup_waf:\n    sources: [web]\n", "endpoints is empty"},
+		{"/ で始まらない", waf, as("users"), use, "must start with /"},
+		{"正規表現の文字", waf, as("\"/users(.*)\""), use, "signup_waf: endpoints"},
+		{"引用符", waf, as("\"/a'b\""), use, "signup_waf: endpoints"},
+		{"WAF で POST に見えない口", waf, "  signup: [{ methods: [PUT], paths: [/users] }]\n", use, "counts POST in the WAF log"},
+		{"罠の入口の形", waf, signup, use + "  trap_hit:\n    waf_paths: [\"/a b\"]\n", "waf_paths"},
+		{"読まない罠の入口", waf, "", "  trap_hit:\n    waf_paths: [/fake-admin]\n", "signup_waf.sources"},
+		{"危険のラベルの形", waf, signup, use + "  signup_waf_risk:\n    labels: [risk_score:high]\n", "awswaf:"},
+		{"読まない危険のラベル", waf, "", "  signup_waf_risk:\n    labels: [" + acfpRisk + "]\n", "signup_waf.sources"},
+		{"突き合わせの幅", waf, "", "  signup_waf_risk:\n    join_window: 30s\n", "join_window"},
+		{"突き合わせの幅が広い", waf, "", "  signup_waf_risk:\n    join_window: 20m\n", "join_window"},
+		{"後の動きの日数", waf, "", "  signup_waf_risk:\n    follow_days: 30\n", "follow_days"},
+		{"後の動きの日数が負", waf, "", "  signup_waf_risk:\n    follow_days: -1\n", "follow_days"},
+		{"JA4 の割合", waf, "", "  signup_burst:\n    ja4_common_share: 1.5\n", "ja4_common_share"},
+		{"JA4 の送り元", waf, "", "  signup_burst:\n    ja4_min_ips: 1\n", "ja4_min_ips"},
+		{"JA4 の日数", waf, "", "  signup_burst:\n    ja4_min_baseline_days: 20\n", "ja4_min_baseline_days"},
 	} {
-		_, err := Load(write(t, x.src+"checks:\n"+x.checks))
+		_, err := Load(write(t, eps(x.defs)+x.src+"checks:\n"+x.checks))
 		if err == nil || !strings.Contains(err.Error(), x.want) {
 			t.Errorf("%s: got %v, want error containing %q", x.name, err, x.want)
 		}
