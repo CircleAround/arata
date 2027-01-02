@@ -21,6 +21,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/config"
 	"github.com/CircleAround/arata/internal/record"
+	"github.com/CircleAround/arata/internal/store"
 )
 
 // API は SDK クライアントのうち使う部分。テストではフェイク (cwlogstest) を注入する。
@@ -88,6 +89,11 @@ type Collector struct {
 	PartRetentionDays int
 	// LastSeen は利用者の最後の活動の日 (user_last_seen。ADR 0098 の 4 節) の置き場所 (engine がストアを渡す)。nil なら書き添えず、D は「分からない」。
 	LastSeen LastSeenStore
+	// Sources はいつもの送り元の表 (user_sources。ADR 0163 の 2 節) の置き場所 (engine がストアを渡す)。nil なら、ログイン中の要求を表に当てない。
+	// SourceOrgs は会社と国の表 (ip_orgs。読めなければ nil で、その回は当てない)。SourceOptions は保持の期間と利用者ごとの行の上限。
+	Sources       UserSourceStore
+	SourceOrgs    sourceOrgs
+	SourceOptions store.UserSourceOptions
 	// LastSeenRetentionDays は user_last_seen を残す日数 (retention.user_last_seen。0 なら消さない)。
 	LastSeenRetentionDays int
 	// IPUsers は IP ごとの利用者の数 (ip_user_days。ADR 0099 の 7 節) の置き場所 (engine がストアを渡す)。nil なら書かない。

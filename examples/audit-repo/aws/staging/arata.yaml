@@ -169,6 +169,7 @@ sources:
 #   write_repeat             hourly  event  http_user_activity  ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
 #   long_activity            hourly  event  http_user_activity  1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
 #   source_hour_gap          hourly  event                  cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
+#   login_followup           hourly  event  http_user_activity  怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
 profiles:
   hourly:                                        # 発生そのものが異常な事象の早期検知。Logs Insights を日の頭から読み直すチェックは入れない (費用。signup_burst・user_inactive_access・user_multi_source・client_mismatch・trap_hit・account_suspension・endpoint_denied_spike・endpoint_error_spike・dest_fanout は時の単位で続きから読む)
@@ -198,6 +199,7 @@ profiles:
       - write_repeat             # ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
       - long_activity            # 1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
       - source_hour_gap          # cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
+      - login_followup           # 怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
   fast:                                          # 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
     window: 1h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
@@ -225,6 +227,7 @@ profiles:
       - write_repeat             # ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
       - long_activity            # 1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
       - source_hour_gap          # cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
+      - login_followup           # 怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
   daily:                                         # 前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる
     window: 24h
     # max_catchup: 7d                            # cron が遅れた時に前回の窓の終わりから追いつく上限
@@ -251,6 +254,7 @@ profiles:
       - write_repeat             # ログインした利用者が、同じ書き込みの口 (POST・PUT・PATCH・DELETE と形を整えたパス) を 1 時間に大量にくり返した。口を先に書かなくてよく、口ごとの平常帯と比べる (medium、多ければ high、対象が散っていれば low)。同じ口を多くの利用者がそれぞれくり返せば high。user_inactive_access などの sources (user_state を読むもの) が要る。クエリを足さない (ADR 0151)
       - long_activity            # 1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)
       - source_hour_gap          # cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
+      - login_followup           # 怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
       - new_principal            # allowlist にもベースラインにも無い主体 (medium)
       - iam_changes              # IAM の変更。deploy タグの主体なら info。アクセスキーの作成と、外の主体を信頼する信頼ポリシーは deploy タグでも下げない。誰でも (*) を信頼する形は high (medium / high)
       - access_denied            # 拒否された API 呼び出しの急増。種類が多ければ権限の列挙の兆候 (medium / high)
@@ -626,6 +630,20 @@ checks:
     subjects: [user]                             # 数える単位。user は利用者、ip は送り元 (利用者の番号の無い、通った書き込みだけを IP で数える。IPv6 は /64)。線は同じ。利用者を読まないソース (request.user_id の無い request_lines) は [ip] だけ。集計条件なので 周期ごとには変えられない
     endpoints: []                                # 数えない口の行 (例 [{ use: payment_notify, exclude: true }])。書けるのは exclude だけ。送り元の単位 (subjects の ip。番号の無い書き込み) にだけ効く (利用者の単位は口を分けずに数える。外すのは exempt_users)。外のサービスからの通知の受け口など、同じ送り元から続くのが正常な口を外す。集計条件なので 周期ごとには変えられない
     exempt_users: []                             # 数えない利用者 (連携のアカウントなど。例 [{ user: 'user:42', reason: '在庫の連携', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで、日の値に入れない。集計条件
+  login_followup:
+    sources: []                                  # ログインの成功と、その後の操作を読むソースの id。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources) で、request.user_id の user_state と request.auth の auth_kind・auth_id を取り出すもの。空なら数えない。集計条件
+    marks: []                                    # ログインに付ける印。書いた物だけを見る。強: foreign (ふだんの国の外)。中: new_source (初めての回線の会社)・dormant (長く動きの無かった利用者)・after_failures (直前の失敗の続き)・leaked (漏れたパスワードの印)・shared_login (同じ IP から 10 分に 3 人以上のログイン)。弱: new_device (いつもの会社だが初めての端末の形)・hosting (クラウド・匿名の出口)。new_device は signup_waf の文を変え、ログインの POST を全部残す (行が増える。今ある行を先に残す並べ替えも足す)
+    countries: []                                # ふだんの国 (2 文字の大文字。例 [JP])。ログインの送り元の国がこれ以外で、その利用者のいつもの送り元でなければ foreign。国は ip_orgs の表で引く
+    follow_window: 60m                           # ログインの後の操作を見る窓 (分の単位で 1m〜24h)
+    known_after: 24h                             # 送り元 (回線の会社と端末の形) を、最初に見てから「いつもの」と数えるまでの時間 (時の単位で、follow_window 以上)。乗っ取ったセッションがそのまま使われても、すぐには「いつもの」にしない
+    min_history_days: 7                          # いつもの送り元の表の始まりからこの日数の間は、new_source・new_device を「分からない」とし、印に数えない (残りの日数を coverage.notes に出す)
+    dormant_days: 30                             # 前の活動の日からこの日数以上あいた利用者のログインに dormant を付ける。retention.user_last_seen より長くできない
+    min_failures: 0                              # ログインの前の failure_window の中の、同じ利用者のログインの失敗がこの数以上なら after_failures
+    failure_window: ""                           # after_failures が失敗を数える、ログインの前の時間 (分の単位で 1m〜24h)
+    heavy: []                                    # 重い操作 (user_inactive_access.after_reset に書いた種類。例 [email_change, password_change, link_change, payout_change])。ログインの後の窓に 1 件でもあれば数える。集計条件
+    light: []                                    # 軽い操作の行 (例 [{ use: order_cancel, min_count: 20, known_source: skip }])。口は endpoints: の名前で、write_repeat が集める口 (メソッドと形を整えたパス) に当てる。1 つの要求は上から最初に当たった 1 行だけ。集計条件
+    max_logins_per_day: 5000                     # 1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件
+    max_sources_per_user: 32                     # いつもの送り元の表に、利用者ごとに残す行 (会社と端末の形) の数の上限。超えたら最後に見たのが古い行から消す。消した利用者の、表に無い送り元は「初めて」と言わず「分からない」にする
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:
@@ -697,3 +715,4 @@ retention:
   suspension_open: 400d                          # 凍結の状態 (request.suspension の行から作る。対象の ID・種類・時刻だけ)。最後の動きがこれより古い行は消し、解除されないまま消した数を日の値に残す
   ip_user_days: 15d                              # IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠。IP と数だけ)。これより前の日の行は消す。15d より短くできない
   user_ip_days: 15d                              # 利用者の ID と IP の組 (user_multi_source・user_inactive_access・signup_burst・trap_hit・signup_waf_risk・login_waf_risk・user_watch の waf_actions の材料)。これより前の日の行は run のたびに消す。プロファイルの window・max_catchup に最大の ingest_delay を足して日に切り上げ、前の日の 1 日を足した日数 (signup_waf_risk は follow_days − 1 日も足す)より短くできない
+  user_sources: 90d                              # いつもの送り元の表 (login_followup。利用者・回線の会社・端末の形の要約と、最初と最後に見た時刻。IP は持たない)。最後に見てからこれより古い行は消す。min_history_days と known_after の 2 倍より短くできない

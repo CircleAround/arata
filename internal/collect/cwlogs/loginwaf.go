@@ -71,7 +71,9 @@ func entryBody(e config.Endpoint, capture string) string {
 }
 
 // loginWAFQueryParts は login_waf_risk の列。動かない設定では空 (クエリは 1 文字も変わらない)。
-func loginWAFQueryParts(l config.LoginWAFRisk) loginWAFParts {
+//
+// all は、ログインの POST を印のラベルの有無によらず残すか (login_followup の new_device。ADR 0163 の 2 節)。false なら文は 1 文字も変わらない。
+func loginWAFQueryParts(l config.LoginWAFRisk, all bool) loginWAFParts {
 	var out loginWAFParts
 	if !l.Enabled() {
 		return out
@@ -81,7 +83,11 @@ func loginWAFQueryParts(l config.LoginWAFRisk) loginWAFParts {
 		`| parse sw_mp /(?i)^(?<sw_login>POST `+uncaptureGroups(wafPathAlternation(l.LoginPaths))+")"+suffix)
 	labels := append([]string(nil), l.Labels...)
 	sort.Strings(labels)
-	out.filter = append(out.filter, `(ispresent(sw_login) and @message like /"name":"(?:`+strings.Join(labels, "|")+`)"/)`)
+	if all {
+		out.filter = append(out.filter, "ispresent(sw_login)")
+	} else {
+		out.filter = append(out.filter, `(ispresent(sw_login) and @message like /"name":"(?:`+strings.Join(labels, "|")+`)"/)`)
+	}
 	out.fields = append(out.fields, "ispresent(sw_login) as "+loginPostColumn)
 	out.group = append(out.group, loginPostColumn)
 	var users []string

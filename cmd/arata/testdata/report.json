@@ -245,6 +245,11 @@
         "cause": "idle"
       },
       {
+        "check": "login_followup",
+        "reason": "checks.login_followup.sources is empty (see `arata help ai playbook login_followup`)",
+        "cause": "idle"
+      },
+      {
         "check": "login_waf_risk",
         "reason": "checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`)",
         "cause": "idle"

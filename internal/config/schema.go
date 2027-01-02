@@ -87,7 +87,9 @@ var schemaValues = func() map[string]any {
 		"DefaultWriteRepeatMinSubjects": DefaultWriteRepeatMinSubjects, "MaxWriteRepeatBaselineDays": MaxWriteRepeatBaselineDays, "MaxWriteRepeatOverrides": MaxWriteRepeatOverrides,
 		"MaxWriteRepeatExempt": MaxWriteRepeatExempt, "DefaultLongActivityActiveWrites": DefaultLongActivityActiveWrites,
 		"DefaultHourGapMinBaselineDays": DefaultHourGapMinBaselineDays, "MinHourGapBaselineDays": MinHourGapBaselineDays, "DefaultHourGapMinLines": DefaultHourGapMinLines, "DefaultHourGapHighAfter": DefaultHourGapHighAfter,
-		"DefaultLongActivityMinHours": DefaultLongActivityMinHours, "MaxLongActivityMinHours": MaxLongActivityMinHours, "WriteSubjects": WriteSubjects, "DefaultWriteSubjects": DefaultWriteSubjects, "WriteRepeatMethods": WriteRepeatMethods,
+		"DefaultLongActivityMinHours": DefaultLongActivityMinHours, "MaxLongActivityMinHours": MaxLongActivityMinHours, "LoginFollowupMarks": LoginFollowupMarks, "LoginFollowupKnownSource": LoginFollowupKnownSource, "AfterResetKinds": AfterResetKinds,
+		"MaxLoginFollowupHistoryDays": MaxLoginFollowupHistoryDays, "DefaultLoginFollowupSourcesPerUser": DefaultLoginFollowupSourcesPerUser,
+		"MaxLoginFollowupSourcesPerUser": MaxLoginFollowupSourcesPerUser, "WriteSubjects": WriteSubjects, "DefaultWriteSubjects": DefaultWriteSubjects, "WriteRepeatMethods": WriteRepeatMethods,
 	}
 	for name, re := range map[string]*regexp.Regexp{
 		"accountID": accountID, "bucketName": bucketName, "computeAPI": computeAPI, "apiNamePrefix": apiNamePrefix, "deniedGroupName": deniedGroupName,

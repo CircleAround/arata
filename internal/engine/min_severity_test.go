@@ -72,6 +72,11 @@ func TestMinSeverityDefersBelowToDaily(t *testing.T) {
 	if rep.MinSeverity != "high" || rep.Summary.Deferred != 1 {
 		t.Fatalf("min_severity と deferred: %q %d", rep.MinSeverity, rep.Summary.Deferred)
 	}
+	// 捨てた観測の検査・重大度・Key は報告に出る (ADR 0163 の 5 節)
+	if d := rep.DeferredItems; len(d) != 1 || d[0].Check != "ecs_exec" || d[0].Severity != "medium" || d[0].Key == "" || d[0].Key == rep.Findings.New[0].Key {
+		t.Fatalf("deferred_items: %+v", d)
+	}
+	deferredKey := rep.DeferredItems[0].Key
 	// 下限より下の観測は記録しない (first_seen も reported_at も付かない)
 	if fs := findingsOf(t, e, "ecs_exec"); len(fs) != 1 || fs[0].Severity != "high" || fs[0].ReportedAt.IsZero() {
 		t.Fatalf("記録されたのは high の 1 件だけ: %+v", fs)
@@ -89,7 +94,14 @@ func TestMinSeverityDefersBelowToDaily(t *testing.T) {
 	if got := severities(rep.AlreadyReported); got != "ecs_exec:high" {
 		t.Fatalf("hourly が報告した high は本日報告済み: %s", got)
 	}
-	if rep.MinSeverity != "" || rep.Summary.Deferred != 0 {
+	found := false
+	for _, f := range rep.Findings.New {
+		found = found || f.Check == "ecs_exec" && f.Key == deferredKey
+	}
+	if !found {
+		t.Fatalf("daily の新規と同じ Key で出す (突き合わせられる): %s", deferredKey)
+	}
+	if rep.MinSeverity != "" || rep.Summary.Deferred != 0 || rep.DeferredItems != nil {
 		t.Fatalf("下限の無いプロファイルには出さない: %q %d", rep.MinSeverity, rep.Summary.Deferred)
 	}
 }

@@ -62,6 +62,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (long_activity) | `FuzzLongActivityEvaluate` | 稼働した時の値と、読んだ時の印の key と値 (ストアの値。ADR 0152) | 重大度は high だけ。Key は `<ソース>\|<種類>:<ID>\|<日T時>`。長さは `min_hours` 以上。時ごとの書き込みの数は線以上の有限の数。data は JSON にできる |
 | `internal/checks` (source_hour_gap) | `FuzzSourceHourGapEvaluate` | 部品ごとの数と、切れた印の key と値 (ストアの値。ADR 0162) | Key は `<ソース>\|<15 分の刻みの時刻>`。重大度は medium か high。欠けた合計は 60 分以上。部品の数は上限までの有限の数で、割合は `drop_ratio` 以下。data は JSON にできる |
 | `internal/checks` (user_id_enumeration) | `FuzzUserIDHours` | 部品の値・読んだ印・落とした数の key と値 (ストアの値。ADR 0164) | Key は `hourly\|<ソース>\|<種類>:<ID>\|<日>\|<型>`。下限は上限以下で、上限は線以上。high は下限・拒否・成功の条件を必ず満たす。data は JSON に書ける |
+| `internal/checks` (login_followup) | `FuzzLoginFollowup` | ログイン・操作・失敗・前の活動の日・読んだ部品・端末の形の key と値 (ストアの値。ADR 0163) | 重大度は medium か high だけ。Key は `<種類>:<ID>\|<日>`。印は設定に書いた語だけ。表の行は形の正しい利用者・会社・端末の形で、このソースの行だけ |
 | `internal/checks` (signup_burst) | `FuzzSignupBurstJA4` | JA4 の日の値の key と値 (ログ由来) | JA4 の finding の Key は `ja4=<JA4 の形>\|<日>` で日は窓の日、medium。data の送り元はどれも IP の形で 2 つ以上、窓の最大は ja4_min_count 以上、平常の割合は ja4_common_share 未満 |
 | `internal/checks` (signup_burst) | `FuzzSignupBurstPrefix` | 束と方法の日の値の key と値 (ログ由来。ADR 0106 の 4 節) | Key は `prefix\|<正規の束>\|<日>` か `via=<方法>\|<日>` で日は窓の日。束の finding は窓の送り元が 2 つ以上で窓の最大が下限以上、data の送り元はどれも束の中。方法の finding の時は 00〜23 の 2 桁だけ |
 | `internal/checks` (account_suspension) | `FuzzAccountSuspension` | 凍結の日の値の key と値 (時・操作者。ログ由来。ADR 0106 の 2 節) | Key は `spike\|<admin・api_key・system>\|<日>` か `api_key\|<ID の形>\|<日>` で日は窓の日。急増は medium、API の鍵は high。data の時は 00〜23 の 2 桁だけ。証拠の段 `count` は 1 以上 |
@@ -115,6 +116,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzWriteRepeatRows` | クエリ A の行 (write_repeat の材料。ADR 0151) | 足し戻しは件数の和を変えず、口の列を残さない。日の値は形に合う key だけで、値は 0 以上の有限の数。異なる実パスの数・4xx・5xx は件数を超えない。IP を残さない |
 | | `FuzzLongActivityRows` | クエリ A の行 (long_activity の材料。ADR 0152) | 日の値は形に合う key だけ (`<種類>:<ID>\|<時>` か `<時>`)。値は有限の数で、線に届かない時を残さない。IP を残さない |
 | | `FuzzActivityPartCounts` | クエリ A の部品の行 (source_hour_gap の材料。ADR 0162) | 日の値の key は `<HH:MM>\|<60 か 15>` だけ。値は上限までの有限の数。切れた部品は数を出さず印だけ。利用者の番号の無い行・時の軸の読めない行を数えない |
+| | `FuzzFollowupRows` | クエリ A の行と signup_waf の行 (login_followup の材料。ADR 0163) | 日の値は形に合う key だけ (利用者・10 桁の秒・設定に書いた操作の名前)。利用者と IP の両方を持つ key は期限のある表の名前だけ。表に当てる行は利用者と会社の鍵だけで IP を持たない。端末の形は 16 桁の要約だけ (JA4 を残さない) |
 | | `FuzzUserWatchWAFRows` | signup_waf の行 (user_watch.waf_actions の材料。ADR 0146) | key は `<正規の形の送り元>\|<分の頭の UNIX 秒>\|<設定の種類>` か `<時>` だけ。ALLOW でない行は数えない。値は有限の 0 以上で、行の数を超えない |
 | | `FuzzSignupPrefixWindows` | 登録の行 (B と A。時刻・送り元・数・方法。ADR 0106 の 4 節) | 束の key は IPv4 の /24 か IPv6 の /48 の正規の形で、その日の送り元はどれも束の中にあり 2 つ以上。窓の最大は 1 以上で窓の始まりはその日、窓の送り元は 1 以上。方法の key は方法の形だけ |
 | | `FuzzSuspensionRow` | 解釈率のクエリの結果の凍結の列 (行の数・時刻・ID の列の有無。ADR 0106 の 2 節) | 時ごと・操作者ごとの key は区切りを余計に含まず、時は 00〜23、操作者は種類 (知っている値か other) と ID の形。時ごとの数の和は凍結の数を、操作者の数は lock の数を超えない。表の材料の ID は ID の形、種類は知っている値か other で、最初の lock は最後の lock より後にならない |
