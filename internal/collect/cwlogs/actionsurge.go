@@ -128,11 +128,14 @@ func surgeRow(raw map[string]string, n, passed, unknown float64, start time.Time
 func surgeCellKey(name, sig string, p paymentPart, c SurgeCell) string {
 	base := p.start.UnixMilli()
 	text := func(s SurgeSpan) string { return fmt.Sprintf("%d-%d", s.From-base, s.To-base) }
-	f := []string{name, sig, c.User, p.key(), "", "", text(c.Possible)}
-	for i, s := range c.Sure {
-		f[4+i] = text(s)
+	var first, second string
+	if len(c.Sure) > 0 {
+		first = text(c.Sure[0])
 	}
-	return strings.Join(f, "|")
+	if len(c.Sure) > 1 {
+		second = text(c.Sure[1])
+	}
+	return strings.Join([]string{name, sig, c.User, p.key(), first, second, text(c.Possible)}, "|")
 }
 
 // ParseSurgeCell は、日 day の MetricActionSurgeOp の key と値を読む。part は部品の key (<始まり>|<長さ>)。形の違う物・部品の外の幅は ok = false (ストアの値は信用しない)。
