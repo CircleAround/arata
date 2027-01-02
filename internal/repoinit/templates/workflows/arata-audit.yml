@@ -196,6 +196,21 @@ jobs:
           echo "arata exit=$status"
           exit "$status"
 
+      # ストアの大きさの内訳。週に 1 度だけ出す (ストアをもう 1 回取り出すため)。S3 のストアは、大きくなりすぎると開けなくなる (STORE_LARGE)。
+      # 表と値の名前・行の数・大きさ・日付だけを出す。行の中身 (利用者の ID・IP・パス・ソースの名前) は arata が出さない。
+      # 監査の結果には関わらないので、失敗してもジョブは落とさない。
+      - id: store-stats
+        name: ストアの大きさ (週次だけ)
+        if: env.PROFILE == 'weekly' && !inputs.dry_run
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          log="$RUNNER_TEMP/arata-store-stats.log"
+          status=0
+          arata store stats -c "$ARATA_CONFIG_DIR/arata.yaml" --format json 2>"$log" || status=$?
+          jq -Rc 'fromjson? | objects | select(.level != "INFO") | {level, code, source}' "$log" || true
+          exit "$status"
+
       # 利用者のログ (request_lines の users・auth・signups・traps・suspensions と、再設定の流れ reset_flow・再設定の後の書き込み after_reset)
       # の集計の数。利用者ごとのチェック (arata の ADR 0071) の前に、集計が貯まっているかを、ストアを読まずに確かめるため。
       # 利用者のソースが無ければ [] だけが出る。
