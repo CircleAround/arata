@@ -177,3 +177,5 @@
 | [0159](0159-collateral-grown-hours.md) | 未対応の `waf_collateral` に同じ日の別の時が増えたら、その時の数を data の `by_hour` に足す。前から在る時の数・分類・重大度は変えず、知らせは増やさない。0103 の still_open の data の決まりに例外を足す | 採用 |
 | [0160](0160-relogin-first-passed.md) | `relogin` の「入り直しの後」を、行の最初の要求でなく、通った要求の最初の時刻で決める。ロック中に古い token で一度拒まれてから入り直した本人が critical に残る誤報を無くす。クエリ A に列を 1 つ足す (`relogin` を書いたソースだけ)。0123 の一部を置き換える | 採用 |
 | [0161](0161-grown-hours-other-checks.md) | 未対応の指摘に同じ日の別の時の数を足す決まり (0159) を、`waf_rule_shift`・`waf_label_spike`・`user_watch`・`write_repeat` と `signup_burst` の方法の偏りに広げる。足し方は観測が持ち、見出しは最初の知らせと同じ関数で作る | 採用 |
+| [0164](0164-hourly-id-enumeration.md) | 番号を替えた読みを毎時に判定する (`user_id_enumeration.hourly`)。時の部品の異なりの数を、下限 (最大) と上限 (和) で見る。query の番号は、設定に書いた口の、書いた名前の値だけを数え、値は保存も報告もしない | 提案 |
+| [0165](0165-payment-probe.md) | カード・支払いの試しを、確定へ進まないくり返しで見る (`payment_probe`)。短い窓の件数は、部品の最初と最後の時刻から下限と上限で出す。読みは増やさない | 提案 |
