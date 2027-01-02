@@ -228,3 +228,17 @@ func HourGapNotes(cfg *config.Config, reg *checks.Registry) []HourGapNote {
 	}
 	return out
 }
+
+// UserIDHourNotice は、user_id_enumeration.hourly を書いたのに、24 時間より短い窓のプロファイルに入っていない設定を知らせる文 (無ければ空)。
+// 決定 (ADR 0164): 周期は daily のまま (default-hourly に入らない)。書いただけでは翌朝まで鳴らないので、config check が出す。誤りではない。
+func UserIDHourNotice(cfg *config.Config, reg *checks.Registry) string {
+	if !cfg.Checks.UserIDEnumeration.Hourly.Enabled() {
+		return ""
+	}
+	for _, prof := range cfg.Profiles {
+		if prof.Window < 24*time.Hour && slices.Contains(prof.ExpandChecks(reg.Defaults()), "user_id_enumeration") {
+			return ""
+		}
+	}
+	return "checks.user_id_enumeration.hourly を書いているが、窓が 24 時間より短いプロファイルの checks に user_id_enumeration が無い (日次の回まで知らせない)。毎時のプロファイルの checks にも書く"
+}

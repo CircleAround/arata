@@ -99,6 +99,9 @@ func (c *Collector) LongQueries() []string {
 			qs = append(qs, q)
 		}
 	}
+	if c.userIDHoursCovered() {
+		qs = append(qs, UserIDHoursQuery(c.prof, c.checks))
+	}
 	if long := c.wafLabelsLong(); long != "" {
 		out = append(out, long)
 	}
@@ -126,7 +129,8 @@ func (c *Collector) userNeeds() (summary, ids bool) {
 	}
 	us := c.checks.UserSources(c.src.ID)
 	paths := c.prof.paths != nil
-	return us.Denied || us.Breadth && paths, us.IDs && paths
+	// 決定 (ADR 0164): hourly を書いたソースは、U2 を時の部品で読む (useridhours.go)。日次の U2 は流さない
+	return us.Denied || us.Breadth && paths, us.IDs && paths && !c.userIDHoursCovered()
 }
 
 // userQueries は U1・U2・U3 (要るものだけ)。
@@ -149,8 +153,13 @@ func (c *Collector) userQueries() []MergedQuery {
 
 // userHead は U1・U2 の 1 段目と、ログインした本人のリクエストだけに絞る filter。
 func userHead(p Profile, pc pathCols) string {
+	return userHeadBy(p, "1d", "day", false, pc)
+}
+
+// userHeadBy は時の軸 (bin と列の名前) を選んだ userHead。first なら要求の最初の時刻の列 (rlFirst) も足す。
+func userHeadBy(p Profile, bin, axis string, first bool, pc pathCols) string {
 	var b strings.Builder
-	b.WriteString(p.head("1d", "day", "", nil, false, false, true, pc))
+	b.WriteString(p.head(bin, axis, "", nil, false, first, true, pc))
 	b.WriteString("\n| filter ispresent(user_id)\n| filter ispresent(user_kind)")
 	if p.req.hasUserField("by_id") {
 		b.WriteString("\n| filter not ispresent(by_id)")
@@ -198,6 +207,11 @@ func UserSummaryQuery(p Profile, ch config.Checks, templates bool) string {
 
 // UserIDsQuery は U2 (path_ids のあるソースだけ)。
 func UserIDsQuery(p Profile, ch config.Checks) string {
+	return userIDsQueryBy(p, ch, "1d", "day", false)
+}
+
+// userIDsQueryBy は時の軸を選んだ U2。times なら、行に最初と最後の要求の時刻 (エポックのミリ秒) を足す (ADR 0164)。
+func userIDsQueryBy(p Profile, ch config.Checks, bin, axis string, times bool) string {
 	ue := ch.UserIDEnumeration
 	var plain, redirects []int
 	for _, s := range ue.DeniedStatuses {
@@ -212,7 +226,7 @@ func UserIDsQuery(p Profile, ch config.Checks) string {
 		method = `coalesce(method, "")`
 	}
 	var b strings.Builder
-	b.WriteString(userHead(p, withTemplateAndID))
+	b.WriteString(userHeadBy(p, bin, axis, times, withTemplateAndID))
 	b.WriteString("\n| filter ispresent(" + rlTargetID + ")")
 	b.WriteString("\n| fields concat(" + method + `, " ", coalesce(status, "")) as u_ms`)
 	b.WriteString("\n| parse u_ms /^[^ ]* (?<u_ok>" + statusAlt(ue.SuccessStatuses) + ")$/")
@@ -246,8 +260,12 @@ func UserIDsQuery(p Profile, ch config.Checks) string {
 	}
 	two = append(two, aggs2...)
 	three = append(append(three, "sum(u_n) as u_rq"), aggs3...)
-	b.WriteString("\n| stats " + strings.Join(two, ", ") + " by day, user_kind, user_id, " + rlTemplate + ", " + rlTargetID)
-	b.WriteString("\n| stats " + strings.Join(three, ", ") + " by day, user_kind, user_id, " + rlTemplate)
+	if times {
+		two = append(two, "min("+rlFirst+") as u_f", "max("+rlFirst+") as u_l")
+		three = append(three, "min(u_f) as "+userIDFirst, "max(u_l) as "+userIDLast)
+	}
+	b.WriteString("\n| stats " + strings.Join(two, ", ") + " by " + axis + ", user_kind, user_id, " + rlTemplate + ", " + rlTargetID)
+	b.WriteString("\n| stats " + strings.Join(three, ", ") + " by " + axis + ", user_kind, user_id, " + rlTemplate)
 	b.WriteString("\n| sort " + MetricUserIDs + " desc\n| limit " + strconv.Itoa(MaxRows))
 	return b.String()
 }
@@ -339,7 +357,11 @@ func topKeysMin(m map[string]float64, min float64, n int) []string {
 }
 
 func (c *Collector) emitUser(ctx context.Context, sink collect.RecordSink, day, metric, key string, v float64) error {
-	return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindHTTPUser, Metric: metric, Key: key, Value: v})
+	return c.emitUserFrom(ctx, sink, record.KindHTTPUser, day, metric, key, v)
+}
+
+func (c *Collector) emitUserFrom(ctx context.Context, sink collect.RecordSink, from record.Kind, day, metric, key string, v float64) error {
+	return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: from, Metric: metric, Key: key, Value: v})
 }
 
 // emitUserSummary は U1 の 1 日分の結果から user_denied・user_templates (と内訳) を出す。
@@ -385,6 +407,13 @@ func (c *Collector) emitUserSummary(ctx context.Context, rows []map[string]strin
 
 // emitUserIDs は U2 の 1 日分の結果から user_ids (と内訳・メソッドごとの件数・分布) を出す。
 func (c *Collector) emitUserIDs(ctx context.Context, rows []map[string]string, truncated bool, sink collect.RecordSink) error {
+	return c.emitUserIDsBy(ctx, rows, record.KindHTTPUser, func(r map[string]string) string { return c.prof.paths.Sanitize(r[rlTemplate]) },
+		func(string) bool { return truncated }, sink)
+}
+
+// emitUserIDsBy は (日, 利用者, 型) の行 (同じ組は足す) から user_ids などを出す。from は日の値の種類、template は行の型、truncated は行の上限に当たった日か。
+func (c *Collector) emitUserIDsBy(ctx context.Context, rows []map[string]string, from record.Kind, template func(map[string]string) string,
+	truncated func(day string) bool, sink collect.RecordSink) error {
 	ue := c.checks.UserIDEnumeration
 	cols := []string{MetricUserIDs, MetricUserIDsOK, MetricUserIDsDenied}
 	if ue.CountsRedirects() {
@@ -398,7 +427,7 @@ func (c *Collector) emitUserIDs(ctx context.Context, rows []map[string]string, t
 	for _, r := range rows {
 		day, ok := parseDay(r["day"])
 		user, okUser := userKey(r)
-		tpl := c.prof.paths.Sanitize(r[rlTemplate])
+		tpl := template(r)
 		if !ok || !okUser || !strings.Contains(tpl, "/"+pathids.ID) {
 			continue
 		}
@@ -430,13 +459,13 @@ func (c *Collector) emitUserIDs(ctx context.Context, rows []map[string]string, t
 		for _, k := range kept {
 			keptTpl[tplOf[k]] = true
 			for _, m := range cols {
-				if err := c.emitUser(ctx, sink, day, m, k, vals[m][day][k]); err != nil {
+				if err := c.emitUserFrom(ctx, sink, from, day, m, k, vals[m][day][k]); err != nil {
 					return err
 				}
 			}
 			for _, m := range append(append([]string{}, userMethods...), userMethodOther) {
 				if v := vals[MetricUserIDsMethods][day][k+"|"+m]; v > 0 {
-					if err := c.emitUser(ctx, sink, day, MetricUserIDsMethods, k+"|"+m, v); err != nil {
+					if err := c.emitUserFrom(ctx, sink, from, day, MetricUserIDsMethods, k+"|"+m, v); err != nil {
 						return err
 					}
 				}
@@ -452,7 +481,7 @@ func (c *Collector) emitUserIDs(ctx context.Context, rows []map[string]string, t
 				k string
 				v float64
 			}{{userIDsDistUsers, float64(len(dist[tpl]))}, {userIDsMax, mx}}
-			if !truncated {
+			if !truncated(day) {
 				out = append(out, struct {
 					k string
 					v float64
@@ -462,7 +491,7 @@ func (c *Collector) emitUserIDs(ctx context.Context, rows []map[string]string, t
 				}{"p99", p99})
 			}
 			for _, x := range out {
-				if err := c.emitUser(ctx, sink, day, MetricUserIDsDist, tpl+"|"+x.k, x.v); err != nil {
+				if err := c.emitUserFrom(ctx, sink, from, day, MetricUserIDsDist, tpl+"|"+x.k, x.v); err != nil {
 					return err
 				}
 			}

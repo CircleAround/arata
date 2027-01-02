@@ -103,9 +103,12 @@ const (
 	// 決定 (3 段目の後半): 同じ日の A の行だけで見る (日をまたいで追わない)
 	MetricSignupWindowUse = "signup_window_use"
 	// MetricSignupIDs は key = <kind>:<id>|<送り元>。その日に作った ID の最初の登録の時刻 (UNIX 秒)。束の送り元に限らず全部 (signup_waf_risk の材料。ADR 0106 の追記)。
-	// 決定: signup_waf_risk.labels を書いたときだけ出す (opt-in)。1 日 signupIDsDayTop まで (早い順)。超えた数は signup_ids_dropped
+	// 決定: signup_waf_risk.labels か user_id_enumeration.hourly.new_user_min_distinct (ADR 0164) を書いたときだけ出す (opt-in)。1 日 signupIDsDayTop まで (早い順)。超えた数は signup_ids_dropped
 	MetricSignupIDs        = "signup_ids"
 	MetricSignupIDsDropped = "signup_ids_dropped" // key なし
+	// MetricSignupIDsDays は key なし。その日の signup_ids を書いた印 (1 = 全部、2 = 上限で切れた)。新しい利用者の線 (ADR 0164) を書いたときだけ出す。
+	// 登録の 0 件と、貯めていない日を分けるため
+	MetricSignupIDsDays = "signup_ids_days"
 )
 
 // signupIDsDayTop は signup_ids に 1 日に残す ID の数。
@@ -1064,7 +1067,7 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	if !signup {
 		return nil
 	}
-	if c.checks.SignupWAFRisk.Enabled() {
+	if c.checks.CountsSignupIDs(c.src.ID) {
 		if err := c.emitSignupIDs(ctx, from, to, signups, sink); err != nil {
 			return err
 		}
@@ -1141,11 +1144,18 @@ func (c *Collector) emitSignupIDs(ctx context.Context, from, to time.Time, signu
 		emit := func(name, key string, v float64) error {
 			return sink.Emit(ctx, record.Metric{Date: day, Source: c.src.ID, From: record.KindHTTPSignup, Metric: name, Key: key, Value: v})
 		}
+		kept := 1.0
 		if len(list) > signupIDsDayTop {
+			kept = 2
 			if err := emit(MetricSignupIDsDropped, "", float64(len(list)-signupIDsDayTop)); err != nil {
 				return err
 			}
 			list = list[:signupIDsDayTop]
+		}
+		if c.checks.UserIDEnumeration.Hourly.ReadsSignups() {
+			if err := emit(MetricSignupIDsDays, "", kept); err != nil {
+				return err
+			}
 		}
 		for _, id := range list {
 			s := signups[day][id]

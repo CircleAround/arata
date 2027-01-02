@@ -581,6 +581,10 @@ func (d *doctor) logs(ctx context.Context, src config.Source) {
 	if d.cfg.Checks.DestFanout.Covers(src.ID) {
 		d.partCost(src, "dest_cost", "dest_rows (dest_fanout。送り元ごとの宛先の数)", record.KindHTTPDest)
 	}
+	// user_id_hours (ADR 0164): 日次の U2 の代わりに、時の単位で続きから読む (1 日に 1 日分)
+	if d.cfg.Checks.CountsUserIDHours(src) {
+		d.partCost(src, "user_ids_cost", "user_id_hours (user_id_enumeration.hourly。日次の user_ids の代わり)", record.KindHTTPUserIDs)
+	}
 }
 
 // signupCost は signup_burst の B (ADR 0098 の 5 節) の読み取りの費用を出す。

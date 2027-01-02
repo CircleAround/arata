@@ -43,7 +43,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"credential_hygiene":      "未使用のアクセスキー・MFA 無しのコンソールユーザー・ルートのアクセスキー (medium / high)",
 	"guardduty_findings":      "GuardDuty の findings。新規と件数の増加 (重大度は GuardDuty 準拠)",
 	"user_denied":             "ログインした利用者 1 人への拒否 (401・403) の急増。本人とアプリの平常帯の両方を超えたもの。sources が空なら何もしない (medium)",
-	"user_id_enumeration":     "ログインした利用者 1 人が、ID を含むパスの型で開いた異なる ID の多さ。拒否に混ざる成功は high。sources と path_ids が要る (high / medium)",
+	"user_id_enumeration":     "ログインした利用者 1 人が、ID を含むパスの型で開いた異なる ID の多さ。拒否に混ざる成功は high。sources と path_ids が要る。hourly を書けば 60 分の窓でも見る (毎時のプロファイルにも入れる) (high / medium)",
 	"user_path_breadth":       "ログインした利用者 1 人が触ったパスの型の多さ。sources と path_ids が要る (low)",
 	"rate_limited_ip":         "アプリの回数の制限 (429) が 1 日に集まった IP。user_sources を書けば、同じ IP からログインできた利用者の数を添える (low)",
 	"signup_burst":            "同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む",

@@ -283,6 +283,13 @@ var evidenceSpecs = map[string]evidenceSpec{
 		addSet(e, "hours", evStrings(d["hours"])...)
 		addSet(e, "reasons", evStrings(d["reasons"])...)
 	}},
+	// 毎時の判定 (ADR 0164): 線を超えた窓に掛かる部品の始まりと理由。日の判定は data に hours を持たない (今までどおり Fingerprint と日)
+	"user_id_enumeration": {names: []string{"hours", "reasons"}, extra: func(d map[string]any, e *Evidence) {
+		if hs := evStrings(d["hours"]); len(hs) > 0 {
+			addSet(e, "hours", hs...)
+			addSet(e, "reasons", evStrings(d["reasons"])...)
+		}
+	}},
 	// 送り元ごとの宛先の数は理由と、窓の最大の段 (min_dests の何倍か。ADR 0117 の 6 節)。宛先の数そのものは data にだけ置く
 	"dest_fanout": {names: []string{"reasons", "dest_steps"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "reasons", evStrings(d["reasons"])...)

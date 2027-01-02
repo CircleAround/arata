@@ -511,6 +511,10 @@ user_id_enumeration (利用者ごとの ID の総当たり) の条件と閾値 (
 | `min_distinct` | 数 (1 以上) | 既定 `50` | (利用者, 型) の 1 日の異なる ID の数の下限 (仮の値) |
 | `high_min_denied` | 数 (1 以上) | 既定 `10` | 拒否のあった ID がこれ以上で、成功が 1 つ以上あれば high |
 | `exclude_templates` | 文字列 (形 `^/`) の並び | 何も外さない | 数えない型 (glob。\* は 1 区間。例 [/courses/\*])。だれでも見られる公開の画面 |
+| `hourly` | 節 | 毎時の判定をしない (日次の U2 のまま) | (利用者, 型) の異なる ID の数を時の部品で読み、60 分の窓でも判定する (例 { min_distinct: 40 })。日次の U2 の代わりに流し、読む量は 1 日分 + 部品ごとの余白 (max_duration ÷ 部品の長さ。1 時間の部品で約 2%、15 分で約 7%)。書くと日の値は部品の和 (本当の数より大きくなりうる) になり、ゆっくりした試しに鈍くなる。書いた後 min_baseline_days の間は日の判定が止まる。毎時に知らせるには、毎時のプロファイルの checks にも user_id_enumeration を書く。空なら見ない。集計条件 (ADR 0164) |
+| `hourly.min_distinct` | 数 (1 以上) | hourly のほかの項目を書いたら誤り (必須) | 60 分の窓の、(利用者, 型) の異なる ID の数の線。窓に掛かる部品の最大 (下限) か和 (上限) がこれ以上なら報告する |
+| `hourly.new_user_min_distinct` | 数 (1 以上) | 新しい利用者にも min_distinct を当てる | 登録から new_user_within の中の利用者に当てる線 (min_distinct より小さい値)。sources のソースに request.signup があり、signup_burst.sources にも書いてあること (登録の時刻を貯まった値から読む) |
+| `hourly.new_user_within` | 期間 | new_user_min_distinct を書いたら誤り (必須) | 新しい利用者とみなす、登録からの長さ (日の単位で 1d〜14d)。長いほど retention.user_ip_days が要る |
 | `baseline_days` | 整数 (1 以上) | 既定 `14` | 平常帯 = 直近 baseline_days 日の日の値の中央値 |
 | `min_baseline_days` | 整数 (1 以上) | 既定 `7` | アプリの記録のある日がこれに満たない間は判定しない |
 | `factor` | 数 (0 より大きい) | 既定 `3` | 本人の平常帯の倍率 |

@@ -252,6 +252,10 @@ hour_lines
 hour_lines_truncated
 login_ok_part
 signup_ok_part
+signup_ids_days
+user_ids_part
+user_ids_part_cut
+user_ids_part_read
 # login_followup (ADR 0163): 数と読んだ部品。利用者だけ (前の活動の日) は IP を持たない
 followup_logins_dropped
 followup_prev

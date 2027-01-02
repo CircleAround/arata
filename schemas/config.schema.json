@@ -5808,6 +5808,11 @@
             "pattern": "^/"
           }
         },
+        "hourly": {
+          "description": "(利用者, 型) の異なる ID の数を時の部品で読み、60 分の窓でも判定する (例 { min_distinct: 40 })。日次の U2 の代わりに流し、読む量は 1 日分 + 部品ごとの余白 (max_duration ÷ 部品の長さ。1 時間の部品で約 2%、15 分で約 7%)。書くと日の値は部品の和 (本当の数より大きくなりうる) になり、ゆっくりした試しに鈍くなる。書いた後 min_baseline_days の間は日の判定が止まる。毎時に知らせるには、毎時のプロファイルの checks にも user_id_enumeration を書く。空なら見ない。集計条件 (ADR 0164)",
+          "x-arata-unset": "毎時の判定をしない (日次の U2 のまま)",
+          "$ref": "#/$defs/UserIDHourly"
+        },
         "baseline_days": {
           "description": "平常帯 = 直近 baseline_days 日の日の値の中央値",
           "default": 14,
@@ -5897,6 +5902,54 @@
             },
             {
               "$ref": "#/$defs/unset_number"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "UserIDHourly": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "min_distinct": {
+          "description": "60 分の窓の、(利用者, 型) の異なる ID の数の線。窓に掛かる部品の最大 (下限) か和 (上限) がこれ以上なら報告する",
+          "x-arata-unset": "hourly のほかの項目を書いたら誤り (必須)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "new_user_min_distinct": {
+          "description": "登録から new_user_within の中の利用者に当てる線 (min_distinct より小さい値)。sources のソースに request.signup があり、signup_burst.sources にも書いてあること (登録の時刻を貯まった値から読む)",
+          "x-arata-unset": "新しい利用者にも min_distinct を当てる",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "new_user_within": {
+          "description": "新しい利用者とみなす、登録からの長さ (日の単位で 1d〜14d)。長いほど retention.user_ip_days が要る",
+          "x-arata-unset": "new_user_min_distinct を書いたら誤り (必須)",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
             }
           ]
         }
