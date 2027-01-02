@@ -32,6 +32,7 @@ posture               posture                    permission  ok      -          
 -                     -                          check       warn    CHECK_IDLE     login_followup は skip される: checks.login_followup.sources is empty (see `arata help ai playbook login_followup`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     login_waf_risk は skip される: checks.login_waf_risk.endpoints, labels or checks.signup_waf.sources is empty (nothing to join; see `arata help ai playbook login_waf_risk`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     long_activity は skip される: checks.long_activity.sources is empty (nothing to count; see `arata help ai playbook long_activity`) (profile daily, fast, hourly)
+-                     -                          check       warn    CHECK_IDLE     new_account_activity は skip される: checks.new_account_activity.sources is empty (nothing to watch; see `arata help ai playbook new_account_activity`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     payment_probe は skip される: checks.payment_probe.sources is empty (nothing to count; see `arata help ai playbook payment_probe`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     probe_paths は skip される: no http_access source (profile daily)
 -                     -                          check       warn    CHECK_IDLE     rate_limited_ip は skip される: no http_access source (profile daily)
@@ -58,4 +59,4 @@ posture               posture                    permission  ok      -          
 
 必要な IAM action: access-analyzer:ListAnalyzers, access-analyzer:ListFindings, account:ListRegions, cloudtrail:DescribeTrails, cloudtrail:GetTrailStatus, cloudtrail:LookupEvents, elasticloadbalancing:DescribeLoadBalancers, guardduty:GetDetector, guardduty:GetFindings, guardduty:ListDetectors, guardduty:ListFindings, iam:GenerateCredentialReport, iam:GetAccountPasswordPolicy, iam:GetAccountSummary, iam:GetCredentialReport, s3:GetAccountPublicAccessBlock, wafv2:GetWebACLForResource
   (iam:GenerateCredentialReport だけは書き込み系: 認証情報レポートの生成のみ。拒否されても 4 時間以内に生成済みのレポートがあれば使う)
-結果: ng 2 / warn 36
+結果: ng 2 / warn 37

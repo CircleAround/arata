@@ -140,6 +140,8 @@ var triageTable = map[string][]TriageRow{
 	"payment_probe": {keyRow(paymentRepeatKeyPrefix, noAck, High, Medium), keyRow(paymentDirectKeyPrefix, noAck, High, Medium), row(false, noAck, High), row(true, withAck, Medium)},
 	// action_surge (ADR 0170): 重大度は設定に書いた値のままで上がらない (Key に操作と日が入る)
 	"action_surge": {row(false, noAck, High, Medium)},
+	// new_account_activity (ADR 0174): 重大度は設定に書いた値のままで上がらない (Key に利用者と操作が入る)
+	"new_account_activity": {row(false, noAck, High, Medium)},
 	// watchlist (ADR 0166): 重大度は一覧の型に書いた値のままで上がらない (Key に行の id・日・語が入る)。watchlist_unreadable はいつも high
 	"watchlist":            {row(false, noAck, Critical, High, Medium, Low)},
 	"watchlist_unreadable": {row(false, noAck, High)},

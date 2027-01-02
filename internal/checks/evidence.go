@@ -286,6 +286,16 @@ var evidenceSpecs = map[string]evidenceSpec{
 	"action_surge": {names: []string{"crossed_at"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "crossed_at", evStrings(d["crossed_at"])...)
 	}},
+	// 登録したての利用者の操作は、重大度と登録の日だけ (ADR 0174)。利用者・日・操作は Key に入り、1 つの Key は 1 度しか届かないので、片付けた後に出直さない。
+	// 枠を超えた分のまとめ (Key の末尾が |more) だけは、残りの数が枠の何杯分か (片付けた後に、もう 1 杯増えたら出直す)
+	"new_account_activity": {names: []string{"more_step"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
+		switch v := d["more_step"].(type) {
+		case int:
+			setLevel(e, "more_step", int64(v))
+		case float64: // ストアから読み戻した値
+			setLevel(e, "more_step", int64(v))
+		}
+	}},
 	// 見張りの対象の動きは、最後の時刻 (through) だけ (ADR 0166)。行の id・日・語は Key に入る。件数は data にだけ置く
 	"watchlist": {noFingerprint: true},
 	// 入口の拒否の急増は平常帯を超えた窓の始まりと理由 (ADR 0112 の 4 節)。件数と送り元の数は data にだけ置く

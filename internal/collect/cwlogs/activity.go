@@ -548,7 +548,7 @@ func (c *Collector) activityCovered() bool {
 
 func (c *Collector) activitySelected() bool {
 	inactive, signup := c.activityKinds()
-	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch() || c.activityWrite() || c.activityLong() || c.activityAnon() || c.activityFollowup() || c.activityPayment() || c.activitySurge()
+	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch() || c.activityWrite() || c.activityLong() || c.activityAnon() || c.activityFollowup() || c.activityPayment() || c.activitySurge() || c.activityNewAccount()
 }
 
 // collectActivity は A の読んでいない時を 1 時間ずつ読んで部分の行に残し、読んだ日 (とその前の日) の日の値を作り直す。
@@ -984,6 +984,11 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	}
 	if c.activitySurge() {
 		if err := c.emitActionSurge(ctx, from, to, rawFrom, raw, sink); err != nil {
+			return err
+		}
+	}
+	if c.activityNewAccount() {
+		if err := c.emitNewAccount(ctx, from, to, raw, sink); err != nil {
 			return err
 		}
 	}

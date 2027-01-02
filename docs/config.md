@@ -94,6 +94,7 @@
 | [login_followup](#login_followup) | `checks.login_followup` | login_followup (ふだんと違うログインの成功の後に、アカウントの変更や送信・支払いなどの操作が続いた) の条件 (ADR 0163) |
 | [payment_probe](#payment_probe) | `checks.payment_probe` | payment_probe (カードの登録をくり返して支払いの確定へ進まない・1 人が同じ支払いの口をくり返す動き) の条件 (ADR 0165) |
 | [action_surge](#action_surge) | `checks.action_surge` | action_surge (同じ重い操作をした異なる利用者の数が、窓の中で平常より増えた) の条件 (ADR 0170)。窓・線・重大度に既定は無い |
+| [new_account_activity](#new_account_activity) | `checks.new_account_activity` | new_account_activity (登録したての利用者が、出金・送信・カードの登録などの操作を早すぎる時期にした) の条件 (ADR 0174)。時間・回数・重大度に既定は無い |
 | [credential_hygiene](#credential_hygiene) | `checks.credential_hygiene` | credential_hygiene (認証情報の衛生) の閾値 |
 | [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
 | [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
@@ -1096,6 +1097,22 @@ action_surge (同じ重い操作をした異なる利用者の数が、窓の中
 | `exempt_users[].user` | 文字列 (形 `^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$`) | **必須** | 利用者 (&lt;種類&gt;:&lt;ID&gt;。例 user:42)。アプリの actor の行の kind と id |
 | `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |
 | `exempt_users[].expires` | 文字列 | **必須** | 除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える |
+
+## new_account_activity
+
+new_account_activity (登録したての利用者が、出金・送信・カードの登録などの操作を早すぎる時期にした) の条件 (ADR 0174)。時間・回数・重大度に既定は無い。
+
+`checks.new_account_activity:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 見ない (チェックは skip) | 見るソースの id。signup_burst.sources (登録の行) と write_repeat.sources (口ごとの行) の両方に書いたソースだけ (読む量は増えない)。空なら見ない。集計条件 |
+| `actions` | 節の並び (20 個まで) | 誤り (sources を書いたら必須) | 見る操作の行 (例 [{ use: payout_request, within: 24h, min_count: 1, severity: high }]) |
+| `actions[].use` | 文字列、または文字列の並び | **必須** | 書き込みの口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、名前ごとに 1 行ずつ書いたのと同じ (回数は名前ごとに数える) |
+| `actions[].within` | 期間 | **必須** | 登録からこの時間の中の操作を数える (分の単位で 15m〜24h) |
+| `actions[].min_count` | 整数 (1〜10000) | **必須** | 通った要求が確かにこの回数以上なら知らせる |
+| `actions[].severity` | `medium` / `high` | **必須** | 報告の重大度 (medium・high) |
+| `max_findings_per_day` | 整数 (1〜200) | 既定 `50` | 1 つのソースで、1 日 (回数に届いた日。UTC) に開く指摘の数の上限。重大度ごとに別に数え、早く届いた順に残す。high が超えた時は、残りの数を 1 件の指摘にまとめて出す。medium の残りの数は coverage.notes に出す |
 
 ## credential_hygiene
 

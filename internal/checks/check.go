@@ -132,6 +132,7 @@ func NewRegistryFor(c config.Checks) *Registry {
 		LoginWAFRisk{Config: c.LoginWAFRisk, WAF: c.SignupWAF, After: c.UserInactiveAccess.AfterReset, Activity: c.ActivitySource, Inactive: c.UserInactiveAccess.Covers},
 		UserWatch{Config: c.UserWatch, Activity: c.ActivitySource, WAF: c.SignupWAF.Enabled}, WriteRepeat{Config: c.WriteRepeat}, LongActivity{Config: c.LongActivity},
 		SourceHourGap{Config: c.SourceHourGap}, LoginFollowup{Config: c.LoginFollowup, Risk: c.LoginWAFRisk, WAF: c.SignupWAF}, PaymentProbe{Config: c.PaymentProbe}, ActionSurge{Config: c.ActionSurge},
+		NewAccountActivity{Config: c.NewAccountActivity, WAFRisk: c.SignupWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0},
 		Watchlist{On: c.WatchlistSet}, WatchlistUnreadable{On: c.WatchlistSet}} {
 		r.Register(ch)
 	}

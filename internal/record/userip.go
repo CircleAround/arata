@@ -28,6 +28,8 @@ var userIPMetrics = []string{
 	"watchlist_op", "watchlist_login", "watchlist_built", "watchlist_parts", "watchlist_gap",
 	// 重い操作をした利用者ごとの時刻と、その部品を読んだ印・上限で落とした数 (ADR 0170。送り元は持たない)
 	"action_surge_op", "action_surge_read", "action_surge_cut",
+	// 登録したての利用者の操作 (利用者と登録の送り元) と、その部品を読んだ印・上限で落とした数 (ADR 0174)
+	"new_account_hit", "new_account_read", "new_account_cut",
 }
 
 // MetricUserIPRecorded は、ある (日, ソース, From) の組を記録し終えた印 (key なし。値 1)。組と同じ表に置き、同じ期限で消える。
