@@ -119,7 +119,7 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 	if c.deniedCovered() || c.signupPathOKCovered() { // 行の上限に当たった部品の印は、登録の成功の数 (ADR 0148) も使う
 		annotate = c.annotateDenied
 	}
-	first, to, err := c.readPartHours(ctx, w, q, &c.signupTruncated, annotate)
+	first, to, err := c.readPartHours(ctx, w, withIngestLag(q), &c.signupTruncated, annotate)
 	if err != nil || first.IsZero() {
 		return err
 	}
@@ -261,6 +261,7 @@ func (c *Collector) partHour(ctx context.Context, q MergedQuery, start time.Time
 			out = append(out, r)
 		}
 	}
+	c.takeLag(q, start, length, out)
 	return out, nil
 }
 

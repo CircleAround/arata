@@ -285,7 +285,7 @@ func TestCollectDeniedKeepsSignup(t *testing.T) {
 		}
 		out := map[string]float64{}
 		for _, r := range sink.recs {
-			if mm := r.(record.Metric); mm.From == record.KindHTTPSignup {
+			if mm := r.(record.Metric); mm.From == record.KindHTTPSignup && mm.Metric != MetricIngestLagMax { // 遅れは束の行も数える
 				out[mm.Date+"|"+mm.Metric+"|"+mm.Key] = mm.Value
 			}
 		}

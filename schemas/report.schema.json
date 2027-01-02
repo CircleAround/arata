@@ -326,6 +326,12 @@
             "$ref": "#/$defs/TruncatedDay"
           }
         },
+        "ingest_lag": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IngestLag"
+          }
+        },
         "sources_unjudged": {
           "type": "array",
           "items": {
@@ -736,6 +742,41 @@
         "date",
         "file",
         "sha256"
+      ]
+    },
+    "IngestLag": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "parts": {
+          "type": "integer"
+        },
+        "late_parts": {
+          "type": "integer"
+        },
+        "max_seconds": {
+          "type": "number"
+        },
+        "max_part": {
+          "type": "string"
+        },
+        "wait_seconds": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "source",
+        "query",
+        "parts",
+        "late_parts",
+        "max_seconds",
+        "max_part",
+        "wait_seconds"
       ]
     },
     "Proposal": {

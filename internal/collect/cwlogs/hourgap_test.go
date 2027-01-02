@@ -226,7 +226,8 @@ func TestActivityPartRequests(t *testing.T) {
 
 // partFormMetric は、部品の形 (長さ・古い版の列) ごとに key や値が変わる、部品ごとの数の日の値か (同じ日の値になることを比べるテストで除く)。
 func partFormMetric(key string) bool {
-	return strings.Contains(key, "|"+MetricActivityPartRequests+"|") || strings.Contains(key, "|"+MetricActivityPartTruncated+"|")
+	return strings.Contains(key, "|"+MetricActivityPartRequests+"|") || strings.Contains(key, "|"+MetricActivityPartTruncated+"|") ||
+		strings.Contains(key, "|"+MetricIngestLagMax+"|")
 }
 
 // 15 分の部品で読むと、部品ごとの数は 15 分ごとになり、1 時間ごとの和は、1 時間の部品で読んだ数と同じ。

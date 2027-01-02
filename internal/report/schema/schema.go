@@ -245,6 +245,10 @@ type Coverage struct {
 	// TruncatedDays は、窓に重なる UTC の日のうち、WAF の集計のクエリが行の上限 (10000) に当たった日 (ADR 0132)。その日の、そのクエリから作る値は下限。
 	// formats[].queries はこの run で読んだ分だけなので、前の回 (時ごとの収集) で当たった分はここに出る。止めた要求のクエリ (waf_blocks) が先。無ければ出さない。
 	TruncatedDays []TruncatedDay `json:"truncated_days,omitempty"`
+	// IngestLag は、窓に重なる時の部品で数えた行の、届くまでの遅れ (@ingestionTime − @timestamp) の最大 (ソースとクエリごと。ADR 0189)。
+	// 時の部品は、終わってから wait_seconds だけ待って 1 度だけ読むので、それより遅れて届いた行は数えていないことがある。
+	// 読んだ時にまだ届いていない行は、この値にも入らない。測っていないソースは出さない (omitempty。無いことは「遅れが無い」を意味しない)。
+	IngestLag []IngestLag `json:"ingest_lag,omitempty"`
 	// SourcesUnjudged は、走ったチェックが見るはずのソースのうち、設定のせいで判定できないもの (ADR 0135)。今は source_volume_drop だけで、
 	// 窓が 24h 以下のどのプロファイルも形式を読まないソース (日の行の数が残らない)。設定を直すまで毎回同じ。無ければ出さない。
 	SourcesUnjudged []SourceUnjudged `json:"sources_unjudged,omitempty"`
@@ -331,6 +335,20 @@ type SourceUnjudged struct {
 	Check  string `json:"check"`
 	Source string `json:"source"`
 	Reason string `json:"reason"`
+}
+
+// IngestLag は、ソースとクエリ 1 つの、行が届くまでの遅れ (ADR 0189)。
+type IngestLag struct {
+	Source string `json:"source"`
+	Query  string `json:"query"`
+	// Parts は遅れを測った部品 (1 時間か 15 分。行のある物だけ) の数、LateParts はそのうち遅れの最大が wait_seconds を超えた部品の数。
+	Parts     int `json:"parts"`
+	LateParts int `json:"late_parts"`
+	// MaxSeconds は遅れの最大 (秒)、MaxPart はその行のある部品の始まり (RFC 3339、UTC)。
+	MaxSeconds float64 `json:"max_seconds"`
+	MaxPart    string  `json:"max_part"`
+	// WaitSeconds は、部品が終わってから読むまでに待つ時間 (ソースの ingest_delay、秒)。
+	WaitSeconds float64 `json:"wait_seconds"`
 }
 
 // TruncatedDay は、クエリ 1 つが行の上限に当たった日。
