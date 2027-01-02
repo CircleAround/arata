@@ -10,7 +10,7 @@
 - **通った書き込み (`writes`)**: 1 時間の通った POST・PUT・PATCH・DELETE (2xx・3xx) の数が `max_writes` を超えた。`max_writes` を書いた利用者だけ (書かなければ数えるだけ)。重大度は `severity`
 - 材料は、クエリ A (`user_activity`) の部品の行から作る日の値 `user_watch_hour` (key は `<利用者>|<時>|<requests か writes>`)・
   `user_watch_country` (key は `<利用者>|<時>|<国か unknown>`、値は異なる送り元の数)・`user_watch_hours_read` (key は `<時>`、行の上限で切れた時は 1)。Logs Insights の読みは増えない
-- Key は `<利用者>|<日>|<requests か writes か foreign>`。同じ日の時は 1 つにまとまる
+- Key は `<利用者>|<日>|<requests か writes か foreign>`。同じ日の時は 1 つにまとまる。試しの検査 (`trial`。ADR 0168) の行の `values` には、最も多い時の `count` と `line` が付く (**`line` を超えた時に出る**。国外の行には付かない)。同じ Key は回ごとに出るので、最後の行だけを数える。無い項目は「分からない」(0 ではない)
 - data: `user`・`date`・`kind`・`hours` (知らせた時)・`by_hour` (時ごとの `requests`・`writes`・`sources` (異なる送り元の数)・`unknown_sources` (そのうち国を引けない数)・`countries` (国ごとの送り元の数)・
   `lower_bound` (クエリが行の上限で切れ、数が下限))・`foreign_countries`・`attribution` (国の表の出典)・`max_requests`・`max_writes`。**送り元の IP は残さない** (国に変えてから捨てる)。未対応のまま同じ日の別の時が増えると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えず、前から在る時の数は変わらない。ADR 0161)
 - 代わりの操作 (アプリの行に `by=` の付いた要求) は、その利用者の要求に数えない
