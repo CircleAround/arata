@@ -642,6 +642,9 @@ func (c *Config) Validate() error {
 	if err := c.validateActionSurge(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
+	if err := c.validateBenignWrites(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
 	if err := c.validatePaymentProbe(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}

@@ -161,6 +161,8 @@ type originVerdict struct {
 	// overlap は、印 N に重なる出どころ (cloud・tor・hosting・countries・orgs。どれかの窓で当たったものの和。originOverlapOrder の順)。
 	// ADR 0099 の追記。critical の下限 (critical_wide) の窓から見る。材料の欠け (fallback) は数えない
 	overlap []string
+	// complete は、どのソースのどの窓でも材料が欠けていなかったか (overlap に無い物が「無かった」と言える。ADR 0186)
+	complete bool
 }
 
 // originOverlapOrder は出どころの条件の名前 (decided_by と同じ語)。
@@ -271,7 +273,9 @@ func (j *originJudge) user(date, user string, counts map[string]int) *originVerd
 			overlap[h] = true
 		}
 	}
+	complete := true
 	take := func(v originVerdict) {
+		complete = complete && len(v.fallback) == 0
 		if best == nil || v.heavier(*best) {
 			best = &v
 		}
@@ -317,7 +321,7 @@ func (j *originJudge) user(date, user string, counts map[string]int) *originVerd
 	if best == nil { // 窓が無く、日の値も届かない: 出どころの分かる物は無い
 		return &originVerdict{j: j}
 	}
-	best.windows = total
+	best.windows, best.complete = total, complete
 	for _, h := range originOverlapOrder {
 		if overlap[h] {
 			best.overlap = append(best.overlap, h)

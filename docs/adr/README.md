@@ -202,3 +202,4 @@
 | [0183](0183-page-harvest.md) | 1 つの送り元が公開の画面を短い間に大量に読んだ事を知らせる (`page_harvest`)。毎時のクエリは足さず、今ある度数の部品で線に届きうる時間だけを、1 日の上限まで引き直す。medium まで。引けなかった時間は「分からない」と出す。既定は無い | 採用 |
 | [0184](0184-cloudfront-waf-detached.md) | CloudFront の配信から WebACL が外れた事・替わった事を知らせる (`defense_evasion.waf`)。`UpdateDistribution` は前の変更と比べ、版の印 (eTag) でつながらなければ 90 日の最後の記録と比べる。読めない・順が決まらない時は「分からない」と出す。読む量も権限も増えない | 採用 |
 | [0185](0185-refresh-finding-numbers.md) | 後の窓のほうが重い時、指摘の数を新しくする (`endpoint_denied_spike`・`user_multi_source`・`signup_burst`・`long_activity` など)。無くなった印は `earlier_values` に残す。片付けた指摘の数も直す。知らせは増えない | 採用 |
+| [0186](0186-benign-writes.md) | 正規の一括の作業と言える critical を high に下げる (`user_multi_source.benign_writes`)。印が N だけ・重なりが会社の数だけで、通った書き込みが設定に書いた口だけのとき。1 つでも外れるか分からなければ critical のまま | 採用 |
