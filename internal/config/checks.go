@@ -82,6 +82,8 @@ type Checks struct {
 	LoginFollowup LoginFollowup `yaml:"login_followup" desc:"login_followup (ふだんと違うログインの成功の後に、アカウントの変更や送信・支払いなどの操作が続いた) の条件 (ADR 0163)"`
 	// PaymentProbe は、カード・支払いの試し (登録をくり返して確定へ進まない動き) を見る hourly のチェック (ADR 0165。paymentprobe.go)。
 	PaymentProbe PaymentProbe `yaml:"payment_probe" desc:"payment_probe (カードの登録をくり返して支払いの確定へ進まない・1 人が同じ支払いの口をくり返す動き) の条件 (ADR 0165)"`
+	// ActionSurge は、同じ重い操作をした利用者の数が増えた事を見る hourly のチェック (ADR 0170。actionsurge.go)。
+	ActionSurge ActionSurge `yaml:"action_surge" desc:"action_surge (同じ重い操作をした異なる利用者の数が、窓の中で平常より増えた) の条件 (ADR 0170)。窓・線・重大度に既定は無い"`
 	// WatchlistSet は設定に watchlist: を書いたか (ADR 0166)。検査 watchlist・watchlist_unreadable が、書いていない設定で動かないために見る。
 	WatchlistSet bool `yaml:"-"`
 	// 以下は週次チェック (Step 3)。
@@ -885,6 +887,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.LongActivity.validate(); err != nil {
 		return fmt.Errorf("long_activity: %w", err)
+	}
+	if err := c.ActionSurge.validate(); err != nil {
+		return fmt.Errorf("action_surge: %w", err)
 	}
 	if err := c.PaymentProbe.validate(); err != nil {
 		return fmt.Errorf("payment_probe: %w", err)

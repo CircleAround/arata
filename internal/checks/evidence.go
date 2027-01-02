@@ -277,6 +277,10 @@ var evidenceSpecs = map[string]evidenceSpec{
 	"payment_probe": {names: []string{"completed"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "completed", evStr(d, "completed"))
 	}},
+	// 操作をした人の急増は、人数が線に届いた時刻 (ADR 0170)。ソース・操作・日は Key に入る。人が増えただけでは新しい証拠にしない
+	"action_surge": {names: []string{"crossed_at"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "crossed_at", evStrings(d["crossed_at"])...)
+	}},
 	// 見張りの対象の動きは、最後の時刻 (through) だけ (ADR 0166)。行の id・日・語は Key に入る。件数は data にだけ置く
 	"watchlist": {noFingerprint: true},
 	// 入口の拒否の急増は平常帯を超えた窓の始まりと理由 (ADR 0112 の 4 節)。件数と送り元の数は data にだけ置く

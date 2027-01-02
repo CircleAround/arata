@@ -545,7 +545,7 @@ func (c *Collector) activityCovered() bool {
 
 func (c *Collector) activitySelected() bool {
 	inactive, signup := c.activityKinds()
-	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch() || c.activityWrite() || c.activityLong() || c.activityAnon() || c.activityFollowup() || c.activityPayment()
+	return inactive || signup || c.activityMulti() || c.activityTrap() || c.activityLogin() || c.activityWatch() || c.activityWrite() || c.activityLong() || c.activityAnon() || c.activityFollowup() || c.activityPayment() || c.activitySurge()
 }
 
 // collectActivity は A の読んでいない時を 1 時間ずつ読んで部分の行に残し、読んだ日 (とその前の日) の日の値を作り直す。
@@ -899,7 +899,8 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	if inactive {
 		rl = reloginLook(c.checks.UserInactiveAccess)
 	}
-	raw, err := c.Parts.PartSpans(ctx, c.src.ID, ActivityPartsQuery, from.Add(-max(look, rl)).UTC().Truncate(time.Hour), to.UTC())
+	rawFrom := from.Add(-max(look, rl)).UTC().Truncate(time.Hour)
+	raw, err := c.Parts.PartSpans(ctx, c.src.ID, ActivityPartsQuery, rawFrom, to.UTC())
 	if err != nil {
 		return err
 	}
@@ -932,6 +933,11 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 	}
 	if c.activityPayment() {
 		if err := c.emitPaymentProbe(ctx, from, to, raw, sink); err != nil {
+			return err
+		}
+	}
+	if c.activitySurge() {
+		if err := c.emitActionSurge(ctx, from, to, rawFrom, raw, sink); err != nil {
 			return err
 		}
 	}

@@ -61,6 +61,7 @@
 - スキップしたチェック:
   - account_suspension: checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension`)
   - account_suspension_open: checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`)
+  - action_surge: checks.action_surge.sources is empty (nothing to count; see `arata help ai playbook action_surge`)
   - client_mismatch: checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`)
   - cost_anomaly: no cost_anomaly source
   - dest_fanout: checks.dest_fanout.sources is empty (nothing to read; the app must emit dest lines, see `arata help ai dest`)

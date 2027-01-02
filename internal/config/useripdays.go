@@ -31,6 +31,7 @@ var userIPReaders = map[string]func(Checks) bool{
 	"login_waf_risk":       func(c Checks) bool { return c.LoginWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
 	"login_followup":       func(c Checks) bool { return c.LoginFollowup.Enabled() },
 	"user_watch":           func(c Checks) bool { return c.UserWatch.CountsWAF() && len(c.SignupWAF.Sources) > 0 },
+	"action_surge":         func(c Checks) bool { return c.ActionSurge.Enabled() },
 	"user_id_enumeration": func(c Checks) bool {
 		return c.UserIDEnumeration.Hourly.ReadsSignups() || c.UserIDEnumeration.CountsQueryIDs()
 	},
@@ -82,6 +83,11 @@ func (c *Config) UserIPNeed() UserIPNeed {
 			if ct := cs.UserInactiveAccess.Contention; k == "user_inactive_access" && ct.Enabled() && cs.UserInactiveAccess.Flow.Enabled() {
 				n.Days += ct.SurgeBaselineDays - 1
 				n.Reason += fmt.Sprintf(" + user_inactive_access.contention.surge_baseline_days %d - 1", ct.SurgeBaselineDays)
+			}
+			// 続きの始まりを、評価する日の 7 日前まで探す (ADR 0170)
+			if k == "action_surge" {
+				n.Days += ActionSurgeLookDays
+				n.Reason += fmt.Sprintf(" + action_surge %d days back", ActionSurgeLookDays)
 			}
 			if n.Days > out.Days {
 				out = n

@@ -20,6 +20,7 @@ posture               posture                    permission  ok      -          
 posture               posture                    permission  ok      -              wafv2:GetWebACLForResource (インターネット向けの ALB が無いため未確認)
 -                     -                          check       warn    CHECK_IDLE     account_suspension は skip される: checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     account_suspension_open は skip される: checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`) (profile daily)
+-                     -                          check       warn    CHECK_IDLE     action_surge は skip される: checks.action_surge.sources is empty (nothing to count; see `arata help ai playbook action_surge`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     client_mismatch は skip される: checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     cost_anomaly は skip される: no cost_anomaly source (profile daily)
 -                     -                          check       warn    CHECK_IDLE     dest_fanout は skip される: checks.dest_fanout.sources is empty (nothing to read; the app must emit dest lines, see `arata help ai dest`) (profile daily, fast, hourly)
@@ -57,4 +58,4 @@ posture               posture                    permission  ok      -          
 
 必要な IAM action: access-analyzer:ListAnalyzers, access-analyzer:ListFindings, account:ListRegions, cloudtrail:DescribeTrails, cloudtrail:GetTrailStatus, cloudtrail:LookupEvents, elasticloadbalancing:DescribeLoadBalancers, guardduty:GetDetector, guardduty:GetFindings, guardduty:ListDetectors, guardduty:ListFindings, iam:GenerateCredentialReport, iam:GetAccountPasswordPolicy, iam:GetAccountSummary, iam:GetCredentialReport, s3:GetAccountPublicAccessBlock, wafv2:GetWebACLForResource
   (iam:GenerateCredentialReport だけは書き込み系: 認証情報レポートの生成のみ。拒否されても 4 時間以内に生成済みのレポートがあれば使う)
-結果: ng 2 / warn 35
+結果: ng 2 / warn 36

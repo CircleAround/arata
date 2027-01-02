@@ -252,7 +252,7 @@ func writeMatches(where string, t RowTarget) ([]WriteRepeatOverride, error) {
 			}
 		}
 		if len(d.Methods) > 0 && len(methods) == 0 {
-			return nil, fmt.Errorf("%s: %q: methods %v has none of %v (payment_probe counts writes only; the row would never match)", where, t.Name, d.Methods, WriteRepeatMethods)
+			return nil, fmt.Errorf("%s: %q: methods %v has none of %v (this check counts writes only; the row would never match)", where, t.Name, d.Methods, WriteRepeatMethods)
 		}
 		for _, p := range d.Paths {
 			paths := []string{p}

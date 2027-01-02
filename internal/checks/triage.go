@@ -138,6 +138,8 @@ var triageTable = map[string][]TriageRow{
 	"login_followup": {row(false, noAck, High), row(true, withAck, Medium)},
 	// payment_probe (ADR 0165): repeats と direct は設定に書いた重大度のままで上がらない。flows の medium は、後の部品で登録が増えれば同じ Key のまま high に上がるので ack できる
 	"payment_probe": {keyRow(paymentRepeatKeyPrefix, noAck, High, Medium), keyRow(paymentDirectKeyPrefix, noAck, High, Medium), row(false, noAck, High), row(true, withAck, Medium)},
+	// action_surge (ADR 0170): 重大度は設定に書いた値のままで上がらない (Key に操作と日が入る)
+	"action_surge": {row(false, noAck, High, Medium)},
 	// watchlist (ADR 0166): 重大度は一覧の型に書いた値のままで上がらない (Key に行の id・日・語が入る)。watchlist_unreadable はいつも high
 	"watchlist":            {row(false, noAck, Critical, High, Medium, Low)},
 	"watchlist_unreadable": {row(false, noAck, High)},

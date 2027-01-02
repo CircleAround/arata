@@ -93,6 +93,7 @@
 | [long_activity](#long_activity) | `checks.long_activity` | long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152) |
 | [login_followup](#login_followup) | `checks.login_followup` | login_followup (ふだんと違うログインの成功の後に、アカウントの変更や送信・支払いなどの操作が続いた) の条件 (ADR 0163) |
 | [payment_probe](#payment_probe) | `checks.payment_probe` | payment_probe (カードの登録をくり返して支払いの確定へ進まない・1 人が同じ支払いの口をくり返す動き) の条件 (ADR 0165) |
+| [action_surge](#action_surge) | `checks.action_surge` | action_surge (同じ重い操作をした異なる利用者の数が、窓の中で平常より増えた) の条件 (ADR 0170)。窓・線・重大度に既定は無い |
 | [credential_hygiene](#credential_hygiene) | `checks.credential_hygiene` | credential_hygiene (認証情報の衛生) の閾値 |
 | [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
 | [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
@@ -1065,6 +1066,28 @@ payment_probe (カードの登録をくり返して支払いの確定へ進ま�
 | `direct[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、名前ごとに 1 行ずつ書いたのと同じ |
 | `direct[].severity` | `medium` / `high` | medium | 報告の重大度 (medium・high) |
 | `exempt_users` | 節の並び (50 個まで) | 除外しない | 数えない利用者 (正規の連携・運営のアカウントなど。例 [{ user: 'user:42', reason: '決済の確かめ', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで数えない。集計条件 |
+| `exempt_users[].user` | 文字列 (形 `^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$`) | **必須** | 利用者 (&lt;種類&gt;:&lt;ID&gt;。例 user:42)。アプリの actor の行の kind と id |
+| `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |
+| `exempt_users[].expires` | 文字列 | **必須** | 除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える |
+
+## action_surge
+
+action_surge (同じ重い操作をした異なる利用者の数が、窓の中で平常より増えた) の条件 (ADR 0170)。窓・線・重大度に既定は無い。
+
+`checks.action_surge:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 数えない (チェックは skip) | 数えるソースの id。write_repeat.sources にも書いたソースだけ (口ごとの行は、そこに書いたソースで集める。読む量は増えない)。空なら数えない。集計条件 |
+| `baseline_days` | 整数 (0〜60) | 誤り (sources を書いたら必須) | 平常帯 (1 日の窓の最大の人数) に使う過去の日数 (1〜60) |
+| `min_baseline_days` | 整数 (0〜60) | 誤り (sources を書いたら必須) | 平常帯を使い始めるのに要る、読んだ日数 (1〜baseline_days)。これに届くまでは min_users だけで知らせる |
+| `actions` | 節の並び (20 個まで) | 誤り (sources を書いたら必須) | 見る操作の行 (例 [{ use: account_close, window: 60m, min_users: 5, factor: 3, severity: high }]) |
+| `actions[].use` | 文字列、または文字列の並び | **必須** | 書き込みの口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、名前ごとに 1 行ずつ書いたのと同じ (人数は名前ごとに数える) |
+| `actions[].window` | 期間 | **必須** | 利用者の数を数える窓の長さ (分の単位で 15m〜24h) |
+| `actions[].min_users` | 整数 (2 以上) | **必須** | 窓の中で、通った要求をした異なる利用者がこの数以上なら知らせる (平常帯があれば factor も要る)。同じ人は何度でも 1 人 |
+| `actions[].factor` | 数 (1 以上) | **必須** | 平常帯 (過去の日の、同じ長さの窓の最大の人数) の何倍より多ければ知らせるか |
+| `actions[].severity` | `medium` / `high` | **必須** | 報告の重大度 (medium・high) |
+| `exempt_users` | 節の並び (50 個まで) | 除外しない | 数えない利用者 (一括の処理・運営のアカウントなど。例 [{ user: 'user:42', reason: '月末の一括の処理', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで数えない。除いた人数は報告に出す |
 | `exempt_users[].user` | 文字列 (形 `^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$`) | **必須** | 利用者 (&lt;種類&gt;:&lt;ID&gt;。例 user:42)。アプリの actor の行の kind と id |
 | `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |
 | `exempt_users[].expires` | 文字列 | **必須** | 除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える |
