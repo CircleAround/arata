@@ -572,7 +572,7 @@ parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]
 # web-hourly http_lines
 parse @message /^(?<ip>\S+) \S+ \S+ \[[^\]]*\] "(?<method>[A-Z]+) (?<path>[^ ?"]*)[^"]*" (?<status>\d{3}) \S+ "[^"]*" "(?<ua>[^"]*)"/
 | parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
-| stats count(*) as lines_total, count(path) as lines_matched by bin(1h) as day, status, probe_path
+| stats count(*) as lines_total, count(path) as lines_matched, max(@ingestionTime - @timestamp) as lag_ms by bin(1h) as day, status, probe_path
 | sort lines_total desc
 | limit 10000
 
@@ -617,7 +617,7 @@ parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<stat
 # alb-hourly http_lines
 parse @message /^\S+ \S+ \S+ (?<ip>\S+):\d+ \S+ \S+ (?<duration>\S+) \S+ (?<status>\d{3}|-) (?<app_status>\d{3}|-) \S+ \S+ "(?<method>[A-Z]+|-) [a-z]+:\/\/[^\/ ]+(?<path>\/[^ ?"]*)[^"]*" "(?<ua>[^"]*)"/
 | parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
-| stats count(*) as lines_total, count(path) as lines_matched by bin(1h) as day, status, probe_path
+| stats count(*) as lines_total, count(path) as lines_matched, max(@ingestionTime - @timestamp) as lag_ms by bin(1h) as day, status, probe_path
 | sort lines_total desc
 | limit 10000
 
@@ -662,7 +662,7 @@ fields remote_ip as ip, method, path, status
 # json-hourly http_lines
 fields remote_ip as ip, method, path, status
 | parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
-| stats count(*) as lines_total, count(path) as lines_matched by bin(1h) as day, status, probe_path
+| stats count(*) as lines_total, count(path) as lines_matched, max(@ingestionTime - @timestamp) as lag_ms by bin(1h) as day, status, probe_path
 | sort lines_total desc
 | limit 10000
 
@@ -707,7 +707,7 @@ parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
 # regex-hourly http_lines
 parse @message /Started (?<method>\w+) "(?<path>[^"]*)" for (?<ip>[\d.]+)/
 | parse path /^(?<probe_path>\/\.env.*|\/wp-login\.php.*)/
-| stats count(*) as lines_total, count(path) as lines_matched by bin(1h) as day, status, probe_path
+| stats count(*) as lines_total, count(path) as lines_matched, max(@ingestionTime - @timestamp) as lag_ms by bin(1h) as day, status, probe_path
 | sort lines_total desc
 | limit 10000
 
@@ -756,7 +756,7 @@ fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpReques
 # waf-hourly waf_lines
 fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
 | parse webaclId /webacl\/(?<acl>[^\/]+)\//
-| stats count(*) as lines_total, count(action) as lines_matched by bin(1h) as day, acl, rule, action
+| stats count(*) as lines_total, count(action) as lines_matched, max(@ingestionTime - @timestamp) as lag_ms by bin(1h) as day, acl, rule, action
 | sort lines_total desc
 | limit 10000
 
@@ -822,7 +822,7 @@ fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpReques
 fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
 | filter httpSourceId like /^(arn:aws:apigateway:.*::\/restapis\/abc\/stages\/prod)$/
 | parse webaclId /webacl\/(?<acl>[^\/]+)\//
-| stats count(*) as lines_total, count(action) as lines_matched by bin(1h) as day, acl, rule, action
+| stats count(*) as lines_total, count(action) as lines_matched, max(@ingestionTime - @timestamp) as lag_ms by bin(1h) as day, acl, rule, action
 | sort lines_total desc
 | limit 10000
 
@@ -905,9 +905,9 @@ parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
 | parse @message /(?<rl_k2>ActionController::RoutingError)/
 | fields bin(1d) as rl_bin
 | parse rl_path /^(?<rl_m_probe_path>\/\.env.*|\/wp-login\.php.*)/
-| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, earliest(rl_m_probe_path) as probe_path by rl_request_id
+| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, earliest(rl_m_probe_path) as probe_path, max(@ingestionTime - @timestamp) as rl_lag by rl_request_id
 | fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
-| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2 by day, status, probe_path, rl_starts
+| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2, max(rl_lag) as lag_ms by day, status, probe_path, rl_starts
 | sort lines_total desc
 | limit 10000
 
@@ -998,11 +998,11 @@ parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
 | parse @message /(?<rl_la>auth result=)/
 | fields bin(1d) as rl_bin
 | parse rl_path /^(?<rl_m_probe_path>\/\.env.*|\/wp-login\.php.*)/
-| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, earliest(rl_m_probe_path) as probe_path, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_auth_by_kind) as auth_by_kind, latest(rl_v_auth_by_id) as auth_by_id, latest(rl_v_auth_reason) as auth_reason, count(rl_lu) as rl_user_loose, count(rl_la) as rl_auth_loose by rl_request_id
+| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, earliest(rl_m_probe_path) as probe_path, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_auth_by_kind) as auth_by_kind, latest(rl_v_auth_by_id) as auth_by_id, latest(rl_v_auth_reason) as auth_reason, count(rl_lu) as rl_user_loose, count(rl_la) as rl_auth_loose, max(@ingestionTime - @timestamp) as rl_lag by rl_request_id
 | parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64})$/
 | parse rl_by /^(?<by_kind>[a-z_]{1,32}) (?<by_id>[A-Za-z0-9_-]{1,64})$/
 | fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
-| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2, sum(rl_user_lines) as rl_kind_user, sum(rl_auth_lines) as rl_kind_auth, sum(rl_user_loose) as rl_kind_user_loose, sum(rl_auth_loose) as rl_kind_auth_loose by day, status, probe_path, user_kind, rl_users, rl_user_lines, rl_bys, auth_result, auth_via, auth_reason, rl_auth_lines, rl_starts
+| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2, sum(rl_user_lines) as rl_kind_user, sum(rl_auth_lines) as rl_kind_auth, sum(rl_user_loose) as rl_kind_user_loose, sum(rl_auth_loose) as rl_kind_auth_loose, max(rl_lag) as lag_ms by day, status, probe_path, user_kind, rl_users, rl_user_lines, rl_bys, auth_result, auth_via, auth_reason, rl_auth_lines, rl_starts
 | sort lines_total desc
 | limit 10000
 
@@ -1056,11 +1056,11 @@ parse @message /(?:^| -- : )\[(?<rl_request_id>[A-Za-z0-9_@-]{1,255})\] /
 | parse @message /(?<rl_lu>actor kind=)/
 | parse @message /(?<rl_la>auth result=)/
 | fields bin(1d) as rl_bin
-| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_auth_by_kind) as auth_by_kind, latest(rl_v_auth_by_id) as auth_by_id, latest(rl_v_auth_reason) as auth_reason, count(rl_lu) as rl_user_loose, count(rl_la) as rl_auth_loose by rl_request_id
+| stats count(*) as rl_lines, count(rl_request_id) as rl_tagged, count(rl_path) as rl_starts, min(rl_bin) as day, earliest(rl_ip) as ip, earliest(rl_method) as method, earliest(rl_path) as path, latest(rl_status) as rl_status_0, count(rl_k0) as rl_n0, count(rl_k1) as rl_n1, count(rl_k2) as rl_n2, count(rl_ku) as rl_user_lines, count(rl_v_user) as rl_users, count(rl_v_by) as rl_bys, latest(rl_v_user) as rl_user, latest(rl_v_by) as rl_by, count(rl_ka) as rl_auth_lines, latest(rl_v_auth_result) as auth_result, latest(rl_v_auth_kind) as auth_kind, latest(rl_v_auth_id) as auth_id, latest(rl_v_auth_via) as auth_via, latest(rl_v_auth_by_kind) as auth_by_kind, latest(rl_v_auth_by_id) as auth_by_id, latest(rl_v_auth_reason) as auth_reason, count(rl_lu) as rl_user_loose, count(rl_la) as rl_auth_loose, max(@ingestionTime - @timestamp) as rl_lag by rl_request_id
 | parse rl_user /^(?<user_kind>[a-z_]{1,32}) (?<user_id>[A-Za-z0-9_-]{1,64})$/
 | parse rl_by /^(?<by_kind>[a-z_]{1,32}) (?<by_id>[A-Za-z0-9_-]{1,64})$/
 | fields coalesce(rl_status_0, if(rl_n2 > 0, "404", "")) as status
-| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2, sum(rl_user_lines) as rl_kind_user, sum(rl_auth_lines) as rl_kind_auth, sum(rl_user_loose) as rl_kind_user_loose, sum(rl_auth_loose) as rl_kind_auth_loose by day, status, user_kind, rl_users, rl_user_lines, rl_bys, auth_result, auth_via, auth_reason, rl_auth_lines, rl_starts
+| stats sum(rl_lines) as lines_total, sum(rl_tagged) as lines_matched, count(*) as rl_requests, sum(rl_n0) as rl_kind_0, sum(rl_n1) as rl_kind_1, sum(rl_n2) as rl_kind_2, sum(rl_user_lines) as rl_kind_user, sum(rl_auth_lines) as rl_kind_auth, sum(rl_user_loose) as rl_kind_user_loose, sum(rl_auth_loose) as rl_kind_auth_loose, max(rl_lag) as lag_ms by day, status, user_kind, rl_users, rl_user_lines, rl_bys, auth_result, auth_via, auth_reason, rl_auth_lines, rl_starts
 | sort lines_total desc
 | limit 10000
 

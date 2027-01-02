@@ -131,6 +131,10 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
   利用者の動きのクエリ (A) の部品 (1 時間か 15 分) ごとに `activity_part_requests` (key = `<HH:MM>|<部品の分 60 か 15>`。利用者の番号のある行の要求の数の和。
   番号の無い行を数えないのは、その行の有無が設定 (送り元の単位など) で変わるため)。切れた部品は `activity_part_truncated` (同じ key。値 1)。
   どれも key に利用者も IP も無い。**部品は 1 度読むと読み直さない**ので、読んだ後に届いた行はこの数に入らない (欠けの指摘は、遅れて届いても消えない)
+- 決定 (ADR 0189): 部品で読む要のクエリ (時の単位で読む形式の 1 本目・A・B・`write_ip`) の集計に、行が届くまでの遅れの最大 `max(@ingestionTime - @timestamp)` を 1 列足し、
+  部品ごとに `ingest_lag_max` (key = `<クエリ>|<HH:MM>|<部品の分 60 か 15>`。値は秒。`stream_prefix` の外の行は入れない) に残す。報告は窓に重なる部品の分を `coverage.ingest_lag[]` に出し、
+  最大が `ingest_delay` の半分以上なら `coverage.notes` に 1 行書く (指摘にも知らせにもしない)。列は部品の行に残さず、クエリの名前も変えないので、版を上げても読み直さない。
+  文が上限を超える設定では足さない。読んだ時にまだ届いていない行の遅れは見えない
 - 決定 (ADR 0136): 日の行の数が残らないソース (窓が 24h 以下のどのプロファイルも形式を読まない。ADR 0135) は、`source_volume_drop` の走る run が、
   評価の前に CloudWatch の指標 `AWS/Logs` の `IncomingLogEvents` (ロググループに届いた行の数。1 日の Sum) を日の値 `incoming_events` (key なし) に書く。
   読むのは読み終えた日 (日の終わりから 3 時間後) だけ。点の無い日は、ロググループがその日の頭より前に作られたと確かめた日だけ 0。権限 (`cloudwatch:GetMetricData`) が無い・

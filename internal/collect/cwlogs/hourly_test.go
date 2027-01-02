@@ -124,10 +124,10 @@ func goldenMetrics(t *testing.T, name string, skip ...string) map[string]float64
 }
 
 // wafHourOnly は時の単位で読むソースだけが作る値 (日の頭から読む同値のゴールデンには無い。ADR 0141。wafrulehours_test.go が確かめる)。
-var wafHourOnly = []string{MetricWAFRuleHour, MetricWAFRuleHoursRead}
+var wafHourOnly = []string{MetricWAFRuleHour, MetricWAFRuleHoursRead, MetricIngestLagMax}
 
 // hourOnly は、時の単位で読むソースだけが作る、読み終えた時ごとの行の数と切れた印 (ADR 0162。hourgap_test.go が確かめる)。
-var hourOnly = []string{MetricHourLines, MetricHourLinesTruncated}
+var hourOnly = []string{MetricHourLines, MetricHourLinesTruncated, MetricIngestLagMax}
 
 func skipMetric(key string, skip []string) bool {
 	parts := strings.SplitN(key, "|", 3)

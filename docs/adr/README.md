@@ -205,3 +205,4 @@
 | [0186](0186-benign-writes.md) | 正規の一括の作業と言える critical を high に下げる (`user_multi_source.benign_writes`)。印が N だけ・重なりが会社の数だけで、通った書き込みが設定に書いた口だけのとき。1 つでも外れるか分からなければ critical のまま | 採用 |
 | [0187](0187-partial-hours.md) | 途中まで読んだ時の数に印 (`partial`) を付け、読み終えるまで新しくする (`write_repeat`・`user_watch`・`signup_burst` の方法)。15 分の部品で読んだ時だけで、1 時間の部品では何も変わらない | 採用 |
 | [0188](0188-drop-old-config-forms.md) | 古い設定の書き方を受けない (Incoming Webhook・ソースの `region`・`slack.details`・`audit_account` の書き忘れ)。空の行でも誤りにし、消す行と書く行を出す。設定の形を変える時は、今ある監査に当て終えるまでを 1 つの仕事にする | 採用 |
+| [0189](0189-ingest-lag.md) | ログの行が届くまでの遅れの最大を、時の部品ごとに 1 列で測る (`ingest_lag_max`)。報告の `coverage.ingest_lag` に出し、待つ時間 (`ingest_delay`) の半分以上なら注記を書く。拾い直しはしない。読み終えた部品は読み直さない | 採用 |

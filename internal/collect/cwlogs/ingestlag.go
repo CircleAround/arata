@@ -77,24 +77,41 @@ func parseLag(s string) (time.Duration, bool) {
 
 // takeLag は、部品 [start, start + length) の行から遅れの列を外し、その最大を覚える (列の無い部品は覚えない)。
 func (c *Collector) takeLag(q MergedQuery, start time.Time, length time.Duration, rows []map[string]string) {
+	name, marked := strings.CutSuffix(q.Name, streamPartSuffix)
+	counted := rows
+	if marked {
+		counted, _ = splitStream(rows, c.prof.streamPrefix) // stream_prefix の外の行は集計に入れないので、遅れにも入れない
+	}
 	var top time.Duration
 	found := false
-	for _, r := range rows {
-		v, ok := r[lagColumn]
-		if !ok {
-			continue
-		}
-		delete(r, lagColumn)
-		if d, ok := parseLag(v); ok {
+	for _, r := range counted {
+		if d, ok := parseLag(r[lagColumn]); ok {
 			top, found = max(top, d), true
 		}
+	}
+	for _, r := range rows {
+		delete(r, lagColumn)
 	}
 	if !found {
 		return
 	}
 	at := start.UTC()
-	c.lags = append(c.lags, record.Metric{Date: at.Format(record.DateLayout), Source: c.src.ID, From: c.prof.Yields, Metric: MetricIngestLagMax,
-		Key: fmt.Sprintf("%s|%s|%d", q.Name, at.Format("15:04"), int(length/time.Minute)), Value: top.Seconds()})
+	c.lags = append(c.lags, record.Metric{Date: at.Format(record.DateLayout), Source: c.src.ID, From: c.lagKind(name), Metric: MetricIngestLagMax,
+		Key: fmt.Sprintf("%s|%s|%d", name, at.Format("15:04"), int(length/time.Minute)), Value: top.Seconds()})
+}
+
+// lagKind は値の From。同じクエリの部品から作るほかの値と同じ種類にする (読んでいない種類を、読んだことにしない)。
+func (c *Collector) lagKind(query string) record.Kind {
+	switch query {
+	case ActivityPartsQuery, WriteIPPartsQuery:
+		return record.KindHTTPUserActivity
+	case SignupPartsQuery:
+		if c.signupSelected() {
+			return record.KindHTTPSignup
+		}
+		return record.KindHTTPDenied
+	}
+	return c.prof.Yields
 }
 
 // emitLags は覚えた遅れを出す。収集が途中で失敗しても、読んだ部品の分は出す (読み終えた部品は読み直さないので、ここで出さないと残らない)。
@@ -123,7 +140,7 @@ func ParseIngestLag(m record.Metric) (IngestLagPart, bool) {
 		return IngestLagPart{}, false
 	}
 	start, err := time.Parse(record.DateLayout+" 15:04", m.Date+" "+f[1])
-	if err != nil || math.IsNaN(m.Value) || m.Value < 0 || m.Value > maxIngestLag.Seconds() {
+	if err != nil || start.Format("15:04") != f[1] || math.IsNaN(m.Value) || m.Value < 0 || m.Value > maxIngestLag.Seconds() {
 		return IngestLagPart{}, false
 	}
 	p := IngestLagPart{Query: f[0], Start: start, Lag: time.Duration(m.Value * float64(time.Second))}
@@ -132,7 +149,8 @@ func ParseIngestLag(m record.Metric) (IngestLagPart, bool) {
 		p.Length = time.Hour
 	case "15":
 		p.Length = store.PartQuarter
-	default:
+	}
+	if p.Length == 0 || !start.Truncate(p.Length).Equal(start) {
 		return IngestLagPart{}, false
 	}
 	return p, true

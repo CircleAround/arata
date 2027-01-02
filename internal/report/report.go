@@ -30,6 +30,7 @@ type (
 	WAFLabelCoverage   = schema.WAFLabelCoverage
 	QueryCoverage      = schema.QueryCoverage
 	TruncatedDay       = schema.TruncatedDay
+	IngestLag          = schema.IngestLag
 	SuspensionCoverage = schema.SuspensionCoverage
 	SkippedCheck       = schema.SkippedCheck
 	CheckInput         = schema.CheckInput
