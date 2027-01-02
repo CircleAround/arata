@@ -70,6 +70,9 @@ func TestWAFChangeSummary(t *testing.T) {
 	if g := wafChangeOf(t, "UpdateRuleGroup", `{"name":"g","scope":"REGIONAL","rules":[]}`, `null`); g.Kind != "rule_group" || !g.RulesRead {
 		t.Fatalf("rule group: %+v", g)
 	}
+	if s := wafChangeOf(t, "UpdateRegexPatternSet", `{"name":"bad-paths","scope":"REGIONAL","regularExpressionList":[{"regexString":"secret-pattern"}],"lockToken":"x"}`, `null`); s.Kind != "regex_pattern_set" || s.Name != "bad-paths" || s.RulesRead || strings.Contains(jsonOf(s), "secret-pattern") {
+		t.Fatalf("regex set: %+v", s)
+	}
 	if d := wafChangeOf(t, "DisassociateWebACL", `{"resourceArn":"arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:loadbalancer/app/web/1"}`, `null`); !strings.HasSuffix(d.Resource, "/web/1") {
 		t.Fatalf("disassociate: %+v", d)
 	}

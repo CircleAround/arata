@@ -20,8 +20,8 @@ func TestRunWAFChange(t *testing.T) {
 		kept      int
 	}{
 		"書かない":   {"", "", 0},
-		"弱めた物だけ": {"checks:\n  defense_evasion:\n    waf: { weakened: high }\n", "wafv2:weakened high", 2},
-		"全部":     {"checks:\n  defense_evasion:\n    waf: { detached: medium, weakened: high, changed: low, ip_sets: low }\n", "wafv2:detached medium;wafv2:ip_sets low;wafv2:weakened high", 4},
+		"弱めた物だけ": {"checks:\n  defense_evasion:\n    waf: { weakened: high }\n", "wafv2:weakened high", 3},
+		"全部":     {"checks:\n  defense_evasion:\n    waf: { detached: medium, weakened: high, changed: low, ip_sets: low }\n", "wafv2:changed low;wafv2:detached medium;wafv2:ip_sets low;wafv2:weakened high", 5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarnessWith(t, "", "  security:\n    window: 24h\n    checks: [defense_evasion]\n"+tt.waf)
@@ -43,6 +43,7 @@ func TestRunWAFChange(t *testing.T) {
 			ev("w2", "UpdateWebACL", time.Minute, acl("count", "a"), map[string]any{"nextLockToken": "b"})
 			ev("w3", "DisassociateWebACL", 2*time.Minute, map[string]any{"resourceArn": "arn:aws:elasticloadbalancing:ap-northeast-1:" + acct + ":loadbalancer/app/web/1"}, nil)
 			ev("w4", "UpdateIPSet", 3*time.Minute, map[string]any{"name": "deny-ips", "scope": "REGIONAL", "addresses": []any{"203.0.113.0/24"}}, nil)
+			ev("w5", "UpdateRegexPatternSet", 4*time.Minute, map[string]any{"name": "bad-paths", "scope": "REGIONAL", "regularExpressionList": []any{map[string]any{"regexString": "x"}}}, nil)
 			e := h.open(t)
 			r, err := e.Run(ctx, "security")
 			if err != nil {

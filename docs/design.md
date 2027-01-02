@@ -2295,7 +2295,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | logs: DeleteLogStream | 監査対象のロググループだけ (アプリのストリームの整理はノイズ) | critical |
 | ec2: DeleteFlowLogs / config: Stop・DeleteConfigurationRecorder・DeleteDeliveryChannel / securityhub: DisableSecurityHub・BatchDisableStandards / wafv2: DeleteLoggingConfiguration | 常に | high |
 | wafv2: PutLoggingConfiguration | LoggingFilter がある (記録を減らせる) | high |
-| wafv2: WebACL・ルールグループ・IP の一覧の変更 | `waf` に書いた種類だけ (ADR 0180。Key は `wafv2:<種類>\|<主体>\|<対象>\|<日>`) | 設定の値 |
+| wafv2: WebACL・ルールグループ・IP の一覧・正規表現の一覧の変更 | `waf` に書いた種類だけ (ADR 0180。Key は `wafv2:<種類>\|<主体>\|<対象>\|<日>`) | 設定の値 |
 | s3: DeleteBucketPolicy / PutBucketLifecycle | 証跡の宛先バケット (設定の `trail_buckets` と保存済みの CreateTrail / UpdateTrail の宛先) だけ | high |
 
 - 決定: CloudTrail には前の値が残らないので、「弱めた」かは要求の内容だけで判断し、判断できない変更は報告しない (状態は weekly の posture が見る)。保持期間は前の値の代わりに下限と比べる

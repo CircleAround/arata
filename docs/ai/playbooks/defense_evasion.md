@@ -33,7 +33,7 @@ CloudTrail・GuardDuty・Access Analyzer・CloudWatch Logs・VPC フローログ
    - ログ: `aws logs describe-log-groups --log-group-name-prefix <名前>` (残っているか・`retentionInDays`)
    - Config: `aws configservice describe-configuration-recorder-status`。Security Hub: `aws securityhub get-enabled-standards`。WAF: `aws wafv2 get-logging-configuration --resource-arn <ARN>`
    - WAF の中身: 今のルールを `aws wafv2 get-web-acl --name <名前> --scope <REGIONAL か CLOUDFRONT> --id <ID>` で見る (CLOUDFRONT は `--region us-east-1`)。付いている先は `aws wafv2 list-resources-for-web-acl --web-acl-arn <ARN>`。
-     弱めていた間に通った要求は、WAF のログの同じ時間帯で見る
+     正規表現の一覧 (`regex_pattern_set`) の変更は `aws wafv2 get-regex-pattern-set` で今の中身を見て、止めるルールがまだ当たるかを確かめる。弱めていた間に通った要求は、WAF のログの同じ時間帯で見る
 2. 操作した主体と送信元: `arata review --format json` で同じ主体の new_principal・unknown_assume_role・access_denied・iam_changes を探す。
    拒否の急増や IAM 変更の後の無効化は、侵害が進んでいる疑いが強い
 3. 中身を CloudTrail で見る: `aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=<操作> --start-time <first_time> --end-time <last_time> --region <リージョン>`

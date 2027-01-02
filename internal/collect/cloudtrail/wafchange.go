@@ -29,7 +29,7 @@ var wafChangeKinds = map[string]string{
 	"CreateWebACL": record.WAFKindWebACL, "UpdateWebACL": record.WAFKindWebACL, "DeleteWebACL": record.WAFKindWebACL,
 	"AssociateWebACL": record.WAFKindWebACL, "DisassociateWebACL": record.WAFKindWebACL,
 	"CreateRuleGroup": record.WAFKindRuleGroup, "UpdateRuleGroup": record.WAFKindRuleGroup, "DeleteRuleGroup": record.WAFKindRuleGroup,
-	"UpdateIPSet": record.WAFKindIPSet,
+	"UpdateIPSet": record.WAFKindIPSet, "UpdateRegexPatternSet": record.WAFKindRegexSet,
 }
 
 // wafChangeDetail は、成功した WAF の変更の要約を data に足す (ADR 0180)。events に残すのは、設定に書いた監査だけ (trailAgg.add が落とす)。
@@ -51,7 +51,7 @@ func wafChangeDetail(r rawEvent, d map[string]any) {
 	if strings.HasPrefix(r.EventName, "Create") {
 		c.Next = tokenHash(eitherCase(objectOf(eitherCase(r.ResponseElements, "summary")), "lockToken"))
 	}
-	if kind != record.WAFKindIPSet && (strings.HasPrefix(r.EventName, "Create") || strings.HasPrefix(r.EventName, "Update")) && !c.Omitted {
+	if (kind == record.WAFKindWebACL || kind == record.WAFKindRuleGroup) && (strings.HasPrefix(r.EventName, "Create") || strings.HasPrefix(r.EventName, "Update")) && !c.Omitted {
 		wafRules(rp, &c)
 	}
 	d[record.WAFChangeKey] = c

@@ -1197,7 +1197,7 @@
           ]
         },
         "changed": {
-          "description": "弱めたと言えない・分からない変更と、WebACL を付けた操作の重大度 (low・medium・high)。日に何度も直す所では low にするか、書かない",
+          "description": "弱めたと言えない・分からない変更 (正規表現の一覧を変えた UpdateRegexPatternSet も) と、WebACL を付けた操作の重大度 (low・medium・high)。日に何度も直す所では low にするか、書かない",
           "x-arata-unset": "見ない (比べられなかった変更の数を注記に出す)",
           "x-arata-template": "low",
           "anyOf": [

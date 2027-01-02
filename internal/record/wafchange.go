@@ -10,6 +10,7 @@ const (
 	WAFKindWebACL    = "web_acl"
 	WAFKindRuleGroup = "rule_group"
 	WAFKindIPSet     = "ip_set"
+	WAFKindRegexSet  = "regex_pattern_set"
 )
 
 // WAFChange は、WAF の変更の記録 1 件の要約 (ADR 0180)。

@@ -373,7 +373,7 @@ defense_evasion (監査・検知の仕組みを止める操作) の条件 (ADR 0
 | `waf` | 節 | WAF の中身の変更を見ない | WAF の中身の変更を知らせる重大度 (ADR 0180)。書いた項目だけを見る。tags: [deploy] の主体は 1 段下がる |
 | `waf.detached` | `low` / `medium` / `high` | 見ない | 外す・消す操作 (DisassociateWebACL・DeleteWebACL・DeleteRuleGroup) の重大度 (low・medium・high)。CloudFront から外す操作は見えない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `high` |
 | `waf.weakened` | `low` / `medium` / `high` | 見ない (changed を書いていれば、そちらに入る) | 前の変更と比べて、弱めたと言える変更 (止めるルールが消えた、止める → 数える・通す など) の重大度 (low・medium・high)。比べられない変更は changed に入るので、changed も書く。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `high` |
-| `waf.changed` | `low` / `medium` / `high` | 見ない (比べられなかった変更の数を注記に出す) | 弱めたと言えない・分からない変更と、WebACL を付けた操作の重大度 (low・medium・high)。日に何度も直す所では low にするか、書かない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `low` |
+| `waf.changed` | `low` / `medium` / `high` | 見ない (比べられなかった変更の数を注記に出す) | 弱めたと言えない・分からない変更 (正規表現の一覧を変えた UpdateRegexPatternSet も) と、WebACL を付けた操作の重大度 (low・medium・high)。日に何度も直す所では low にするか、書かない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `low` |
 | `waf.ip_sets` | `low` / `medium` / `high` | 見ない | IP の一覧を変えた操作 (UpdateIPSet) の重大度 (low・medium・high)。止める一覧か通す一覧かは分からない。自動で直す仕組みがある所では書かない。雛形 (config init) が書く値 (既定ではない。書かなければ効かない): `low` |
 
 ## public_exposure

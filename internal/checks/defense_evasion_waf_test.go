@@ -238,6 +238,21 @@ func TestDefenseEvasionWAFUnknown(t *testing.T) {
 	}
 }
 
+// 正規表現の一覧の変更は、いつも「分からない」: changed を書けば指摘に、weakened だけなら注記の件数に出る。
+func TestDefenseEvasionWAFRegexSet(t *testing.T) {
+	set := record.WAFChange{Kind: record.WAFKindRegexSet, Scope: "REGIONAL", Name: "bad-paths"}
+	st := wafStore(t, wafEv("1", "UpdateRegexPatternSet", secUser, wafDay.Add(time.Hour), set, "R1", "R2"), wafEv("2", "UpdateRegexPatternSet", secUser, wafDay.Add(2*time.Hour), set, "R2", "R3"))
+	obs, notes := wafEval(t, wafCheck("", "high", "low", ""), st, wafWindow(0, 24*time.Hour))
+	o := obs[wafKey("changed", secUser, "regex_pattern_set/REGIONAL/ap-northeast-1/bad-paths")]
+	if len(obs) != 1 || len(notes) != 0 || o.Severity != Low || !reflect.DeepEqual(o.Data["unknown"], map[string]int{wafUnknownRegex: 2}) || !strings.Contains(o.Summary, "正規表現の一覧") {
+		t.Fatalf("%+v %v", obs, notes)
+	}
+	obs, notes = wafEval(t, wafCheck("", "high", "", ""), st, wafWindow(0, 24*time.Hour))
+	if len(obs) != 0 || len(notes) != 1 || !strings.Contains(notes[0], "2 件は、前の変更と比べられず") {
+		t.Fatalf("%+v %v", obs, notes)
+	}
+}
+
 // サービスにリンクされたロールの変更は指摘にせず、注記に件数と、外した・消した対象の名前を出す。
 func TestDefenseEvasionWAFServiceLinked(t *testing.T) {
 	evs := append(wafHistoryEvents(wafSLR), wafEv("9", "DisassociateWebACL", wafSLR, wafDay.Add(6*time.Hour), record.WAFChange{Kind: record.WAFKindWebACL, Resource: wafALB}, "", ""))

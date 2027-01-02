@@ -16,7 +16,7 @@ var WAFChangeSeverities = []string{"low", "medium", "high"}
 type DefenseEvasionWAF struct {
 	Detached string `yaml:"detached,omitempty" unset:"見ない" template:"high" jsonschema:"enum=@WAFChangeSeverities" desc:"外す・消す操作 (DisassociateWebACL・DeleteWebACL・DeleteRuleGroup) の重大度 (low・medium・high)。CloudFront から外す操作は見えない"`
 	Weakened string `yaml:"weakened,omitempty" unset:"見ない (changed を書いていれば、そちらに入る)" template:"high" jsonschema:"enum=@WAFChangeSeverities" desc:"前の変更と比べて、弱めたと言える変更 (止めるルールが消えた、止める → 数える・通す など) の重大度 (low・medium・high)。比べられない変更は changed に入るので、changed も書く"`
-	Changed  string `yaml:"changed,omitempty" unset:"見ない (比べられなかった変更の数を注記に出す)" template:"low" jsonschema:"enum=@WAFChangeSeverities" desc:"弱めたと言えない・分からない変更と、WebACL を付けた操作の重大度 (low・medium・high)。日に何度も直す所では low にするか、書かない"`
+	Changed  string `yaml:"changed,omitempty" unset:"見ない (比べられなかった変更の数を注記に出す)" template:"low" jsonschema:"enum=@WAFChangeSeverities" desc:"弱めたと言えない・分からない変更 (正規表現の一覧を変えた UpdateRegexPatternSet も) と、WebACL を付けた操作の重大度 (low・medium・high)。日に何度も直す所では low にするか、書かない"`
 	IPSets   string `yaml:"ip_sets,omitempty" unset:"見ない" template:"low" jsonschema:"enum=@WAFChangeSeverities" desc:"IP の一覧を変えた操作 (UpdateIPSet) の重大度 (low・medium・high)。止める一覧か通す一覧かは分からない。自動で直す仕組みがある所では書かない"`
 }
 
@@ -40,7 +40,7 @@ func (w DefenseEvasionWAF) EventNames() []string {
 		out = append(out, "DisassociateWebACL", "DeleteWebACL", "DeleteRuleGroup")
 	}
 	if w.Weakened != "" || w.Changed != "" {
-		out = append(out, "CreateWebACL", "UpdateWebACL", "CreateRuleGroup", "UpdateRuleGroup")
+		out = append(out, "CreateWebACL", "UpdateWebACL", "CreateRuleGroup", "UpdateRuleGroup", "UpdateRegexPatternSet")
 	}
 	if w.Changed != "" {
 		out = append(out, "AssociateWebACL")

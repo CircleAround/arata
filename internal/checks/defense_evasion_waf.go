@@ -39,12 +39,14 @@ const (
 	wafUnknownPrevious = "no_previous" // 前の変更の記録が無い (最初の 1 回・間の変更を見ていない)
 	wafUnknownOmitted  = "omitted"     // 要求の内容が記録に無い (100 KB を超えると CloudTrail が落とす)
 	wafUnknownShape    = "unreadable"  // ルールの形を読めない
+	wafUnknownRegex    = "regex_set"   // 正規表現の一覧の変更 (中身は残さないので、比べない)
 )
 
 var wafUnknownText = map[string]string{
 	wafUnknownPrevious: "前の変更の記録が無い",
 	wafUnknownOmitted:  "要求の内容が記録に無い (大きすぎると CloudTrail が落とす)",
 	wafUnknownShape:    "ルールの形を読めない",
+	wafUnknownRegex:    "正規表現の一覧の中身は比べていない",
 }
 
 // wafDiff は、前の変更との差。文は人向け。
@@ -206,7 +208,7 @@ type wafFinding struct {
 	day                     string
 	sev                     Severity
 	deploy                  bool
-	weakened, others, apis  []string
+	weakened, others        []string
 	unknown                 map[string]int
 	notBroken               bool // 弱めた変更の全部を、同じ日のうちに戻している
 }
@@ -336,7 +338,7 @@ func wafEventKind(name string) string {
 		return wafDetached
 	case "UpdateIPSet":
 		return wafIPSets
-	case "UpdateWebACL", "UpdateRuleGroup", "AssociateWebACL":
+	case "UpdateWebACL", "UpdateRuleGroup", "AssociateWebACL", "UpdateRegexPatternSet":
 		return wafChanged
 	}
 	return ""
@@ -377,6 +379,10 @@ func (c DefenseEvasion) judgeWAF(e wafEvent, hist *wafHistory) wafJudgement {
 		return out(kind, cfg.Changed, wafDiff{others: []string{"WebACL を付けた: " + orUnknown(e.c.WebACL)}})
 	}
 	d := hist.diff(e)
+	if e.Name == "UpdateRegexPatternSet" {
+		// 決定: 一覧を何にも当たらない物に変えれば、WebACL を触らずに止めるルールを無力にできる。中身は残さず、いつも「分からない」とする
+		d = wafDiff{unknown: wafUnknownRegex}
+	}
 	switch {
 	case d.empty(): // 同じ中身の書き直し
 		return wafJudgement{}
@@ -506,7 +512,7 @@ func (f *wafFinding) observation(check, key string) Observation {
 	if len(f.unknown) > 0 {
 		d["unknown"] = f.unknown
 		n, why := 0, []string{}
-		for _, k := range []string{wafUnknownPrevious, wafUnknownOmitted, wafUnknownShape} {
+		for _, k := range []string{wafUnknownPrevious, wafUnknownOmitted, wafUnknownShape, wafUnknownRegex} {
 			if f.unknown[k] > 0 {
 				n, why = n+f.unknown[k], append(why, wafUnknownText[k])
 			}
