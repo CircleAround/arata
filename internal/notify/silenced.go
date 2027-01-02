@@ -28,10 +28,11 @@ func silencedLine(r *schema.Report) (line string, highAck bool) {
 //   - 各 finding の triage (許す操作)。同じ表は playbook の「片付け」の節として system に入っている。LLM の入力を、triage を足す前の大きさのままにする
 //   - 各 finding の evidence (証拠の和。ADR 0103)。同じ値は data にある。LLM の入力を、証拠を足す前の大きさのままにする
 //   - ecs_exec の finding の data.commands と commands_more (作業者が打った秘匿値が入りうる。攻撃者も書ける。ADR 0072 の 5 節)。分類 (command_kinds) は残す
+//   - deferred_items (下限より下で捨てた観測。Key に利用者の ID と IP が入りうる。数は summary.deferred に残る。ADR 0163 の 5 節)
 //
 // どれも無ければ元のまま返す。読めなければ元のまま返す (読めない入力は ReadInput が先に止める)。
 func llmInput(b []byte, r *schema.Report) []byte {
-	if r == nil || (r.Silenced == nil && !hasTriage(r) && !hasExecCommands(r)) {
+	if r == nil || (r.Silenced == nil && len(r.DeferredItems) == 0 && !hasTriage(r) && !hasExecCommands(r)) {
 		return b
 	}
 	var m map[string]json.RawMessage
@@ -39,6 +40,8 @@ func llmInput(b []byte, r *schema.Report) []byte {
 		return b
 	}
 	delete(m, "silenced")
+	delete(m, "deferred_items")
+	delete(m, "deferred_items_dropped")
 	for _, k := range []string{"already_reported", "info"} {
 		if v, ok := m[k]; ok {
 			m[k] = withoutTriage(v)

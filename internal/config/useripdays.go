@@ -29,6 +29,7 @@ var userIPReaders = map[string]func(Checks) bool{
 	"client_mismatch":      func(c Checks) bool { return len(c.ClientMismatch.Sources) > 0 && len(c.UserMultiSource.Sources) > 0 },
 	"signup_waf_risk":      func(c Checks) bool { return c.SignupWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
 	"login_waf_risk":       func(c Checks) bool { return c.LoginWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
+	"login_followup":       func(c Checks) bool { return c.LoginFollowup.Enabled() },
 	"user_watch":           func(c Checks) bool { return c.UserWatch.CountsWAF() && len(c.SignupWAF.Sources) > 0 },
 }
 

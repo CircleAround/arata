@@ -201,6 +201,8 @@ type Retention struct {
 	// SuspensionOpen は凍結の状態 (suspension_open) の保持の期間 (ADR 0106 の 2 節)。最後の動きがこれより古い行は書くときに消す
 	// (解除されないまま消した凍結の数は日の値 suspension_open_dropped に残す)。
 	SuspensionOpen time.Duration `yaml:"-"`
+	// UserSources はいつもの送り元の表 (user_sources) の保持の期間 (ADR 0163 の 2 節)。最後に見てからこれを過ぎた行は書くときに消す。
+	UserSources time.Duration `yaml:"-"`
 
 	RawJSONLRaw       string `yaml:"raw_jsonl" default:"365d" pattern:"@duration" desc:"取った記録の原本 (JSONL)"`
 	EventsRaw         string `yaml:"events" default:"90d" pattern:"@duration" desc:"CloudTrail の注目イベント"`
@@ -212,10 +214,11 @@ type Retention struct {
 	IPUserDaysRaw     string `yaml:"ip_user_days" default:"15d" pattern:"@duration" desc:"IP ごとの、通った要求をした利用者の数 (user_multi_source の止める案の根拠)。日の単位で 15d 以上"`
 	UserIPDaysRaw     string `yaml:"user_ip_days" unset:"15 日。プロファイルの window・max_catchup に最大の ingest_delay を足して日に切り上げ、前の日の 1 日を足した日数 (signup_waf_risk は follow_days − 1 日も足す)のほうが長ければ、その日数" pattern:"@duration" desc:"利用者の ID と IP の組。日の単位。これより前の日の行は run のたびに消す (ADR 0131)"`
 	SuspensionOpenRaw string `yaml:"suspension_open" default:"400d" pattern:"@duration" desc:"解除されていない凍結の状態。日の単位。最後の動きがこれより古い行は消す"`
+	UserSourcesRaw    string `yaml:"user_sources" default:"90d" pattern:"@duration" desc:"いつもの送り元 (login_followup の、利用者ごとの回線の会社と端末の形)。日の単位。最後に見てからこれを過ぎた行は消す"`
 }
 
 // DefaultRetention は保持期間の既定値 (設計書 5-3)。
-var DefaultRetention = Retention{RawJSONLRaw: "365d", EventsRaw: "90d", MetricsRaw: "400d", FindingsRaw: "180d", RunsRaw: "400d", IPListRaw: "30d", UserLastSeenRaw: "400d", IPUserDaysRaw: "15d", SuspensionOpenRaw: "400d"}
+var DefaultRetention = Retention{RawJSONLRaw: "365d", EventsRaw: "90d", MetricsRaw: "400d", FindingsRaw: "180d", RunsRaw: "400d", IPListRaw: "30d", UserLastSeenRaw: "400d", IPUserDaysRaw: "15d", SuspensionOpenRaw: "400d", UserSourcesRaw: "90d"}
 
 // DefaultRegion は aws.region の既定値。
 const DefaultRegion = "ap-northeast-1"
@@ -394,6 +397,7 @@ func (c *Config) applyDefaults() error {
 		{&c.Retention.UserLastSeenRaw, &c.Retention.UserLastSeen, DefaultRetention.UserLastSeenRaw},
 		{&c.Retention.IPUserDaysRaw, &c.Retention.IPUserDays, DefaultRetention.IPUserDaysRaw},
 		{&c.Retention.SuspensionOpenRaw, &c.Retention.SuspensionOpen, DefaultRetention.SuspensionOpenRaw},
+		{&c.Retention.UserSourcesRaw, &c.Retention.UserSources, DefaultRetention.UserSourcesRaw},
 	}
 	for _, d := range defaults {
 		if *d.raw == "" {
@@ -607,6 +611,12 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateLongActivity(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
+	if err := c.validateLoginFollowup(); err != nil {
+		if strings.HasPrefix(err.Error(), "config: ") {
+			return err
+		}
 		return fmt.Errorf("config: checks: %w", err)
 	}
 	if err := c.validateSignupSources(); err != nil {

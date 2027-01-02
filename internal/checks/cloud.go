@@ -62,6 +62,10 @@ func (r *Registry) SetCloudRanges(t *ipranges.Table) {
 		c.Ranges = t
 		r.byName[c.Name()] = c
 	}
+	if c, ok := r.byName[loginFollowupName].(LoginFollowup); ok {
+		c.Ranges = t
+		r.byName[c.Name()] = c
+	}
 	if c, ok := r.byName[destFanoutName].(DestFanout); ok {
 		c.Ranges = t
 		r.byName[c.Name()] = c
@@ -100,11 +104,34 @@ func (r *Registry) SetOrgs(t *iporgs.Table, unreadable bool) {
 		c.Orgs, c.OrgsUnreadable = t, unreadable
 		r.byName[c.Name()] = c
 	}
+	if c, ok := r.byName[loginFollowupName].(LoginFollowup); ok {
+		c.Orgs, c.OrgsUnreadable = t, unreadable
+		r.byName[c.Name()] = c
+	}
+}
+
+// SetFollowupTwin は login_followup に、この回に login_waf_risk が走るかを渡す (ADR 0163 の 1 節)。走る時だけ、同じ Key で同じかそれより重い
+// login_waf_risk の観測がある指摘を出さない。設定に書いてあっても、この回のプロファイルに無ければ出す (どちらも出ない事にしない)。
+// ほかの Set* の後に呼ぶ (login_waf_risk の、その時の値を写す)。
+func (r *Registry) SetFollowupTwin(runs bool) {
+	c, ok := r.byName[loginFollowupName].(LoginFollowup)
+	if !ok {
+		return
+	}
+	c.Twin = nil
+	if t, ok := r.byName[loginWAFRiskName].(LoginWAFRisk); ok && runs && t.Disabled() == "" {
+		c.Twin = &t
+	}
+	r.byName[c.Name()] = c
 }
 
 // SetHosting は user_multi_source に、ホスティングの事業者の AS 番号の一覧 (ADR 0130) を渡す。nil なら読めなかった。
 func (r *Registry) SetHosting(l *hosting.List) {
 	if c, ok := r.byName[userMultiSourceName].(UserMultiSource); ok {
+		c.Hosting = l
+		r.byName[c.Name()] = c
+	}
+	if c, ok := r.byName[loginFollowupName].(LoginFollowup); ok {
 		c.Hosting = l
 		r.byName[c.Name()] = c
 	}

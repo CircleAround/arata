@@ -243,6 +243,9 @@ type Query interface {
 	MultiWindows(ctx context.Context, from, to string) ([]MultiWindowUser, error)
 	// OpenSuspensions はソースの開いている凍結 (ID の順) と、表の始まりの日 (まだ無ければ "") を返す (ADR 0106 の 2 節)。
 	OpenSuspensions(ctx context.Context, source string) (rows []SuspensionOpen, since string, err error)
+	// UserSources はソースの、利用者 users (<kind>:<id>) のいつもの送り元の行 (利用者の並びの順、会社・端末の形の順) と、
+	// 表の始まりの時刻 (UNIX 秒。まだ無ければ 0) を返す (ADR 0163 の 2 節)。users が空なら始まりだけ。
+	UserSources(ctx context.Context, source string, users []string) (rows []UserSource, since int64, err error)
 }
 
 // StatusUpdate は SetFindingStatuses の 1 件 (引数の意味は SetFindingStatus と同じ)。
@@ -308,6 +311,11 @@ type Store interface {
 	// ApplySuspensions は日 date の凍結の材料 (ID ごと) を suspension_open に当て、keepFrom (ゼロでなければ) より前に最後の動きのある行を消す (ADR 0106 の 2 節)。
 	// 返すのは消した行のうち開いていた (解除されていない) 凍結の数。形に合わない ID・知らない種類の材料は書かない。同じ日を何度当てても、前の日を後から当てても結果は同じ。
 	ApplySuspensions(ctx context.Context, source, date string, evs []SuspensionEvent, keepFrom time.Time) (dropped int, err error)
+	// TouchUserSources は、ログイン中の要求で見た (利用者, 会社) をいつもの送り元の表に当てる (ADR 0163 の 2 節)。最初と最後の時刻を min / max で進めるだけで、
+	// 同じ時を何度当てても、順を入れ替えても同じ行になる。止めた行の first_seen は作らない。形に合わない値は書かない。
+	// PutUserSources は、login_followup が決めた行を丸ごと置き換える。どちらも、期限を過ぎた行を全部のソースから消し、書いた利用者の行を上限まで減らす。
+	TouchUserSources(ctx context.Context, source string, seen []UserSourceSeen, o UserSourceOptions) error
+	PutUserSources(ctx context.Context, rows []UserSource, o UserSourceOptions) error
 	// PrepareUserIPs は、前の版が metrics に書いた組のうち期限内で、まだ記録の無い日の分を user_ip_metrics へ写し、期限を過ぎた組を
 	// 全部のソースから消す (ADR 0131)。metrics と raw に残る前の版の組は消さない。
 	PrepareUserIPs(ctx context.Context, k UserIPKeep) error

@@ -36,6 +36,7 @@ LLM はこの手順に沿って、根拠 (finding の `data`) と利用者の事
 | iam_changes | IAM の権限変更 | `arata help ai playbook iam_changes` |
 | log_hygiene | アプリのログに残った「載せるべきでない値」 | `arata help ai playbook log_hygiene` |
 | login_bruteforce | sign-in 失敗の急増 | `arata help ai playbook login_bruteforce` |
+| login_followup | 怪しいログインの後に、重い操作が続いた | `arata help ai playbook login_followup` |
 | login_waf_risk | 漏れたパスワードの印の付いたログインの成功と、その後の書き込み | `arata help ai playbook login_waf_risk` |
 | long_activity | 人には続けられない長さの、連続した書き込み | `arata help ai playbook long_activity` |
 | new_principal | 新規の主体 | `arata help ai playbook new_principal` |

@@ -305,3 +305,32 @@ func FuzzBuild(f *testing.F) {
 		}
 	})
 }
+
+// SourceKey は送り元を回線の会社の単位にまとめる (ADR 0163 の 2 節)。IP そのものは返さない。
+func TestSourceKey(t *testing.T) {
+	tb, err := Parse(strings.NewReader(Header + "\n# " + Attribution + "\n" +
+		"#source\t" + DatasetASN + "\t2026-10\t" + DatasetASN + "-2026-10.csv.gz\t" + strings.Repeat("a", 64) + "\n" +
+		"#source\t" + DatasetCountry + "\t2026-10\t" + DatasetCountry + "-2026-10.csv.gz\t" + strings.Repeat("a", 64) + "\n" +
+		"#names\n64500\tExample Net A\n#ipv4\n198.51.100.0\t64500\tJP\n198.51.100.255\t\t\n#ipv6\n2001:db8::\t64500\tJP\n2001:db9::\t\t\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{
+		"198.51.100.7":        "as64500",
+		"198.51.100.200":      "as64500",
+		"::ffff:198.51.100.7": "as64500",
+		"10.1.2.3":            "net:10.1.0.0/16",
+		"10.1.200.1":          "net:10.1.0.0/16",
+		"2001:db8::1":         "as64500",
+		"2001:dba:1:2::3":     "net:2001:dba::/32",
+		"fe80::1%eth0":        "",
+	} {
+		if got := tb.SourceKey(netip.MustParseAddr(in)); got != want {
+			t.Errorf("SourceKey(%s) = %q, want %q", in, got, want)
+		}
+	}
+	var none *Table
+	if none.SourceKey(netip.MustParseAddr("198.51.100.7")) != "" || tb.SourceKey(netip.Addr{}) != "" {
+		t.Fatal("表の無い時・引けない IP は空")
+	}
+}
