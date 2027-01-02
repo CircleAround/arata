@@ -26,9 +26,9 @@ type Config struct {
 	StoreRegion  string `yaml:"store_region" unset:"aws.region と同じ" desc:"s3:// のストアのバケットのリージョン。dir:// のストアでは書けない"`
 	Allowlist    string `yaml:"allowlist" default:"allowlist.yaml" desc:"既知リスト (人が承認した主体・送信元) のファイル。相対パスはこの設定ファイルから。ファイルが無ければ空として扱う"`
 	// AuditAccount は監査する側のアカウント: 12 桁の ID (別のアカウントのロールが監査対象の読み取り専用ロールを引き受ける) か
-	// none (外から監査しない)。`arata config init --audit-account` が書く。空は「選んでいない」(この項目より前の版の設定)。
+	// none (外から監査しない)。`arata config init --audit-account` が書く。必須 (ADR 0188)。
 	// 決定 (ADR 0045): 判定には使わない (承認は allowlist だけが持つ)。config check / doctor が allowlist との食い違いを確かめる材料。
-	AuditAccount string             `yaml:"audit_account" unset:"選んでいない扱い。run は止まらず、arata config init --diff が選ぶよう知らせる" pattern:"@auditAccount" desc:"監査する側のアカウント。別のアカウントのロールが読み取り専用ロールを引き受けて監査するなら 12 桁の ID (引用符で囲む)、外から監査しないなら none。判定には使わず、既知リストとの食い違いを config check と doctor が確かめる (ADR 0045)"`
+	AuditAccount string             `yaml:"audit_account" jsonschema:"required" pattern:"@auditAccount" desc:"監査する側のアカウント。別のアカウントのロールが読み取り専用ロールを引き受けて監査するなら 12 桁の ID (引用符で囲む)、外から監査しないなら none。判定には使わず、既知リストとの食い違いを config check と doctor が確かめる (ADR 0045)"`
 	AWS          AWS                `yaml:"aws" desc:"監査対象の AWS への繋ぎ方"`
 	Sources      []Source           `yaml:"sources" jsonschema:"required" desc:"記録の収集元。1 つ以上"`
 	Profiles     map[string]Profile `yaml:"profiles" jsonschema:"required" desc:"周期ごとの窓と、実行するチェック。key はプロファイルの名前 (arata run --profile で選ぶ。/ と \\ は使えない)。実行されるのはここに書いたチェックだけ (ADR 0014)"`
@@ -94,9 +94,7 @@ type Source struct {
 	ID   string `yaml:"id" jsonschema:"required" pattern:"@sourceID" desc:"ソースの名前。設定の中で重ならない。checks の sources から指し、ストアのディレクトリの名前にもなる (/ と \\ は使えない)"`
 	Kind string `yaml:"kind" jsonschema:"required,enum=@sourceKinds" desc:"収集元の種類。cloudtrail-* は CloudTrail、cloudwatch-logs はアプリと WAF のログ、ほかはアカウント単位の状態"`
 	// Regions は引くリージョン。決定: 既定は [aws.region, us-east-1] (IAM / ConsoleLogin / STS の一部は us-east-1 に記録されるため)。
-	// `region:` (単数) も後方互換で受け付け、1 要素にする。
-	Regions   []string `yaml:"regions" unset:"種類ごとの既定。cloudtrail-lookup は [aws.region, us-east-1]、cloudwatch-logs とアカウント単位の状態は aws.region、cost-anomaly は us-east-1。cloudtrail-s3 では誤り (必須)" desc:"引くリージョン。cloudwatch-logs は 1 つだけ。cloudtrail-unused-regions には書けない。IAM・ConsoleLogin・STS の一部は us-east-1 にしか記録されない"`
-	RegionRaw string   `yaml:"region" unset:"regions の書き方に従う" desc:"引くリージョンを 1 つだけ書くときの、regions の別の書き方。regions と一緒には書けない"`
+	Regions []string `yaml:"regions" unset:"種類ごとの既定。cloudtrail-lookup は [aws.region, us-east-1]、cloudwatch-logs とアカウント単位の状態は aws.region、cost-anomaly は us-east-1。cloudtrail-s3 では誤り (必須)" desc:"引くリージョン。cloudwatch-logs は 1 つだけ。cloudtrail-unused-regions には書けない。IAM・ConsoleLogin・STS の一部は us-east-1 にしか記録されない"`
 	// 以下は cloudwatch-logs 用 (設計書 2 章、cwlogs.go)。
 	LogGroup     string            `yaml:"log_group" kinds:"cloudwatch-logs" unset:"cloudwatch-logs では誤り (必須)" desc:"読むロググループの名前 (例 prod-nginx-access)。cloudwatch-logs 用"`
 	StreamPrefix string            `yaml:"stream_prefix" kinds:"cloudwatch-logs" unset:"すべてのストリームを読む" desc:"読むログストリームの名前の接頭辞 (例 web/)。混在したロググループを絞る。cloudwatch-logs 用"`
@@ -315,12 +313,6 @@ func (c *Config) applyDefaults() error {
 	}
 	for i := range c.Sources {
 		s := &c.Sources[i]
-		if s.RegionRaw != "" && len(s.Regions) > 0 {
-			return fmt.Errorf("config: source %s: use either region or regions, not both", s.ID)
-		}
-		if s.RegionRaw != "" {
-			s.Regions = []string{s.RegionRaw}
-		}
 		switch s.Kind {
 		case KindCloudTrailUnusedRegions:
 			// 決定 (ADR 0032): 対象のリージョンは実行時に「有効なリージョン − cloudtrail-lookup の regions」で決める。書かせない
@@ -492,10 +484,11 @@ func (c *Config) Validate() error {
 	if c.Name == "" {
 		return fmt.Errorf("config: name is required")
 	}
-	if c.AuditAccount != "" {
-		if _, _, err := ParseAuditAccount(c.AuditAccount); err != nil {
-			return fmt.Errorf("config: audit_account: %w", err)
-		}
+	if c.AuditAccount == "" {
+		return fmt.Errorf("config: %w", errAuditAccountRequired)
+	}
+	if _, _, err := ParseAuditAccount(c.AuditAccount); err != nil {
+		return fmt.Errorf("config: audit_account: %w", err)
 	}
 	st, err := parseStore(c.StoreURL)
 	if err != nil {
