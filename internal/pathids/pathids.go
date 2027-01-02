@@ -374,6 +374,24 @@ func (c *Compiled) Sanitize(raw string) string {
 	return "/" + strings.Join(out, "/")
 }
 
+// ValidTemplate は s が Sanitize の返す、ID のある型の形か (ストアに置いた型を読み戻すとき、信用せずに確かめる)。
+func ValidTemplate(s string) bool {
+	if !strings.HasPrefix(s, "/") {
+		return false
+	}
+	segs, id := strings.Split(s[1:], "/"), false
+	for i, x := range segs {
+		switch {
+		case x == ID:
+			id = true
+		case x == Any, x == X, x == More && i == len(segs)-1:
+		case !safeLiteral(x):
+			return false
+		}
+	}
+	return id
+}
+
 // safeLiteral は ID でない区間を、型にそのまま残してよいか (ADR 0071 の 2 節の規則)。
 func safeLiteral(s string) bool {
 	if len(s) > maxLiteralLen || digitLong(s) || !utf8.ValidString(s) {

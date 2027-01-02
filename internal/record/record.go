@@ -41,7 +41,11 @@ const (
 	KindWAFSignup Kind = "waf_signup"
 	// KindHTTPDest はアプリの dest の行の (1 分, 送り元, 入口, 宛先の 16 ビットの値) ごとの数 (dest_fanout。ADR 0117)。
 	// ストアに置くのは日の値 (metrics の From) だけで、宛先の値は日の値に入れない。クエリ D だけを時の単位で続きから読むために分ける。
-	KindHTTPDest    Kind = "http_dest"
+	KindHTTPDest Kind = "http_dest"
+	// KindHTTPUserIDs は (部品, 利用者, パスの型) ごとの異なる対象 ID の数 (user_id_enumeration.hourly。ADR 0164)。対象 ID は結果の行にも日の値にも入れない。
+	// ストアに置くのは日の値 (metrics の From) だけ。http_user と分けるのは、毎時の run に日の頭から読み直す U1 と形式の集計を流させないためと、
+	// 日次の U2 の値 (本当の異なり) と部品の和の値を取り違えないため。
+	KindHTTPUserIDs Kind = "http_user_ids"
 	KindMetric      Kind = "metric"
 	KindPostureItem Kind = "posture_item"
 	KindGuardDuty   Kind = "guardduty"

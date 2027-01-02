@@ -41,6 +41,8 @@ type Event struct {
 //
 // 問い合わせの範囲 [StartTime, EndTime] (両端を含む) の行だけを数える。group by のフィールドが無い行は null の組にまとめ、結果の行にそのフィールドを出さない。
 // 後ろに stats が続く段の min(@timestamp) / max(@timestamp) は、エポックからのミリ秒の数として渡す (時刻の型では渡らない。ADR 0051 の確かめた事実)。
+// 数なのは次の段へ渡る間だけで、2 段目以降の min / max でも、結果の行では `2006-01-02 15:04:05.000` の形で返る (2027-01-02 に 2 段と 3 段で確かめた)。
+// 時刻に式を足した min (maskedArg) の結果の行の形は確かめていないので、数のまま返す (読む側は parseTime で両方を読む)。
 type Sim struct {
 	Events []Event
 }
@@ -137,6 +139,7 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 	limit := -1
 	sortBy, sortField := "", ""
 	seenStats := 0
+	times := map[string]bool{} // 今の段の列のうち、時刻から作ったもの
 	for _, line := range lines {
 		switch {
 		case coalesceIf.MatchString(line):
@@ -248,7 +251,7 @@ func (s *Sim) Rows(query string, from, to time.Time, filter func(map[string]stri
 				firstStats = len(ops)
 				ops = append(ops, nil) // 最初の stats の直前の filter の場所
 			}
-			op, first := statsOp(m[1], m[2], seenStats == nStats, seenStats > 1, define)
+			op, first := statsOp(m[1], m[2], seenStats == nStats, seenStats > 1, times, define)
 			sortBy = first
 			ops = append(ops, op)
 		case strings.HasPrefix(line, "limit "):
@@ -320,7 +323,8 @@ func inSet(list string) map[string]bool {
 }
 
 // statsOp は stats の 1 段。last は最後の段か (時刻の出し方が変わる)。返す名前は最初の集計の名前 (結果の並び順に使う)。
-func statsOp(aggList, byList string, last, later bool, define func(string)) (simOp, string) {
+// times は前の段が時刻から作った列 (min / max(@timestamp) とその min / max)。この段の列に入れ替える。
+func statsOp(aggList, byList string, last, later bool, times map[string]bool, define func(string)) (simOp, string) {
 	var aggs []agg
 	for _, a := range strings.Split(aggList, ", ") {
 		am := aggExpr.FindStringSubmatch(a)
@@ -329,6 +333,16 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 		}
 		define(am[3])
 		aggs = append(aggs, agg{am[1], am[2], am[3]})
+	}
+	isTime := make([]bool, len(aggs)) // 集計 i が、前の段の時刻の列の min / max か
+	for i, ag := range aggs {
+		isTime[i] = (ag.fn == "min" || ag.fn == "max") && times[ag.arg]
+	}
+	clear(times)
+	for i, ag := range aggs {
+		if isTime[i] || (ag.fn == "min" || ag.fn == "max") && ag.arg == "@timestamp" {
+			times[ag.name] = true
+		}
 	}
 	var groups []string
 	var bin time.Duration
@@ -473,6 +487,8 @@ func statsOp(aggList, byList string, last, later bool, define func(string)) (sim
 					} else {
 						a.row.f[ag.name] = strconv.FormatInt(t.UnixMilli(), 10)
 					}
+				case last && isTime[i]:
+					a.row.f[ag.name] = time.UnixMilli(int64(num(st.val))).UTC().Format(simTime)
 				default:
 					a.row.f[ag.name] = st.val
 				}

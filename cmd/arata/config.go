@@ -330,6 +330,9 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 						Message: fmt.Sprintf("no check in any profile reads source %s (run never collects it): add it to a check's sources, or remove it", id)})
 				}
 			}
+			if s := engine.UserIDHourNotice(cfg, reg); s != "" {
+				row("warn", "check", abs, 0, s) // ADR 0164
+			}
 			if s := engine.UserIPDaysNotice(cfg); s != "" {
 				row("warn", "retention", abs, 0, s) // 黙って延ばさない (ADR 0131)
 			}
