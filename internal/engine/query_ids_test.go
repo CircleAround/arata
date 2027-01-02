@@ -93,13 +93,13 @@ func TestQueryIDNotices(t *testing.T) {
 		reg := checks.NewRegistryFor(h.cfg.Checks)
 		return UserIDHourNotice(h.cfg, reg), strings.Join(QueryIDNotices(h.cfg, reg), "\n")
 	}
-	// 既に signup_waf を読む検査が動いている: 読む量の知らせは無い
+	// signup_waf_risk が既に signup_waf を読んでいる設定
 	traps := strings.Replace(queryIDChecks, "checks:\n", "checks:\n  signup_waf_risk: { labels: ['awswaf:managed:aws:acfp:risk_score:high'] }\n", 1)
 	if a, b := with(fmt.Sprintf(hourly, ""), queryIDChecks); a != "" || !strings.Contains(b, "WAF のログ 1 日分") {
 		t.Errorf("query_ids だけが読む: %q %q", a, b)
 	}
-	if a, b := with(fmt.Sprintf(hourly, ", signup_burst"), strings.Replace(traps, "  signup_waf:", "  trap_hit: { waf_paths: [/fake-admin] }\n  signup_waf:", 1)); a != "" {
-		t.Errorf("%q %q", a, b)
+	if a, b := with(fmt.Sprintf(hourly, ""), traps); a != "" || b != "" {
+		t.Errorf("ほかの検査も読む: %q %q", a, b)
 	}
 	if a, _ := with("", queryIDChecks); !strings.Contains(a, "query_ids") || strings.Contains(a, "sources も書いている") {
 		t.Errorf("日次だけ: %q", a)

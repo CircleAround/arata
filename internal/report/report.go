@@ -61,6 +61,9 @@ type Input struct {
 	// MinSeverity と Deferred はプロファイルの重大度の下限と、下限より下で次へ回した観測の数 (ADR 0082)。
 	MinSeverity string
 	Deferred    int
+	// Trial と TrialChecks は試しの検査 (ADR 0168) の観測の数と、走った試しの検査。
+	Trial       int
+	TrialChecks []string
 	// DeferredItems は捨てた観測の中身 (ADR 0163 の 5 節)。
 	DeferredItems []schema.DeferredItem
 }
@@ -100,6 +103,7 @@ func Build(in Input) *Report {
 		MinSeverity: in.MinSeverity,
 	}
 	r.Summary.Deferred = in.Deferred
+	r.Summary.Trial, r.TrialChecks = in.Trial, in.TrialChecks
 	r.DeferredItems, r.DeferredItemsDropped = deferredItems(in.DeferredItems)
 	var sevs []checks.Severity
 	for _, res := range in.Results {

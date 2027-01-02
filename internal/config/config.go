@@ -159,6 +159,10 @@ type Profile struct {
 	MaxCatchup    time.Duration `yaml:"-"`
 	MaxCatchupRaw string        `yaml:"max_catchup" default:"7d" pattern:"@duration" desc:"実行が遅れたとき、前回の窓の終わりから追いつく上限"`
 	Checks        []string      `yaml:"checks" jsonschema:"required" desc:"実行するチェックの名前。default-<周期> (default-daily など) はその周期のチェック全部になり、版を上げると増えたチェックも入る"`
+	// Trial は「試しの検査」(ADR 0168)。checks に書いた検査のうち、判定はするが、記録も報告もしない物。数と Key は report.json の deferred_items に出る。
+	// 決定: 一覧は checks の外に置く (外すだけで本番になり、どの検査が試しかを 1 か所で読める)。暗黙の既定は持たない (ADR 0014)。
+	// checks に無い名前・state 型は engine が止める (検査の型はこのパッケージから見えない)。
+	Trial []string `yaml:"trial" unset:"試しの検査なし" desc:"試しの検査の名前。checks にも書く。判定はするが、指摘の記録・報告・通知をせず、report.json の deferred_items に trial の印を付けて数えるだけにする。新しい検査の数を見てから知らせ始めるときに使う。event 型の検査だけに書ける (ADR 0168)"`
 	// Records は、プロファイルのチェックが必要としなくても、この run で引く記録の種類 (ADR 0075)。今は http_user だけ書ける。
 	// 決定: http_user を要るチェックがまだ無い間も、http_user だけを出すソースの日次の集計と coverage を毎日貯めるため。暗黙の既定は持たない (ADR 0014)。
 	Records []string `yaml:"records" jsonschema:"enum=@ProfileRecords" unset:"チェックが必要とする種類だけを引く" desc:"チェックが必要としなくても、この run で引く記録の種類 (ADR 0075)"`

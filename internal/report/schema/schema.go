@@ -54,6 +54,9 @@ type Report struct {
 	// この報告は下限以上だけを見ている。下限より下の観測は記録しておらず、次の下限なしの run (ふつうは daily) が新規として報告する。
 	// aratam はこの項目がある報告を、静かなら送らず、取れなかったソースだけでは送らない (docs/aratam.md 2 章)。
 	MinSeverity string `json:"min_severity,omitempty" jsonschema:"enum=critical|high|medium|low"`
+	// TrialChecks は、この回に走った試しの検査 (profiles.<名前>.trial。ADR 0168)。書いたプロファイルの報告にだけ付く (omitempty)。
+	// 判定はしたが、観測を記録も報告もしていない。数は summary.trial、中身は deferred_items の trial: true の行。次の run でも報告しない。
+	TrialChecks []string `json:"trial_checks,omitempty"`
 	// DeferredItems は、下限より下で捨てた観測 (summary.deferred の中身。ADR 0163 の 5 節)。下限を書いたプロファイルの報告で、捨てたときだけ付く (omitempty)。
 	// finding ではない (記録していないので id も first_seen も無い)。次の下限なしの run が、同じ検査・同じ Key で新規として報告する。
 	// 重い順、同じなら検査・Key の順に MaxDeferredItems 件まで。落とした数は DeferredItemsDropped。Key に利用者の ID と IP が入りうるので、
@@ -70,6 +73,8 @@ type DeferredItem struct {
 	Check    string `json:"check"`
 	Severity string `json:"severity" jsonschema:"enum=critical|high|medium|low|info"`
 	Key      string `json:"key"`
+	// Trial は試しの検査の観測か (ADR 0168)。付いた行は、次の下限なしの run でも報告されない。
+	Trial bool `json:"trial,omitempty"`
 }
 
 // Proposal は WAF の修正提案の候補 1 件。arata が決まった規則で作り、根拠の数字を Evidence に持つ。適用は人が判断する。
@@ -122,6 +127,8 @@ type Summary struct {
 	// Deferred は下限 (min_severity) より下で、この run では記録せずに次へ回した観測の数 (ADR 0082)。下限を書いたプロファイルの報告にだけ付く。
 	// 中身 (検査・重大度・Key) は deferred_items。
 	Deferred int `json:"deferred,omitempty"`
+	// Trial は試しの検査 (trial_checks) の観測の数 (ADR 0168)。deferred には入れない。
+	Trial int `json:"trial,omitempty"`
 	// SettledSeen は、片付け済み (resolve・期日後の snooze) の finding に、片付けた時点の証拠に覆われた観測が来た数 (ADR 0103 の 2 節)。
 	// 新規にも再通知にもせず、一覧に出さない。黙っていることが見えるように数だけ出す。
 	SettledSeen int `json:"settled_seen,omitempty"`

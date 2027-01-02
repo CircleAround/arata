@@ -297,7 +297,7 @@ func TestLoginFollowupMidHourJudgement(t *testing.T) {
 // login_waf_risk と同じ出来事を 2 件にしない (ADR 0163 の 1 節)。抑えるのは、その回のプロファイルで login_waf_risk が走る時だけ。
 // 設定に書いてあっても、プロファイルに無ければ login_followup が出す (どちらも出ない事にしない)。
 func TestLoginFollowupAndLoginWAFRisk(t *testing.T) {
-	run := func(profile string) map[string]string {
+	run := func(profile string, trial ...string) map[string]string {
 		src := strings.Replace(activitySource, "      signup:\n", followupAuth, 1) + wafSources
 		profiles := strings.Replace(activityProfiles, "checks: [root_usage, signup_burst, user_inactive_access]", "checks: [root_usage, signup_burst, user_inactive_access, login_followup]", 1)
 		profiles = strings.Replace(profiles, "checks: [default-daily, signup_burst, user_inactive_access]", "checks: [default-daily, signup_burst, user_inactive_access, login_followup, login_waf_risk]", 1)
@@ -323,6 +323,9 @@ ip_orgs: ip-orgs.tsv
 		h.logs.On("(?<sw_create>", cwlogstest.Response{Rows: []map[string]string{
 			cwlogstest.Rows("t", "2026-10-21 02:10:00.000", "ip", "10.5.0.9", "action", "ALLOW", "method", "POST", "cp", "0", "tp", "0", "lp", "1", "n", "1", "rl_ac3b06c0309f", "1"),
 		}})
+		p := h.cfg.Profiles[profile]
+		p.Trial = trial
+		h.cfg.Profiles[profile] = p
 		r, err := h.open(t).Run(context.Background(), profile)
 		if err != nil {
 			t.Fatal(err)
@@ -340,5 +343,9 @@ ip_orgs: ip-orgs.tsv
 	}
 	if got := run("hourly"); fmt.Sprint(got) != "map[login_followup:high[foreign leaked]]" {
 		t.Errorf("login_followup だけの回: %v", got)
+	}
+	// login_waf_risk が試し (記録も知らせもしない。ADR 0168) なら、login_followup が出す (どちらも出ない事にしない)
+	if got := run("sdaily", "login_waf_risk"); fmt.Sprint(got) != "map[login_followup:high[foreign leaked]]" {
+		t.Errorf("login_waf_risk が試しの回: %v", got)
 	}
 }

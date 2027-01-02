@@ -179,6 +179,7 @@
 | `profiles.<名前>.window` | 期間 | **必須** | run が評価する窓の長さ (例 1h・24h・7d) |
 | `profiles.<名前>.max_catchup` | 期間 | 既定 `7d` | 実行が遅れたとき、前回の窓の終わりから追いつく上限 |
 | `profiles.<名前>.checks` | 文字列の並び | **必須** | 実行するチェックの名前。default-&lt;周期&gt; (default-daily など) はその周期のチェック全部になり、版を上げると増えたチェックも入る |
+| `profiles.<名前>.trial` | 文字列の並び | 試しの検査なし | 試しの検査の名前。checks にも書く。判定はするが、指摘の記録・報告・通知をせず、report.json の deferred_items に trial の印を付けて数えるだけにする。新しい検査の数を見てから知らせ始めるときに使う。event 型の検査だけに書ける (ADR 0168) |
 | `profiles.<名前>.records` | `http_user` の並び | チェックが必要とする種類だけを引く | チェックが必要としなくても、この run で引く記録の種類 (ADR 0075) |
 | `profiles.<名前>.silenced` | 真偽値 | 節を出さない | 報告に「黙らせているもの」(ack・snooze 中の finding、期日の近い snooze、期限の近い allowlist の項目) の節を出すか (ADR 0068) |
 | `profiles.<名前>.min_severity` | `critical` / `high` / `medium` / `low` | 下限なし | 重大度の下限。これより下の観測は、この run では記録も報告もしない (ADR 0082)。event 型のチェックだけのプロファイルに書ける。空の値は誤り |

@@ -70,6 +70,12 @@
         "low"
       ]
     },
+    "trial_checks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "deferred_items": {
       "type": "array",
       "items": {
@@ -368,6 +374,9 @@
         },
         "key": {
           "type": "string"
+        },
+        "trial": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1253,6 +1262,9 @@
           }
         },
         "deferred": {
+          "type": "integer"
+        },
+        "trial": {
           "type": "integer"
         },
         "settled_seen": {
