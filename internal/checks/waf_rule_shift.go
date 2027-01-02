@@ -23,7 +23,7 @@ import (
 // 決定 (ADR 0141 の 1 節):
 //   - 時の数は WebACL と action をまたいで足す。平常は baseline_days のうち、その時を読み終えた日の中央値 (ルールの行が無ければ 0)
 //   - 増え (rise): 時の数 > max(中央値 × factor, min_count)。減り (drop): 中央値 ≥ drop_min_median で、時の数 ≤ 中央値 × drop_ratio
-//   - 読み終えた印の無い時 (読んでいない・行数の上限で切れた) は、平常に数えず、減りを判定しない。増えは判定する (数は下限なので、超えていれば超えている)
+//   - 読み終えた印の無い時 (読んでいない・行数の上限で切れた) は、平常に数えず、減りを判定しない。増えは判定する (数は下限なので、超えていれば超えている)。15 分の部品で途中まで読んだ時は、途中の印を付けて読み終えるまで新しくする (ADR 0187)
 //   - Key は `<ルール>|<日>|<rise か drop>`。重大度は設定に書いた値のまま
 //   - since より前の日は平常に数えない。平常に数える日が min_baseline_days に満たない間は判定せず、超えた時があれば coverage.notes に残りの日数を出す
 //
@@ -64,6 +64,7 @@ type ruleHour struct {
 	// Lines はその時のログの行の数 (全部のルール)。ルールだけが減ったのか、ログごと減ったのかを読む。読み終えていない時は無い。
 	Lines      float64 `json:"lines,omitempty"`
 	LowerBound bool    `json:"lower_bound,omitempty"` // 読み終えていない・行数の上限で切れた時 (数は下限)
+	hourPart
 }
 
 // maxRuleHourCount は時の数の上限 (ストアの値は信用しない。足しても JSON に書ける範囲に収める)。
@@ -76,6 +77,7 @@ type shiftSlot struct{ date, hour string }
 type shiftInput struct {
 	counts map[string]map[string]map[shiftSlot]map[string]float64 // ルール → ソース → (日, 時) → action → 数
 	read   map[string]map[shiftSlot]float64                       // ソース → 読み終えた (日, 時) → 行の数
+	parts  wafHours
 }
 
 var wafActionName = regexp.MustCompile(`^[A-Z_]{1,32}$`)
@@ -204,6 +206,9 @@ func (c WAFRuleShift) EvaluateWithNotes(ctx context.Context, q store.Query, w co
 	if len(in.read) == 0 {
 		return nil, nil, nil // 記録がまだ 1 時も無い (版を入れた直後)
 	}
+	if in.parts, err = loadWAFHours(ctx, q, cwlogs.MinutesWAFLines, dates[0], last); err != nil {
+		return nil, nil, err
+	}
 	var obs []Observation
 	var notes []string
 	note := func(format string, a ...any) {
@@ -282,7 +287,7 @@ func (c WAFRuleShift) judge(in *shiftInput, r config.WAFRuleShiftRule, srcs []st
 			}
 			continue
 		}
-		over[h] = ruleHour{Count: v, Median: med, Threshold: thr, Actions: actions, Lines: lines, LowerBound: !read}
+		over[h] = ruleHour{Count: v, Median: med, Threshold: thr, Actions: actions, Lines: lines, LowerBound: !read, hourPart: in.parts.of(d, h, srcs)}
 	}
 	return over, waiting
 }
@@ -309,7 +314,7 @@ func (c WAFRuleShift) observe(r config.WAFRuleShiftRule, dir, date string, over 
 	}
 	sev := Severity(r.Severity)
 	return Observation{Check: wafRuleShiftName, Key: r.Rule + "|" + date + "|" + dir, Severity: sev,
-		Summary:     fmt.Sprintf("WAF のルールの数が平常より%s: %s の %s (時 %s、その時の計 %.0f)", what, date, r.Rule, strings.Join(hours, "・"), total),
+		Summary:     fmt.Sprintf("WAF のルールの数が平常より%s: %s の %s (時 %s、その時の計 %.0f)", what, date, r.Rule, strings.Join(hours, "・"), total) + partialText(over),
 		Fingerprint: fingerprint(sev, nil), Data: data,
 		grow: growHours(over, nil, func(all map[string]ruleHour) Observation { return c.observe(r, dir, date, all) })}
 }

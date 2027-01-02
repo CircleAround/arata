@@ -1639,6 +1639,8 @@ type Observation struct {
     still_open と settled の見出し・data を、その日の新しい数に置き換える。軽い観測では置き換えず、後の窓に無くなった印や ID は data の `earlier_values` に残す。分類は変えないので、知らせは増えない
   - 決定 (ADR 0187): 15 分の部品で読んだ、終わっていない時は、`by_hour` に `partial` と読んだ分 `minutes` を付ける (write_repeat・user_watch・signup_burst の方法の偏り)。
     前が `partial` で、今回が同じか長く読めた時だけ書き換え、60 分で固定する。材料は日の値 `hour_minutes` (key = `<材料>|<時>`。15 分の部品の時だけ。2 つ以上のソースは最も読めていないもの)。1 時間の部品では印も行も付かない
+  - 決定 (#384。ADR 0187 の続き): WAF の時の値のチェック (waf_rule_shift の増え・waf_rule_expect・waf_label_spike・waf_collateral) も同じ印を読む。材料は `waf_lines` と `waf_blocks` (waf_collateral の入口と session)。
+    減り・解けなかった CAPTCHA と Challenge は、1 時間を読み終えるまで判定しない。この 2 つの材料は、収集がまだ出さない
   - event 型の open: 重大度が上がれば changed。覆われない観測は、記録の日が前の証拠の日にもその前の日にも無ければ recurred、それ以外は still_open に
     `evidence_grown` を付ける (通知しない)。同じ重大度の Fingerprint の変化では changed にしない (data を書き直すのは Fingerprint が変わったときだけ。重大度は重い側を保つ。`waf_collateral`・`waf_rule_shift`・`waf_rule_expect`・`waf_label_spike`・`user_watch`・`write_repeat` と `signup_burst` の方法の偏りは、data に無い時の数だけを足す。ADR 0159・0161)
   - 決定: recurred を記録の日で決める (前回の窓の始まりで決めると、窓の短い hourly だけが同じ日に再発を出す)。前の証拠か観測に日が無い (移行の前の行、日の分からない観測) ときは下の last_seen の境界

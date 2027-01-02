@@ -98,6 +98,7 @@ type collHour struct {
 	UnknownIPs    float64 `json:"unknown_ips,omitempty"`
 	// BelowLine は、いなかった送り元を除くと線を超えない時 (この時だけで absent: lower なら、重大度を 1 段下げる)。
 	BelowLine bool `json:"below_line_without_no_user,omitempty"`
+	hourPart
 	// masked・maskedIPs は、除かなければ Count・IPs に足された数の上限 (session は除いた分と別のパスで解いた分。注記の判定だけに使う)。
 	masked, maskedIPs float64
 }
@@ -126,6 +127,8 @@ type collInput struct {
 	read  map[collSlot]float64               // 読み終えた時 → 切れた分
 	parts map[string]map[collSlot][]collPart // <種類>|<名前> → (ソース, 日, 時) → 値
 	hips  map[string]map[collSlot][2]float64 // session の行 → (ソース, 日, 時) → [止めた送り元, 合わせた送り元]
+	// lines・blocks は途中の印。ラベルは waf_lines、入口と session は waf_blocks の部品から数える
+	lines, blocks wafHours
 }
 
 func collValue(v float64) (float64, bool) {
@@ -379,6 +382,11 @@ func (c WAFCollateral) hour(in *collInput, target, d, h string) (out collHour, f
 		out.Rules = append(out.Rules, r)
 	}
 	sort.Strings(out.Rules)
+	parts := in.blocks
+	if label {
+		parts = in.lines
+	}
+	out.hourPart = parts.of(d, h, c.Sources)
 	return out, found
 }
 
@@ -397,6 +405,12 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 	}
 	in, err := c.load(ctx, q, dates[0], dates[len(dates)-1])
 	if err != nil {
+		return nil, nil, err
+	}
+	if in.lines, err = loadWAFHours(ctx, q, cwlogs.MinutesWAFLines, dates[0], dates[len(dates)-1]); err != nil {
+		return nil, nil, err
+	}
+	if in.blocks, err = loadWAFHours(ctx, q, cwlogs.MinutesWAFBlocks, dates[0], dates[len(dates)-1]); err != nil {
 		return nil, nil, err
 	}
 	ownDays := sortedMapKeys(own)
@@ -472,7 +486,7 @@ func (c WAFCollateral) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 						b, rest = signed.apply(in, c.Sources, t.name, d, h, b)
 						b.BelowLine = !t.hit(rest)
 						low = low && b.BelowLine
-						if b.UnknownIPs > 0 && !signed.complete(d, h) {
+						if b.UnknownIPs > 0 && !b.Partial && !signed.complete(d, h) {
 							unread = append(unread, h)
 						}
 					}
@@ -610,6 +624,6 @@ func (c WAFCollateral) observe(kind, name, sev, date string, over map[string]col
 		also = fmt.Sprintf("。ほかに送り元 %.0f は、同じ送り元の誰かが別のパスで解いたので数えていない", elsewhere)
 	}
 	return Observation{Check: wafCollateralName, Key: kind + "|" + name + "|" + date, Severity: s,
-		Summary:     fmt.Sprintf("WAF が%sを止めた・解けない CAPTCHA や Challenge を出した: %s の %s (時 %s、計 %.0f)", collKinds[kind], date, name, strings.Join(hours, "・"), total) + also,
+		Summary:     fmt.Sprintf("WAF が%sを止めた・解けない CAPTCHA や Challenge を出した: %s の %s (時 %s、計 %.0f)", collKinds[kind], date, name, strings.Join(hours, "・"), total) + also + partialText(over),
 		Fingerprint: fingerprint(s, nil), Data: data, grow: growCollateral}
 }

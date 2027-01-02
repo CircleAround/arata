@@ -20,8 +20,11 @@ func growCollateral(f store.Finding, o Observation) (Observation, bool) {
 	}
 	added := false
 	for h, b := range cur {
-		if _, in := prior[h]; !in {
+		old, in := prior[h]
+		if !in {
 			prior[h], added = b, true
+		} else if n, ok := refreshHour(old, b); ok { // 途中だった時だけ (ADR 0187)
+			prior[h], added = n, true
 		}
 	}
 	if !added {
@@ -40,7 +43,9 @@ func growCollateral(f store.Finding, o Observation) (Observation, bool) {
 		for _, b := range prior {
 			absent = absent && b.BelowLine
 		}
-		out.Summary += signedText(prior, absent, s["absent"] == "lower")
+		// 続きを読んで下げてよいと分かっても、知らせた重大度は下げない (ADR 0187)。下げたとも書かない
+		lowered := s["absent"] == "lower" && Severity(f.Severity).Rank() <= o.Severity.Rank()
+		out.Summary += signedText(prior, absent, lowered)
 	}
 	return out, true
 }
@@ -59,7 +64,7 @@ func collHours(v any) (map[string]collHour, bool) {
 		return nil, false
 	}
 	for h, x := range out {
-		if !validHour(h) {
+		if !validHour(h) || !x.hourPart.valid() {
 			return nil, false
 		}
 		for _, n := range []float64{x.Count, x.Blocked, x.BlockedIPs, x.Issued, x.IssuedIPs, x.SolvedIPs, x.UnsolvedIPs, x.SolvedLaterIPs, x.Elsewhere,

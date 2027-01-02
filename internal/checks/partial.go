@@ -125,10 +125,15 @@ func (r minutesRead) add(m record.Metric, material string) {
 func (r minutesRead) of(date, hour string, sources map[string]bool, whole func(src string) bool) hourPart {
 	got := r[date+"|"+hour]
 	var out hourPart
+	quarter := false // 足すソースの中に、15 分の部品で読んだものがあるか (ほかのソースの分には引かれない)
+	for src := range sources {
+		_, ok := got[src]
+		quarter = quarter || ok
+	}
 	for src := range sources {
 		v, ok := got[src]
 		switch {
-		case len(got) == 0:
+		case !quarter:
 		case ok:
 			out = out.shorter(partOf(v))
 		case !whole(src):
@@ -136,4 +141,45 @@ func (r minutesRead) of(date, hour string, sources map[string]bool, whole func(s
 		}
 	}
 	return out
+}
+
+// wafHours は、wafv2 のソースの、時の途中の印 (waf_rule_shift・waf_rule_expect・waf_label_spike・waf_collateral)。
+type wafHours struct {
+	minutes minutesRead
+	whole   map[collSlot]bool // 1 時間の部品で読んだ時 (読み終えた印か、時の行がある)
+}
+
+// loadWAFHours は材料 material の、from から to の日の途中の印の材料を読む。15 分の部品が 1 つも無ければ、読むのは hour_minutes だけ。
+func loadWAFHours(ctx context.Context, q store.Query, material, from, to string) (wafHours, error) {
+	out := wafHours{whole: map[collSlot]bool{}}
+	var err error
+	if out.minutes, err = loadMinutes(ctx, q, material, from, to); err != nil || len(out.minutes) == 0 {
+		return out, err
+	}
+	// 行数の上限で切れた時は waf_rule_hours_read が無いので、行でも見る
+	marks := []string{cwlogs.MetricWAFRuleHoursRead, cwlogs.MetricWAFRuleHour}
+	if material == cwlogs.MinutesWAFBlocks {
+		marks = []string{cwlogs.MetricWAFCollateralHoursRead}
+	}
+	for _, name := range marks {
+		ms, err := q.Metrics(ctx, store.MetricFilter{Metric: name, From: from, To: to})
+		if err != nil {
+			return out, err
+		}
+		for _, m := range ms {
+			if h := m.Key[strings.LastIndex(m.Key, "|")+1:]; validHour(h) {
+				out.whole[collSlot{m.Source, m.Date, h}] = true
+			}
+		}
+	}
+	return out, nil
+}
+
+// of は (日, 時) の、足すソース sources の途中の印。
+func (w wafHours) of(date, hour string, sources []string) hourPart {
+	set := make(map[string]bool, len(sources))
+	for _, s := range sources {
+		set[s] = true
+	}
+	return w.minutes.of(date, hour, set, func(src string) bool { return w.whole[collSlot{src, date, hour}] })
 }

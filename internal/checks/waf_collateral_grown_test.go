@@ -146,6 +146,8 @@ func FuzzWAFCollateralGrown(f *testing.F) {
 	f.Add(`{"03":{"count":1e308},"04":{"count":1e308}}`)
 	f.Add(`{"03":{"count":1,"rules":["<script>"]}}`)
 	f.Add(`{"03":{"count":"x"}}`)
+	f.Add(`{"05":{"count":3,"partial":true,"minutes":15}}`)
+	f.Add(`{"03":{"count":3,"partial":true,"minutes":75}}`)
 	f.Add(`null`)
 	f.Add(`[1]`)
 	f.Fuzz(func(t *testing.T, raw string) {
@@ -168,7 +170,11 @@ func FuzzWAFCollateralGrown(f *testing.F) {
 		}
 		if readable {
 			for h, x := range prior {
-				if fmt.Sprint(by[h]) != fmt.Sprint(x) {
+				if h == "05" && x.Partial { // 途中だった時だけ、今回の数にする (ADR 0187)
+					if by[h].Partial || by[h].Count != 11 {
+						t.Fatalf("途中のまま残った: %+v", by[h])
+					}
+				} else if fmt.Sprint(by[h]) != fmt.Sprint(x) {
 					t.Fatalf("前の時が変わった: %s %+v %+v", h, by[h], x)
 				}
 			}

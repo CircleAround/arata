@@ -74,6 +74,8 @@ type labelSpikeInput struct {
 	read      map[string]bool   // ソースを読み、そのソースが時の値を書き始めた後の日
 	nsStart   map[string]string // 名前空間 → どれかのラベルが初めて付いた日 ("" は数えるどれかのラベル)
 	collected map[string]map[string]bool
+	sources   []string // ラベルの時の値を書いたソース
+	parts     wafHours
 }
 
 func (c WAFLabelSpike) load(ctx context.Context, q store.Query, to string) (*labelSpikeInput, error) {
@@ -118,6 +120,7 @@ func (c WAFLabelSpike) load(ctx context.Context, q store.Query, to string) (*lab
 			in.read[m.Date] = true
 		}
 	}
+	in.sources = sortedMapKeys(srcStart)
 	return in, nil
 }
 
@@ -149,6 +152,9 @@ func (c WAFLabelSpike) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 	}
 	in, err := c.load(ctx, q, dates[len(dates)-1])
 	if err != nil {
+		return nil, nil, err
+	}
+	if in.parts, err = loadWAFHours(ctx, q, cwlogs.MinutesWAFLines, dates[0], dates[len(dates)-1]); err != nil {
 		return nil, nil, err
 	}
 	burst, err := c.signupDates(ctx, q, w, al)
@@ -187,7 +193,7 @@ func (c WAFLabelSpike) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 				med := median(collectedVals(bds, collected, func(bd string) float64 { return in.hours[bd][k] }))
 				thr := math.Max(med*b.Factor, b.MinCount)
 				if v > thr {
-					over[hour] = hourBand{Count: v, Median: med, Threshold: thr}
+					over[hour] = hourBand{Count: v, Median: med, Threshold: thr, hourPart: in.parts.of(d, hour, in.sources)}
 				}
 			}
 			if withData < b.MinBaselineDays && waiting[ns] && own[d] {
@@ -241,7 +247,7 @@ func (c WAFLabelSpike) observe(label, ns, date, start string, over map[string]ho
 	if ns != "" {
 		data["namespace"] = ns
 	}
-	summary := fmt.Sprintf("WAF のラベルの急増: %s に %s の付いた要求が時間帯の平常帯を超えた (時 %s、超えた時の計 %.0f)", date, label, strings.Join(hours, "・"), total)
+	summary := fmt.Sprintf("WAF のラベルの急増: %s に %s の付いた要求が時間帯の平常帯を超えた (時 %s、超えた時の計 %.0f)", date, label, strings.Join(hours, "・"), total) + partialText(over)
 	if burst {
 		data["related"] = []string{signupBurstName}
 		summary += "。同じ日に登録の集中がある (signup_burst)"
