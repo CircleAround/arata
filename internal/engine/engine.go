@@ -1110,7 +1110,8 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 	available, failedKinds := e.availableKinds(cr)
 	configured := configuredKinds(e.cfg)
 	reg := e.registry(profileName)
-	reg.SetFollowupTwin(slices.Contains(prof.ExpandChecks(reg.Defaults()), "login_waf_risk"))
+	// login_waf_risk が試しの検査 (ADR 0168) なら、二重にならない (知らせないので、login_followup が出す)
+	reg.SetFollowupTwin(slices.Contains(prof.ExpandChecks(reg.Defaults()), "login_waf_risk") && !slices.Contains(prof.Trial, "login_waf_risk"))
 	var noPairs []string // 利用者の ID と IP の組の無い日のあったチェック (ADR 0131)
 	for _, name := range prof.ExpandChecks(reg.Defaults()) {
 		c, ok := reg.Get(name)
