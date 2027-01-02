@@ -1120,7 +1120,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 	if ps := watchlistProblems(e.cfg, profileName, e.deps.Registry); len(ps) > 0 {
 		return EvalResult{}, e.configErr(errors.New(ps[0]))
 	}
-	watch, err := e.watchInput(ctx, w)
+	watch, excepts, err := e.watchInput(ctx, w)
 	if err != nil {
 		return EvalResult{}, err
 	}
@@ -1128,6 +1128,7 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 	reg.SetWatchlist(watch)
 	// login_waf_risk が試しの検査 (ADR 0168) なら、二重にならない (知らせないので、login_followup が出す)
 	reg.SetFollowupTwin(slices.Contains(prof.ExpandChecks(reg.Defaults()), "login_waf_risk") && !slices.Contains(prof.Trial, "login_waf_risk"))
+	var excepted []schema.WatchExcepted
 	var noPairs []string // 利用者の ID と IP の組の無い日のあったチェック (ADR 0131)
 	for _, name := range prof.ExpandChecks(reg.Defaults()) {
 		c, ok := reg.Get(name)
@@ -1212,6 +1213,12 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		if err != nil {
 			return EvalResult{}, fmt.Errorf("check %s: %w", name, err)
 		}
+		// 決定 (ADR 0166 の 4 節): 例外は判定の側で外す。注記と、表の育ちは、例外の無い判定の物を使う
+		obs, ex, err := checks.ApplyExceptions(ctx, c, excepts, obs, q, w, e.al)
+		if err != nil {
+			return EvalResult{}, fmt.Errorf("check %s: exceptions: %w", name, err)
+		}
+		excepted = append(excepted, ex...)
 		if name == "source_volume_drop" && e.successors {
 			obs = e.addSuccessors(ctx, profileName, obs)
 		}
@@ -1261,6 +1268,12 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 		if err := e.st.AddFindingEvents(ctx, evs); err != nil {
 			return EvalResult{}, err
 		}
+	}
+	if len(excepted) > 0 {
+		if res.Watchlist == nil { // チェック watchlist の無いプロファイルでも、外した数は黙らない
+			res.Watchlist = &schema.Watchlist{State: watch.State, Version: watch.Version, Rows: len(watch.Rows)}
+		}
+		res.Watchlist.Excepted = excepted
 	}
 	e.warnIdleChecks(profileName, res.ChecksSkipped)
 	e.warnIgnored()

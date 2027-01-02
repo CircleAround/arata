@@ -24,6 +24,8 @@ type watchState struct {
 	state, version, reason string
 	rows                   []watchlist.Row
 	problems               []watchlist.Problem
+	excepts                []watchlist.Except // 今のファイルを読めた時だけ
+	badWatch               []string           // 誤りの見張りの行の対象
 }
 
 // loadWatchlist は、一覧のファイルを 1 度だけ読む (書いていなければ何もしない)。
@@ -61,17 +63,25 @@ func (e *Engine) loadWatchlist(ctx context.Context, now time.Time) error {
 	// 判定は前の日の頭から (checks の hourlyDates)
 	floor := cwlogs.DayStart(now).AddDate(0, 0, -1)
 	if file.Reason == "" {
-		s.state, s.version, s.problems = schema.WatchlistOK, version, file.Problems
+		s.state, s.version, s.problems, s.badWatch = schema.WatchlistOK, version, file.Problems, file.BadWatch
 		var keep []store.WatchRow
 		for _, r := range file.Rows {
 			if !WatchRowHasMaterial(e.cfg, r) {
 				s.problems = append(s.problems, watchlist.Problem{Line: r.Line, Reason: watchlist.ReasonNoMaterial})
+				s.badWatch = append(s.badWatch, r.Target)
 				continue
 			}
 			s.rows = append(s.rows, r)
 			if r.Expires.After(floor) {
 				keep = append(keep, store.WatchRow{ID: r.ID, Body: r.Encode(), Expires: r.Expires})
 			}
+		}
+		for _, x := range file.Excepts {
+			if !ExceptCheckRuns(e.cfg, e.deps.Registry, x) {
+				s.problems = append(s.problems, watchlist.Problem{Line: x.Line, Reason: watchlist.ReasonCheckNotRun})
+				continue
+			}
+			s.excepts = append(s.excepts, x)
 		}
 		slices.SortStableFunc(s.problems, func(a, b watchlist.Problem) int { return a.Line - b.Line })
 		if err := e.st.PutWatchRows(ctx, keep, version); err != nil {
@@ -109,6 +119,31 @@ func WatchRowHasMaterial(cfg *config.Config, r watchlist.Row) bool {
 	})
 }
 
+// ExceptCheckRuns は、例外の検査がどれかのプロファイルに在るか (試しの検査も在るとみなす)。run と arata watchlist check が同じ規則で使う。
+func ExceptCheckRuns(cfg *config.Config, reg *checks.Registry, x watchlist.Except) bool {
+	return slices.ContainsFunc(cfg.ProfileNames(), func(name string) bool {
+		return slices.Contains(cfg.Profiles[name].ExpandChecks(reg.Defaults()), x.Check)
+	})
+}
+
+// exceptInput は、この回に効かせる例外 (無ければ nil)。見張りとの重なりは、ここで期間にして渡す。
+func (e *Engine) exceptInput(s *watchState) *checks.ExceptInput {
+	if s == nil || len(s.excepts) == 0 {
+		return nil
+	}
+	in := &checks.ExceptInput{ByCheck: map[string][]checks.Exception{}, Hit: e.cfg.ExceptHit}
+	for _, x := range s.excepts {
+		c := checks.Exception{ID: x.ID, Target: x.Target, Use: x.Use, From: x.From, Expires: x.Expires, BadWatch: slices.Contains(s.badWatch, x.Target)}
+		for _, r := range s.rows {
+			if r.Target == x.Target && slices.ContainsFunc(r.Operations, func(w string) bool { return e.cfg.ExceptOverlaps(x.Check, x.Use, w) }) {
+				c.Watched = append(c.Watched, checks.ExceptPeriod{From: r.From, To: r.Expires})
+			}
+		}
+		in.ByCheck[x.Check] = append(in.ByCheck[x.Check], c)
+	}
+	return in
+}
+
 // watchPlan は、ソース id で作る見張りの材料。
 func (e *Engine) watchPlan(id string) *cwlogs.WatchPlan {
 	p := &cwlogs.WatchPlan{Endpoints: e.cfg.Checks.WriteRepeat.Covers(id), Anonymous: e.cfg.WatchAnonymous(id), EndpointOf: e.cfg.WatchEndpointOf,
@@ -121,18 +156,18 @@ func (e *Engine) watchPlan(id string) *cwlogs.WatchPlan {
 	return p
 }
 
-// watchInput は、検査に渡す一覧 (書いていなければ nil)。
-func (e *Engine) watchInput(ctx context.Context, w collect.Window) (*checks.WatchInput, error) {
+// watchInput は、検査に渡す一覧と例外 (書いていなければ nil)。
+func (e *Engine) watchInput(ctx context.Context, w collect.Window) (*checks.WatchInput, *checks.ExceptInput, error) {
 	if !e.cfg.WatchlistOn() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if e.watch == nil {
 		if err := e.loadWatchlist(ctx, e.deps.Now()); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer func() { e.watch = nil }()
 	}
-	in := &checks.WatchInput{State: e.watch.state, Version: e.watch.version, Rows: e.watch.rows, Reason: e.watch.reason, Problems: e.watch.problems,
+	in := &checks.WatchInput{State: e.watch.state, Version: e.watch.version, Rows: e.watch.rows, Excepts: e.watch.excepts, Reason: e.watch.reason, Problems: e.watch.problems,
 		Material: e.cfg.WatchMaterial, Anonymous: e.cfg.WatchAnonymous}
 	for _, src := range e.cfg.Sources {
 		if !contains(e.cfg.WatchSources(), src.ID) {
@@ -149,7 +184,7 @@ func (e *Engine) watchInput(ctx context.Context, w collect.Window) (*checks.Watc
 		}
 		in.Sources = append(in.Sources, checks.WatchSource{ID: src.ID, Until: until.Truncate(src.PartLength())})
 	}
-	return in, nil
+	return in, e.exceptInput(e.watch), nil
 }
 
 // WatchlistProblems は、見張りの一覧の検査をプロファイルに書く時の誤り。run・doctor・config check が同じ規則で使う。

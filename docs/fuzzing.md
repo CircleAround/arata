@@ -68,6 +68,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (payment_probe) | `FuzzPaymentProbe` | 部品ごとの幅・確定・読んだ部品の key と値 (ストアの値。ADR 0165) | 重大度は medium か high だけ。Key は設定に書いた名前・形の正しい利用者・評価する日だけ。回数の下限は上限を超えず、上限は線を超えている |
 | `internal/checks` (payment_probe の direct) | `FuzzPaymentDirect` | 送り元ごとの数と時刻・読んだ部品の key と値 (ストアの値。ADR 0165 の 6 節) | Key は設定に書いた名前・正しい形の送り元かまとめ・評価する日だけ。口ごと・日ごとに 5 件まで。断られただけの物は medium のまとめだけ |
 | `internal/checks` (watchlist) | `FuzzWatchlistMetrics` | 見張りの対象の操作・ログイン・読んだ部品の key と値 (ストアの値。ADR 0166) | Key は一覧の行の id・書いた語・評価する日だけ。期間の外だけの物は出ない。見えていない所は期間の中で、逆転しない |
+| `internal/checks` (例外) | `FuzzExceptions` | 4 つの検査の日の値と、見張りの一覧の例外の対象・名前・期間 (ADR 0166) | 例外を足しても、新しい Key は出ず、重大度も上がらない。対象でない人の指摘は変わらない。外した数は元の数を超えない。効かせない例外では何も変わらない |
 | `internal/watchlist` | `FuzzParse` | 人が置く見張りの一覧のファイル (ADR 0166) | 全体が誤りなら 1 行も使わない。使う行は全部の規則を満たし、ストアの形に書いて読み直すと同じ。誤りは行の番号と決まった種類だけ |
 | `internal/checks` (signup_burst) | `FuzzSignupBurstJA4` | JA4 の日の値の key と値 (ログ由来) | JA4 の finding の Key は `ja4=<JA4 の形>\|<日>` で日は窓の日、medium。data の送り元はどれも IP の形で 2 つ以上、窓の最大は ja4_min_count 以上、平常の割合は ja4_common_share 未満 |
 | `internal/checks` (signup_burst) | `FuzzSignupBurstPrefix` | 束と方法の日の値の key と値 (ログ由来。ADR 0106 の 4 節) | Key は `prefix\|<正規の束>\|<日>` か `via=<方法>\|<日>` で日は窓の日。束の finding は窓の送り元が 2 つ以上で窓の最大が下限以上、data の送り元はどれも束の中。方法の finding の時は 00〜23 の 2 桁だけ |

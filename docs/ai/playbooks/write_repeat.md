@@ -57,7 +57,7 @@
 
 1. **封じ込め**: 試し続けている動きなら、その利用者のセッションを切る・アカウントを一時的に止める・その口に回数の制限を入れることを人に提案する。多くのアカウントなら WAF の規則も
 2. **被害の確かめ**: 通った書き込み (2xx・3xx) を一覧にし、成立した支払い・予約・変更を確かめる。カードの試しなら、決済の事業者の記録と合わせる
-3. **承認**: 正規だった場合。このチェックに既知リストの項目は無い。続けて出る正規の口は、その口の行 (`checks.write_repeat.endpoints` の `{ use: 名前, min_count: … }`) で線を上げ、連携のアカウントは `exempt_users` に理由と期限を付けて書く
+3. **承認**: 正規だった場合。このチェックに既知リストの項目は無い。続けて出る正規の口は、その口の行 (`checks.write_repeat.endpoints` の `{ use: 名前, min_count: … }`) で線を上げ、連携のアカウントは `exempt_users` に理由と期限を付けて書く。確かめた 1 人の操作 1 つを 14 日まで数えないなら、見張りの一覧の `except` (`arata help ai playbook watchlist`)
 4. **expected_denied**: 対象外
 5. **片付け**: 下の「片付け」の節
 6. **設定の修正**: 日の値 `write_repeat_peak`・`write_repeat_subjects` で口ごとのふだんの値を見て、その口の行 (`checks.write_repeat.endpoints`) を直す。口に効いている値と書いた場所は `arata config show endpoints` で見る

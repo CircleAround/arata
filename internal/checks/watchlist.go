@@ -32,6 +32,8 @@ type WatchInput struct {
 	// State は schema.WatchlistOK・WatchlistPrevious・WatchlistNone。
 	State, Version string
 	Rows           []watchlist.Row
+	// Excepts は効かせる例外 (ここでは、期限の近い行を出すためだけに使う)。
+	Excepts []watchlist.Except
 	// Reason はファイル全体の誤り、Problems は行の誤り (どちらも種類だけ。中身は持たない)。
 	Reason   string
 	Problems []watchlist.Problem
@@ -238,10 +240,16 @@ func (c Watchlist) EvaluateWatch(ctx context.Context, q store.Query, w collect.W
 	first, last := dates[0], dates[len(dates)-1]
 	day0, _ := time.Parse(record.DateLayout, first)
 	var active []watchlist.Row // この回の日に掛かる行
-	for _, r := range c.Input.Rows {
-		if r.Expires.After(w.To) && !r.Expires.After(w.To.Add(watchExpiringWithin)) {
-			rep.Expiring = append(rep.Expiring, schema.WatchExpiring{ID: r.ID, Expires: r.Expires.UTC().Format(time.RFC3339)})
+	expiring := func(id string, at time.Time) {
+		if at.After(w.To) && !at.After(w.To.Add(watchExpiringWithin)) {
+			rep.Expiring = append(rep.Expiring, schema.WatchExpiring{ID: id, Expires: at.UTC().Format(time.RFC3339)})
 		}
+	}
+	for _, x := range c.Input.Excepts {
+		expiring(x.ID, x.Expires)
+	}
+	for _, r := range c.Input.Rows {
+		expiring(r.ID, r.Expires)
 		if r.Expires.After(day0) && r.From.Before(w.To) {
 			active = append(active, r)
 		}

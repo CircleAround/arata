@@ -1483,6 +1483,39 @@
         "share"
       ]
     },
+    "WatchExcepted": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "check": {
+          "type": "string"
+        },
+        "operations": {
+          "description": "外した操作 (要求) の数。前の日の頭からこの回までの数なので、回をまたいで足さない",
+          "type": "number"
+        },
+        "findings": {
+          "description": "この例外が無ければ出ていて、消えたか軽くなった指摘の数。複数の例外が同じ指摘に効けば、それぞれに数える",
+          "type": "integer"
+        },
+        "unknown_hours": {
+          "description": "long_activity だけ。口の内訳に全部は残っておらず、例外の操作が在っても引けなかったかもしれない時の数。operations が 0 でこれも無ければ、当たる操作が無かった",
+          "type": "integer"
+        },
+        "overridden": {
+          "description": "効かせなかった訳。watch = 同じ操作を見る見張りと期間が重なる (重なる所だけ効かせない)、bad_watch_row = 同じ対象の見張りの行に誤りがある (全部効かせない)。開いた語彙",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "check",
+        "operations",
+        "findings"
+      ]
+    },
     "WatchExpiring": {
       "type": "object",
       "properties": {
@@ -1565,6 +1598,13 @@
         },
         "unseen_dropped": {
           "type": "integer"
+        },
+        "excepted": {
+          "description": "この回に走った検査の、期間が掛かる例外 (一覧の except) の行。何も外さなかった行も出す。一覧を読めない回は効かせないので、無い",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchExcepted"
+          }
         }
       },
       "required": [

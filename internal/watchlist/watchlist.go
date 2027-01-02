@@ -29,6 +29,8 @@ const (
 	MaxRows  = 1000
 	// MaxWatch は見張りの行の長さの上限 (from から expires まで)。
 	MaxWatch = 31 * 24 * time.Hour
+	// MaxExcept は例外の行の長さの上限。長く要る物は設定に書く。
+	MaxExcept = 14 * 24 * time.Hour
 	// OperationWrite は any_of の「全部の書き込み」。ほかの語に当たった書き込みは数えない。
 	OperationWrite = "write"
 
@@ -45,26 +47,33 @@ const (
 	ReasonUnknownVersion = "unknown_version"
 	ReasonTooManyRows    = "too_many_rows"
 
-	ReasonInvalidRow         = "invalid_row"
-	ReasonMissingField       = "missing_field"
-	ReasonUnknownField       = "unknown_field"
-	ReasonInvalidID          = "invalid_id"
-	ReasonDuplicateID        = "duplicate_id"
-	ReasonInvalidTarget      = "invalid_target"
-	ReasonUnknownType        = "unknown_type"
-	ReasonInvalidType        = "invalid_type"
-	ReasonUnknownOperation   = "unknown_operation"
-	ReasonInvalidTime        = "invalid_time"
-	ReasonInvalidPeriod      = "invalid_period"
-	ReasonInvalidRef         = "invalid_ref"
-	ReasonExceptNotSupported = "except_not_supported"
-	ReasonNoMaterial         = "no_material" // 書いた操作のどれにも、材料を出すソースが設定に無い (engine が付ける)
+	ReasonInvalidRow       = "invalid_row"
+	ReasonMissingField     = "missing_field"
+	ReasonUnknownField     = "unknown_field"
+	ReasonInvalidID        = "invalid_id"
+	ReasonDuplicateID      = "duplicate_id"
+	ReasonInvalidTarget    = "invalid_target"
+	ReasonUnknownType      = "unknown_type"
+	ReasonInvalidType      = "invalid_type"
+	ReasonUnknownOperation = "unknown_operation"
+	ReasonInvalidTime      = "invalid_time"
+	ReasonInvalidPeriod    = "invalid_period"
+	ReasonInvalidRef       = "invalid_ref"
+	ReasonInvalidCheck     = "invalid_check"   // 例外を受けない検査
+	ReasonUnknownUse       = "unknown_use"     // その検査が数えない名前
+	ReasonTargetMismatch   = "target_mismatch" // その検査では当たりようの無い対象の種類
+	ReasonCheckNotRun      = "check_not_run"   // 検査がどのプロファイルにも無い (engine が付ける)
+	ReasonNoMaterial       = "no_material"     // 書いた操作のどれにも、材料を出すソースが設定に無い (engine が付ける)
 )
 
 // Reasons は誤りの種類の全部。
 var Reasons = []string{ReasonMissing, ReasonUnreadable, ReasonTooLarge, ReasonInvalidYAML, ReasonInvalidShape, ReasonUnknownVersion, ReasonTooManyRows,
 	ReasonInvalidRow, ReasonMissingField, ReasonUnknownField, ReasonInvalidID, ReasonDuplicateID, ReasonInvalidTarget, ReasonUnknownType, ReasonInvalidType,
-	ReasonUnknownOperation, ReasonInvalidTime, ReasonInvalidPeriod, ReasonInvalidRef, ReasonExceptNotSupported, ReasonNoMaterial}
+	ReasonUnknownOperation, ReasonInvalidTime, ReasonInvalidPeriod, ReasonInvalidRef, ReasonNoMaterial,
+	ReasonInvalidCheck, ReasonUnknownUse, ReasonTargetMismatch, ReasonCheckNotRun}
+
+// ExceptChecks は例外を受ける検査 (操作ごとに数える物だけ。ADR 0166 の 4 節)。
+var ExceptChecks = []string{"write_repeat", "long_activity", "login_followup", "payment_probe"}
 
 // Severities は型の severity に書ける値。
 var Severities = []string{"critical", "high", "medium", "low"}
@@ -84,6 +93,8 @@ type Vocabulary struct {
 	Endpoints  []string // 名前付きの口と束
 	// Open なら、知らない語を誤りにせず File.Unchecked に返す (設定なしで形だけを確かめる時)。
 	Open bool
+	// Use は、例外の検査 check と名前 use が、対象の種類 (送り元か) に当たりうるか。誤りの種類を返す (空なら良い)。nil か Open なら確かめない。
+	Use func(check, use string, ip bool) string
 }
 
 func (v Vocabulary) has(w string) bool {
@@ -162,6 +173,15 @@ func RestoreRow(s string) (Row, bool) {
 	return r, true
 }
 
+// Except は例外の 1 行: 対象 Target の、検査 Check が数える操作 Use だけを、期間の中で数えない。
+// 決定 (ADR 0166 の 4 節): ストアに残す形を持たない。ファイルを読めない回に、効かせる例外が手元に無いようにする。
+type Except struct {
+	ID, Target, Check, Use string
+	From, Expires          time.Time
+	Ref                    string
+	Line                   int
+}
+
 // Problem は誤りの 1 行 (行の番号と種類だけ。中身は持たない)。
 type Problem struct {
 	Line   int
@@ -170,10 +190,13 @@ type Problem struct {
 
 // File は読んだ結果。Reason が空でなければ全体の誤りで、Rows は空。
 type File struct {
-	Reason    string
-	Rows      []Row
-	Problems  []Problem // 行の順
-	Unchecked []string  // Vocabulary.Open の時の、確かめていない語
+	Reason   string
+	Rows     []Row
+	Excepts  []Except
+	Problems []Problem // 行の順
+	// BadWatch は、誤りの見張りの行に書いてあった対象 (読めた物だけ)。同じ対象の例外を効かせないために使う。どこにも出さない。
+	BadWatch  []string
+	Unchecked []string // Vocabulary.Open の時の、確かめていない語
 }
 
 // Parse はファイルの中身を読む。
@@ -232,13 +255,23 @@ func Parse(b []byte, v Vocabulary) File {
 		}
 		if reason != "" {
 			bad(n.Line, reason)
+			out.BadWatch = append(out.BadWatch, targetsIn(n)...)
 			continue
 		}
 		seen[r.ID] = true
 		out.Rows = append(out.Rows, r)
 	}
 	for _, n := range except {
-		bad(n.Line, ReasonExceptNotSupported)
+		x, reason := parseExcept(n, v)
+		if reason == "" && seen[x.ID] {
+			reason = ReasonDuplicateID
+		}
+		if reason != "" {
+			bad(n.Line, reason)
+			continue
+		}
+		seen[x.ID] = true
+		out.Excepts = append(out.Excepts, x)
 	}
 	slices.SortStableFunc(out.Problems, func(a, b Problem) int {
 		if a.Line != b.Line {
@@ -339,29 +372,73 @@ func parseType(name string, n *yaml.Node, v Vocabulary) (*typeDef, string) {
 	return d, ""
 }
 
-func parseWatch(n *yaml.Node, types map[string]*typeDef) (Row, string) {
+// targetsIn は、誤りの行に書いてある対象のうち、形の正しい物 (同じ項目が 2 回在れば両方)。
+func targetsIn(n *yaml.Node) []string {
+	var out []string
+	if n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Kind != yaml.ScalarNode || n.Content[i].Value != "target" {
+			continue
+		}
+		if s, ok := scalar(n.Content[i+1]); ok {
+			if t, ok := canonicalTarget(s); ok {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// rowValues は行の項目。required のほかに書けるのは ref だけ。
+func rowValues(n *yaml.Node, required ...string) (map[string]string, string) {
 	m, ok := fields(n)
 	if !ok {
-		return Row{}, ReasonInvalidRow
+		return nil, ReasonInvalidRow
 	}
 	v := map[string]string{}
 	for k, x := range m {
-		if !slices.Contains([]string{"id", "target", "type", "from", "expires", "ref"}, k) {
-			return Row{}, ReasonUnknownField
+		if k != "ref" && !slices.Contains(required, k) {
+			return nil, ReasonUnknownField
 		}
 		if empty(x) {
 			continue
 		}
 		s, ok := scalar(x)
 		if !ok {
-			return Row{}, ReasonInvalidRow
+			return nil, ReasonInvalidRow
 		}
 		v[k] = s
 	}
-	for _, k := range []string{"id", "target", "type", "from", "expires"} {
+	for _, k := range required {
 		if v[k] == "" {
-			return Row{}, ReasonMissingField
+			return nil, ReasonMissingField
 		}
+	}
+	return v, ""
+}
+
+func rowPeriod(v map[string]string, limit time.Duration) (from, to time.Time, reason string) {
+	from, err1 := time.Parse(time.RFC3339, v["from"])
+	to, err2 := time.Parse(time.RFC3339, v["expires"])
+	if err1 != nil || err2 != nil {
+		return from, to, ReasonInvalidTime
+	}
+	from, to = from.UTC(), to.UTC()
+	if !validPeriod(from, to) || to.Sub(from) > limit {
+		return from, to, ReasonInvalidPeriod
+	}
+	if v["ref"] != "" && !refPattern.MatchString(v["ref"]) {
+		return from, to, ReasonInvalidRef
+	}
+	return from, to, ""
+}
+
+func parseWatch(n *yaml.Node, types map[string]*typeDef) (Row, string) {
+	v, reason := rowValues(n, "id", "target", "type", "from", "expires")
+	if reason != "" {
+		return Row{}, reason
 	}
 	if !idPattern.MatchString(v["id"]) {
 		return Row{}, ReasonInvalidID
@@ -377,19 +454,45 @@ func parseWatch(n *yaml.Node, types map[string]*typeDef) (Row, string) {
 	case d == nil:
 		return Row{}, ReasonInvalidType
 	}
-	from, err1 := time.Parse(time.RFC3339, v["from"])
-	to, err2 := time.Parse(time.RFC3339, v["expires"])
-	if err1 != nil || err2 != nil {
-		return Row{}, ReasonInvalidTime
-	}
-	from, to = from.UTC(), to.UTC()
-	if !validPeriod(from, to) {
-		return Row{}, ReasonInvalidPeriod
-	}
-	if v["ref"] != "" && !refPattern.MatchString(v["ref"]) {
-		return Row{}, ReasonInvalidRef
+	from, to, reason := rowPeriod(v, MaxWatch)
+	if reason != "" {
+		return Row{}, reason
 	}
 	return Row{ID: v["id"], Target: target, Type: v["type"], Operations: slices.Clone(d.ops), Severity: d.severity, From: from, Expires: to, Ref: v["ref"], Line: n.Line}, ""
+}
+
+func parseExcept(n *yaml.Node, voc Vocabulary) (Except, string) {
+	v, reason := rowValues(n, "id", "target", "check", "use", "from", "expires")
+	if reason != "" {
+		return Except{}, reason
+	}
+	if !idPattern.MatchString(v["id"]) {
+		return Except{}, ReasonInvalidID
+	}
+	target, ok := canonicalTarget(v["target"])
+	if !ok {
+		return Except{}, ReasonInvalidTarget
+	}
+	if !slices.Contains(ExceptChecks, v["check"]) {
+		return Except{}, ReasonInvalidCheck
+	}
+	if !wordPattern.MatchString(v["use"]) {
+		return Except{}, ReasonUnknownUse
+	}
+	if voc.Use != nil && !voc.Open {
+		if reason := voc.Use(v["check"], v["use"], strings.HasPrefix(target, "ip:")); reason != "" {
+			return Except{}, reason
+		}
+	}
+	// まとめた単位 (/64) で数えるので、IPv6 の 1 つのアドレスには当たらない
+	if ip, ok := strings.CutPrefix(target, "ip:"); ok && (strings.Contains(ip, ":") || v["check"] == "login_followup") {
+		return Except{}, ReasonTargetMismatch
+	}
+	from, to, reason := rowPeriod(v, MaxExcept)
+	if reason != "" {
+		return Except{}, reason
+	}
+	return Except{ID: v["id"], Target: target, Check: v["check"], Use: v["use"], From: from, Expires: to, Ref: v["ref"], Line: n.Line}, ""
 }
 
 // validPeriod は期間の規則。年は 4 桁に限る (JSON と日の値に書ける範囲)。
@@ -420,6 +523,9 @@ type Diff struct {
 	// Removed は期限を過ぎた行の消え、RemovedActive は期限の前の行の消え。
 	Removed, RemovedActive []string
 	Changed                []Change
+	// 例外の行の違い。足すと知らせが減るので、見張りと分けて出す。
+	ExceptsAdded, ExceptsRemoved []string
+	ExceptsChanged               []Change
 }
 
 // Compare は、今のファイル old と新しいファイル next の、正しい行の違い。
@@ -441,16 +547,8 @@ func Compare(old, next File, now time.Time) Diff {
 			}
 			continue
 		}
-		var f []string
-		for _, x := range []struct {
-			name string
-			diff bool
-		}{{"target", o.Target != n.Target}, {"type", o.Type != n.Type}, {"operations", !slices.Equal(o.Operations, n.Operations)}, {"severity", o.Severity != n.Severity},
-			{"from", !o.From.Equal(n.From)}, {"expires", !o.Expires.Equal(n.Expires)}, {"ref", o.Ref != n.Ref}} {
-			if x.diff {
-				f = append(f, x.name)
-			}
-		}
+		f := changed([]fieldDiff{{"target", o.Target != n.Target}, {"type", o.Type != n.Type}, {"operations", !slices.Equal(o.Operations, n.Operations)}, {"severity", o.Severity != n.Severity},
+			{"from", !o.From.Equal(n.From)}, {"expires", !o.Expires.Equal(n.Expires)}, {"ref", o.Ref != n.Ref}})
 		if len(f) > 0 {
 			d.Changed = append(d.Changed, Change{o.ID, f})
 		}
@@ -460,5 +558,42 @@ func Compare(old, next File, now time.Time) Diff {
 			d.Added = append(d.Added, r.ID)
 		}
 	}
+	compareExcepts(&d, old.Excepts, next.Excepts)
 	return d
+}
+
+func compareExcepts(d *Diff, old, next []Except) {
+	at := func(l []Except, id string) int { return slices.IndexFunc(l, func(x Except) bool { return x.ID == id }) }
+	for _, o := range old {
+		i := at(next, o.ID)
+		if i < 0 {
+			d.ExceptsRemoved = append(d.ExceptsRemoved, o.ID)
+			continue
+		}
+		n := next[i]
+		if f := changed([]fieldDiff{{"target", o.Target != n.Target}, {"check", o.Check != n.Check}, {"use", o.Use != n.Use},
+			{"from", !o.From.Equal(n.From)}, {"expires", !o.Expires.Equal(n.Expires)}, {"ref", o.Ref != n.Ref}}); len(f) > 0 {
+			d.ExceptsChanged = append(d.ExceptsChanged, Change{o.ID, f})
+		}
+	}
+	for _, n := range next {
+		if at(old, n.ID) < 0 {
+			d.ExceptsAdded = append(d.ExceptsAdded, n.ID)
+		}
+	}
+}
+
+type fieldDiff struct {
+	name string
+	diff bool
+}
+
+func changed(l []fieldDiff) []string {
+	var out []string
+	for _, x := range l {
+		if x.diff {
+			out = append(out, x.name)
+		}
+	}
+	return out
 }

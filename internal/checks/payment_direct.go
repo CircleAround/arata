@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +40,33 @@ type directHit struct {
 	ok, s4, s5       float64
 	first, last, pas float64 // UNIX ミリ秒。pas は通った要求の在る行の最初
 	shared           bool
+	rest             *directHit // 例外 (except) を除いた残り。nil なら何も除いていない
+}
+
+// add は部品 1 つの値を足す。
+func (h *directHit) add(v map[string]float64) {
+	if h.sum() == 0 {
+		h.first, h.last = v["first"], v["last"]
+	}
+	h.ok, h.s4, h.s5 = h.ok+v["ok"], h.s4+v["s4"], h.s5+v["s5"]
+	h.first, h.last = math.Min(h.first, v["first"]), math.Max(h.last, v["last"])
+	if v["ok"] >= 1 && (h.pas == 0 || v["pass"] < h.pas) {
+		h.pas = v["pass"]
+	}
+}
+
+// directRest は、例外を除いた残り。席 (1 件ずつか、まとめか) は除く前に決まっているので、空いても詰めない。
+func directRest(hits []directHit) []directHit {
+	var out []directHit
+	for _, h := range hits {
+		if h.rest != nil {
+			h = *h.rest
+		}
+		if h.sum() > 0 {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func (h directHit) sum() float64 { return h.ok + h.s4 + h.s5 }
@@ -114,13 +142,15 @@ func (c PaymentProbe) evaluateDirect(ctx context.Context, q store.Query, dates [
 		h := groups[g][k.ip]
 		if h == nil {
 			_, shared := writeIPShared(al, k.ip, g.day)
-			h = &directHit{ip: k.ip, first: v["first"], last: v["last"], shared: shared}
+			h = &directHit{ip: k.ip, shared: shared}
+			if c.except.has("ip:" + k.ip) {
+				h.rest = &directHit{ip: k.ip, shared: shared}
+			}
 			groups[g][k.ip] = h
 		}
-		h.ok, h.s4, h.s5 = h.ok+v["ok"], h.s4+v["s4"], h.s5+v["s5"]
-		h.first, h.last = math.Min(h.first, v["first"]), math.Max(h.last, v["last"])
-		if v["ok"] >= 1 && (h.pas == 0 || v["pass"] < h.pas) {
-			h.pas = v["pass"]
+		h.add(v)
+		if h.rest != nil && !c.except.drop("ip:"+k.ip, c.except.name(k.name), int64(v["first"]), int64(v["last"]), v["ok"]+v["s4"]+v["s5"]) {
+			h.rest.add(v)
 		}
 	}
 	var obs []Observation
@@ -140,16 +170,23 @@ func (c PaymentProbe) evaluateDirect(ctx context.Context, q store.Query, dates [
 			return passed[i].ip < passed[j].ip
 		})
 		severity := Severity(c.Config.DirectSeverity(g.name))
+		see := func(bundle string, severity Severity, hits []directHit) {
+			if hits = directRest(hits); len(hits) == 0 {
+				return
+			}
+			if !slices.ContainsFunc(hits, func(h directHit) bool { return h.ok >= 1 }) {
+				severity = Medium // 通った分は全部、例外で除いた
+			}
+			obs = append(obs, observeDirect(g.src, g.name, g.day, bundle, severity, hits))
+		}
 		for i, h := range passed {
 			if i == directSolo {
-				obs = append(obs, observeDirect(g.src, g.name, g.day, directOthers, severity, passed[directSolo:]))
+				see(directOthers, severity, passed[directSolo:])
 				break
 			}
-			obs = append(obs, observeDirect(g.src, g.name, g.day, "", severity, []directHit{h}))
+			see("", severity, []directHit{h})
 		}
-		if len(refused) > 0 {
-			obs = append(obs, observeDirect(g.src, g.name, g.day, directRefused, Medium, refused))
-		}
+		see(directRefused, Medium, refused)
 	}
 	skipped := map[string]map[string]float64{} // ソース|日 → 理由
 	if err := get(cwlogs.MetricPaymentDirectSkipped, func(m record.Metric, _ time.Time) {
@@ -215,7 +252,11 @@ func observeDirect(src, name, day, bundle string, severity Severity, hits []dire
 	if bundle == "" {
 		ip := hits[0].ip
 		who, data["ip"], data["shared"] = writeSubjectKey(WriteSubjectIP, ip), ip, hits[0].shared
-		summary = fmt.Sprintf("%s の %s に、利用者の番号の無い書き込みが %s から来て通った: %s", src, name, ip, counts)
+		tail := "通った"
+		if all.ok < 1 {
+			tail = "断られた (通った分は、例外 (except) で除いた)"
+		}
+		summary = fmt.Sprintf("%s の %s に、利用者の番号の無い書き込みが %s から来て%s: %s", src, name, ip, tail, counts)
 	} else {
 		who = bundle
 		sort.Slice(hits, func(i, j int) bool {
@@ -232,6 +273,9 @@ func observeDirect(src, name, day, bundle string, severity Severity, hits []dire
 		tail := "から来て、どれも断られた"
 		if bundle == directOthers {
 			tail = fmt.Sprintf("からも来て通った (先に通った %d つは別の指摘)", directSolo)
+			if all.ok < 1 {
+				tail = fmt.Sprintf("からも来て断られた (通った分は、例外 (except) で除いた。先に通った %d つは別)", directSolo)
+			}
 		}
 		summary = fmt.Sprintf("%s の %s に、利用者の番号の無い書き込みが %d の送り元%s: %s", src, name, len(hits), tail, counts)
 	}

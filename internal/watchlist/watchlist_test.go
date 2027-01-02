@@ -145,11 +145,55 @@ func TestParseBadTypes(t *testing.T) {
 	}
 }
 
-// except は、まだ使えない。黙って無視せず、行ごとに誤りにする (見張りは使う)。
-func TestParseExceptIsNotSupported(t *testing.T) {
-	f := Parse([]byte(head+"watch:\n"+rowLine("w-1", "user:1", "any_write", okFrom, okTo, "")+
-		"except:\n  - {id: e-1, target: 'user:2', check: write_repeat, use: bulk_cancel, from: "+okFrom+", expires: "+okTo+"}\n"), vocab)
-	if problems(f.Problems) != "8:"+ReasonExceptNotSupported || len(f.Rows) != 1 {
+func exceptLine(id, target, check, use, from, expires string) string {
+	return fmt.Sprintf("  - {id: %s, target: %q, check: %s, use: %s, from: %s, expires: %s}\n", id, target, check, use, from, expires)
+}
+
+func useVocab() Vocabulary {
+	v := vocab
+	v.Use = func(check, use string, ip bool) string {
+		if use != "bulk_cancel" {
+			return ReasonUnknownUse
+		}
+		return ""
+	}
+	return v
+}
+
+// 例外: 1 つの対象・1 つの検査・1 つの名前・14 日まで。見張りと id を共有する。当たりようの無い組は誤り。
+func TestParseExcept(t *testing.T) {
+	const w = "write_repeat"
+	for name, c := range map[string]struct{ line, want string }{
+		"正しい":             {exceptLine("e-1", "user:2", w, "bulk_cancel", okFrom, okTo), ""},
+		"送り元":             {exceptLine("e-1", "ip:203.0.113.7", "payment_probe", "bulk_cancel", okFrom, okTo), ""},
+		"ちょうど 14 日":       {exceptLine("e-1", "user:2", w, "bulk_cancel", okFrom, "2026-11-03T00:00:00Z"), ""},
+		"14 日を超える":        {exceptLine("e-1", "user:2", w, "bulk_cancel", okFrom, "2026-11-03T00:00:01Z"), ReasonInvalidPeriod},
+		"見張りと同じ id":       {exceptLine("w-1", "user:2", w, "bulk_cancel", okFrom, okTo), ReasonDuplicateID},
+		"受けない検査":          {exceptLine("e-1", "user:2", "user_denied", "bulk_cancel", okFrom, okTo), ReasonInvalidCheck},
+		"知らない名前":          {exceptLine("e-1", "user:2", w, "other", okFrom, okTo), ReasonUnknownUse},
+		"全部の書き込みは書けない":    {exceptLine("e-1", "user:2", w, "write", okFrom, okTo), ReasonUnknownUse},
+		"範囲は書けない":         {exceptLine("e-1", "user:*", w, "bulk_cancel", okFrom, okTo), ReasonInvalidTarget},
+		"操作の記録に送り元が無い":    {exceptLine("e-1", "ip:203.0.113.7", "login_followup", "bulk_cancel", okFrom, okTo), ReasonTargetMismatch},
+		"IPv6 の 1 つのアドレス": {exceptLine("e-1", "ip:2001:db8::7", w, "bulk_cancel", okFrom, okTo), ReasonTargetMismatch},
+		"名前が無い":           {"  - {id: e-1, target: 'user:2', check: write_repeat, from: " + okFrom + ", expires: " + okTo + "}\n", ReasonMissingField},
+		"見張りの項目":          {"  - {id: e-1, target: 'user:2', type: any_write, from: " + okFrom + ", expires: " + okTo + "}\n", ReasonUnknownField},
+	} {
+		f := Parse([]byte(head+"watch:\n"+rowLine("w-1", "user:1", "any_write", okFrom, okTo, "")+"except:\n"+c.line), useVocab())
+		want, n := "", 1
+		if c.want != "" {
+			want, n = "8:"+c.want, 0
+		}
+		if problems(f.Problems) != want || len(f.Excepts) != n || len(f.Rows) != 1 || len(f.BadWatch) != 0 {
+			t.Errorf("%s: %+v", name, f)
+		}
+	}
+}
+
+// 誤りの見張りの行は、対象が読めれば覚える (同じ対象の例外を止めるため)。型の誤りで使えない行も同じ。
+func TestParseBadWatchTargets(t *testing.T) {
+	f := Parse([]byte("version: 1\ntypes:\n  bad: {any_of: [nothing], severity: high}\nwatch:\n"+rowLine("w-1", "user:1", "bad", okFrom, okTo, "")+
+		rowLine("w-2", "user:2", "none", okFrom, okTo, "")+rowLine("w-3", "user:*", "bad", okFrom, okTo, "")+"  - {id: w-4, id: w-5, target: 'ip:203.0.113.7'}\n  - word\n"), vocab)
+	if strings.Join(f.BadWatch, ",") != "user:1,user:2,ip:203.0.113.7" || len(f.Rows) != 0 {
 		t.Fatalf("%+v", f)
 	}
 }
@@ -189,6 +233,12 @@ func TestCompare(t *testing.T) {
 	if got != "[new]|[done]|[gone]|[{moved [target type operations expires ref]}]" {
 		t.Errorf("%s", got)
 	}
+	old.Excepts = Parse([]byte("version: 1\nexcept:\n"+exceptLine("gone", "user:1", "write_repeat", "a", okFrom, okTo)+exceptLine("moved", "user:1", "write_repeat", "a", okFrom, okTo)), vocab).Excepts
+	next.Excepts = Parse([]byte("version: 1\nexcept:\n"+exceptLine("moved", markTarget, "long_activity", "b", okFrom, "2026-10-24T00:00:00Z")+exceptLine("new", "user:1", "write_repeat", "a", okFrom, okTo)), vocab).Excepts
+	d = Compare(old, next, now)
+	if x := fmt.Sprintf("%v|%v|%v", d.ExceptsAdded, d.ExceptsRemoved, d.ExceptsChanged); x != "[new]|[gone]|[{moved [target check use expires]}]" {
+		t.Errorf("例外: %s", x)
+	}
 	if strings.Contains(got, "913") || strings.Contains(got, "77") {
 		t.Errorf("対象か ref の値が出た: %s", got)
 	}
@@ -201,13 +251,14 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("version: 1\nx: &a [*a]\n"))
 	f.Add([]byte("version: 1\nwatch: &a\n  - *a\n"))
 	f.Add([]byte("version: 1\nwatch:\n  - {<<: {id: a}}\n"))
+	f.Add([]byte(head + "watch:\n" + rowLine("w-1", "user:1", "none", okFrom, okTo, "") + "except:\n" + exceptLine("e-1", "user:1", "write_repeat", "bulk_cancel", okFrom, okTo)))
 	known := map[string]bool{}
 	for _, r := range Reasons {
 		known[r] = true
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
-		got := Parse(b, vocab)
-		if got.Reason != "" && (!known[got.Reason] || len(got.Rows) != 0) {
+		got := Parse(b, useVocab())
+		if got.Reason != "" && (!known[got.Reason] || len(got.Rows)+len(got.Excepts) != 0) {
 			t.Fatalf("全体の誤り %q、行 %d", got.Reason, len(got.Rows))
 		}
 		for _, p := range got.Problems {
@@ -215,7 +266,7 @@ func FuzzParse(f *testing.F) {
 				t.Fatalf("誤り %+v", p)
 			}
 		}
-		if len(got.Rows) > MaxRows {
+		if len(got.Rows)+len(got.Excepts) > MaxRows {
 			t.Fatal("行が多すぎる")
 		}
 		ids := map[string]bool{}
@@ -235,7 +286,19 @@ func FuzzParse(f *testing.F) {
 				t.Fatalf("ストアから戻らない: %+v", r)
 			}
 		}
-		if again := Parse(b, vocab); fmt.Sprint(again) != fmt.Sprint(got) {
+		for _, x := range got.Excepts {
+			target, ok := canonicalTarget(x.Target)
+			if ids[x.ID] || !idPattern.MatchString(x.ID) || !ok || target != x.Target || !x.Expires.After(x.From) || x.Expires.Sub(x.From) > MaxExcept || x.Use != "bulk_cancel" {
+				t.Fatalf("例外: %+v", x)
+			}
+			ids[x.ID] = true
+		}
+		for _, s := range got.BadWatch {
+			if target, ok := canonicalTarget(s); !ok || target != s {
+				t.Fatalf("誤りの行の対象: %q", s)
+			}
+		}
+		if again := Parse(b, useVocab()); fmt.Sprint(again) != fmt.Sprint(got) {
 			t.Fatal("同じ中身で答えが変わった")
 		}
 	})

@@ -38,6 +38,7 @@ import (
 //   - login_waf_risk が、この回に、同じ Key で同じかそれより重い観測を出す時は出さない (同じ出来事を 2 件にしない)。表の更新はする
 //   - allowlist の source_ips の送り元からのログインは指摘にしない (表は育てる)
 type LoginFollowup struct {
+	except *exceptRun // 見張りの一覧の例外 (ApplyExceptions。ADR 0166)
 	Config config.LoginFollowup
 	Risk   config.LoginWAFRisk
 	WAF    config.SignupWAF
@@ -280,6 +281,13 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		}
 	}
 	after := int64(c.Config.KnownAfterDuration() / time.Second)
+	// 例外は、後の操作だけを除いて判定し直す。表は例外の無い判定で育てる (例外で消えたログインの送り元を「いつもの」と覚えると、取り消しても戻らない)
+	seen := d
+	if c.except != nil {
+		x := *d
+		x.heavy, x.light = c.exceptOps(d.heavy), c.exceptOps(d.light)
+		seen = &x
+	}
 	best := map[string]*followJudged{}
 	count := map[string]int{}
 	late := map[string]int{}
@@ -290,6 +298,10 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		t := tables[l.source]
 		j := c.judge(l, d, t, al)
 		flagged := j.sev != "" && !al.SourceIPAllowed(l.ip)
+		shown := j
+		if seen != d {
+			shown = c.judge(l, seen, t, al) // 表を変える前に、同じ印で判定する
+		}
 		if j.complete && j.org != "" {
 			if flagged {
 				t.hold(l.user, j.org, l.from, after)
@@ -304,13 +316,13 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		if !j.complete && l.date == first && !own[first] {
 			late[l.source]++
 		}
-		if !flagged {
+		if !flagged || shown.sev == "" {
 			continue
 		}
 		key := l.user + "|" + l.date
 		count[key]++
-		if b := best[key]; b == nil || j.sev.Rank() > b.sev.Rank() {
-			best[key] = j
+		if b := best[key]; b == nil || shown.sev.Rank() > b.sev.Rank() {
+			best[key] = shown
 		}
 	}
 	for _, src := range sortedMapKeys(late) {
@@ -342,6 +354,19 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		}
 	}
 	return obs, notes, rows, nil
+}
+
+// exceptOps は、例外の操作を除いた物。
+func (c LoginFollowup) exceptOps(ops map[string][]followOp) map[string][]followOp {
+	out := map[string][]followOp{}
+	for user, l := range ops {
+		for _, o := range l {
+			if !c.except.drop(user, c.except.name(o.name), o.from*1000, o.to*1000+999, o.n) {
+				out[user] = append(out[user], o)
+			}
+		}
+	}
+	return out
 }
 
 // loadFollowTables は、ソースごとの利用者 users の「いつもの送り元」の表を読む。

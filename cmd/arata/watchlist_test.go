@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -23,6 +24,10 @@ watch:
   - { id: w-3, target: "user:9139", type: leak, from: 2026-10-10T00:00:00Z, expires: 2026-10-11T00:00:00Z }
 `
 
+const exceptNext = `except:
+  - { id: e-1, target: "user:9140", check: write_repeat, use: bulk_cancel, from: 2026-10-20T00:00:00Z, expires: 2026-10-25T00:00:00Z }
+`
+
 const watchNext = `version: 1
 types:
   leak: { any_of: [email_change, foreign], severity: high }
@@ -41,11 +46,15 @@ func (c *cli) file(name, body string) string {
 	return p
 }
 
+var tempDirs = regexp.MustCompile(`/Test[A-Za-z]+[0-9]+/`)
+
 // noValues は、対象と ref の値がどこにも出ていないことを確かめる。
 func (c *cli) noValues() {
 	c.t.Helper()
+	// 置き場所の乱数 (TempDir) に同じ数字が入ることがあるので、除いてから見る
+	s := tempDirs.ReplaceAllString(c.stdout.String()+c.stderr.String(), "")
 	for _, v := range []string{"913", "914", "203.0.113.7", "case-77"} {
-		if s := c.stdout.String() + c.stderr.String(); strings.Contains(s, v) {
+		if strings.Contains(s, v) {
 			c.t.Errorf("値 %s が出た:\n%s", v, s)
 		}
 	}
@@ -73,6 +82,14 @@ func TestWatchlistCheckAgainst(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	c.noValues()
+	if code := c.run("watchlist", "check", c.file("with.yaml", watchNext+exceptNext), "--against", next); code != 0 || !strings.Contains(c.stdout.String(), "足した例外 (知らせが減る) 1: e-1") ||
+		!strings.Contains(c.stdout.String(), "2 行 (ほかに例外 1)") {
+		t.Errorf("例外: exit %d\n%s", code, c.stdout)
+	}
+	c.noValues()
+	if code := c.run("watchlist", "check", next, "--against", now); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
 	for _, want := range []string{"期限の前に消える 1: w-2", "外した (期限を過ぎていた) 1: w-3", "足した 1: w-4", "w-1: target, expires", "確かめていない語: bulk_cancel"} {
 		if !strings.Contains(c.stdout.String(), want) {
 			t.Errorf("%q が無い:\n%s", want, c.stdout)
@@ -90,8 +107,9 @@ func TestWatchlistCheckProblems(t *testing.T) {
 	}{
 		{"壊れた YAML", watchNow + "  - {", "invalid_yaml", false},
 		{"対象の誤り", strings.Replace(watchNow, "user:9138", "user:9138*", 1), ":6: invalid_target", false},
-		{"例外", watchNow + "except:\n  - { id: e-1, target: \"user:9140\" }\n", ":9: except_not_supported", false},
+		{"例外", watchNow + "except:\n  - { id: e-1, target: \"user:9140\" }\n", ":9: missing_field", false},
 		{"設定に無い口", watchNext, "unknown_operation", true},
+		{"例外の名前が設定に無い", "version: 1\nexcept:\n  - { id: e-1, target: \"user:9140\", check: write_repeat, use: bulk_cancel, from: 2026-10-20T00:00:00Z, expires: 2026-10-25T00:00:00Z }\n", ":3: unknown_use", true},
 		{"材料のソースが無い", watchNow, ":5: no_material", true},
 	} {
 		args := []string{"watchlist", "check", c.file("w.yaml", x.body)}
