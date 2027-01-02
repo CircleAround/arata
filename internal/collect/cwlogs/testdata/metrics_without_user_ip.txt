@@ -197,6 +197,9 @@ waf_rule_action
 waf_rule_count_match
 waf_rule_hour
 waf_rule_hours_read
+waf_expect_rule_hour
+waf_expect_pass_hour
+waf_expect_hours_read
 waf_collateral_endpoint
 waf_collateral_endpoint_ips
 waf_collateral_endpoint_unsolved_ips

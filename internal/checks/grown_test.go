@@ -59,6 +59,11 @@ func grownCases() []grownCase {
 				return ruleHour{Count: n, Median: 1, Threshold: 50, Actions: map[string]float64{"BLOCK": n}, Lines: 1000}
 			}))
 		}, "count", []string{"時 03・05", "計 300"}},
+		{"waf_rule_expect", func(in map[string]float64) Observation {
+			return WAFRuleExpect{Config: config.WAFRuleExpect{Window: "1h"}}.observe(expectTarget{prefix: expectRulePrefix, name: "block-example", severity: "high", min: 5}, shiftDay, mapHours(in, func(n float64) expectHour {
+				return expectHour{Count: n, Expected: 1, Actions: map[string]float64{"BLOCK": n}}
+			}))
+		}, "count", []string{"時 03・05", "最大 200 件"}},
 		{"waf_label_spike", func(in map[string]float64) Observation {
 			return WAFLabelSpike{}.observe("awswaf:example", "", shiftDay, "2026-01-01", mapHours(in, band), true)
 		}, "count", []string{"時 03・05", "計 300", "登録の集中"}},

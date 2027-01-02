@@ -103,6 +103,7 @@ func TestWAFExpectHours(t *testing.T) {
 		expectEv(2, "ALLOW", "Default_Action", "POST", "/orders/42?a=1", "JP", expectJA4, "x", 5),
 		expectEv(2, "ALLOW", "allow-example", "POST", "/orders/43/", "JP", "t12d0809h1_aaaaaaaaaaaa_cccccccccccc", "x", 6),
 		expectEv(2, "BLOCK", "other-example", "POST", "/orders/44", "JP", expectJA4, "x", 8),
+		expectEv(2, "CAPTCHA", "other-example", "POST", "/orders/44", "JP", expectJA4, "x", 1),
 		expectEv(2, "ALLOW", "Default_Action", "GET", "/orders/42", "JP", expectJA4, "x", 50),
 		expectEv(2, "ALLOW", "Default_Action", "POST", "/orders/42/items", "JP", expectJA4, "x", 50),
 		expectEv(2, "ALLOW", "Default_Action", "POST", "/orders/42", "JP", "t13d1516h2_cccccccccccc_aaaaaaaaaaaa", "x", 50),
@@ -121,7 +122,7 @@ func TestWAFExpectHours(t *testing.T) {
 		expectTool + "|" + rule + "|BLOCK|out|01":     11111,
 		expectTool + "|" + rule + "|CHALLENGE|out|01": 7,
 		toolA + "|pass|02":                            11,
-		toolA + "|stop|02":                            8,
+		toolA + "|stop|02":                            9,
 		bot + "|pass|03":                              9,
 	}
 	if m := expectMetrics(got); !reflect.DeepEqual(m, want) {

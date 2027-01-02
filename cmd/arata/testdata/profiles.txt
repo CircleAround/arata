@@ -45,6 +45,7 @@ profile daily (window 24h, max_catchup 7d)
   waf_block_trend          daily    event  default-daily
   waf_collateral           hourly   event  explicit
   waf_label_spike          hourly   event  explicit
+  waf_rule_expect          hourly   event  explicit
   waf_rule_shift           hourly   event  explicit
   watchlist                hourly   event  explicit
   watchlist_unreadable     hourly   state  explicit
@@ -270,6 +271,9 @@ profile daily (window 24h, max_catchup 7d)
   waf_rule_shift.min_baseline_days                     既定値   7
   waf_rule_shift.drop_ratio                            既定値   0.2
   waf_rule_shift.drop_min_median                       既定値   20
+  waf_rule_expect.window                               既定値   (書いていない。既定は無い)
+  waf_rule_expect.rules                                既定値   []
+  waf_rule_expect.must_stop                            既定値   []
   waf_collateral.endpoints                             既定値   []
   waf_collateral.labels                                既定値   []
   waf_collateral.min_count                             既定値   1

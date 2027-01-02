@@ -83,6 +83,7 @@
 | [waf_managed_labels](#waf_managed_labels) | `checks.waf_managed_labels` | WAF のマネージドのルールグループのラベルの件数を記録する条件 (ADR 0106)。チェックではない |
 | [waf_label_spike](#waf_label_spike) | `checks.waf_label_spike` | waf_label_spike (WAF のラベルの時の数の急増) の条件と閾値 (ADR 0106) |
 | [waf_rule_shift](#waf_rule_shift) | `checks.waf_rule_shift` | waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の条件と閾値 (ADR 0141) |
+| [waf_rule_expect](#waf_rule_expect) | `checks.waf_rule_expect` | waf_rule_expect (WAF のルールが、想定と違う物を止めた・止めるはずの物を通した) の条件 (ADR 0178) |
 | [waf_collateral](#waf_collateral) | `checks.waf_collateral` | waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や Challenge を出して解けなかった) の条件 (ADR 0142) |
 | [signup_waf](#signup_waf) | `checks.signup_waf` | WAF のログとの突き合わせのクエリを流す条件 (ADR 0106)。チェックではない |
 | [signup_waf_risk](#signup_waf_risk) | `checks.signup_waf_risk` | signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106) |
@@ -850,6 +851,42 @@ waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の�
 | `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 判定に要る、平常に数える過去の日数 |
 | `drop_ratio` | 数 (0 より大きく、1 より小さい) | 既定 `0.2` | 減り: 時の数が、平常の中央値のこの割合以下なら報告 |
 | `drop_min_median` | 数 (1 以上) | 既定 `20` | 減りを見る、平常の中央値の下限 (ふだんからこれより少ない時は、減りを判定しない) |
+
+## waf_rule_expect
+
+waf_rule_expect (WAF のルールが、想定と違う物を止めた・止めるはずの物を通した) の条件 (ADR 0178)。
+
+`checks.waf_rule_expect:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `window` | 期間 | 誤り (rules か must_stop を書いたら必須) | 数を足す窓の長さ (1h〜24h。1 時間の単位)。1 時間ごとに、その時で終わる窓の数を線と比べる |
+| `rules` | 節の並び (20 個まで) | 巻き添えを見ない | ルールが止めてよい形 (例 [{ rule: block-tool-example, may_stop: { methods: [GET, HEAD], countries_not: [JP] }, min_count: 5, severity: high }])。このルールが止めた・CAPTCHA や Challenge を出した要求のうち、may_stop に当たらない物が min_count 以上なら知らせる |
+| `rules[].rule` | 文字列 (形 `^[0-9A-Za-z_-]{1,128}$`) | **必須** | 終了ルールの名前 (terminatingRuleId)。ルールグループなら、WebACL に置いたグループの名前。1 つのルールに 1 行 |
+| `rules[].may_stop` | 節 | **必須** | 止めてよい形。書いた項目の全部に当たった要求だけを想定の内とする |
+| `rules[].may_stop.methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (20 個まで) | メソッドを問わない | HTTP メソッド (大文字。例 [GET, HEAD]) |
+| `rules[].may_stop.countries` | 文字列 (形 `^[A-Z]{2}$`) の並び (20 個まで) | 国を問わない | WAF のログの国 (httpRequest.country。2 文字の大文字) がこのどれか |
+| `rules[].may_stop.countries_not` | 文字列 (形 `^[A-Z]{2}$`) の並び (20 個まで) | 国を問わない | 国がこのどれでもない (例 [JP] で国外)。国の分からない要求は当たらない。countries と一緒には書けない |
+| `rules[].may_stop.endpoints` | 文字列、または文字列の並び | 口を問わない | 口 (endpoints:) か束 (endpoint_groups:) の名前のどれか。WAF のログのメソッド (methods と front_methods) とパスで当てる |
+| `rules[].may_stop.ja4` | 文字列の並び (20 個まで) | JA4 を問わない | JA4 のどれか。全体、a 部と b 部 (&lt;a&gt;\_&lt;b&gt;)、b 部だけ ('\*\_&lt;b&gt;') のどれかで書く |
+| `rules[].may_stop.clients` | 文字列 (形 `^[a-z][a-z0-9_]{0,31}$`) の並び (20 個まで) | User-Agent を問わない | User-Agent の名乗りのどれか (client_mismatch.families の名前。claim で当てる。本物かは見ない) |
+| `rules[].may_stop.labels` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) の並び (20 個まで) | ラベルを問わない | WAF のラベルの完全な名前 (awswaf: から) のどれかが付いている |
+| `rules[].min_count` | 整数 (1 以上) | **必須** | 窓の中の、想定の外の要求がこの数以上なら知らせる |
+| `rules[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
+| `rules[].expires` | 文字列 (形 `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`) | いつまでも見る | この行を見る最後の日 (UTC。YYYY-MM-DD)。過ぎた行は判定せず、coverage の注記に出す |
+| `must_stop` | 節の並び (20 個まで) | すり抜けを見ない | 通ってはいけない形 (例 [{ name: tool-a, match: { methods: [POST], labels: ['awswaf:managed:aws:bot-control:signal:automated_browser'] }, min_count: 3, severity: high }])。match に当たる要求が min_count 以上 ALLOW で通ったら知らせる (どのルールが通したかは問わない) |
+| `must_stop[].name` | 文字列 (形 `^[0-9A-Za-z_-]{1,64}$`) | **必須** | 形の名前 (報告の Key に出る。1〜64 文字の英数字・\_・-) |
+| `must_stop[].match` | 節 | **必須** | 通ってはいけない形。書いた項目の全部に当たった要求だけを数える |
+| `must_stop[].match.methods` | 文字列 (形 `^[A-Z]{1,16}$`) の並び (20 個まで) | メソッドを問わない | HTTP メソッド (大文字。例 [GET, HEAD]) |
+| `must_stop[].match.countries` | 文字列 (形 `^[A-Z]{2}$`) の並び (20 個まで) | 国を問わない | WAF のログの国 (httpRequest.country。2 文字の大文字) がこのどれか |
+| `must_stop[].match.countries_not` | 文字列 (形 `^[A-Z]{2}$`) の並び (20 個まで) | 国を問わない | 国がこのどれでもない (例 [JP] で国外)。国の分からない要求は当たらない。countries と一緒には書けない |
+| `must_stop[].match.endpoints` | 文字列、または文字列の並び | 口を問わない | 口 (endpoints:) か束 (endpoint_groups:) の名前のどれか。WAF のログのメソッド (methods と front_methods) とパスで当てる |
+| `must_stop[].match.ja4` | 文字列の並び (20 個まで) | JA4 を問わない | JA4 のどれか。全体、a 部と b 部 (&lt;a&gt;\_&lt;b&gt;)、b 部だけ ('\*\_&lt;b&gt;') のどれかで書く |
+| `must_stop[].match.clients` | 文字列 (形 `^[a-z][a-z0-9_]{0,31}$`) の並び (20 個まで) | User-Agent を問わない | User-Agent の名乗りのどれか (client_mismatch.families の名前。claim で当てる。本物かは見ない) |
+| `must_stop[].match.labels` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) の並び (20 個まで) | ラベルを問わない | WAF のラベルの完全な名前 (awswaf: から) のどれかが付いている |
+| `must_stop[].min_count` | 整数 (1 以上) | **必須** | 窓の中で、この数以上が ALLOW で通ったら知らせる |
+| `must_stop[].severity` | 文字列 | **必須** | 報告の重大度 (medium・high)。上げも下げもしない |
+| `must_stop[].expires` | 文字列 (形 `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`) | いつまでも見る | この行を見る最後の日 (UTC。YYYY-MM-DD)。過ぎた行は判定せず、coverage の注記に出す |
 
 ## waf_collateral
 

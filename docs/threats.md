@@ -99,6 +99,7 @@
 | waf_collateral | 対応する公開の事例はまだ無い |
 | waf_label_spike | 対応する公開の事例はまだ無い |
 | waf_review | 対応する公開の事例はまだ無い |
+| waf_rule_expect | 対応する公開の事例はまだ無い |
 | waf_rule_shift | 対応する公開の事例はまだ無い |
 | watchlist | 対応する公開の事例はまだ無い |
 | watchlist_unreadable | 対応する公開の事例はまだ無い |

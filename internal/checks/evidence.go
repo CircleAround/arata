@@ -248,6 +248,10 @@ var evidenceSpecs = map[string]evidenceSpec{
 	"waf_rule_shift": {names: []string{"hours"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)
 	}},
+	// 想定と違う止め方・すり抜けは線を超えた時 (ADR 0178)。種類と名前は Key に入る
+	"waf_rule_expect": {names: []string{"hours"}, extra: func(d map[string]any, e *Evidence) {
+		addSet(e, "hours", evStrings(d["hours"])...)
+	}},
 	// 巻き添えは鳴らした時 (ADR 0142)。種類と名前は Key に入る。送り元の値は持たない
 	"waf_collateral": {names: []string{"hours"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)

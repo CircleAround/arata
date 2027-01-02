@@ -442,6 +442,17 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
+      "message": "waf_rule_expect watches nothing (reports 0 findings without looking): checks.waf_rule_expect has no rules and no must_stop (nothing to judge; see `arata help ai playbook waf_rule_expect`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "waf_rule_expect",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
       "message": "waf_rule_shift watches nothing (reports 0 findings without looking): checks.waf_rule_shift.rules is empty (nothing to judge; see `arata help ai playbook waf_rule_shift`) (profile daily)",
       "code": "CHECK_IDLE",
       "check": "waf_rule_shift",

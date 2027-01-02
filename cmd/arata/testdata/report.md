@@ -92,6 +92,7 @@
   - waf_block_trend: no waf_action source
   - waf_collateral: checks.waf_collateral.endpoints, labels and session are empty (nothing to judge; see `arata help ai playbook waf_collateral`)
   - waf_label_spike: checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`)
+  - waf_rule_expect: checks.waf_rule_expect has no rules and no must_stop (nothing to judge; see `arata help ai playbook waf_rule_expect`)
   - waf_rule_shift: checks.waf_rule_shift.rules is empty (nothing to judge; see `arata help ai playbook waf_rule_shift`)
   - watchlist: watchlist: is not set in the config (no list to watch; see `arata help ai playbook watchlist`)
   - watchlist_unreadable: watchlist: is not set in the config (no list to watch; see `arata help ai playbook watchlist`)
