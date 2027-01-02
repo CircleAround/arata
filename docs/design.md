@@ -2760,6 +2760,8 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   空文字・null (`min_severity: ""`・`~`) は `CONFIG_INVALID` (書いたのに下限なし、を受け取らない)。`config init --diff` と `repo check --flash` も、書いていないのと同じに扱って足す行を出す
   報告には `min_severity` と `summary.deferred` (捨てた観測の数) を足し、report.md の冒頭に 1 行を出す (中身は出さない)。
   捨てた観測の検査・重大度・Key は、report.json の `deferred_items` にだけ出す (重い順に 500 件まで、落とした数は `deferred_items_dropped`。Key に利用者の ID と IP が入りうるので、aratam は LLM にも通知にも渡さない。ADR 0163 の 5 節)。書かない報告は今までと 1 バイトも変わらない。
+  決定 (#416): `deferred_items` の行に、観測の data の `marks` (ログインに付いた印) と `alone` (当たった印の組) を写す。試しの件数を組ごとに数えて、残す組を決めるため。
+  写すのは印の語彙 (`config.LoginFollowupMarks`) にある名前だけで、ほかの値は落とす。却下: data を全部出す (送り元の IP などが報告の保存先に増える)。印を持たない観測の行は変わらない
   窓の追いつき (遅れ・飛び・`max_catchup`) は今の規則のまま。`max_catchup` を超えた分は hourly で評価しないが、記録もしないので daily が新規として報告する
 - 決定 (ADR 0168): プロファイルに `trial: [<検査>]` (試しの検査。`checks` にも書く) を書いたときだけ、その検査の観測を、重大度によらず差分判定に渡さない。記録も報告も通知もせず、次の run でも出ない。
   報告には `trial_checks` (走った試しの検査)・`summary.trial` (観測の数) と、`deferred_items` の `trial: true` の行 (検査・重大度・Key) を足し、report.md の冒頭に名前と数の 1 行を出す。`summary.deferred` には入れない。

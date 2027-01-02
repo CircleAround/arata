@@ -380,6 +380,18 @@
         },
         "trial": {
           "type": "boolean"
+        },
+        "marks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "alone": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
