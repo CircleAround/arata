@@ -86,6 +86,7 @@ var schemaValues = func() map[string]any {
 		"DefaultWriteRepeatFactor": DefaultWriteRepeatFactor, "DefaultWriteRepeatHighFactor": DefaultWriteRepeatHighFactor, "DefaultWriteRepeatScatterRatio": DefaultWriteRepeatScatterRatio,
 		"DefaultWriteRepeatMinSubjects": DefaultWriteRepeatMinSubjects, "MaxWriteRepeatBaselineDays": MaxWriteRepeatBaselineDays, "MaxWriteRepeatOverrides": MaxWriteRepeatOverrides,
 		"MaxWriteRepeatExempt": MaxWriteRepeatExempt, "DefaultLongActivityActiveWrites": DefaultLongActivityActiveWrites,
+		"DefaultPaymentCompletedFactor": DefaultPaymentCompletedFactor, "MaxPaymentRows": MaxPaymentRows,
 		"DefaultHourGapMinBaselineDays": DefaultHourGapMinBaselineDays, "MinHourGapBaselineDays": MinHourGapBaselineDays, "DefaultHourGapMinLines": DefaultHourGapMinLines, "DefaultHourGapHighAfter": DefaultHourGapHighAfter,
 		"DefaultLongActivityMinHours": DefaultLongActivityMinHours, "MaxLongActivityMinHours": MaxLongActivityMinHours, "LoginFollowupMarks": LoginFollowupMarks, "LoginFollowupKnownSource": LoginFollowupKnownSource, "AfterResetKinds": AfterResetKinds,
 		"MaxLoginFollowupHistoryDays": MaxLoginFollowupHistoryDays, "DefaultLoginFollowupSourcesPerUser": DefaultLoginFollowupSourcesPerUser,
@@ -93,7 +94,7 @@ var schemaValues = func() map[string]any {
 	}
 	for name, re := range map[string]*regexp.Regexp{
 		"accountID": accountID, "bucketName": bucketName, "computeAPI": computeAPI, "apiNamePrefix": apiNamePrefix, "deniedGroupName": deniedGroupName, "queryParamName": queryParamName,
-		"destOpPattern": destOpPattern, "endpointName": endpointName, "exemptPath": exemptPath, "familyName": familyName,
+		"destOpPattern": destOpPattern, "endpointName": endpointName, "endpointDefName": endpointDefName, "exemptPath": exemptPath, "familyName": familyName,
 		"httpMethod": httpMethod, "hygieneParamField": hygieneParamField, "intendedPath": intendedPath, "logGroupGlob": logGroupGlob,
 		"orgID": orgID, "principalGlob": principalGlob, "requestLineName": requestLineName, "resourcePattern": resourcePattern,
 		"stateValue": stateValue, "stripPathPrefix": stripPathPrefix, "trailPrefix": trailPrefix, "trapNamePattern": trapNamePattern,

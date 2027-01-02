@@ -19,6 +19,7 @@ profile daily (window 24h, max_catchup 7d)
   long_activity            hourly   event  explicit
   new_principal            daily    state  default-daily
   oidc_assume_role         hourly   event  explicit
+  payment_probe            hourly   event  explicit
   principal_new_source     daily    event  default-daily
   probe_paths              daily    event  default-daily
   public_exposure          daily    event  default-daily
@@ -319,6 +320,12 @@ profile daily (window 24h, max_catchup 7d)
   login_followup.light                                 既定値   []
   login_followup.max_logins_per_day                    既定値   5000
   login_followup.max_sources_per_user                  既定値   32
+  payment_probe.sources                                既定値   []
+  payment_probe.window                                 既定値   10m
+  payment_probe.flows                                  既定値   []
+  payment_probe.completed_factor                       既定値   3
+  payment_probe.repeats                                既定値   []
+  payment_probe.exempt_users                           既定値   []
   source_volume_drop.sources                           既定値   []
   source_volume_drop.baseline_days                     既定値   14
   source_volume_drop.weekday_weeks                     既定値   4

@@ -701,6 +701,10 @@
           "description": "login_followup (ふだんと違うログインの成功の後に、アカウントの変更や送信・支払いなどの操作が続いた) の条件 (ADR 0163)",
           "$ref": "#/$defs/LoginFollowup"
         },
+        "payment_probe": {
+          "description": "payment_probe (カードの登録をくり返して支払いの確定へ進まない・1 人が同じ支払いの口をくり返す動き) の条件 (ADR 0165)",
+          "$ref": "#/$defs/PaymentProbe"
+        },
         "credential_hygiene": {
           "description": "credential_hygiene (認証情報の衛生) の閾値",
           "$ref": "#/$defs/CredentialHygiene"
@@ -3159,6 +3163,173 @@
       },
       "required": [
         "max_segments"
+      ],
+      "additionalProperties": false
+    },
+    "PaymentFlow": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "register": {
+          "description": "登録の口 (endpoints:) か束 (endpoint_groups:) の名前。失敗した要求も数える (試しの多くは失敗する)。流れの名前にもなる",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "complete": {
+          "description": "確定の口か束の名前。通った要求 (2xx と、転送の 3xx) だけを「進んだ」と数える。断りも転送で返すアプリでは、ソースの request.rejected_paths に断りの転送先を書く (書かないと、失敗した確定も「進んだ」と数える)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "max_without_complete": {
+          "description": "確定に進まないまま、窓 window の中で登録してよい回数。これより多ければ知らせる",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "register",
+        "complete",
+        "max_without_complete"
+      ],
+      "additionalProperties": false
+    },
+    "PaymentProbe": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sources": {
+          "description": "数えるソースの id。write_repeat.sources にも書いたソースだけ (口ごとの件数は、そこに書いたソースで集める。読む量は増えない)。空なら数えない。集計条件",
+          "x-arata-unset": "数えない (チェックは skip)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "window": {
+          "description": "回数を数える窓の長さ (分の単位で 1m〜60m)。集計条件",
+          "default": "10m",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "flows": {
+          "description": "登録をくり返して確定へ進まない動きの行 (例 [{ register: card_register, complete: payment_charge, max_without_complete: 4 }])",
+          "x-arata-unset": "見ない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/PaymentFlow"
+          },
+          "maxItems": 20
+        },
+        "completed_factor": {
+          "description": "確定に進んだ利用者の線を、max_without_complete の何倍にするか (少額を 1 度通してから試しを続ける形を落とさないため、外さずに線を上げる)",
+          "default": 3,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "repeats": {
+          "description": "1 人が同じ口をくり返す動きの行 (例 [{ use: payment_charge, max_per_user: 4, severity: medium }])",
+          "x-arata-unset": "見ない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/PaymentRepeat"
+          },
+          "maxItems": 20
+        },
+        "exempt_users": {
+          "description": "数えない利用者 (正規の連携・運営のアカウントなど。例 [{ user: 'user:42', reason: '決済の確かめ', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで数えない。集計条件",
+          "x-arata-unset": "除外しない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/UserExempt"
+          },
+          "maxItems": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "PaymentRepeat": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、名前ごとに 1 行ずつ書いたのと同じ",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "max_per_user": {
+          "description": "1 人が窓 window の中で呼んでよい回数 (失敗も数える)。確かにこれより多い時だけ知らせる",
+          "type": "integer",
+          "minimum": 1
+        },
+        "severity": {
+          "description": "報告の重大度 (medium・high)",
+          "x-arata-unset": "medium",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "medium",
+                "high"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "use",
+        "max_per_user"
       ],
       "additionalProperties": false
     },

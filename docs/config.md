@@ -90,6 +90,7 @@
 | [write_repeat](#write_repeat) | `checks.write_repeat` | write_repeat (1 人が同じ書き込みの口を短い時間にくり返す・同じ口で多くの利用者がそれぞれくり返す) の条件 (ADR 0151) |
 | [long_activity](#long_activity) | `checks.long_activity` | long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152) |
 | [login_followup](#login_followup) | `checks.login_followup` | login_followup (ふだんと違うログインの成功の後に、アカウントの変更や送信・支払いなどの操作が続いた) の条件 (ADR 0163) |
+| [payment_probe](#payment_probe) | `checks.payment_probe` | payment_probe (カードの登録をくり返して支払いの確定へ進まない・1 人が同じ支払いの口をくり返す動き) の条件 (ADR 0165) |
 | [credential_hygiene](#credential_hygiene) | `checks.credential_hygiene` | credential_hygiene (認証情報の衛生) の閾値 |
 | [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
 | [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
@@ -1028,6 +1029,30 @@ login_followup (ふだんと違うログインの成功の後に、アカウン�
 | `light[].known_source` | `count` / `skip` | **必須** | いつもの送り元 (new_source も foreign も付かないログイン) の後の扱い。count は数える、skip は数えない (正規の一括の片付けがよくある口) |
 | `max_logins_per_day` | 整数 (1〜100000) | 既定 `5000` | 1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件 |
 | `max_sources_per_user` | 整数 (4〜256) | 既定 `32` | いつもの送り元の表に、利用者ごとに残す行 (会社と端末の形) の数の上限。超えたら最後に見たのが古い行から消す。消した利用者の、表に無い送り元は「初めて」と言わず「分からない」にする |
+
+## payment_probe
+
+payment_probe (カードの登録をくり返して支払いの確定へ進まない・1 人が同じ支払いの口をくり返す動き) の条件 (ADR 0165)。
+
+`checks.payment_probe:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 数えない (チェックは skip) | 数えるソースの id。write_repeat.sources にも書いたソースだけ (口ごとの件数は、そこに書いたソースで集める。読む量は増えない)。空なら数えない。集計条件 |
+| `window` | 期間 | 既定 `10m` | 回数を数える窓の長さ (分の単位で 1m〜60m)。集計条件 |
+| `flows` | 節の並び (20 個まで) | 見ない | 登録をくり返して確定へ進まない動きの行 (例 [{ register: card_register, complete: payment_charge, max_without_complete: 4 }]) |
+| `flows[].register` | 文字列 (形 `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`) | **必須** | 登録の口 (endpoints:) か束 (endpoint_groups:) の名前。失敗した要求も数える (試しの多くは失敗する)。流れの名前にもなる |
+| `flows[].complete` | 文字列 (形 `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`) | **必須** | 確定の口か束の名前。通った要求 (2xx と、転送の 3xx) だけを「進んだ」と数える。断りも転送で返すアプリでは、ソースの request.rejected_paths に断りの転送先を書く (書かないと、失敗した確定も「進んだ」と数える) |
+| `flows[].max_without_complete` | 整数 (1 以上) | **必須** | 確定に進まないまま、窓 window の中で登録してよい回数。これより多ければ知らせる |
+| `completed_factor` | 数 (1 以上) | 既定 `3` | 確定に進んだ利用者の線を、max_without_complete の何倍にするか (少額を 1 度通してから試しを続ける形を落とさないため、外さずに線を上げる) |
+| `repeats` | 節の並び (20 個まで) | 見ない | 1 人が同じ口をくり返す動きの行 (例 [{ use: payment_charge, max_per_user: 4, severity: medium }]) |
+| `repeats[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、名前ごとに 1 行ずつ書いたのと同じ |
+| `repeats[].max_per_user` | 整数 (1 以上) | **必須** | 1 人が窓 window の中で呼んでよい回数 (失敗も数える)。確かにこれより多い時だけ知らせる |
+| `repeats[].severity` | `medium` / `high` | medium | 報告の重大度 (medium・high) |
+| `exempt_users` | 節の並び (50 個まで) | 除外しない | 数えない利用者 (正規の連携・運営のアカウントなど。例 [{ user: 'user:42', reason: '決済の確かめ', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで数えない。集計条件 |
+| `exempt_users[].user` | 文字列 (形 `^[a-z_]{1,32}:[A-Za-z0-9_-]{1,64}$`) | **必須** | 利用者 (&lt;種類&gt;:&lt;ID&gt;。例 user:42)。アプリの actor の行の kind と id |
+| `exempt_users[].reason` | 文字列 | **必須** | 除外する理由 (200 文字まで。個人を特定できる値を書かない) |
+| `exempt_users[].expires` | 文字列 | **必須** | 除外の期限 (YYYY-MM-DD。UTC のその日の終わりまで有効)。過ぎたら、また数える |
 
 ## credential_hygiene
 

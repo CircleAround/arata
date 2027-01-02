@@ -267,3 +267,7 @@ followup_waf_parts
 followup_waf_cut
 # query の番号 (ADR 0169): 口ごとの要求の数 (送り元も番号も持たない)
 query_id_requests
+# payment_probe (ADR 0165): 利用者と名前ごとの件数と時刻 (送り元は持たない)
+payment_probe_cell
+payment_probe_read
+payment_probe_dropped

@@ -260,6 +260,11 @@
         "cause": "idle"
       },
       {
+        "check": "payment_probe",
+        "reason": "checks.payment_probe.sources is empty (nothing to count; see `arata help ai playbook payment_probe`)",
+        "cause": "idle"
+      },
+      {
         "check": "probe_paths",
         "reason": "no http_access source",
         "cause": "idle"

@@ -80,6 +80,8 @@ type Checks struct {
 	LongActivity LongActivity `yaml:"long_activity" desc:"long_activity (1 人の利用者の書き込みが、休みなく何時間も続く動き。ADR 0152)"`
 	// LoginFollowup は、怪しいログインの後に重い操作が続いたことを見る hourly のチェック (ADR 0163。loginfollowup.go)。
 	LoginFollowup LoginFollowup `yaml:"login_followup" desc:"login_followup (ふだんと違うログインの成功の後に、アカウントの変更や送信・支払いなどの操作が続いた) の条件 (ADR 0163)"`
+	// PaymentProbe は、カード・支払いの試し (登録をくり返して確定へ進まない動き) を見る hourly のチェック (ADR 0165。paymentprobe.go)。
+	PaymentProbe PaymentProbe `yaml:"payment_probe" desc:"payment_probe (カードの登録をくり返して支払いの確定へ進まない・1 人が同じ支払いの口をくり返す動き) の条件 (ADR 0165)"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene" desc:"credential_hygiene (認証情報の衛生) の閾値"`
 	Posture           Posture           `yaml:"posture" desc:"posture (アカウントの設定の不備) の閾値"`
@@ -679,6 +681,7 @@ func (c *Checks) applyDefaults() {
 	c.WriteRepeat.applyDefaults()
 	c.LongActivity.applyDefaults()
 	c.LoginFollowup.applyDefaults()
+	c.PaymentProbe.applyDefaults()
 	c.EndpointErrorSpike.applyDefaults()
 	c.DestFanout.applyDefaults()
 	c.SignupWAFRisk.applyDefaults()
@@ -880,6 +883,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.LongActivity.validate(); err != nil {
 		return fmt.Errorf("long_activity: %w", err)
+	}
+	if err := c.PaymentProbe.validate(); err != nil {
+		return fmt.Errorf("payment_probe: %w", err)
 	}
 	if err := c.ClientMismatch.validate(); err != nil {
 		return fmt.Errorf("client_mismatch: %w", err)
