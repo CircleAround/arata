@@ -126,6 +126,20 @@ aws cloudformation describe-stacks --stack-name arata-runner --query 'Stacks[0].
 `BedrockInferenceProfileArn` を指定したときだけ、そのプロファイルを通した `bedrock:InvokeModel` が加わります。
 `s3:ListBucket` は `s3:prefix` の条件を付けません。S3 は `ListBucket` の無い主体に、無いキーを 404 ではなく 403 で返します。arata は 404 だけを「無い」とみなすので、403 になると初回の run が `STORE_UNAVAILABLE` で止まるおそれがあります。見えるのはキーの名前だけなので、バケットは arata 専用にします (テンプレートが作るバケットは専用です)。
 
+#### 見張りの一覧を書ける相手を絞る (任意)
+
+見張りの一覧 (`watchlist.path`。ADR 0166) はストアの中にあるので、そのままでは、ストアに書ける人とロールの全部が書き換えられます。
+`runner.yaml` に次の 2 つを足すと、書き込みと消しを、渡した 1 つの相手のほか全部に拒否します。監査の実行用ロールも書けなくなります (読むのは今までどおり)。
+
+```bash
+#       WatchlistKey=prod/watchlist.yaml \
+#       WatchlistWriterArn=arn:aws:iam::123456789012:role/arata-watchlist-writer
+```
+
+- 書く人が読み取りの権限しか持たないなら、先に [deploy/iam/watchlist-writer-role.yaml](../../deploy/iam/watchlist-writer-role.yaml) で、このファイルを置くことだけができるロールを作ります
+- 相手の ARN を間違えると、書く人も締め出されます。値を直して流し直せば戻ります
+- バケットポリシーを変えられる管理者は、この拒否を外せます。完全な防ぎではなく、変えた跡 (CloudTrail) が残る形です
+
 ### 2. 監査対象の読み取りロール
 
 監査対象のアカウントに [deploy/iam/readonly-role.yaml](../../deploy/iam/readonly-role.yaml) を置き、`TrustedPrincipalArn` に手順 1 の出力 `RunnerRoleArn` を渡します。

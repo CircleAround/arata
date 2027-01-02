@@ -3,6 +3,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -114,8 +115,9 @@ func TestRunnerTemplateBucket(t *testing.T) {
 		t.Errorf("バケットポリシーもバケットと一緒に残す: %v", p["DeletionPolicy"])
 	}
 	stmts := dig(t, p, "Properties", "PolicyDocument", "Statement").([]any)
-	if len(stmts) != 1 {
-		t.Fatalf("バケットポリシーの文は TLS 必須の 1 つだけ: %d", len(stmts))
+	// 2 つ目は、書いた時だけの Deny (TestRunnerTemplateWatchlistDeny)
+	if len(stmts) != 2 {
+		t.Fatalf("バケットポリシーの文は TLS 必須と、見張りの一覧の Deny の 2 つだけ: %d", len(stmts))
 	}
 	s := stmts[0].(map[string]any)
 	if s["Effect"] != "Deny" || s["Principal"] != "*" || s["Action"] != "s3:*" {
@@ -374,6 +376,8 @@ func TestRunnerTemplatePermissions(t *testing.T) {
 	// テンプレートのどこにも s3:Delete* や iam の書き込みが無い
 	var actions []*yaml.Node
 	findKey(doc, "Action", &actions)
+	// 見張りの一覧の Deny (TestRunnerTemplateWatchlistDeny) の 2 つだけは除く。ロールの側に無いことは、上の got と want の比べで見ている
+	want["s3:DeleteObject"], want["s3:DeleteObjectVersion"] = true, true
 	all := map[string]bool{}
 	for _, n := range actions {
 		collectScalars(n, all)
@@ -481,6 +485,109 @@ func TestRunnerTemplateDatabaseExpiry(t *testing.T) {
 		"/prod/audit.sqlite.gz": false, "prod/": false, "raw/": false, "prod/raw": false, "prod/audit.sqlite": false, "prod/*": false, "x-audit.sqlite.gz": false} {
 		if re.MatchString(v) != want {
 			t.Errorf("%q: %v", v, !want)
+		}
+	}
+}
+
+// 見張りの一覧 (ADR 0166) を書ける相手を絞る Deny。書いた時だけ足し、対象はファイル 1 つ、除くのは渡した相手だけ。
+func TestRunnerTemplateWatchlistDeny(t *testing.T) {
+	tpl, _ := loadRunnerTemplate(t)
+	_, policy := runnerResource(t, tpl, "AWS::S3::BucketPolicy")
+	var deny map[string]any
+	for _, s := range dig(t, policy, "Properties", "PolicyDocument", "Statement").([]any) {
+		if l, ok := s.([]any); ok && len(l) == 3 && l[0] == "HasWatchlistKey" {
+			deny = l[1].(map[string]any)
+			if l[2] != "AWS::NoValue" {
+				t.Errorf("書かない時に足す物がある: %v", l[2])
+			}
+		}
+	}
+	if deny == nil {
+		t.Fatal("HasWatchlistKey の時だけの Statement が無い")
+	}
+	if deny["Effect"] != "Deny" || deny["Principal"] != "*" || deny["Resource"] != "${StoreBucket.Arn}/${WatchlistKey}" {
+		t.Errorf("%v", deny)
+	}
+	got := map[string]bool{}
+	for _, a := range deny["Action"].([]any) {
+		got[a.(string)] = true
+	}
+	// 読む操作は止めない (監査のロールが読む)
+	if d := setDiff(got, map[string]bool{"s3:PutObject": true, "s3:DeleteObject": true, "s3:DeleteObjectVersion": true}); len(d) > 0 || len(got) != 3 {
+		t.Errorf("止める操作: %v", got)
+	}
+	cond := deny["Condition"].(map[string]any)
+	if len(cond) != 1 || dig(t, cond, "ArnNotEquals", "aws:PrincipalArn") != "WatchlistWriterArn" {
+		t.Errorf("条件: %v", cond)
+	}
+	// 片方だけ書くと、誰も書けない Deny か、効かない設定になる。スタックを作る前に止める
+	assert := dig(t, dig(t, tpl, "Rules", "WatchlistKeyAndWriters", "Assertions").([]any)[0], "Assert")
+	both := []any{[]any{[]any{"WatchlistKey", ""}, []any{"WatchlistWriterArn", ""}}, []any{[]any{[]any{"WatchlistKey", ""}}, []any{[]any{"WatchlistWriterArn", ""}}}}
+	if !reflect.DeepEqual(assert, both) {
+		t.Errorf("WatchlistKey と WatchlistWriterArn は、両方書くか両方空か: %v", assert)
+	}
+	for name, want := range map[string]map[string]bool{
+		"WatchlistKey": {"": true, "watchlist.yaml": true, "prod/watchlist.yaml": true, "*": false, "prod/*": false, "prod/audit.sqlite.gz": false, "/watchlist.yaml": false},
+		"WatchlistWriterArn": {"": true, "arn:aws:iam::123456789012:role/arata-watchlist-writer": true, "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_Admin_0123456789abcdef": true,
+			"arn:aws:iam::123456789012:user/alice": true, "arn:aws:iam::123456789012:role/*": false, "*": false, "arn:aws:sts::123456789012:assumed-role/a/b": false},
+	} {
+		re := regexp.MustCompile(dig(t, tpl, "Parameters", name, "AllowedPattern").(string))
+		if dig(t, tpl, "Parameters", name, "Default") != "" {
+			t.Errorf("%s の既定が空でない", name)
+		}
+		for v, ok := range want {
+			if re.MatchString(v) != ok {
+				t.Errorf("%s: %q の合否が %v でない", name, v, ok)
+			}
+		}
+	}
+}
+
+// 一覧だけを書けるロール (deploy/iam/watchlist-writer-role.yaml)。書けるのは 1 つのファイルの PutObject だけ。
+func TestWatchlistWriterRoleTemplate(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "deploy", "iam", "watchlist-writer-role.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tpl map[string]any
+	if err := yaml.Unmarshal(b, &tpl); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(dig(t, tpl, "Resources").(map[string]any)); n != 1 {
+		t.Fatalf("ロール 1 つのほかに作る物がある: %d", n)
+	}
+	_, role := runnerResource(t, tpl, "AWS::IAM::Role")
+	props := dig(t, role, "Properties").(map[string]any)
+	for _, k := range []string{"ManagedPolicyArns", "PermissionsBoundary"} {
+		if props[k] != nil {
+			t.Errorf("%s がある", k)
+		}
+	}
+	policies := props["Policies"].([]any)
+	if len(policies) != 1 {
+		t.Fatalf("%v", policies)
+	}
+	st := dig(t, policies[0], "PolicyDocument", "Statement").([]any)
+	if len(st) != 1 {
+		t.Fatalf("%v", st)
+	}
+	m := st[0].(map[string]any)
+	if m["Effect"] != "Allow" || m["Action"] != "s3:PutObject" || m["Resource"] != "arn:${AWS::Partition}:s3:::${StoreBucket}/${WatchlistKey}" {
+		t.Errorf("%v", m)
+	}
+	trust := dig(t, props, "AssumeRolePolicyDocument", "Statement").([]any)
+	if len(trust) != 1 || dig(t, trust[0], "Principal", "AWS") != "TrustedPrincipalArn" || trust[0].(map[string]any)["Action"] != "sts:AssumeRole" {
+		t.Errorf("信頼: %v", trust)
+	}
+	re := regexp.MustCompile(dig(t, tpl, "Parameters", "TrustedPrincipalArn", "AllowedPattern").(string))
+	for v, want := range map[string]bool{"arn:aws:iam::123456789012:role/audit-reader": true, "arn:aws:iam::123456789012:user/alice": true, "arn:aws:iam::123456789012:root": false, "*": false, "": false} {
+		if re.MatchString(v) != want {
+			t.Errorf("TrustedPrincipalArn: %q の合否が %v でない", v, want)
+		}
+	}
+	for v, want := range map[string]bool{"prod/watchlist.yaml": true, "*": false, "prod/audit.sqlite.gz": false, "": false} {
+		if regexp.MustCompile(dig(t, tpl, "Parameters", "WatchlistKey", "AllowedPattern").(string)).MatchString(v) != want {
+			t.Errorf("WatchlistKey: %q の合否が %v でない", v, want)
 		}
 	}
 }

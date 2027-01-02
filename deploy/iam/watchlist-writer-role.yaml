@@ -1,0 +1,65 @@
+# 見張りの一覧 (ADR 0166) のファイル 1 つだけを書けるロール。監査対象のアカウントではなく、ストアのあるアカウントに置く。
+#
+# - 一覧を置く人が、ふだん読み取りの権限しか持たないときに使う。既に書ける入口があるなら要らない
+# - できるのは s3:PutObject を 1 つの key に対してだけ。読む・消す・ほかの key には何もできない
+#   (前の中身に戻すときも、置き直す。バケットの版が残るので、上書きは取り消せる)
+# - このロールを作っただけでは、ほかの書ける人は止まらない。../github-actions/runner.yaml の WatchlistKey と WatchlistWriterArn も書く
+# - 守りは internal/engine/runner_template_test.go が固定する。例の値はすべて架空
+#
+# 例:
+#   aws cloudformation deploy --stack-name arata-watchlist-writer --template-file watchlist-writer-role.yaml \
+#     --capabilities CAPABILITY_NAMED_IAM \
+#     --parameter-overrides TrustedPrincipalArn=arn:aws:iam::123456789012:role/audit-reader \
+#       StoreBucket=example-audit-store WatchlistKey=prod/watchlist.yaml
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Role that can only put the arata watchlist file
+
+Parameters:
+  TrustedPrincipalArn:
+    Type: String
+    AllowedPattern: '^arn:aws[a-z-]*:iam::\d{12}:(role|user)/[\w+=.@/-]+$'
+    ConstraintDescription: must be the ARN of one IAM role or user (no wildcards, no account root)
+    Description: このロールを引き受けてよいロールかユーザーの ARN (1 つだけ)
+  StoreBucket:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: ストアのバケットの名前
+  WatchlistKey:
+    Type: String
+    AllowedPattern: '^([A-Za-z0-9._-]+/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.ya?ml$'
+    ConstraintDescription: must be the key of one YAML file from the top of the bucket (no wildcards)
+    Description: 見張りの一覧の key。バケットの直下から書く (例 prod/watchlist.yaml)
+  RoleName:
+    Type: String
+    Default: arata-watchlist-writer
+    AllowedPattern: '[\w+=,.@-]{1,64}'
+    Description: 作るロールの名前
+
+Resources:
+  WriterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: Can only put the arata watchlist file
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipalArn
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: put-watchlist
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: PutWatchlist
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${StoreBucket}/${WatchlistKey}
+
+Outputs:
+  WriterRoleArn:
+    Description: runner.yaml の WatchlistWriterArn に渡す ARN
+    Value: !GetAtt WriterRole.Arn

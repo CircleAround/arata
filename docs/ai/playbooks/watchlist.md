@@ -69,6 +69,7 @@ except:                                # 確かめた操作を、しばらく数
 - **すぐ知りたい型は `severity: high` にする。** プロファイルに `min_severity: high` があると、`medium`・`low` の見張りは、その回では報告の `deferred_items` に載るだけで、知らせは下限の無い次の回 (ふつうは日次) になる。日次のプロファイルの `checks` にも `watchlist` と `watchlist_unreadable` を入れる。入れないと、どこからも知らせが出ない
 - 対象は 1 つの利用者 (`<種類>:<ID>`) か 1 つの IP。範囲は書けない。`ref` は記録の番号だけ (名前や経緯を書かない)
 - 送り元 (`ip:`) の行は、`write_repeat` か `long_activity` の `subjects` に `ip` が在れば、番号の無い書き込みも見る。無ければログイン中の要求だけ (`unseen` に `no_anonymous`)
+- 一覧を書ける相手を 1 つに絞るには、`deploy/github-actions/runner.yaml` の `WatchlistKey` と `WatchlistWriterArn` を両方書く (監査のロール自身も書けなくなる)。書く人に読み取りの権限しか無ければ、先に `deploy/iam/watchlist-writer-role.yaml` で、一覧だけを書けるロールを作る
 - ログを読む量は増えない (クエリの文も本数も同じ)。一覧は利用者の番号を含むので、公開の場所や設定のリポジトリに置かない
 
 ### 例外 (`except`)
