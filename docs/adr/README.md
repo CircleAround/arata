@@ -206,3 +206,4 @@
 | [0187](0187-partial-hours.md) | 途中まで読んだ時の数に印 (`partial`) を付け、読み終えるまで新しくする (`write_repeat`・`user_watch`・`signup_burst` の方法)。15 分の部品で読んだ時だけで、1 時間の部品では何も変わらない | 採用 |
 | [0188](0188-drop-old-config-forms.md) | 古い設定の書き方を受けない (Incoming Webhook・ソースの `region`・`slack.details`・`audit_account` の書き忘れ)。空の行でも誤りにし、消す行と書く行を出す。設定の形を変える時は、今ある監査に当て終えるまでを 1 つの仕事にする | 採用 |
 | [0189](0189-ingest-lag.md) | ログの行が届くまでの遅れの最大を、時の部品ごとに 1 列で測る (`ingest_lag_max`)。報告の `coverage.ingest_lag` に出し、待つ時間 (`ingest_delay`) の半分以上なら注記を書く。拾い直しはしない。読み終えた部品は読み直さない | 採用 |
+| [0190](0190-early-waf-quarters.md) | `parts: 15m` の wafv2 のソースで、終わっていない時の `waf_lines` と (`waf_collateral` に入口か session がある時の) `waf_blocks` を 15 分ずつ先に読む。時が終わったら 1 時間の部品にまとめる。減りと CAPTCHA・Challenge は読み終えるまで待つ | 採用 |

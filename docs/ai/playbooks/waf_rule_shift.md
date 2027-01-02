@@ -12,7 +12,7 @@
 - 増えは「時の数 > max(中央値 × `factor`, `min_count`)」、減りは「中央値 ≥ `drop_min_median` で、時の数 ≤ 中央値 × `drop_ratio`」。
   中央値は、直近 `baseline_days` (既定 14) 日のうち、その時を読み終えた日の、同じ時の数 (ルールの行が無ければ 0)。Key は `<ルール>|<日>|<rise か drop>`
 - 判定は、時を読み終えてから。行数の上限で切れた時は数が下限なので、減りを判定しない (増えは判定し、`lower_bound: true` が付く)
-- data: `rule`・`direction`・`date`・`hours` (超えた時)・`by_hour` (時ごとの `count`・`baseline_median`・`threshold`・`actions` (action ごとの数)・`lines` (その時のログの行の数。全部のルール))・`since` (書いたとき)。未対応のまま同じ日の別の時が増えると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えず、前から在る時の数は変わらない。ADR 0161)
+- data: `rule`・`direction`・`date`・`hours` (超えた時)・`by_hour` (時ごとの `count`・`baseline_median`・`threshold`・`actions` (action ごとの数)・`lines` (その時のログの行の数。全部のルール))・`since` (書いたとき)。未対応のまま同じ日の別の時が増えると、`hours`・`by_hour`・見出しにその時が足される (知らせは増えず、前から在る時の数は変わらない。ADR 0161)。ソースに `parts: 15m` を書いた時は、読み終えていない時に `partial` と読んだ分 `minutes` が付き、見出しに「途中」と出る。その数は、読み終えるまで新しくなる (ADR 0187・0190)。減りは、読み終えるまで判定しない
 - `coverage.notes` に出るもの: 平常の蓄積待ち (残りの日数)、「ルールの名前がログに無い」(名前の書き誤りか、ルールを消した・止まった)、`since` が先の日付
 - ルールグループで止めたときの終了ルールは、WebACL に置いたグループの名前。COUNT のルールは終了ルールにならないので、数えない
 

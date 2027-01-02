@@ -45,7 +45,7 @@ func (c *Collector) emitWAFRuleHours(ctx context.Context, name string, rows []ma
 		return err
 	}
 	for _, s := range spans {
-		// waf_lines の部品は 1 時間に 1 つ (parts: 15m はこのクエリに効かない)。1 時間に満たない部品は、読み終えたと数えない
+		// waf_lines の部品は 1 時間に 1 つ (parts: 15m で先に読む 15 分は、別の名前に置く。early.go)。1 時間に満たない部品は、読み終えたと数えない
 		if s.Length != time.Hour || partTruncatedMinutes(s.Rows, s.Length) > 0 {
 			continue
 		}

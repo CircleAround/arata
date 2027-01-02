@@ -424,6 +424,9 @@ func (c *Collector) collectWAF(ctx context.Context, qs []MergedQuery, lines []ma
 	if err := c.emitWAFCollateral(ctx, qs, blockRows, chRows, from, to, sink); err != nil {
 		return err
 	}
+	if err := c.emitEarlyDone(ctx, qs[1], from, to, sink); err != nil {
+		return err
+	}
 	if err := c.emitWAFTruncated(ctx, from, to, sink); err != nil {
 		return err
 	}

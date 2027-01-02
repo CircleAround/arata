@@ -143,6 +143,9 @@ func (d *doctor) wafCost(ctx context.Context, src config.Source, c *cwlogs.Colle
 		perDayUSD += gb * InsightsUSDPerGB
 		parts = append(parts, fmt.Sprintf("page_harvest の引き直し: 1 日に最大 %d 回 × 1 時間 (約 %.2f GB、約 %.2f USD/日。線に届きうる時間のある日だけ)", lookups, gb, gb*InsightsUSDPerGB))
 	}
+	if n := c.EarlyQueries(); n > 0 && len(parts) > 0 {
+		parts = append(parts, fmt.Sprintf("parts: 15m (終わっていない時を 15 分ずつ先に読む。ADR 0190): 15 分ごとに回すと、クエリが 1 日に最大 %d 本増える。同じ 15 分は 2 度読まないので、読む量はほぼ同じ (行の多いログでは未確認)", n*72))
+	}
 	detail := fmt.Sprintf("1 日のログ 約 %.2f GB (%s)", daily/1e9, how)
 	if len(parts) == 0 {
 		detail += "。wafv2 を引くプロファイルが無い"
