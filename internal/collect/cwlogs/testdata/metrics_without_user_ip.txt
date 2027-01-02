@@ -260,6 +260,7 @@ user_ids_part_read
 followup_logins_dropped
 followup_prev
 followup_record_since
+followup_resets_dropped
 followup_signup_since
 followup_hours
 followup_parts

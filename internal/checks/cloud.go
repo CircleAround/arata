@@ -125,6 +125,19 @@ func (r *Registry) SetFollowupTwin(runs bool) {
 	r.byName[c.Name()] = c
 }
 
+// SetFollowupResetTwin は login_followup に、この回に user_inactive_access が走るかを渡す (ADR 0172)。決まりは SetFollowupTwin と同じ。再設定の指摘だけに使う。
+func (r *Registry) SetFollowupResetTwin(runs bool) {
+	c, ok := r.byName[loginFollowupName].(LoginFollowup)
+	if !ok {
+		return
+	}
+	c.ResetTwin = nil
+	if t, ok := r.byName[userInactiveAccessName].(UserInactiveAccess); ok && runs && c.Config.Reset {
+		c.ResetTwin = &t
+	}
+	r.byName[c.Name()] = c
+}
+
 // SetHosting は user_multi_source に、ホスティングの事業者の AS 番号の一覧 (ADR 0130) を渡す。nil なら読めなかった。
 func (r *Registry) SetHosting(l *hosting.List) {
 	if c, ok := r.byName[userMultiSourceName].(UserMultiSource); ok {

@@ -355,7 +355,7 @@ func (c Watchlist) logins(ctx context.Context, q store.Query, ls []watchLoginAt,
 		return err
 	}
 	for _, x := range in {
-		j := c.Followup.judge(followLogin{followSpan{x.l.First, x.l.last}, x.l.User, x.l.IP, x.l.source, x.l.date}, d, tables[x.l.source], al)
+		j := c.Followup.judge(followLogin{followSpan{x.l.First, x.l.last}, x.l.User, x.l.IP, x.l.source, x.l.date, false}, d, tables[x.l.source], al)
 		marks, word := map[string]bool{}, ""
 		var unknown []string
 		for _, m := range watchMarkOrder {

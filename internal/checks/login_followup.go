@@ -38,10 +38,12 @@ import (
 //   - login_waf_risk が、この回に、同じ Key で同じかそれより重い観測を出す時は出さない (同じ出来事を 2 件にしない)。表の更新はする
 //   - allowlist の source_ips の送り元からのログインは指摘にしない (表は育てる)
 type LoginFollowup struct {
-	except *exceptRun // 見張りの一覧の例外 (ApplyExceptions。ADR 0166)
-	Config config.LoginFollowup
-	Risk   config.LoginWAFRisk
-	WAF    config.SignupWAF
+	// ResetTwin は、この回のプロファイルで user_inactive_access が走る時の、その検査 (Registry.SetFollowupResetTwin)。再設定の指摘だけに使う (ADR 0172)。
+	ResetTwin *UserInactiveAccess
+	except    *exceptRun // 見張りの一覧の例外 (ApplyExceptions。ADR 0166)
+	Config    config.LoginFollowup
+	Risk      config.LoginWAFRisk
+	WAF       config.SignupWAF
 	// Orgs は会社と国の表 (Registry.SetOrgs)。nil なら new_source・foreign・new_device は分からない。
 	Orgs           *iporgs.Table
 	OrgsUnreadable bool
@@ -105,6 +107,7 @@ type followSpan struct{ from, to int64 }
 type followLogin struct {
 	followSpan
 	user, ip, source, date string
+	reset                  bool // 起点がパスワードの再設定 (ADR 0172)
 }
 
 type followOp struct {
@@ -115,8 +118,10 @@ type followOp struct {
 
 type followData struct {
 	logins  []followLogin
-	byIP    map[string][]followLogin
-	heavy   map[string][]followOp // 利用者 →
+	byIP    map[string][]followLogin // ログインだけ
+	resetIP map[string][]followLogin // 再設定だけ
+	self    map[string][]followOp    // 利用者 → 再設定の要求そのものの分
+	heavy   map[string][]followOp    // 利用者 →
 	light   map[string][]followOp
 	fails   map[string][]followOp
 	prev    map[string]int64        // <利用者>|<日> → 前の活動か登録の日 (0 は記録なし、-1 は分からない)
@@ -245,7 +250,8 @@ type followJudged struct {
 	// alone は、全部そろった印の組 (login_followup.alone の行)。undecided は、残りの印が分からないために決まらない組。操作との組の判定には使わない (ADR 0171)
 	alone     []config.FollowupAlone
 	undecided []string
-	acted     bool // 後の窓に操作があった (重大度に届かない物も)
+	aside     map[string]bool // 再設定の起点に付いたが、数えない印 (data にだけ出す)
+	acted     bool            // 後の窓に操作があった (重大度に届かない物も)
 }
 
 // followAlone は、ある利用者・ある日の、印だけの指摘 (ADR 0171)。
@@ -306,6 +312,7 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 	best := map[string]*followJudged{}
 	count := map[string]int{}
 	late := map[string]int{}
+	var resets []*followJudged // 指摘になる再設定 (時刻の順)
 	alone, undecided := map[string]*followAlone{}, map[string]int{}
 	for _, l := range d.logins {
 		if l.date < first || l.date > last {
@@ -330,6 +337,11 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		if j.complete && j.org != "" {
 			if flagged || len(j.alone) > 0 && !allowed {
 				t.hold(l.user, j.org, l.from, after)
+			} else if l.reset {
+				// 止めた会社は、再設定では外さない (メールを乗っ取った人は、再設定を何度でもできる。外すのはログインだけ。ADR 0172)
+				if r := t.rows[tableKey(l.user, j.org, "")]; r == nil || r.CleanFrom != store.UserSourceHeld {
+					t.learn(l.user, j.org, "", l.from)
+				}
 			} else {
 				t.learn(l.user, j.org, "", l.from)
 				// 端末の形は、1 つに決まる時だけ覚える (同じ送り元の他人の端末を、この利用者の物にしない)
@@ -342,6 +354,10 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 			late[l.source]++
 		}
 		if !flagged || shown.sev == "" {
+			continue
+		}
+		if l.reset {
+			resets = append(resets, shown)
 			continue
 		}
 		key := l.user + "|" + l.date
@@ -382,6 +398,11 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		}
 		obs = append(obs, c.observeAlone(key, a))
 	}
+	more, err := c.observeResets(ctx, q, w, al, resets, best)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	obs = append(obs, more...)
 	var rows []store.UserSource
 	for _, src := range sortedMapKeys(tables) {
 		t := tables[src]
@@ -390,6 +411,69 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		}
 	}
 	return obs, notes, rows, nil
+}
+
+// observeResets は、再設定の起点の指摘 (ADR 0172)。Key はログインの指摘と別 (<利用者>|<日>|reset)。
+//
+// 決定: 出さないのは、同じ 1 つの流れを別の指摘が同じかそれより重く知らせる時だけ:
+//   - 再設定の後 follow_window の中のログインが、そのログインの日の指摘として出ている (best)。朝のログインの指摘が開いていても、夜の再設定は消さない。
+//     夜のログインが朝の指摘に隠れて新しく知らされない時も、消さない
+//   - この回に走る user_inactive_access が、同じ利用者・同じ日に出している
+func (c LoginFollowup) observeResets(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List, resets []*followJudged, best map[string]*followJudged) ([]Observation, error) {
+	window := int64(c.Config.FollowWindowDuration() / time.Second)
+	logins := map[string][]*followJudged{}
+	for _, key := range sortedMapKeys(best) {
+		logins[best[key].l.user] = append(logins[best[key].l.user], best[key])
+	}
+	top, count := map[string]*followJudged{}, map[string]int{}
+	for _, j := range resets {
+		if slices.ContainsFunc(logins[j.l.user], func(b *followJudged) bool {
+			return b.l.from >= j.l.from && b.l.from <= j.l.to+window && b.sev.Rank() >= j.sev.Rank()
+		}) {
+			continue
+		}
+		key := j.l.user + "|" + j.l.date
+		count[key]++
+		if b := top[key]; b == nil || j.sev.Rank() > b.sev.Rank() {
+			top[key] = j
+		}
+	}
+	if len(top) == 0 {
+		return nil, nil
+	}
+	twin := map[string]Severity{}
+	if c.ResetTwin != nil {
+		other, err := c.ResetTwin.Evaluate(ctx, q, w, al)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range other {
+			twin[o.Key] = o.Severity
+		}
+	}
+	var out []Observation
+	for _, key := range sortedMapKeys(top) {
+		if twin[key].Rank() < top[key].sev.Rank() {
+			out = append(out, c.observe(key+"|reset", top[key], count[key]))
+		}
+	}
+	return out, nil
+}
+
+// withoutSelf は、操作 ops から、再設定の要求そのものの分 self を引く (再設定を、それ自身の後の操作に数えない)。
+func withoutSelf(ops, self []followOp) []followOp {
+	var out []followOp
+	for _, o := range ops {
+		for _, s := range self {
+			if s.name == o.name && s.followSpan == o.followSpan {
+				o.n -= s.n
+			}
+		}
+		if o.n >= 1 {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // addAlone は、ログイン j に当たった印の組を、その利用者・その日の指摘にまとめる。
@@ -495,7 +579,7 @@ func (c LoginFollowup) devicesOf(l followLogin, d *followData) []string {
 // judge は 1 つのログインの印・操作・重大度を決める。表は読むだけ。
 func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *allowlist.List) *followJudged {
 	cfg := c.Config
-	j := &followJudged{l: l, marks: map[string]bool{}, unknown: map[string]bool{}, actions: map[string][2]float64{}}
+	j := &followJudged{l: l, marks: map[string]bool{}, unknown: map[string]bool{}, aside: map[string]bool{}, actions: map[string][2]float64{}}
 	at := l.from
 	after := int64(cfg.KnownAfterDuration() / time.Second)
 	window := int64(cfg.FollowWindowDuration() / time.Second)
@@ -503,6 +587,12 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 	set := func(mark string, on, known bool) {
 		switch {
 		case !cfg.Has(mark):
+		// 決定 (ADR 0172): 再設定の起点では、忘れただけの本人に付く印を数えない (data にだけ出す)。漏れたパスワードと端末の形は、ログインの送信に付く材料なので見ない
+		case l.reset && (mark == config.MarkLeaked || mark == config.MarkNewDevice):
+		case l.reset && (mark == config.MarkDormant || mark == config.MarkAfterFailures):
+			if on && known {
+				j.aside[mark] = true
+			}
 		case !known:
 			j.unknown[mark] = true
 		case on:
@@ -534,7 +624,7 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 		s := d.since[l.source+"|"+l.date]
 		none := ok && prev == 0 && s[0] > 0 && s[1] > 0 && long(s[0])
 		set(config.MarkDormant, none || long(prev), none || ok && prev > 0)
-		j.unrecorded = none && !long(s[1])
+		j.unrecorded = none && !long(s[1]) && !l.reset
 	}
 	n := 0.0 // ログインの前の失敗の数
 	if cfg.Has(config.MarkAfterFailures) {
@@ -563,15 +653,24 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 	}
 	if cfg.Has(config.MarkSharedLogin) {
 		_, shared := sharedSourceOn(al, l.ip, l.date)
+		from := d.byIP[l.ip]
+		if l.reset { // ログインの側の人数に、再設定の人は足さない (reset を書いても、ログインの側の答えを変えない)
+			from = append(slices.Clone(from), d.resetIP[l.ip]...)
+		}
 		_, relay := c.Ranges.LookupRelayString(l.ip)
-		set(config.MarkSharedLogin, !shared && !relay && sharedLogins(d.byIP[l.ip], at) >= config.LoginFollowupSharedUsers, true)
+		set(config.MarkSharedLogin, !shared && !relay && sharedLogins(from, at) >= config.LoginFollowupSharedUsers, true)
 	}
 	if cfg.Has(config.MarkHosting) {
 		_, cloud := c.Ranges.Lookup(ip)
 		_, anon := c.Ranges.LookupAnonymous(ip)
 		set(config.MarkHosting, cloud || anon || asn != 0 && c.Hosting.Has(asn), true)
 	}
-	c.matchAlone(j, n)
+	heavyOps, lightOps := d.heavy[l.user], d.light[l.user]
+	if l.reset {
+		heavyOps, lightOps = withoutSelf(heavyOps, d.self[l.user]), withoutSelf(lightOps, d.self[l.user])
+	} else {
+		c.matchAlone(j, n)
+	}
 	// 操作: 窓に確かに入る数 (下限) と、入りうる数 (上限)。
 	// 決定 (ADR 0163 の 3 節): ログインの行は (部品, 利用者, 送り元) でまとまり、最初と最後のログインの秒を持つ。どちらも確かに在ったログインなので、
 	// 窓は [最初, 最初 + follow_window] と [最後, 最後 + follow_window] の 2 つ。どちらかに確かに入る操作を下限に数える。
@@ -609,12 +708,12 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 		return out
 	}
 	heavyMin, heavyMax, lightMin, lightMax := false, false, false, false
-	for name, v := range tally(d.heavy[l.user]) {
+	for name, v := range tally(heavyOps) {
 		j.actions[name] = v
 		heavyMin, heavyMax = heavyMin || v[0] >= 1, true
 	}
 	unusual := j.marks[config.MarkNewSource] || j.marks[config.MarkForeign]
-	byName := tally(d.light[l.user])
+	byName := tally(lightOps)
 	for _, o := range cfg.Light {
 		v, ok := byName[o.Name]
 		if !ok || v[1] < float64(o.MinCount) || o.SkipKnown && !unusual {
@@ -654,7 +753,7 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 	parts := d.parts[l.source]
 	j.unread = !spanCovered(parts, at, end) || d.missing[l.date]
 	j.cut = spanOverlaps(d.cut[l.source], at, end)
-	j.complete = !j.unread && (!cfg.NeedsWAF() || spanCovered(d.waf, at-join, l.to+join+59))
+	j.complete = !j.unread && (!cfg.NeedsWAF() || l.reset || spanCovered(d.waf, at-join, l.to+join+59))
 	return j
 }
 
@@ -754,7 +853,13 @@ func (c LoginFollowup) observe(key string, j *followJudged, logins int) Observat
 	data := map[string]any{"user": j.l.user, "date": j.l.date, "ip": j.l.ip, "login_at": time.Unix(j.l.from, 0).UTC().Format(time.RFC3339),
 		"marks": marks, "actions": actions, "counts": counts, "stage": j.stage, "logins": logins,
 		"follow_window": c.Config.FollowWindow, "known_after": c.Config.KnownAfter}
-	summary := fmt.Sprintf("怪しいログインの後の重い操作: %s (%s から %s。印: %s。操作: %s)", j.l.user, j.l.ip, data["login_at"], strings.Join(marks, ", "), strings.Join(actions, ", ")) + j.addLogin(data)
+	what := "怪しいログイン"
+	if j.l.reset {
+		what = "怪しいパスワードの再設定"
+		data["via"] = "reset"
+		data["not_counted_marks"] = append([]string{}, sortedKeys(j.aside)...)
+	}
+	summary := fmt.Sprintf("%sの後の重い操作: %s (%s から %s。印: %s。操作: %s)", what, j.l.user, j.l.ip, data["login_at"], strings.Join(marks, ", "), strings.Join(actions, ", ")) + j.addLogin(data)
 	if j.upper {
 		unknown, _ := data["unknown"].(map[string]any)
 		if unknown == nil {
@@ -774,6 +879,20 @@ func keySecond(s, date string) (int64, bool) {
 	return sec, err == nil && sec > 0 && strconv.FormatInt(sec, 10) == s && time.Unix(sec, 0).UTC().Format(record.DateLayout) == date
 }
 
+// followLoginOf は起点 (ログインか再設定) の値を読む。key = <kind>:<id>|<送り元>|<最初の秒>、値は最後の秒。
+func followLoginOf(m record.Metric) (followLogin, bool) {
+	ks := strings.Split(m.Key, "|")
+	if len(ks) != 3 || !validUserKey(ks[0]) || !canonicalIP(ks[1]) || !(m.Value > 0) || m.Value > math.MaxInt32*4 {
+		return followLogin{}, false
+	}
+	from, ok := keySecond(ks[2], m.Date)
+	to := int64(m.Value)
+	if !ok || to < from || time.Unix(to, 0).UTC().Format(record.DateLayout) != m.Date {
+		return followLogin{}, false
+	}
+	return followLogin{followSpan{from, to}, ks[0], ks[1], m.Source, m.Date, false}, true
+}
+
 // followOpOf は key の末尾の <最初の秒>|<最後の秒> を読む。
 func followOpOf(m record.Metric, name, from, to string) (followOp, bool) {
 	f, ok := keySecond(from, m.Date)
@@ -784,7 +903,7 @@ func followOpOf(m record.Metric, name, from, to string) (followOp, bool) {
 // load は [first, last] のログインと、その前後の材料を読む。key と値はログ由来なので、形を確かめ直す (ADR 0041)。注記は own の日だけ。
 func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last string, own map[string]bool) (*followData, []string, error) {
 	prev, next := addDays(first, -1), addDays(last, 1)
-	d := &followData{byIP: map[string][]followLogin{}, heavy: map[string][]followOp{}, light: map[string][]followOp{}, fails: map[string][]followOp{},
+	d := &followData{byIP: map[string][]followLogin{}, resetIP: map[string][]followLogin{}, self: map[string][]followOp{}, heavy: map[string][]followOp{}, light: map[string][]followOp{}, fails: map[string][]followOp{},
 		prev: map[string]int64{}, since: map[string][2]int64{}, parts: map[string][]followSpan{}, cut: map[string][]followSpan{}, posts: map[string][]*loginPost{},
 		devices: map[string]map[int64][]string{}, missing: map[string]bool{}, dropped: map[string]bool{}}
 	var notes []string
@@ -821,18 +940,10 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 	}
 	readers := []reader{
 		{cwlogs.MetricFollowupLogins, prev, next, act, func(m record.Metric) {
-			ks := strings.Split(m.Key, "|")
-			if len(ks) != 3 || !validUserKey(ks[0]) || !canonicalIP(ks[1]) || !(m.Value > 0) || m.Value > math.MaxInt32*4 {
-				return
+			if l, ok := followLoginOf(m); ok {
+				d.logins = append(d.logins, l)
+				d.byIP[l.ip] = append(d.byIP[l.ip], l)
 			}
-			from, ok := keySecond(ks[2], m.Date)
-			to := int64(m.Value)
-			if !ok || to < from || time.Unix(to, 0).UTC().Format(record.DateLayout) != m.Date {
-				return
-			}
-			l := followLogin{followSpan{from, to}, ks[0], ks[1], m.Source, m.Date}
-			d.logins = append(d.logins, l)
-			d.byIP[l.ip] = append(d.byIP[l.ip], l)
 		}},
 		{cwlogs.MetricFollowupHeavy, first, next, act, func(m record.Metric) {
 			ks := strings.Split(m.Key, "|")
@@ -886,6 +997,26 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 			d.dropped[m.Date] = true
 			note(fmt.Sprintf("ログインの成功が max_logins_per_day を超え、残りを見ていない (%g)", m.Value))(m)
 		}},
+	}
+	if c.Config.Reset {
+		readers = append(readers,
+			reader{cwlogs.MetricFollowupResets, prev, next, act, func(m record.Metric) {
+				if l, ok := followLoginOf(m); ok {
+					l.reset = true
+					d.logins = append(d.logins, l)
+					d.resetIP[l.ip] = append(d.resetIP[l.ip], l)
+				}
+			}},
+			reader{cwlogs.MetricFollowupResetSelf, first, next, act, func(m record.Metric) {
+				if ks := strings.Split(m.Key, "|"); len(ks) == 4 && validUserKey(ks[0]) {
+					if o, ok := followOpOf(m, ks[1], ks[2], ks[3]); ok {
+						d.self[ks[0]] = append(d.self[ks[0]], o)
+					}
+				}
+			}},
+			reader{cwlogs.MetricFollowupResetsDropped, first, last, act, func(m record.Metric) {
+				note(fmt.Sprintf("再設定の成功が max_logins_per_day を超え、残りを見ていない (%g)", m.Value))(m)
+			}})
 	}
 	if needWAF {
 		readers = append(readers,
@@ -964,6 +1095,9 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 		}
 		if a.ip != b.ip {
 			return a.ip < b.ip
+		}
+		if a.reset != b.reset {
+			return b.reset
 		}
 		return a.source < b.source
 	})

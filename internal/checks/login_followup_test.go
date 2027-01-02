@@ -787,6 +787,7 @@ func FuzzLoginFollowup(f *testing.F) {
 	f.Add("a|b|c", 0.0, "|||", 1e300, "user:42|x|y", 1.0)
 	f.Add("user:42|bad ip|1792576800", float64(1), "user:42|email_change|1792577100", 1.0, "", 0.0)
 	c := aloneCheck(f, config.FollowupAlone{Marks: []string{config.MarkNewSource, config.MarkAfterFailures}, MinFailures: 1, Severity: "medium"})
+	c.Config.Reset = true
 	al := noAllowlist(f)
 	f.Fuzz(func(t *testing.T, login string, last float64, op string, n float64, fail string, fn float64) {
 		st, err := store.Open(t.TempDir())
@@ -798,6 +799,7 @@ func FuzzLoginFollowup(f *testing.F) {
 		_ = st.PutUserSources(ctx, []store.UserSource{usRow("user:1", "as64999", "", sec(0)-60*86400, sec(0)-60*86400)}, store.UserSourceOptions{})
 		for _, m := range []record.Metric{
 			{Metric: cwlogs.MetricFollowupLogins, Key: login, Value: last}, {Metric: cwlogs.MetricFollowupHeavy, Key: op, Value: n},
+			{Metric: cwlogs.MetricFollowupResets, Key: login, Value: last}, {Metric: cwlogs.MetricFollowupResetSelf, Key: op, Value: fn},
 			{Metric: cwlogs.MetricFollowupLight, Key: op, Value: n}, {Metric: cwlogs.MetricFollowupFails, Key: fail, Value: fn},
 			{Metric: cwlogs.MetricFollowupPrev, Key: login, Value: fn}, {Metric: cwlogs.MetricFollowupParts, Key: fail, Value: n},
 			{Metric: cwlogs.MetricFollowupParts, Key: strconv.FormatInt(sec(0), 10), Value: 120}, {Metric: cwlogs.MetricFollowupTruncated, Key: op, Value: 1},
@@ -816,7 +818,7 @@ func FuzzLoginFollowup(f *testing.F) {
 			t.Fatal(err)
 		}
 		for _, o := range obs {
-			user, date, ok := strings.Cut(strings.TrimSuffix(o.Key, "|alone"), "|")
+			user, date, ok := strings.Cut(strings.TrimSuffix(strings.TrimSuffix(o.Key, "|alone"), "|reset"), "|")
 			if !ok || !validUserKey(user) || date != "2026-10-21" || o.Severity != Medium && o.Severity != High {
 				t.Fatalf("観測の形: %+v", o)
 			}

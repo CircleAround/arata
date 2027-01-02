@@ -31,10 +31,15 @@ import (
 const (
 	MetricFollowupLogins        = "followup_logins"         // key = <kind>:<id>|<送り元>|<最初の秒>。ログインの成功。値はその行の最後の秒 (UNIX 秒)
 	MetricFollowupLoginsDropped = "followup_logins_dropped" // key なし。max_logins_per_day を超えて残さなかった数
-	MetricFollowupHeavy         = "followup_heavy"          // key = <kind>:<id>|<after_reset の種類>|<最初の秒>|<最後の秒>。通った書き込みの数
-	MetricFollowupLight         = "followup_light"          // key = <kind>:<id>|<軽い操作の名前>|<最初の秒>|<最後の秒>。4xx・5xx でない書き込みの数
-	MetricFollowupFails         = "followup_fails"          // key = <kind>:<id>|<最初の秒>|<最後の秒>。その利用者を相手にしたログインの失敗の数
-	MetricFollowupPrev          = "followup_prev"           // key = <kind>:<id>。ログインした利用者の、その日より前の最後の活動の日 (UNIX 秒。記録なしは 0、分からなければ -1)
+	// 再設定の成功 (login_followup.reset を書いた時だけ。ADR 0172)。形は followup_logins と同じ。ログインとは別に数え、上限でログインを押し出さない
+	MetricFollowupResets        = "followup_resets"
+	MetricFollowupResetsDropped = "followup_resets_dropped"
+	// MetricFollowupResetSelf は key = <kind>:<id>|<操作の名前>|<最初の秒>|<最後の秒>。再設定の要求そのものが操作の口に当たった数 (再設定の後の操作から引く)
+	MetricFollowupResetSelf = "followup_reset_self"
+	MetricFollowupHeavy     = "followup_heavy" // key = <kind>:<id>|<after_reset の種類>|<最初の秒>|<最後の秒>。通った書き込みの数
+	MetricFollowupLight     = "followup_light" // key = <kind>:<id>|<軽い操作の名前>|<最初の秒>|<最後の秒>。4xx・5xx でない書き込みの数
+	MetricFollowupFails     = "followup_fails" // key = <kind>:<id>|<最初の秒>|<最後の秒>。その利用者を相手にしたログインの失敗の数
+	MetricFollowupPrev      = "followup_prev"  // key = <kind>:<id>。ログインした利用者の、その日より前の最後の活動の日 (UNIX 秒。記録なしは 0、分からなければ -1)
 	// 前の活動の記録が無い利用者を休眠と読むための、その日の 2 つの始まり (UNIX 秒。key なし)。登録の行を読むソースに dormant を書いた時だけ出す
 	MetricFollowupRecordSince = "followup_record_since" // user_last_seen の始まりの日
 	MetricFollowupSignupSince = "followup_signup_since" // 登録の日を全部残し始めた日 (user_signups)
@@ -101,8 +106,8 @@ func (c *Collector) emitFollowup(ctx context.Context, from, to time.Time, raw []
 	first := DayStart(from)
 	in := func(p store.PartSpan) bool { return !p.Start.Before(first) && p.Start.Before(to) }
 	type dayKey = string
-	logins := map[dayKey]map[string]followupLogin{}
-	counts := map[string]map[dayKey]map[string]float64{MetricFollowupHeavy: {}, MetricFollowupLight: {}, MetricFollowupFails: {}}
+	logins, resets := map[dayKey]map[string]followupLogin{}, map[dayKey]map[string]followupLogin{}
+	counts := map[string]map[dayKey]map[string]float64{MetricFollowupResetSelf: {}, MetricFollowupHeavy: {}, MetricFollowupLight: {}, MetricFollowupFails: {}}
 	add := func(name, day, key string, n float64) {
 		m := counts[name]
 		if m[day] == nil {
@@ -137,7 +142,7 @@ func (c *Collector) emitFollowup(ctx context.Context, from, to time.Time, raw []
 				continue
 			}
 			rows = append(rows, r)
-			if r.auth != "" && r.authVia != "reset" && r.ip.IsValid() {
+			if r.auth != "" && (r.authVia != "reset" || cfg.Reset) && r.ip.IsValid() {
 				loggedIn[r.auth] = true
 			}
 		}
@@ -145,13 +150,17 @@ func (c *Collector) emitFollowup(ctx context.Context, from, to time.Time, raw []
 	for _, r := range rows {
 		day := r.t.Format(record.DateLayout)
 		f, l := rowSeconds(r)
-		if r.auth != "" && r.authVia != "reset" && r.ip.IsValid() {
-			if logins[day] == nil {
-				logins[day] = map[string]followupLogin{}
+		if r.auth != "" && (r.authVia != "reset" || cfg.Reset) && r.ip.IsValid() {
+			starts := logins
+			if r.authVia == "reset" {
+				starts = resets
+			}
+			if starts[day] == nil {
+				starts[day] = map[string]followupLogin{}
 			}
 			k := fmt.Sprintf("%s|%s|%d", r.auth, r.ip.String(), f)
-			if p, ok := logins[day][k]; !ok || l > p.last {
-				logins[day][k] = followupLogin{k, f, l}
+			if p, ok := starts[day][k]; !ok || l > p.last {
+				starts[day][k] = followupLogin{k, f, l}
 			}
 		}
 		if r.fail != "" && loggedIn[r.fail] {
@@ -164,6 +173,9 @@ func (c *Collector) emitFollowup(ctx context.Context, from, to time.Time, raw []
 			for kind, n := range r.after {
 				if containsStr(cfg.Heavy, kind) {
 					add(MetricFollowupHeavy, day, fmt.Sprintf("%s|%s|%d|%d", r.user, kind, f, l), n)
+					if cfg.Reset && r.authVia == "reset" {
+						add(MetricFollowupResetSelf, day, fmt.Sprintf("%s|%s|%d|%d", r.user, kind, f, l), n)
+					}
 				}
 			}
 			if r.seen {
@@ -217,7 +229,11 @@ func (c *Collector) emitFollowup(ctx context.Context, from, to time.Time, raw []
 				r, _ := readActivityRow(rr)
 				if n := w.n - w.s4 - w.s5; n >= 1 {
 					f, l := rowSeconds(r)
-					add(MetricFollowupLight, r.t.Format(record.DateLayout), fmt.Sprintf("%s|%s|%d|%d", w.user, o.Name, f, l), n)
+					day, key := r.t.Format(record.DateLayout), fmt.Sprintf("%s|%s|%d|%d", w.user, o.Name, f, l)
+					add(MetricFollowupLight, day, key, n)
+					if cfg.Reset && r.authVia == "reset" {
+						add(MetricFollowupResetSelf, day, key, n)
+					}
 				}
 			}
 		}
@@ -243,30 +259,35 @@ func (c *Collector) emitFollowup(ctx context.Context, from, to time.Time, raw []
 				}
 			}
 		}
-		ls := make([]followupLogin, 0, len(logins[day]))
-		for _, l := range logins[day] {
-			ls = append(ls, l)
-		}
-		sort.Slice(ls, func(i, j int) bool {
-			if ls[i].first != ls[j].first {
-				return ls[i].first < ls[j].first
-			}
-			return ls[i].key < ls[j].key
-		})
-		if n := len(ls) - cfg.MaxLoginsPerDay; n > 0 {
-			if err := emit(day, MetricFollowupLoginsDropped, "", float64(n)); err != nil {
-				return err
-			}
-			ls = ls[:cfg.MaxLoginsPerDay]
-		}
 		kept := map[string]bool{}
-		for _, l := range ls {
-			if err := emit(day, MetricFollowupLogins, l.key, float64(l.last)); err != nil {
-				return err
+		for _, x := range []struct {
+			name, dropped string
+			starts        map[string]followupLogin
+		}{{MetricFollowupLogins, MetricFollowupLoginsDropped, logins[day]}, {MetricFollowupResets, MetricFollowupResetsDropped, resets[day]}} {
+			ls := make([]followupLogin, 0, len(x.starts))
+			for _, l := range x.starts {
+				ls = append(ls, l)
 			}
-			kept[userOfKey(l.key)] = true
+			sort.Slice(ls, func(i, j int) bool {
+				if ls[i].first != ls[j].first {
+					return ls[i].first < ls[j].first
+				}
+				return ls[i].key < ls[j].key
+			})
+			if n := len(ls) - cfg.MaxLoginsPerDay; n > 0 {
+				if err := emit(day, x.dropped, "", float64(n)); err != nil {
+					return err
+				}
+				ls = ls[:cfg.MaxLoginsPerDay]
+			}
+			for _, l := range ls {
+				if err := emit(day, x.name, l.key, float64(l.last)); err != nil {
+					return err
+				}
+				kept[userOfKey(l.key)] = true
+			}
 		}
-		for _, name := range []string{MetricFollowupHeavy, MetricFollowupLight, MetricFollowupFails} {
+		for _, name := range []string{MetricFollowupHeavy, MetricFollowupLight, MetricFollowupFails, MetricFollowupResetSelf} {
 			m := counts[name][day]
 			for _, k := range sortedFloatKeys(m) {
 				if err := emit(day, name, k, m[k]); err != nil {

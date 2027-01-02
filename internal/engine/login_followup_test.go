@@ -463,3 +463,85 @@ func TestLoginFollowupAloneAnyCadence(t *testing.T) {
 		}
 	}
 }
+
+// 再設定の起点 (ADR 0172): 朝のログインの high が開いている日の夜に、再設定 → 操作。もう 1 件が、どの回し方でも 1 度だけ出る。
+// user_inactive_access は、contention を書いた設定では取り合いの無い再設定を出さないので、こちらが出す。書かない設定では、再設定の後の after_reset の操作だけで high を出すので、こちらは出さない。
+func TestLoginFollowupResetAnyCadence(t *testing.T) {
+	email := cwlogs.AfterCol("email_change")
+	ip := func(id string) string { // 送り元は利用者ごとに別 (国の外)。78 と 79 だけが同じ
+		if id == "79" {
+			id = "78"
+		}
+		return "10.5." + id + ".9"
+	}
+	row := func(h, m int, ip string, kv ...string) map[string]string {
+		return cwlogstest.Rows(append([]string{"t", fmt.Sprintf("2026-10-21 %02d:00:00.000", h), "a_t", at(h, m, 0), "a_t2", at(h, m, 0), "ip", ip, "a_n", "1"}, kv...)...)
+	}
+	start := func(h, m int, id, via string) map[string]string {
+		return row(h, m, ip(id), "a_akind", "user", "a_aid", id, "a_avia", via)
+	}
+	change := func(h, m int, id string) map[string]string {
+		return row(h, m, ip(id), "a_n_ok", "1", "user_kind", "user", "user_id", id, email, "1")
+	}
+	rows := []map[string]string{
+		start(1, 5, "74", "password"), change(1, 10, "74"), start(6, 5, "74", "reset"), change(6, 10, "74"), // 夜は再設定 → 操作
+		start(1, 6, "75", "password"), change(1, 12, "75"), start(6, 5, "75", "reset"), start(6, 6, "75", "password"), change(6, 10, "75"), // 夜は再設定 → ログイン → 操作
+		start(6, 20, "76", "reset"), start(6, 21, "76", "password"), change(6, 25, "76"), // 再設定 → ログイン → 操作だけ: ログインの 1 件
+		start(6, 30, "77", "reset"), // 操作が無い
+		// 1 つの送り元が 2 人を再設定した: user_inactive_access が同じ日に high を出すので、こちらは出さない
+		start(6, 40, "78", "reset"), change(6, 42, "78"), start(6, 41, "79", "reset"), change(6, 43, "79"),
+	}
+	const day = "|2026-10-21"
+	const contention = "    contention: { ipv4_prefix: 16, ipv6_prefix: 48, surge_baseline_days: 7, surge_min_baseline_days: 5, surge_factor: 3, surge_min: 5 }\n"
+	want := fmt.Sprint([]string{"user:70" + day, "user:74" + day, "user:74" + day + "|reset", "user:75" + day, "user:75" + day + "|reset", "user:76" + day})
+	for _, x := range []struct {
+		name, parts, contention string
+		steps                   []string
+	}{
+		{"contention を書かない", "", "", []string{"hourly@02:02", "hourly@08:02", "sdaily@09:00"}},
+		{"1 日に 1 回", "", contention, []string{"sdaily@09:00"}},
+		{"毎時", "", contention, []string{"hourly@02:02", "hourly@03:02", "hourly@04:02", "hourly@05:02", "hourly@06:02", "hourly@07:02", "hourly@08:02", "sdaily@09:00"}},
+		{"15 分ごと", "15m", contention, []string{"hourly@01:20", "hourly@01:35", "hourly@02:20", "hourly@03:20", "hourly@06:20", "hourly@06:35", "hourly@06:50", "hourly@07:20", "sdaily@09:00"}},
+	} {
+		h := followupHarness(t, x.contention+strings.Replace(followupChecks, "    marks:", "    reset: true\n    marks:", 1), x.parts, rows...)
+		e := h.open(t)
+		var news, others []string
+		for _, step := range x.steps {
+			profile, clock, _ := strings.Cut(step, "@")
+			c, err := time.Parse("15:04", clock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.now = time.Date(2026, 10, 21, c.Hour(), c.Minute(), 0, 0, time.UTC)
+			r, err := e.Run(t.Context(), profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range r.Report.Findings.New {
+				if f.Check == "user_inactive_access" {
+					others = append(others, f.Key)
+				}
+			}
+			for k, class := range followupFindings(r) {
+				if class == "new:high" {
+					news = append(news, k)
+				} else if class != "still_open" {
+					t.Errorf("%s %s: %s が %s", x.name, step, k, class)
+				}
+			}
+		}
+		sort.Strings(news)
+		sort.Strings(others)
+		want, wantOthers := want, fmt.Sprint([]string{"user:78" + day, "user:79" + day})
+		if x.contention == "" {
+			want = fmt.Sprint([]string{"user:70" + day, "user:74" + day, "user:75" + day, "user:76" + day})
+			wantOthers = fmt.Sprint([]string{"user:74" + day, "user:75" + day, "user:76" + day, "user:78" + day, "user:79" + day})
+		}
+		if fmt.Sprint(others) != wantOthers {
+			t.Errorf("%s: user_inactive_access: %v", x.name, others)
+		}
+		if fmt.Sprint(news) != want {
+			t.Errorf("%s: %v\nwant %s", x.name, news, want)
+		}
+	}
+}

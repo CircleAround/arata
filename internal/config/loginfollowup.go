@@ -34,6 +34,8 @@ type LoginFollowup struct {
 	Light []LoginFollowupLight `yaml:"-"`
 	// Use は軽い操作の行 (ADR 0153)。読み込みが Light に開く。
 	Use []FollowupRow `yaml:"light" unset:"軽い操作を見ない" maxItems:"@MaxSimpleRows" desc:"軽い操作の行 (例 [{ use: order_cancel, min_count: 20, known_source: skip }])。口は endpoints: の名前で、write_repeat が集める口 (メソッドと形を整えたパス) に当てる。1 つの要求は上から最初に当たった 1 行だけ。集計条件"`
+	// Reset は、パスワードの再設定の成功も起点にするか (ADR 0172)。
+	Reset bool `yaml:"reset" unset:"再設定の成功を起点にしない" desc:"true なら、パスワードの再設定の成功 (auth の via=reset) も起点にし、ログインとは別の指摘で出す。数える印は foreign・new_source・shared_login・hosting だけ (忘れた本人は、失敗の後に再設定し、久しぶりの人ほど忘れている)"`
 	// Alone は、操作が無くても知らせる印の組 (ADR 0171)。
 	Alone             []FollowupAlone `yaml:"alone" unset:"操作が続いた時だけ知らせる" maxItems:"@MaxFollowupAlone" desc:"操作が無くても知らせる、印の組の行 (例 [{ marks: [leaked, dormant], severity: medium }])。組の印が全部付いたログインだけを、操作との組とは別の指摘で出す。印が 1 つだけの行は書けない"`
 	MaxLoginsPerDay   int             `yaml:"max_logins_per_day" default:"5000" minimum:"1" maximum:"@MaxLoginsPerDayLimit" desc:"1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件"`
@@ -355,6 +357,9 @@ func (c *Config) validateLoginFollowup() error {
 		auth, aerr := s.Request.AuthGroups()
 		if uerr != nil || aerr != nil || !containsString(users, "user_state") || !containsString(auth, "auth_kind") || !containsString(auth, "auth_id") {
 			return fmt.Errorf("login_followup: sources: source %q must capture user_state in request.user_id and auth_kind and auth_id in request.auth (the successful sign-ins)", id)
+		}
+		if l.Reset && !containsString(auth, "auth_via") {
+			return fmt.Errorf("login_followup: reset: source %q must capture auth_via in request.auth (a password reset is the value reset)", id)
 		}
 		if len(l.Heavy) > 0 && !ch.UserWatchCountsWrites(id) {
 			return fmt.Errorf("login_followup: heavy: source %q must be in user_inactive_access.sources with user_inactive_access.after_reset (only then the user_activity query counts these writes; login_followup adds nothing to the query)", id)
