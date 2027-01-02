@@ -271,3 +271,4 @@ query_id_requests
 payment_probe_cell
 payment_probe_read
 payment_probe_dropped
+payment_probe_direct_skipped

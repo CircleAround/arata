@@ -16,7 +16,7 @@ import (
 	"github.com/CircleAround/arata/internal/store"
 )
 
-// PaymentProbe は、カード・支払いの試しを見る (ADR 0165)。登録をくり返して確定へ進まない動き (flows) と、1 人が同じ口をくり返す動き (repeats)。
+// PaymentProbe は、カード・支払いの試しを見る (ADR 0165)。登録をくり返して確定へ進まない動き (flows) と、1 人が同じ口をくり返す動き (repeats)。番号の無い書き込み (direct) は payment_direct.go。
 // 材料は cwlogs の payment_probe_* の日の値 (クエリ A の口の軸の部品の行から作る。Insights は流さず、A の文も変えない)。
 //
 // 決定 (ADR 0165):
@@ -84,6 +84,27 @@ type paymentData struct {
 	dropped map[string]map[string]bool   // ソース → 日
 }
 
+// paymentPartOf は、日 day の部品の key (<始まり HH:MM>|<長さ>)。
+func paymentPartOf(day time.Time, key string) (paymentPart, bool) {
+	at, minutes, ok := gapPartKey(key)
+	start := day.Add(at)
+	return paymentPart{from: start.UnixMilli(), to: start.Add(time.Duration(minutes) * time.Minute).UnixMilli()}, ok
+}
+
+// disjointParts は、部品を始まりの順に並べ、1 時間の部品と 15 分の部品が重なれば長いほうだけを残す (二重に数えない)。known は残した部品 (cut は付けない)。
+func disjointParts(l []paymentPart) (keep []paymentPart, known map[paymentPart]bool) {
+	sort.Slice(l, func(i, j int) bool { return l[i].from < l[j].from || l[i].from == l[j].from && l[i].to > l[j].to })
+	known = map[paymentPart]bool{}
+	for _, p := range l {
+		if n := len(keep); n > 0 && p.from < keep[n-1].to {
+			continue
+		}
+		keep = append(keep, p)
+		known[paymentPart{from: p.from, to: p.to}] = true
+	}
+	return keep, known
+}
+
 // loadPayment は [from, to] の日の値を読む。形の違う key・範囲の外の値・読んだ印の無い部品の値は読まない (ストアの値は信用しない)。
 func (c PaymentProbe) loadPayment(ctx context.Context, q store.Query, from, to string) (*paymentData, error) {
 	out := &paymentData{parts: map[string][]paymentPart{}, cells: map[paymentKey][]cwlogs.PaymentSpan{}, done: map[paymentKey][]paymentDone{}, dropped: map[string]map[string]bool{}}
@@ -99,13 +120,8 @@ func (c PaymentProbe) loadPayment(ctx context.Context, q store.Query, from, to s
 		}
 		return nil
 	}
-	span := func(day time.Time, key string) (p paymentPart, ok bool) {
-		at, minutes, ok := gapPartKey(key)
-		start := day.Add(at)
-		return paymentPart{from: start.UnixMilli(), to: start.Add(time.Duration(minutes) * time.Minute).UnixMilli()}, ok
-	}
 	if err := get(cwlogs.MetricPaymentRead, func(m record.Metric, day time.Time) {
-		if p, ok := span(day, m.Key); ok {
+		if p, ok := paymentPartOf(day, m.Key); ok {
 			p.cut = m.Value > 0
 			out.parts[m.Source] = append(out.parts[m.Source], p)
 		}
@@ -114,18 +130,7 @@ func (c PaymentProbe) loadPayment(ctx context.Context, q store.Query, from, to s
 	}
 	known := map[string]map[paymentPart]bool{}
 	for src, l := range out.parts {
-		// 1 時間の部品と 15 分の部品が重なれば、長いほうだけを使う (二重に数えない)
-		sort.Slice(l, func(i, j int) bool { return l[i].from < l[j].from || l[i].from == l[j].from && l[i].to > l[j].to })
-		var keep []paymentPart
-		known[src] = map[paymentPart]bool{}
-		for _, p := range l {
-			if n := len(keep); n > 0 && p.from < keep[n-1].to {
-				continue
-			}
-			keep = append(keep, p)
-			known[src][paymentPart{from: p.from, to: p.to}] = true
-		}
-		out.parts[src] = keep
+		out.parts[src], known[src] = disjointParts(l)
 	}
 	if err := get(cwlogs.MetricPaymentDropped, func(m record.Metric, _ time.Time) {
 		if m.Value > 0 {
@@ -147,7 +152,7 @@ func (c PaymentProbe) loadPayment(ctx context.Context, q store.Query, from, to s
 		if len(f) != 6 || !validWriteSubject(WriteSubjectUser, f[2]) {
 			return
 		}
-		p, ok := span(day, f[3]+"|"+f[4])
+		p, ok := paymentPartOf(day, f[3]+"|"+f[4])
 		if !ok || !known[m.Source][p] {
 			return
 		}
@@ -275,7 +280,7 @@ func (c PaymentProbe) judgeFlow(x cwlogs.PaymentWindow, lower bool, line float64
 }
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記を添えて返す (Noter)。
-func (c PaymentProbe) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, _ *allowlist.List) ([]Observation, []string, error) {
+func (c PaymentProbe) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
 	dates, own := hourlyDates(w), ownDates(w)
 	if len(dates) == 0 || c.Disabled() != "" {
 		return nil, nil, nil
@@ -355,7 +360,9 @@ func (c PaymentProbe) EvaluateWithNotes(ctx context.Context, q store.Query, w co
 		note := func(format string, a ...any) {
 			notes = append(notes, paymentProbeName+": "+src+": "+fmt.Sprintf(format, a...))
 		}
-		c.readNotes(in, src, dates, own, note)
+		if len(c.Config.Flows)+len(c.Config.RepeatRows) > 0 {
+			c.readNotes(in, src, dates, own, note)
+		}
 		if n := len(held[src]); n > 0 {
 			note("%d 人の登録が線を超えうるが、その後の %s をまだ読み終えていない (確定へ進んだかを、続きを読んだ回で決める)", n, c.Config.Window)
 		}
@@ -363,7 +370,14 @@ func (c PaymentProbe) EvaluateWithNotes(ctx context.Context, q store.Query, w co
 			note("repeats の回数が線を超えうる人が %d 人いる (部品の行からは、確かに超えたと言えない。知らせていない)", n)
 		}
 	}
-	return sortedObs(out), notes, nil
+	direct, more, err := c.evaluateDirect(ctx, q, dates, own, al)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, o := range direct {
+		out[o.Key] = o
+	}
+	return sortedObs(out), append(notes, more...), nil
 }
 
 func (c PaymentProbe) repeatSeverity(name string) string {
@@ -375,6 +389,33 @@ func (c PaymentProbe) repeatSeverity(name string) string {
 	return string(Medium)
 }
 
+// partGaps は、日 day の、読んでいない範囲と、行の上限で切れた部品の始まり。
+func partGaps(parts []paymentPart, day string) (holes, cuts []string) {
+	d, err := time.Parse(record.DateLayout, day)
+	if err != nil || len(parts) == 0 {
+		return nil, nil
+	}
+	hm := func(ms int64) string { return time.UnixMilli(ms).UTC().Format("15:04") }
+	lo, hi := max(d.UnixMilli(), parts[0].from), min(d.AddDate(0, 0, 1).UnixMilli(), parts[len(parts)-1].to)
+	pos := lo
+	for _, p := range parts {
+		if p.to <= lo || p.from >= hi {
+			continue
+		}
+		if p.from > pos {
+			holes = append(holes, hm(pos)+"〜"+hm(p.from))
+		}
+		if p.cut {
+			cuts = append(cuts, hm(p.from))
+		}
+		pos = p.to
+	}
+	if pos < hi {
+		holes = append(holes, hm(pos)+"〜"+hm(hi))
+	}
+	return holes, cuts
+}
+
 // readNotes は、own の日の、読んでいない部品・切れた部品・残さなかった組の注記を出す。
 func (c PaymentProbe) readNotes(in *paymentData, src string, dates []string, own map[string]bool, note func(string, ...any)) {
 	parts := in.parts[src]
@@ -382,33 +423,11 @@ func (c PaymentProbe) readNotes(in *paymentData, src string, dates []string, own
 		note("口ごとの件数を読んだ部品が無い (判定していない。0 件を「無かった」と読まない)")
 		return
 	}
-	hm := func(ms int64) string { return time.UnixMilli(ms).UTC().Format("15:04") }
 	for _, day := range dates {
 		if !own[day] {
 			continue
 		}
-		d, err := time.Parse(record.DateLayout, day)
-		if err != nil {
-			continue
-		}
-		lo, hi := max(d.UnixMilli(), parts[0].from), min(d.AddDate(0, 0, 1).UnixMilli(), parts[len(parts)-1].to)
-		var holes, cuts []string
-		pos := lo
-		for _, p := range parts {
-			if p.to <= lo || p.from >= hi {
-				continue
-			}
-			if p.from > pos {
-				holes = append(holes, hm(pos)+"〜"+hm(p.from))
-			}
-			if p.cut {
-				cuts = append(cuts, hm(p.from))
-			}
-			pos = p.to
-		}
-		if pos < hi {
-			holes = append(holes, hm(pos)+"〜"+hm(hi))
-		}
+		holes, cuts := partGaps(parts, day)
 		if len(holes) > 0 {
 			note("%s の %s を読んでいない (その間の登録は数えず、確定は「在るかもしれない」とみなす)", day, strings.Join(holes, "・"))
 		}

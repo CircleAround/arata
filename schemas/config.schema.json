@@ -3166,6 +3166,48 @@
       ],
       "additionalProperties": false
     },
+    "PaymentDirect": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "use": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、名前ごとに 1 行ずつ書いたのと同じ",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "severity": {
+          "description": "報告の重大度 (medium・high)",
+          "x-arata-unset": "medium",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "medium",
+                "high"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "use"
+      ],
+      "additionalProperties": false
+    },
     "PaymentFlow": {
       "type": [
         "object",
@@ -3267,6 +3309,18 @@
           ],
           "items": {
             "$ref": "#/$defs/PaymentRepeat"
+          },
+          "maxItems": 20
+        },
+        "direct": {
+          "description": "ログインの無い要求が来てはいけない口の行 (例 [{ use: payment_failure_callback, severity: medium }])。利用者の番号の無い書き込みが 1 件でも来れば知らせる。write_repeat か long_activity の subjects に ip のあるソースだけ",
+          "x-arata-unset": "見ない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/PaymentDirect"
           },
           "maxItems": 20
         },

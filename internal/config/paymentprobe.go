@@ -12,22 +12,25 @@ import (
 // 決定 (ADR 0165):
 //   - 材料は、write_repeat がクエリ A に足す口の軸の部品の行。文・本数・読む範囲は変えない。口を集めていないソースを書いたら設定の誤りにする
 //     (書いたのに黙って動かない、を作らない)
-//   - 見るのは flows と repeats に書いた口だけ (ADR 0014)。write_repeat.endpoints の exclude と exempt_users は、この検査に効かない
+//   - 見るのは flows・repeats・direct に書いた口だけ (ADR 0014)。write_repeat.endpoints の exclude と exempt_users は、この検査に効かない
 //   - 線を超える = 書いた数より多い (max_…)。線に既定は持たない
-//   - sources・window・flows・repeats・exempt_users は日の値に残す人を決める集計条件。completed_factor と severity は判定だけ
+//   - sources・window・flows・repeats・direct・exempt_users は日の値に残す人を決める集計条件。completed_factor と severity は判定だけ
 type PaymentProbe struct {
 	Sources         []string        `yaml:"sources" unset:"数えない (チェックは skip)" desc:"数えるソースの id。write_repeat.sources にも書いたソースだけ (口ごとの件数は、そこに書いたソースで集める。読む量は増えない)。空なら数えない。集計条件"`
 	Window          string          `yaml:"window" default:"10m" pattern:"@duration" desc:"回数を数える窓の長さ (分の単位で 1m〜60m)。集計条件"`
 	Flows           []PaymentFlow   `yaml:"flows" unset:"見ない" maxItems:"@MaxPaymentRows" desc:"登録をくり返して確定へ進まない動きの行 (例 [{ register: card_register, complete: payment_charge, max_without_complete: 4 }])"`
 	CompletedFactor float64         `yaml:"completed_factor" default:"@DefaultPaymentCompletedFactor" minimum:"1" desc:"確定に進んだ利用者の線を、max_without_complete の何倍にするか (少額を 1 度通してから試しを続ける形を落とさないため、外さずに線を上げる)"`
 	Repeats         []PaymentRepeat `yaml:"repeats" unset:"見ない" maxItems:"@MaxPaymentRows" desc:"1 人が同じ口をくり返す動きの行 (例 [{ use: payment_charge, max_per_user: 4, severity: medium }])"`
+	Direct          []PaymentDirect `yaml:"direct" unset:"見ない" maxItems:"@MaxPaymentRows" desc:"ログインの無い要求が来てはいけない口の行 (例 [{ use: payment_failure_callback, severity: medium }])。利用者の番号の無い書き込みが 1 件でも来れば知らせる。write_repeat か long_activity の subjects に ip のあるソースだけ"`
 	ExemptUsers     []UserExempt    `yaml:"exempt_users" unset:"除外しない" maxItems:"@MaxWriteRepeatExempt" desc:"数えない利用者 (正規の連携・運営のアカウントなど。例 [{ user: 'user:42', reason: '決済の確かめ', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで数えない。集計条件"`
 
-	// 読み込みが行から開いた内部の形 (Registers・Completes・RepeatMatches は口の当て方、RepeatRows は名前ごとの線)。
+	// 読み込みが行から開いた内部の形 (Registers・Completes・RepeatMatches・DirectMatches は口の当て方、RepeatRows・DirectRows は名前ごとの線と重大度)。
 	Registers     []PaymentMatch     `yaml:"-"`
 	Completes     []PaymentMatch     `yaml:"-"`
 	RepeatMatches []PaymentMatch     `yaml:"-"`
 	RepeatRows    []PaymentRepeatRow `yaml:"-"`
+	DirectMatches []PaymentMatch     `yaml:"-"`
+	DirectRows    []PaymentDirectRow `yaml:"-"`
 }
 
 // PaymentFlow は flows の行。
@@ -43,6 +46,15 @@ type PaymentRepeat struct {
 	MaxPerUser int    `yaml:"max_per_user" json:"max_per_user" jsonschema:"required" minimum:"1" desc:"1 人が窓 window の中で呼んでよい回数 (失敗も数える)。確かにこれより多い時だけ知らせる"`
 	Severity   string `yaml:"severity" json:"severity,omitempty" jsonschema:"enum=@UserWatchSeverities" unset:"medium" desc:"報告の重大度 (medium・high)"`
 }
+
+// PaymentDirect は direct の行。
+type PaymentDirect struct {
+	Use      Names  `yaml:"use" json:"use" jsonschema:"required" desc:"口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、名前ごとに 1 行ずつ書いたのと同じ"`
+	Severity string `yaml:"severity" json:"severity,omitempty" jsonschema:"enum=@UserWatchSeverities" unset:"medium" desc:"報告の重大度 (medium・high)"`
+}
+
+// PaymentDirectRow は、direct の行を名前ごとに開いた物。
+type PaymentDirectRow struct{ Name, Severity string }
 
 // PaymentRepeatRow は、repeats の行を名前ごとに開いた物。
 type PaymentRepeatRow struct {
@@ -60,13 +72,14 @@ type PaymentMatch struct {
 const (
 	// DefaultPaymentCompletedFactor は completed_factor の既定 (ADR 0165)。
 	DefaultPaymentCompletedFactor = 3.0
-	// MaxPaymentRows は flows・repeats の行の数の上限。
+	// MaxPaymentRows は flows・repeats・direct の行の数の上限。
 	MaxPaymentRows = 20
 	// MaxPaymentWindow は window の上限。判定が前後の日から読む範囲を 1 日に収める。
 	MaxPaymentWindow = time.Hour
-	// PaymentFlowForm・PaymentRepeatForm は形の名前 (日の値の key と finding の Key の頭)。
+	// PaymentFlowForm・PaymentRepeatForm・PaymentDirectForm は形の名前 (日の値の key と finding の Key の頭)。
 	PaymentFlowForm   = "flows"
 	PaymentRepeatForm = "repeats"
+	PaymentDirectForm = "direct"
 )
 
 // Enabled は数えるソースが書いてあるか。
@@ -104,6 +117,19 @@ func (p PaymentProbe) RegisterOf(endpoint string) string { return firstMatch(p.R
 
 // RepeatOf は、口 endpoint を数える repeats の行の名前 (無ければ空)。
 func (p PaymentProbe) RepeatOf(endpoint string) string { return firstMatch(p.RepeatMatches, endpoint) }
+
+// DirectOf は、口 endpoint を数える direct の行の名前 (無ければ空)。
+func (p PaymentProbe) DirectOf(endpoint string) string { return firstMatch(p.DirectMatches, endpoint) }
+
+// DirectSeverity は、direct の行 name の重大度 (書いていない名前は空)。
+func (p PaymentProbe) DirectSeverity(name string) string {
+	for _, r := range p.DirectRows {
+		if r.Name == name {
+			return r.Severity
+		}
+	}
+	return ""
+}
 
 // CompletesOf は、口 endpoint を確定に数える流れの名前 (1 つの確定の口を、いくつもの流れが使える)。
 func (p PaymentProbe) CompletesOf(endpoint string) []string {
@@ -159,7 +185,7 @@ func (p PaymentProbe) validate() error {
 	if !(p.CompletedFactor >= 1) {
 		return fmt.Errorf("completed_factor >= 1")
 	}
-	for name, n := range map[string]int{"flows": len(p.Flows), "repeats": len(p.Repeats)} {
+	for name, n := range map[string]int{"flows": len(p.Flows), "repeats": len(p.Repeats), "direct": len(p.Direct)} {
 		if n > MaxPaymentRows {
 			return fmt.Errorf("%s: at most %d rows (got %d)", name, MaxPaymentRows, n)
 		}
@@ -177,12 +203,17 @@ func (p PaymentProbe) validate() error {
 			return fmt.Errorf("repeats[%d]: severity %q must be one of %s", i, r.Severity, strings.Join(UserWatchSeverities, ", "))
 		}
 	}
-	rows := len(p.Flows) + len(p.Repeats)
+	for i, r := range p.Direct {
+		if r.Severity != "" && !containsString(UserWatchSeverities, r.Severity) {
+			return fmt.Errorf("direct[%d]: severity %q must be one of %s", i, r.Severity, strings.Join(UserWatchSeverities, ", "))
+		}
+	}
+	rows := len(p.Flows) + len(p.Repeats) + len(p.Direct)
 	switch {
 	case p.Enabled() && rows == 0:
-		return fmt.Errorf("write flows or repeats (only the endpoints written there are counted)")
+		return fmt.Errorf("write flows or repeats or direct (only the endpoints written there are counted)")
 	case !p.Enabled() && rows > 0:
-		return fmt.Errorf("sources is required (flows and repeats count nothing without it)")
+		return fmt.Errorf("sources is required (flows, repeats and direct count nothing without it)")
 	}
 	return validateUserExempts(p.ExemptUsers)
 }
@@ -201,6 +232,10 @@ func (c *Config) validatePaymentProbe() error {
 		}
 		if !c.Checks.WriteRepeat.Covers(id) || s.ReadsNoUser() {
 			return fmt.Errorf("payment_probe: sources: source %q must be in write_repeat.sources and read users (request.user_id); the requests per endpoint are collected there, and payment_probe adds nothing to the query", id)
+		}
+		ip := c.Checks.WriteRepeat.Uses(WriteSubjectIP) || c.Checks.LongActivity.Covers(id) && c.Checks.LongActivity.Uses(WriteSubjectIP)
+		if len(p.Direct) > 0 && !ip {
+			return fmt.Errorf("payment_probe: direct: source %q does not collect writes without a user: add ip to subjects of write_repeat or long_activity (that check then also counts source addresses and reports more findings)", id)
 		}
 	}
 	return nil
@@ -235,10 +270,10 @@ func writeMatches(where string, t RowTarget) ([]WriteRepeatOverride, error) {
 	return out, nil
 }
 
-// resolvePaymentProbe は flows と repeats の名前を、当てる口に開く。
+// resolvePaymentProbe は flows・repeats・direct の名前を、当てる口に開く。
 func (c *Config) resolvePaymentProbe() error {
 	p := &c.Checks.PaymentProbe
-	p.Registers, p.Completes, p.RepeatMatches, p.RepeatRows = nil, nil, nil, nil
+	p.Registers, p.Completes, p.RepeatMatches, p.RepeatRows, p.DirectMatches, p.DirectRows = nil, nil, nil, nil, nil, nil
 	if p.Flows != nil {
 		where := "checks.payment_probe.flows.register"
 		var regs []Names
@@ -314,6 +349,29 @@ func (c *Config) resolvePaymentProbe() error {
 			}
 			p.RepeatMatches = append(p.RepeatMatches, PaymentMatch{t.Name, at})
 			p.RepeatRows = append(p.RepeatRows, PaymentRepeatRow{Name: t.Name, MaxPerUser: row.MaxPerUser, Severity: row.Severity})
+		}
+	}
+	if p.Direct != nil {
+		const where = "checks.payment_probe.direct"
+		uses := make([]Names, len(p.Direct))
+		for i, r := range p.Direct {
+			uses[i] = r.Use
+		}
+		targets, err := c.resolveRows(where, uses)
+		if err != nil {
+			return err
+		}
+		for _, t := range targets {
+			at, err := writeMatches(where, t)
+			if err != nil {
+				return err
+			}
+			severity := p.Direct[t.Row].Severity
+			if severity == "" {
+				severity = "medium"
+			}
+			p.DirectMatches = append(p.DirectMatches, PaymentMatch{t.Name, at})
+			p.DirectRows = append(p.DirectRows, PaymentDirectRow{t.Name, severity})
 		}
 	}
 	return nil

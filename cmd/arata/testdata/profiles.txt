@@ -325,6 +325,7 @@ profile daily (window 24h, max_catchup 7d)
   payment_probe.flows                                  既定値   []
   payment_probe.completed_factor                       既定値   3
   payment_probe.repeats                                既定値   []
+  payment_probe.direct                                 既定値   []
   payment_probe.exempt_users                           既定値   []
   source_volume_drop.sources                           既定値   []
   source_volume_drop.baseline_days                     既定値   14

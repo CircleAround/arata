@@ -205,6 +205,8 @@ func (c *Config) rowsAt(where string) reflect.Value {
 		rows = ch.PaymentProbe.Flows
 	case "checks.payment_probe.repeats":
 		rows = ch.PaymentProbe.Repeats
+	case "checks.payment_probe.direct":
+		rows = ch.PaymentProbe.Direct
 	case "checks.user_watch.waf_actions":
 		rows = ch.UserWatch.WAFUse
 	case "checks.user_id_enumeration.query_ids":
