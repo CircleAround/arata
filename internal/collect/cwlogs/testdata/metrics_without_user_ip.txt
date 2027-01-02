@@ -272,3 +272,5 @@ payment_probe_cell
 payment_probe_read
 payment_probe_dropped
 payment_probe_direct_skipped
+# action_surge (ADR 0170): 名前ごとの、1 日の窓の最大の人数 (利用者も送り元も持たない)
+action_surge_peak

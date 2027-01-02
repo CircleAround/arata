@@ -2,6 +2,7 @@ ok    <dir>/config.yaml: name acme, sources 1, profiles 3
 warn  <dir>/config.yaml: access_analyzer watches nothing (reports 0 findings without looking): no access_analyzer source (profile weekly)
 warn  <dir>/config.yaml: account_suspension watches nothing (reports 0 findings without looking): checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension`) (profile daily)
 warn  <dir>/config.yaml: account_suspension_open watches nothing (reports 0 findings without looking): checks.account_suspension.sources is empty (nothing to judge; see `arata help ai playbook account_suspension_open`) (profile daily)
+warn  <dir>/config.yaml: action_surge watches nothing (reports 0 findings without looking): checks.action_surge.sources is empty (nothing to count; see `arata help ai playbook action_surge`) (profile daily)
 warn  <dir>/config.yaml: client_mismatch watches nothing (reports 0 findings without looking): checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`) (profile daily)
 warn  <dir>/config.yaml: cost_anomaly watches nothing (reports 0 findings without looking): no cost_anomaly source (profile daily)
 warn  <dir>/config.yaml: credential_hygiene watches nothing (reports 0 findings without looking): no iam_credential_report source (profile weekly)

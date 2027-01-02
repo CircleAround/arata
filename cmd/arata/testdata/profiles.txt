@@ -3,6 +3,7 @@ profile daily (window 24h, max_catchup 7d)
   access_denied            daily    event  default-daily
   account_suspension       hourly   event  explicit
   account_suspension_open  daily    state  default-daily
+  action_surge             hourly   event  explicit
   ai_path_usage            daily    event  default-daily
   client_mismatch          hourly   event  explicit
   cost_anomaly             daily    event  default-daily
@@ -329,6 +330,11 @@ profile daily (window 24h, max_catchup 7d)
   payment_probe.repeats                                既定値   []
   payment_probe.direct                                 既定値   []
   payment_probe.exempt_users                           既定値   []
+  action_surge.sources                                 既定値   []
+  action_surge.baseline_days                           既定値   0
+  action_surge.min_baseline_days                       既定値   0
+  action_surge.actions                                 既定値   []
+  action_surge.exempt_users                            既定値   []
   source_volume_drop.sources                           既定値   []
   source_volume_drop.baseline_days                     既定値   14
   source_volume_drop.weekday_weeks                     既定値   4

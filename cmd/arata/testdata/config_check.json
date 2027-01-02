@@ -46,6 +46,17 @@
       "status": "warn",
       "item": "check",
       "path": "<dir>/config.yaml",
+      "message": "action_surge watches nothing (reports 0 findings without looking): checks.action_surge.sources is empty (nothing to count; see `arata help ai playbook action_surge`) (profile daily)",
+      "code": "CHECK_IDLE",
+      "check": "action_surge",
+      "profiles": [
+        "daily"
+      ]
+    },
+    {
+      "status": "warn",
+      "item": "check",
+      "path": "<dir>/config.yaml",
       "message": "client_mismatch watches nothing (reports 0 findings without looking): checks.client_mismatch.sources is empty (nothing to read; see `arata help ai playbook client_mismatch`) (profile daily)",
       "code": "CHECK_IDLE",
       "check": "client_mismatch",

@@ -67,6 +67,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (login_followup) | `FuzzLoginFollowup` | ログイン・操作・失敗・前の活動の日・読んだ部品・端末の形の key と値 (ストアの値。ADR 0163) | 重大度は medium か high だけ。Key は `<種類>:<ID>\|<日>`。印は設定に書いた語だけ。表の行は形の正しい利用者・会社・端末の形で、このソースの行だけ |
 | `internal/checks` (payment_probe) | `FuzzPaymentProbe` | 部品ごとの幅・確定・読んだ部品の key と値 (ストアの値。ADR 0165) | 重大度は medium か high だけ。Key は設定に書いた名前・形の正しい利用者・評価する日だけ。回数の下限は上限を超えず、上限は線を超えている |
 | `internal/checks` (payment_probe の direct) | `FuzzPaymentDirect` | 送り元ごとの数と時刻・読んだ部品の key と値 (ストアの値。ADR 0165 の 6 節) | Key は設定に書いた名前・正しい形の送り元かまとめ・評価する日だけ。口ごと・日ごとに 5 件まで。断られただけの物は medium のまとめだけ |
+| `internal/checks` (action_surge) | `FuzzActionSurgeRules` | 乱数の要求の列と、窓・線・人数 (ADR 0170) | 人数の下限 <= 本当の人数 <= 上限。同じ要求を重ねても人数は増えない。後の時刻の要求が増えても、前に出た Key は消えず、届いた時刻と線は変わらない。回の切り方を変えても、最後の Key と人数は同じ |
 | `internal/checks` (watchlist) | `FuzzWatchlistMetrics` | 見張りの対象の操作・ログイン・読んだ部品の key と値 (ストアの値。ADR 0166) | Key は一覧の行の id・書いた語・評価する日だけ。期間の外だけの物は出ない。見えていない所は期間の中で、逆転しない |
 | `internal/checks` (例外) | `FuzzExceptions` | 4 つの検査の日の値と、見張りの一覧の例外の対象・名前・期間 (ADR 0166) | 例外を足しても、新しい Key は出ず、重大度も上がらない。対象でない人の指摘は変わらない。外した数は元の数を超えない。効かせない例外では何も変わらない |
 | `internal/watchlist` | `FuzzParse` | 人が置く見張りの一覧のファイル (ADR 0166) | 全体が誤りなら 1 行も使わない。使う行は全部の規則を満たし、ストアの形に書いて読み直すと同じ。誤りは行の番号と決まった種類だけ |
@@ -126,6 +127,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzFollowupRows` | クエリ A の行と signup_waf の行 (login_followup の材料。ADR 0163) | 日の値は形に合う key だけ (利用者・10 桁の秒・設定に書いた操作の名前)。利用者と IP の両方を持つ key は期限のある表の名前だけ。表に当てる行は利用者と会社の鍵だけで IP を持たない。端末の形は 16 桁の要約だけ (JA4 を残さない) |
 | | `FuzzPaymentRows` | クエリ A の行 (payment_probe の材料。ADR 0165) | 最初と最後は部品の中で、逆転しない。1 <= 下限 <= 上限 <= 件数。確定が必ず在る範囲は、在りうる範囲の中で、通った要求が 1 つ以上の時だけ在る |
 | | `FuzzDirectRows` | クエリ A の番号の無い行 (payment_probe の direct の材料。ADR 0165) | 数えた数と除いた数の和は行の件数を超えない。番号のある行は数えない。時刻は部品の中で、逆転しない |
+| | `FuzzSurgeRows` | クエリ A の行と、ストアの key (action_surge の材料。ADR 0170) | 幅は部品の中で、逆転しない。確かな幅は 2 つまでで、在りうる幅の中に在り、通った要求が 1 つ以上の時だけ在る。書いた key は同じ物に読める |
 | | `FuzzWatchRows` | クエリ A の行 (watchlist の材料。ADR 0166) | 出るのは一覧の対象だけで、操作は書いた語だけ。数は 1 以上で有限。時刻は部品の中で逆転しない。key は読み直すと同じ |
 | | `FuzzUserWatchWAFRows` | signup_waf の行 (user_watch.waf_actions の材料。ADR 0146) | key は `<正規の形の送り元>\|<分の頭の UNIX 秒>\|<設定の種類>` か `<時>` だけ。ALLOW でない行は数えない。値は有限の 0 以上で、行の数を超えない |
 | | `FuzzSignupPrefixWindows` | 登録の行 (B と A。時刻・送り元・数・方法。ADR 0106 の 4 節) | 束の key は IPv4 の /24 か IPv6 の /48 の正規の形で、その日の送り元はどれも束の中にあり 2 つ以上。窓の最大は 1 以上で窓の始まりはその日、窓の送り元は 1 以上。方法の key は方法の形だけ |

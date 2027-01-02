@@ -171,6 +171,7 @@ sources:
 #   source_hour_gap          hourly  event                  cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
 #   login_followup           hourly  event  http_user_activity  怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
 #   payment_probe            hourly  event  http_user_activity  カード・支払いの試し。カードの登録を短い窓 (window) の中でくり返して、支払いの確定へ進まない利用者 (high。確かに超えたと言えなければ medium) と、1 人が同じ支払いの口をくり返す動き (medium)、番号の無い書き込みが来てはいけない口に来た要求 (direct)。write_repeat に書いたソースと、flows・repeats・direct の口の名前が要る。クエリを足さず、文も変えない (ADR 0165)
+#   action_surge             hourly  event  http_user_activity  同じ重い操作 (退会・口座の変更など) をした異なる利用者の数が、窓 (window) の中で平常より増えた。1 人 1 回ずつでも人数で気づく (重大度は書いた medium / high)。write_repeat に書いたソースと、actions の口の名前・窓・線が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0170)
 #   watchlist                hourly  event  http_user_activity  人が置いた見張りの一覧 (ストアの隣のファイル。設定の watchlist: が指す) の対象の、書いた操作とログインの印を、期限まで知らせる。同じプロファイルに watchlist_unreadable と、利用者ごとの記録を読む検査 (write_repeat など) が要る。クエリを足さず、文も変えない (ADR 0166)
 #   watchlist_unreadable     hourly  state                  見張りの一覧を読めない・壊れている・誤りの行がある (high)。直るまで 1 つの指摘のまま開いておき、読めた回に閉じる (ADR 0166)
 # 必要なレコードを出すソースが無いチェックは skip される (coverage に理由が出る)。http_access / waf_action は cloudwatch-logs が出す。
@@ -204,6 +205,7 @@ profiles:
       - source_hour_gap          # cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
       - login_followup           # 怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
       - payment_probe            # カード・支払いの試し。カードの登録を短い窓 (window) の中でくり返して、支払いの確定へ進まない利用者 (high。確かに超えたと言えなければ medium) と、1 人が同じ支払いの口をくり返す動き (medium)、番号の無い書き込みが来てはいけない口に来た要求 (direct)。write_repeat に書いたソースと、flows・repeats・direct の口の名前が要る。クエリを足さず、文も変えない (ADR 0165)
+      - action_surge             # 同じ重い操作 (退会・口座の変更など) をした異なる利用者の数が、窓 (window) の中で平常より増えた。1 人 1 回ずつでも人数で気づく (重大度は書いた medium / high)。write_repeat に書いたソースと、actions の口の名前・窓・線が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0170)
       - watchlist                # 人が置いた見張りの一覧 (ストアの隣のファイル。設定の watchlist: が指す) の対象の、書いた操作とログインの印を、期限まで知らせる。同じプロファイルに watchlist_unreadable と、利用者ごとの記録を読む検査 (write_repeat など) が要る。クエリを足さず、文も変えない (ADR 0166)
       - watchlist_unreadable     # 見張りの一覧を読めない・壊れている・誤りの行がある (high)。直るまで 1 つの指摘のまま開いておき、読めた回に閉じる (ADR 0166)
   fast:                                          # 15 分ごとの判定 (repo init --collect-every 15m --flash。ADR 0101)。アプリのチェックはソースに parts: 15m を書いたときに早まる。high より下は次の daily が報告する
@@ -235,6 +237,7 @@ profiles:
       - source_hour_gap          # cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
       - login_followup           # 怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
       - payment_probe            # カード・支払いの試し。カードの登録を短い窓 (window) の中でくり返して、支払いの確定へ進まない利用者 (high。確かに超えたと言えなければ medium) と、1 人が同じ支払いの口をくり返す動き (medium)、番号の無い書き込みが来てはいけない口に来た要求 (direct)。write_repeat に書いたソースと、flows・repeats・direct の口の名前が要る。クエリを足さず、文も変えない (ADR 0165)
+      - action_surge             # 同じ重い操作 (退会・口座の変更など) をした異なる利用者の数が、窓 (window) の中で平常より増えた。1 人 1 回ずつでも人数で気づく (重大度は書いた medium / high)。write_repeat に書いたソースと、actions の口の名前・窓・線が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0170)
       - watchlist                # 人が置いた見張りの一覧 (ストアの隣のファイル。設定の watchlist: が指す) の対象の、書いた操作とログインの印を、期限まで知らせる。同じプロファイルに watchlist_unreadable と、利用者ごとの記録を読む検査 (write_repeat など) が要る。クエリを足さず、文も変えない (ADR 0166)
       - watchlist_unreadable     # 見張りの一覧を読めない・壊れている・誤りの行がある (high)。直るまで 1 つの指摘のまま開いておき、読めた回に閉じる (ADR 0166)
   daily:                                         # 前兆・試行の発見と平常帯との比較。hourly を回さない運用でも拾えるよう hourly のチェックも入れる
@@ -265,6 +268,7 @@ profiles:
       - source_hour_gap          # cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)
       - login_followup           # 怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)
       - payment_probe            # カード・支払いの試し。カードの登録を短い窓 (window) の中でくり返して、支払いの確定へ進まない利用者 (high。確かに超えたと言えなければ medium) と、1 人が同じ支払いの口をくり返す動き (medium)、番号の無い書き込みが来てはいけない口に来た要求 (direct)。write_repeat に書いたソースと、flows・repeats・direct の口の名前が要る。クエリを足さず、文も変えない (ADR 0165)
+      - action_surge             # 同じ重い操作 (退会・口座の変更など) をした異なる利用者の数が、窓 (window) の中で平常より増えた。1 人 1 回ずつでも人数で気づく (重大度は書いた medium / high)。write_repeat に書いたソースと、actions の口の名前・窓・線が要る (既定は無い)。クエリを足さず、文も変えない (ADR 0170)
       - watchlist                # 人が置いた見張りの一覧 (ストアの隣のファイル。設定の watchlist: が指す) の対象の、書いた操作とログインの印を、期限まで知らせる。同じプロファイルに watchlist_unreadable と、利用者ごとの記録を読む検査 (write_repeat など) が要る。クエリを足さず、文も変えない (ADR 0166)
       - watchlist_unreadable     # 見張りの一覧を読めない・壊れている・誤りの行がある (high)。直るまで 1 つの指摘のまま開いておき、読めた回に閉じる (ADR 0166)
       - new_principal            # allowlist にもベースラインにも無い主体 (medium)
@@ -665,6 +669,12 @@ checks:
     repeats: []                                  # 1 人が同じ口をくり返す動きの行 (例 [{ use: payment_charge, max_per_user: 4, severity: medium }])
     direct: []                                   # ログインの無い要求が来てはいけない口の行 (例 [{ use: payment_failure_callback, severity: medium }])。利用者の番号の無い書き込みが 1 件でも来れば知らせる。write_repeat か long_activity の subjects に ip のあるソースだけ
     exempt_users: []                             # 数えない利用者 (正規の連携・運営のアカウントなど。例 [{ user: 'user:42', reason: '決済の確かめ', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで数えない。集計条件
+  action_surge:
+    sources: []                                  # 数えるソースの id。write_repeat.sources にも書いたソースだけ (口ごとの行は、そこに書いたソースで集める。読む量は増えない)。空なら数えない。集計条件
+    baseline_days: 0                             # 平常帯 (1 日の窓の最大の人数) に使う過去の日数 (1〜60)
+    min_baseline_days: 0                         # 平常帯を使い始めるのに要る、読んだ日数 (1〜baseline_days)。これに届くまでは min_users だけで知らせる
+    actions: []                                  # 見る操作の行 (例 [{ use: account_close, window: 60m, min_users: 5, factor: 3, severity: high }])
+    exempt_users: []                             # 数えない利用者 (一括の処理・運営のアカウントなど。例 [{ user: 'user:42', reason: '月末の一括の処理', expires: '2027-03-31' }])。理由と期限が必須。期限の日の終わり (UTC) まで数えない。除いた人数は報告に出す
   credential_hygiene:
     unused_days: 90                              # アクセスキーを未使用とみなす日数 (最終使用、使われていなければ作成・ローテーションから)
   posture:
