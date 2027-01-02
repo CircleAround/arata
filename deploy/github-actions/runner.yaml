@@ -120,6 +120,22 @@ Parameters:
     Description: >-
       StoreDatabaseKey の古い版を消すまでの日数。消えた版には戻せないので、壊れた・間違って消したことに気づくまでの日数より長くする。
       NoncurrentVersionDays より長くしても、短いほうが効く
+  WatchlistKey:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^([A-Za-z0-9._-]+/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.ya?ml$'
+    ConstraintDescription: must be the key of one YAML file from the top of the bucket (no wildcards)
+    Description: >-
+      (任意) 見張りの一覧の key。バケットの直下から書く (例 prod/watchlist.yaml。arata.yaml の store の prefix + watchlist.path)。
+      書くと、このファイルの書き込みと消しを、WatchlistWriterArn のほか全部に拒否する (監査の実行用ロールも書けなくなる。読むのは今までどおり)
+  WatchlistWriterArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-z-]*:iam::\d{12}:(role|user)/[\w+=.@/-]+$'
+    ConstraintDescription: must be the ARN of one IAM role or user (no wildcards, no assumed-role ARNs)
+    Description: >-
+      (任意) 見張りの一覧を書いてよいロールかユーザーの ARN (1 つだけ)。WatchlistKey と両方書く。SSO のロールは aws-reserved/ を含む IAM の ARN のままで書く。
+      間違えると、書く人も締め出される (この値を直して流し直せば戻る)
   BedrockInferenceProfileArn:
     Type: String
     Default: ''
@@ -138,6 +154,19 @@ Parameters:
     AllowedPattern: '[\w+=,.@-]{1,64}'
     Description: 作る実行用ロールの名前
 
+Rules:
+  # 片方だけだと、誰も書けない拒否になるか、書いたのに効かない
+  WatchlistKeyAndWriters:
+    Assertions:
+      - Assert: !Or
+          - !And
+            - !Equals [!Ref WatchlistKey, '']
+            - !Equals [!Ref WatchlistWriterArn, '']
+          - !And
+            - !Not [!Equals [!Ref WatchlistKey, '']]
+            - !Not [!Equals [!Ref WatchlistWriterArn, '']]
+        AssertDescription: WatchlistKey and WatchlistWriterArn must be set together
+
 Conditions:
   CreateOIDCProvider: !Equals [!Ref OIDCProviderArn, '']
   UseEnvironment: !Not [!Equals [!Ref GitHubEnvironment, '']]
@@ -146,6 +175,7 @@ Conditions:
   HasStoreBucketName: !Not [!Equals [!Ref StoreBucketName, '']]
   HasStorePrefix: !Not [!Equals [!Ref StorePrefix, '']]
   HasStoreDatabaseKey: !Not [!Equals [!Ref StoreDatabaseKey, '']]
+  HasWatchlistKey: !Not [!Equals [!Ref WatchlistKey, '']]
   HasBedrockInferenceProfile: !Not [!Equals [!Ref BedrockInferenceProfileArn, '']]
 
 Resources:
@@ -220,6 +250,22 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: false
+          # 見張りの一覧を書けるのは、渡した相手だけ (ADR 0166 の 1 節)。監査の実行用ロールが奪われても、見張りを消せない・例外を足せない。
+          # このポリシーを変えられる人は外せるので、完全な防ぎではない
+          - !If
+            - HasWatchlistKey
+            - Sid: DenyWatchlistWrite
+              Effect: Deny
+              Principal: '*'
+              Action:
+                - s3:PutObject
+                - s3:DeleteObject
+                - s3:DeleteObjectVersion
+              Resource: !Sub ${StoreBucket.Arn}/${WatchlistKey}
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn: !Ref WatchlistWriterArn
+            - !Ref AWS::NoValue
 
   RunnerRole:
     Type: AWS::IAM::Role
