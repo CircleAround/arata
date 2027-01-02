@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -168,7 +169,7 @@ func TestPrincipalNewSource(t *testing.T) {
 	}
 	got := obsByKey(obs)
 	al1 := got[alice]
-	if fmt.Sprint(al1.Data["new_sources"]) != "[map[events:3 ips:[198.51.100.7] prefix:198.51.100.0/24 writes:1]]" || al1.Data["new_regions"] != nil ||
+	if fmt.Sprint(al1.Data["new_sources"]) != "[map[events:3 first_time:2026-10-21T07:00:00Z ips:[198.51.100.7] last_time:2026-10-21T08:00:00Z prefix:198.51.100.0/24 writes:1]]" || al1.Data["new_regions"] != nil ||
 		!strings.Contains(al1.Summary, "198.51.100.0/24") {
 		t.Fatalf("alice: %+v %s", al1.Data, al1.Summary)
 	}
@@ -400,4 +401,170 @@ func TestPrincipalNewSourceRuntimeWrites(t *testing.T) {
 	if !strings.Contains(got[fnMixed].Summary, "書き込み 30 件") || !strings.Contains(got[fnMixed].Summary, "22 件") {
 		t.Errorf("fnMixed summary: %s", got[fnMixed].Summary)
 	}
+}
+
+// 拒否で high にするのは、拒否が新しい送信元から出たとき (ADR 0192)。見分けられないときは high のまま。
+func TestPrincipalNewSourceDeniedOrigin(t *testing.T) {
+	const home, other, role = "203.0.113.5", "198.51.100.9", "arn:aws:iam::123456789012:role/example-scanner"
+	type want struct {
+		sev   Severity
+		known bool
+		text  string
+	}
+	high := want{High, false, "新しい送信元からの拒否を含む"}
+	unknown := want{High, false, "拒否の送信元は分からない"}
+	low := want{Low, true, "は、いつもの送信元から"}
+	for name, tc := range map[string]struct {
+		denied   map[string]int // IP → 拒否の種類の数
+		writes   float64
+		region   bool
+		expected bool // 新しい送信元からの拒否 (s3) を想定済みにする
+		want     want
+	}{
+		"全部が新しい送信元":             {denied: map[string]int{other: 6}, want: high},
+		"いつもの送信元に 1 件だけ混ざる":     {denied: map[string]int{home: 20, other: 1}, want: high},
+		"もう 1 つの新しい送信元だけ":       {denied: map[string]int{"192.0.2.77": 6}, want: high},
+		"日次集計に無い送信元":            {denied: map[string]int{home: 20, "2001:db8:b::1": 1}, want: high},
+		"全部がいつもの送信元":            {denied: map[string]int{home: 6}, want: low},
+		"同じ /24 の別の IP":         {denied: map[string]int{"203.0.113.250": 6}, want: low},
+		"既知リストの送信元":             {denied: map[string]int{"2001:db8:a::8": 6}, want: low},
+		"IP が分からない":             {denied: map[string]int{"": 6}, want: unknown},
+		"IP が分からない物といつもの送信元":    {denied: map[string]int{"": 6, home: 1}, want: low},
+		"IP が分からない物と新しい送信元 1 件": {denied: map[string]int{"": 6, other: 1}, want: high},
+		"IP の形でない":              {denied: map[string]int{home: 6, "example": 1}, want: unknown},
+		"いつもの送信元 + 書き込み":        {denied: map[string]int{home: 6}, writes: 9, want: want{Medium, true, low.text}},
+		"いつもの送信元 + 新しいリージョン":    {denied: map[string]int{home: 6}, region: true, want: want{Medium, true, low.text}},
+		"新しい送信元 1 件 + 書き込み":     {denied: map[string]int{home: 6, other: 1}, writes: 9, want: high},
+		"新しい送信元 1 件 + 新しいリージョン": {denied: map[string]int{home: 6, other: 1}, region: true, want: high},
+		"新しい送信元からは想定済みの拒否だけ":    {denied: map[string]int{home: 6}, expected: true, want: low},
+		"IPv6 の書き方の IPv4 (新しい)": {denied: map[string]int{home: 6, "::ffff:198.51.100.9": 1}, want: high},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := newStore(t)
+			a, d := activitySeed{st: st, t: t}, &deniedSeed{st: st, t: t}
+			coverage(t, st, 30)
+			a.principal(role, record.PrincipalAssumedRole, time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), store.PrincipalBaseline, other)
+			a.history(role, "203.0.113.0/24", "ap-northeast-1", 30)
+			a.source("2026-10-21", role, "198.51.100.0/24", 30, tc.writes)
+			a.source("2026-10-21", role, "192.0.2.0/24", 1, 0)
+			if tc.region {
+				a.put("2026-10-21", record.MetricPrincipalWriteRegion, role, "us-west-2", 1)
+			}
+			yaml := "source_ips:\n  - cidr: 2001:db8:a::/48\n    note: 本社\n"
+			if tc.expected {
+				yaml += "principals:\n  - arn: " + role + "\n    note: 点検\n    expected_denied: [\"s3:*\"]\n"
+				d.put(role, record.PrincipalAssumedRole, now.Add(-2*time.Hour), "AccessDenied", other, apis("s3", 3)...)
+			}
+			for ip, n := range tc.denied {
+				d.put(role, record.PrincipalAssumedRole, now.Add(-2*time.Hour), "AccessDenied", ip, apis("iam", n)...)
+			}
+			al, err := allowlist.Parse([]byte(yaml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			obs, err := newSourceCheck().Evaluate(context.Background(), st, appWindow, al)
+			if err != nil || len(obs) != 1 {
+				t.Fatal(err, obs)
+			}
+			o := obs[0]
+			if o.Severity != tc.want.sev || (o.Data["access_denied_from_known_sources"] == true) != tc.want.known || o.Data["access_denied"] != true ||
+				strings.Contains(fmt.Sprint(o.Data["reasons"]), reasonAccessDenied) == tc.want.known || !strings.Contains(o.Summary, tc.want.text) {
+				t.Errorf("%s %s\n%+v", o.Severity, o.Summary, o.Data)
+			}
+			for _, w := range []string{"UTC の 2026-10-20〜2026-10-21", "UTC の 10-20 09:00〜10-21 09:00"} { // 送信元を数えた日と、拒否を数えた窓
+				if !strings.Contains(o.Summary, w) {
+					t.Errorf("見出しに %q が無い: %s", w, o.Summary)
+				}
+			}
+		})
+	}
+}
+
+// 前に high で知らせた指摘は、下がっても知らせ直さない。後で新しい送信元からの拒否が出たら上がる。
+func TestPrincipalNewSourceDeniedOriginDiff(t *testing.T) {
+	obs := func(sev Severity) []Observation {
+		return []Observation{{Check: "principal_new_source", Key: "arn:aws:iam::123456789012:role/example-scanner", Severity: sev, Summary: string(sev),
+			Data: map[string]any{}, Fingerprint: fingerprint(sev, nil, "198.51.100.0/24", "")}}
+	}
+	for _, tc := range []struct {
+		name     string
+		before   Severity
+		after    Severity
+		resolved bool
+		class    Class
+		sev      string
+	}{
+		{"開いた high が下がる", High, Medium, false, ClassStillOpen, "high"},
+		{"片付けた high が下がる", High, Low, true, ClassSettled, "high"},
+		{"開いた medium が上がる", Medium, High, false, ClassChanged, "high"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newStore(t)
+			n := 0
+			p := DiffParams{Check: "principal_new_source", Mode: ModeEvent, Window: appWindow, Now: now, NewID: func() string { n++; return fmt.Sprintf("f%d", n) }}
+			res, err := Diff(context.Background(), st, p, obs(tc.before))
+			if err != nil || len(res) != 1 {
+				t.Fatal(err, res)
+			}
+			f := res[0].Finding
+			f.ReportedAt = now
+			if tc.resolved {
+				f.Status, f.SettledEvidence, f.SettledAt = store.FindingResolved, f.Evidence, now
+			}
+			if err := st.UpsertFinding(context.Background(), f); err != nil {
+				t.Fatal(err)
+			}
+			p.Now = now.Add(time.Hour)
+			res, err = Diff(context.Background(), st, p, obs(tc.after))
+			if err != nil || len(res) != 1 || res[0].Class != tc.class || res[0].Finding.Severity != tc.sev {
+				t.Errorf("%v %+v", err, res)
+			}
+		})
+	}
+}
+
+// 時刻は、その日の最初・最後と分かるときだけ出す。
+func TestUsedTimes(t *testing.T) {
+	day := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
+	ip := func(first, last time.Duration) store.PrincipalIP {
+		return store.PrincipalIP{FirstSeen: day.Add(first), LastSeen: day.Add(last)}
+	}
+	for name, tc := range map[string]struct {
+		ips         []store.PrincipalIP
+		first, last time.Time
+	}{
+		"2 つの IP":   {[]store.PrincipalIP{ip(3*time.Hour, 4*time.Hour), ip(time.Hour, 2*time.Hour)}, day.Add(time.Hour), day.Add(4 * time.Hour)},
+		"前から居る IP":  {[]store.PrincipalIP{ip(3*time.Hour, 4*time.Hour), ip(-time.Hour, 2*time.Hour)}, time.Time{}, day.Add(4 * time.Hour)},
+		"最後が後ろの IP": {[]store.PrincipalIP{ip(time.Hour, 2*time.Hour), ip(3*time.Hour, 4*time.Hour)}, day.Add(time.Hour), day.Add(4 * time.Hour)},
+		"次の日も使った":   {[]store.PrincipalIP{ip(0, 24*time.Hour)}, day, time.Time{}},
+		"記録が無い":     {nil, time.Time{}, time.Time{}},
+	} {
+		if first, last := usedTimes(tc.ips, day, day.AddDate(0, 0, 1)); !first.Equal(tc.first) || !last.Equal(tc.last) {
+			t.Errorf("%s: %v %v", name, first, last)
+		}
+	}
+}
+
+// 守る規則: 過去に無い送信元 (読めない値を含む) が 1 つでも混ざれば「いつもの送信元」にしない。並び順に依らず、上げるか上げないかは同じ。
+func FuzzDeniedOrigin(f *testing.F) {
+	for _, s := range []string{"203.0.113.5", "203.0.113.5,198.51.100.9", "", "::ffff:203.0.113.5", "example,203.0.113.5", "2001:db8:1::1", "203.0.113.5%eth0"} {
+		f.Add(s)
+	}
+	past := map[string]bool{"203.0.113.0/24": true, "2001:db8:1::/48": true}
+	f.Fuzz(func(t *testing.T, s string) {
+		ips := strings.Split(s, ",")
+		all := true
+		for _, ip := range ips {
+			p, ok := record.SourcePrefix(ip)
+			all = all && ok && past[p]
+		}
+		got := deniedOrigin(ips, past, &allowlist.List{})
+		if (got == deniedFromKnown) != all {
+			t.Fatalf("%q: %s", s, got)
+		}
+		slices.Reverse(ips)
+		if back := deniedOrigin(ips, past, &allowlist.List{}); (back == deniedFromKnown) != (got == deniedFromKnown) {
+			t.Fatalf("%q: %s / %s", s, got, back)
+		}
+	})
 }

@@ -6,16 +6,18 @@
 または書き込みをしていなかったリージョンで書き込んだ (daily)。アクセスキーやセッションの漏洩の典型。new_principal は主体の初出しか見ないので、既知の主体の悪用はここで見る。
 
 - 重大度: 新しい送信元だけ → low。新しい送信元からの書き込みが `min_writes` 以上、または新しいリージョンでの書き込み → medium。
-  新しい送信元 + 同じ窓で access_denied (拒否の急増) も出ている → high
+  新しい送信元 + access_denied (拒否の急増) に新しい送信元からの拒否が 1 件でもある → high (ADR 0192)。拒否の送信元が分からない時も high。
+  拒否が全部いつもの送信元からなら、拒否では上げない (`access_denied_from_known_sources: true`)
 - allowlist の主体の項目に `dynamic_source: true` があれば (CI のランナーなど) low は出ない (medium 以上は出る)。
   AWS のサービスが引き受けるロール (Lambda・ECS のタスク・EC2 のインスタンスプロファイル。`service_assumed: true`) も同じ扱い。
   さらにサービスが引き受けるロールでは、実行環境がログの置き場所を作る書き込み (`logs:CreateLogGroup`・`logs:CreateLogStream`) を `min_writes` と比べる書き込みに数えない
   (差し引いた件数は `runtime_writes_excluded`。新しいリージョンの書き込みと access_denied との相関には効かない。IAM ユーザーとほかのロールでは数える)。
   allowlist の `source_ips` の内の送信元は新しい送信元にしない。導入直後 (CloudTrail を収集し終えた過去日が `min_baseline_days` 未満) は報告しない
+- 見出しの 2 つの範囲は違う。送信元とリージョンは、窓に重なる UTC の日の全部で数える。拒否は評価した窓だけで数える。窓の外も調べる
 - 材料は日ごとの「主体 × 送信元」「主体 × 書き込みのリージョン」の有無と件数。件数は時ごとの集計の和でその日の全件 (以前の版で集めた日は一部しか数えていないことがある)。国の判定はしない
 - Key は主体の ARN。data: `principal`、`principal_kind`、`allowlist_status`、`reasons` (`new_source` / `new_source_writes` / `new_region` / `access_denied`)、
-  `new_sources` (`prefix`・`events`・`writes`・`ips` (窓で観測した IP))、`new_regions` (`region`・`writes`)、`writes_from_new_sources`、
-  `access_denied`、`active_in_baseline` (false なら過去 `baseline_days` は使われていなかった = 休眠していたキー)、`dynamic_source`、`service_assumed`、
+  `new_sources` (`prefix`・`events`・`writes`・`ips` (窓で観測した IP)・`first_time`・`last_time` (その日に使われた最初と最後。分かる時だけ))、`new_regions` (`region`・`writes`)、`writes_from_new_sources`、
+  `access_denied`、`access_denied_from_known_sources`、`active_in_baseline` (false なら過去 `baseline_days` は使われていなかった = 休眠していたキー)、`dynamic_source`、`service_assumed`、
   `runtime_writes_excluded` (差し引いた下回りの書き込みの件数。`writes_from_new_sources` と `writes` は差し引く前の件数)、`baseline_days_with_data`
 
 ## まず確かめること
@@ -38,7 +40,7 @@
 
 - **正規の可能性が高い**: 持ち主が場所・回線の変更を説明できる。CI・SaaS の主体で送信元が事業者の範囲内。
   新しいリージョンが計画された展開 (新しい環境の構築) と一致する。読み取りだけで、操作の中身もいつもと同じ
-- **要対応**: high (拒否の急増と同時)。持ち主が説明できない。VPS・匿名化の出口・想定外の国からの利用。ふだん使わないリージョンでの計算資源の作成。
+- **要対応**: high (新しい送信元からの拒否がある)。持ち主が説明できない。VPS・匿名化の出口・想定外の国からの利用。ふだん使わないリージョンでの計算資源の作成。
   IAM の変更 (ユーザー・アクセスキーの作成、ポリシーの付与)・秘匿値の読み取り・監査の無効化が新しい送信元から行われた。休眠していたキーの突然の利用
 
 ## 対処の選択肢

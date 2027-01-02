@@ -208,3 +208,4 @@
 | [0189](0189-ingest-lag.md) | ログの行が届くまでの遅れの最大を、時の部品ごとに 1 列で測る (`ingest_lag_max`)。報告の `coverage.ingest_lag` に出し、待つ時間 (`ingest_delay`) の半分以上なら注記を書く。拾い直しはしない。読み終えた部品は読み直さない | 採用 |
 | [0190](0190-early-waf-quarters.md) | `parts: 15m` の wafv2 のソースで、終わっていない時の `waf_lines` と (`waf_collateral` に入口か session がある時の) `waf_blocks` を 15 分ずつ先に読む。時が終わったら 1 時間の部品にまとめる。減りと CAPTCHA・Challenge は読み終えるまで待つ | 採用 |
 | [0191](0191-runner-environment-only.md) | 実行用ロールのひな形は GitHub の environment だけを受ける。`GitHubEnvironment` は必須にし、ブランチの `sub` と `KeepBranchSubject` を消す | 採用 |
+| [0192](0192-new-source-denied-origin.md) | `principal_new_source` は、拒否が新しい送信元から出た時だけ high にする。全部いつもの送信元からなら上げず、送信元が分からなければ high のまま | 採用 |

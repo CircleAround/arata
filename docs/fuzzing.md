@@ -51,6 +51,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (user_multi_source) | `FuzzRelayWideCount` | 日の値の key の送り元の IP (ログ由来) | 中継の出口をまとめた広い送り元の数は、まとめる前の数を超えない。残した IP が全部なら、中継でない広い送り元の数 + 中継の事業者の数 (とまとめる前の数の小さい方) に等しい。relay_sources の ips の和は中継の出口の数 (ADR 0104) |
 | `internal/checks` (user_multi_source) | `FuzzMultiSourceAnyWindow` | 窓ごとの送り元の IP・印・登録の時刻 (ログ由来)、`relay_ranges`・`source_ips` の有無 | 1 日のどれか 1 つの窓だけを渡したときの重大度より、全部の窓を渡したときの重大度は軽くならない (印 N とアカウントの変更の有無も。ADR 0099・0104 の追記) |
 | `internal/checks` (証拠) | `FuzzEvidence` | finding の data・Fingerprint (ログ由来)、ストアの証拠の JSON | 切っていない証拠は自分を覆い、和は両方を覆う。重い重大度は軽い証拠に覆われない。JSON を往復しても変わらない。集合は 256 個・値は 200 バイト (正しい UTF-8) に収まり、切った証拠は何にも覆われない (ADR 0103) |
+| `internal/checks` (principal_new_source) | `FuzzDeniedOrigin` | 拒否の送信元の IP (ログ由来) | 過去に無い送信元や読めない値が 1 つでも混ざれば「いつもの送信元」にしない。並び順に依らない |
 | `internal/checks` (trap_hit) | `FuzzTrapHitJA4` | 罠の当たりと罠の入口の JA4 の日の値の key と値 (ログ由来) | JA4 は Key と重大度を変えない。ja4 は JA4 の形だけ。same_ja4_ips は自分を含まず、どれも報告した別の finding の送り元 |
 | `internal/checks` (endpoint_denied_spike) | `FuzzDeniedWindowKey` | 日の値の窓の key (`<束>\|<HH:MM>`。束の拒否の行から作る。ADR 0112 の追記 4 節) | 受けるのは設定にある束と 00:00〜23:59 の時刻だけ。窓の始まりは key の日の中で、key の時刻と一致する |
 | `internal/checks` (endpoint_error_spike) | `FuzzEndpointErrorSpike` | 日の値の窓と窓のステータスの key・値 (束の 5xx の行から作る。ADR 0145) | 設定に無い束・ステータス・時刻の key は観測を変えない。Key は設定の束か `*` と、評価する日かその前の日だけ。重大度は medium か high。窓のある観測には件数と送り元の数が必ず両方ある |
