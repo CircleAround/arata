@@ -506,5 +506,5 @@ func spikeObserve(check, title, src, group, day string, hits []spikeHit, total s
 		summary += fmt.Sprintf("。日の件数 %.0f (平常の中央値 %.0f)", total.n, total.median)
 	}
 	return Observation{Check: check, Key: src + ":" + group + "|" + day, Severity: sev, Summary: summary,
-		Fingerprint: fingerprint(sev, nil, strings.Join(rs, ",")), Data: data}
+		Fingerprint: fingerprint(sev, nil, strings.Join(rs, ",")), Data: data, grow: replaceSameDay("date")}
 }

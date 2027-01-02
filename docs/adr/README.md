@@ -201,3 +201,4 @@
 | [0182](0182-unread-required-detail.md) | CloudTrail の記録で、API が必ず送らせる値を読めなかった時に、操作ごとの件数を注記に出す。表に入れるのは文書で必須の値だけ。通知はしない | 採用 |
 | [0183](0183-page-harvest.md) | 1 つの送り元が公開の画面を短い間に大量に読んだ事を知らせる (`page_harvest`)。毎時のクエリは足さず、今ある度数の部品で線に届きうる時間だけを、1 日の上限まで引き直す。medium まで。引けなかった時間は「分からない」と出す。既定は無い | 採用 |
 | [0184](0184-cloudfront-waf-detached.md) | CloudFront の配信から WebACL が外れた事・替わった事を知らせる (`defense_evasion.waf`)。`UpdateDistribution` は前の変更と比べ、版の印 (eTag) でつながらなければ 90 日の最後の記録と比べる。読めない・順が決まらない時は「分からない」と出す。読む量も権限も増えない | 採用 |
+| [0185](0185-refresh-finding-numbers.md) | 後の窓のほうが重い時、指摘の数を新しくする (`endpoint_denied_spike`・`user_multi_source`・`signup_burst`・`long_activity` など)。無くなった印は `earlier_values` に残す。片付けた指摘の数も直す。知らせは増えない | 採用 |

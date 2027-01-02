@@ -21,6 +21,7 @@
 - data: `source`・`group`・`date`・`reasons`・`hours` (平常帯を超えた窓の始まり。別の日の窓は日付付き)・`window_start`・`window_end` (最も重い窓)・`count`・`sources`・
   `max_per_source` (窓で 1 つの送り元からの最大)・`per_source` (送り元あたりの件数。替える形では 1〜数件)・`band_count`・`band_sources`・`band_days`・`band_over_days`・
   `statuses` (その日のステータスごとの件数)・`truncated` (行の上限に当たった部品があった。件数も送り元の数も少なめ)・`day_count`・`day_median`
+  未対応のままでも片付けた後でも、同じ日にもっと重い窓が出れば、見出しと data はその窓の数に変わる (知らせは増えない。ADR 0185)
 - 平常帯の日が `min_baseline_days` (既定 7) に満たない間は判定せず、`coverage.notes` に残りの日数を出す
 - **IP の一覧は残さない**。送り元の IP は部品の行 (既定 3 日で消える) にだけあり、finding には数だけが入る
 

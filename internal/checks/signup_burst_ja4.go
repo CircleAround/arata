@@ -216,7 +216,7 @@ func (c SignupBurst) observeJA4(fp, date string, v ja4Value, share, base float64
 		fp, v.ips, c.Config.Window, v.max, start, v.count, share*100)
 	id := ja4Key(fp, date)
 	return Observation{Check: signupBurstName, Key: id, Severity: Medium, Summary: summary,
-		Fingerprint: fingerprint(Medium, nil, "ja4"), Data: data}
+		Fingerprint: fingerprint(Medium, nil, "ja4"), Data: data, grow: replaceSameDay("date"), keep: []string{"related_ips"}}
 }
 
 // ja4Key は JA4 の束ねの Key (`ja4=<JA4>|<日>`)。

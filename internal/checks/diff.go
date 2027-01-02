@@ -24,7 +24,7 @@ const (
 	ClassRecurred   Class = "recurred"   // ModeEvent: 前の日に観測の無い日に、再び観測された
 	ClassSuppressed Class = "suppressed" // acked / snoozed 中。レポートには出さない
 	// ClassSettled は resolved (と期日後の snoozed) の finding に、片付け済みの証拠に覆われた観測が来た (ADR 0103 の 2 節)。
-	// finding は変えず、レポートには件数 (summary.settled_seen) だけを出す。
+	// 状態・重大度・証拠は変えず (数だけは直すことがある。ADR 0185)、レポートには件数 (summary.settled_seen) だけを出す。
 	ClassSettled Class = "settled"
 )
 
@@ -57,7 +57,7 @@ type DiffParams struct {
 //     suppressed_status / suppressed_severity を、Summary の先頭に印を付ける (ADR 0022)。
 //
 // ModeEvent (ADR 0103):
-//   - resolved・期日を過ぎた snoozed: 片付け済みの証拠 (SettledEvidence) に覆われていれば settled (finding を変えない)。
+//   - resolved・期日を過ぎた snoozed: 片付け済みの証拠 (SettledEvidence) に覆われていれば settled (finding の状態・重大度・証拠を変えない。grow を持つ観測は見出しと data の数だけを直す。ADR 0185)。
 //     覆われていなければ new として開き直し (ID は引き継ぐ)、Data に reopened と new_evidence (片付け済みの証拠に無かった部分) を足す。
 //     片付け済みの証拠が無い (schema 12 より前・古い版の resolve) なら、今までどおり new
 //   - open: 重大度が上がれば changed。証拠が覆われていなければ、記録の日が前の証拠の日 (とその前の日) に無いとき recurred、
@@ -90,6 +90,9 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 		ev := EvidenceOf(o)
 		f, ok := byKey[o.Key]
 		prior := findingEvidence(f)
+		if ok {
+			o = keepEarlier(f, o) // 証拠 (ev) を作った後に足す (ADR 0185)
+		}
 		var class Class
 		var escalated *store.Finding
 		grown := false
@@ -99,6 +102,13 @@ func Diff(ctx context.Context, st store.Store, p DiffParams, obs []Observation) 
 			f.Status == store.FindingSnoozed && !f.SnoozeUntil.IsZero() && !p.Now.Before(f.SnoozeUntil):
 			settled := settledEvidence(f)
 			if ok && event && ev.CoveredBy(settled) {
+				// 決定 (ADR 0185): 片付けた finding も、数 (見出しと data) だけは新しくする。状態・重大度・証拠は変えず、知らせない
+				if o.grow != nil {
+					f = growData(f, o)
+					if err := st.UpsertFinding(ctx, f); err != nil {
+						return nil, err
+					}
+				}
 				out = append(out, Result{Class: ClassSettled, Finding: f})
 				continue
 			}

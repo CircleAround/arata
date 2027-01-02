@@ -11,7 +11,7 @@ import (
 //
 //   - 証拠の無い行 (schema 12 より前): 残っている重大度・Fingerprint・data から作る (日は data の date だけ)
 //   - resolved・snoozed で片付け済みの証拠も、それを書いた時刻も無い行 (schema 12 より前の片付け): 上で作った証拠を片付け済みの証拠にする。
-//     resolved の行の data は片付けた時点のまま残っている (差分判定は resolved の行を、覆われた観測で書き換えない)。時刻は last_changed
+//     ここは差分判定の前に動くので、data はまだ、この版が数を直す (ADR 0185) 前のもの。時刻は last_changed
 //   - 最後の resolve・snooze・approve の記録が片付け済みの証拠の時刻より後の行 (古い版で片付けた): 片付け済みの証拠を空にし (何も覆わない)、
 //     時刻をその記録の時刻にする。古い版は証拠を書かないので、残っている片付け済みの証拠は前の片付けのもの
 func (e *Engine) reconcileEvidence(ctx context.Context) error {

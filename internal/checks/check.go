@@ -69,9 +69,11 @@ type Observation struct {
 	Fingerprint string
 	Data        map[string]any // 根拠。個人特定値は入れない
 
-	// grow は、時ごとの数を持つチェックの、未対応の finding の data に無い時だけを今回の観測から足したものを作る (ADR 0159・0161。無ければ足さない)。
+	// grow は、時ごとの数を持つチェックの、未対応の finding の data に無い時だけを今回の観測から足したものか、同じ日の新しい数に置き換えたものを作る (ADR 0159・0161・0164・0185。無ければ変えない)。
 	// 返す bool は、足す物があったか。o は見出し・data を足し終えた後のこの観測。
 	grow func(f store.Finding, o Observation) (Observation, bool)
+	// keep は、finding の data を書き直すときに、今の観測から無くなった値を earlier_values に残す data の項目 (ADR 0185)。
+	keep []string
 }
 
 // Check は 1 チェック。

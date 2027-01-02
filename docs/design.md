@@ -1630,8 +1630,10 @@ type Observation struct {
   チェックごとの足し方は `evidenceSpecs` (user_multi_source・user_inactive_access・signup_burst・ecs_exec・trap_hit・account_suspension) と playbook の「片付け」の証拠の文 (テストで突き合わせる)。
   集合は 256 個・値は 200 バイトで切り、切った証拠は何にも覆われない
   - event 型の resolved・期日を過ぎた snoozed: 片付け済みの証拠 (`settled_evidence`。resolve・snooze・approve・allowlist による解消の時点の証拠の和) に覆われれば
-    **settled** (finding を変えず、報告には `summary.settled_seen` の数だけ)。覆われなければ new で開き直し、data に `reopened`・`new_evidence` (片付け済みの証拠に無かった部分) を足す。
+    **settled** (finding の状態・重大度・証拠を変えず、報告には `summary.settled_seen` の数だけ)。覆われなければ new で開き直し、data に `reopened`・`new_evidence` (片付け済みの証拠に無かった部分) を足す。
     片付け済みの証拠が無い (schema 12 より前・古い版で片付けた) 行は今までどおり new
+  - 決定 (ADR 0185): 最も重い窓だけを出すチェック (endpoint_denied_spike・endpoint_error_spike・user_multi_source・dest_fanout・account_suspension・signup_burst の送り元ごとなど) と long_activity は、
+    still_open と settled の見出し・data を、その日の新しい数に置き換える。軽い観測では置き換えず、後の窓に無くなった印や ID は data の `earlier_values` に残す。分類は変えないので、知らせは増えない
   - event 型の open: 重大度が上がれば changed。覆われない観測は、記録の日が前の証拠の日にもその前の日にも無ければ recurred、それ以外は still_open に
     `evidence_grown` を付ける (通知しない)。同じ重大度の Fingerprint の変化では changed にしない (data を書き直すのは Fingerprint が変わったときだけ。重大度は重い側を保つ。`waf_collateral`・`waf_rule_shift`・`waf_rule_expect`・`waf_label_spike`・`user_watch`・`write_repeat` と `signup_burst` の方法の偏りは、data に無い時の数だけを足す。ADR 0159・0161)
   - 決定: recurred を記録の日で決める (前回の窓の始まりで決めると、窓の短い hourly だけが同じ日に再発を出す)。前の証拠か観測に日が無い (移行の前の行、日の分からない観測) ときは下の last_seen の境界
@@ -1639,7 +1641,7 @@ type Observation struct {
     片付けの後の新しい記録は進む。片付けの前に遅れて届いた古い時刻の記録は、片付けの後に来ても覆われる (見落としうるのは片付けた時刻より前の記録だけ)
   - state 型は今までどおり (未観測で resolved、resolved の再観測は new)。未観測で resolved にした時点の証拠を片付け済みの証拠に残す
   - 移行 (`Engine.reconcileEvidence`。評価の初めに毎回): 証拠の無い行は data と重大度から作る。片付け済みの証拠も時刻も無い resolved・snoozed は、その証拠を片付け済みにする
-    (resolved の行の data は片付けた時点のまま)。最後の resolve・snooze・approve の記録が `settled_at` より後の行 (古い版で片付けた) は、片付け済みの証拠を空にする。変えた数を INFO (`finding evidence migrated`) で出す
+    (この移行は、その run の評価が data の数を直す前に動く)。最後の resolve・snooze・approve の記録が `settled_at` より後の行 (古い版で片付けた) は、片付け済みの証拠を空にする。変えた数を INFO (`finding evidence migrated`) で出す
 - 決定 (ADR 0022): acked / 期日前の snoozed でも、観測の重大度が ack / snooze したときの重大度 (`suppressed_severity`) より重ければ **changed** として再報告し open に戻す (全チェック共通)。Data に `escalated_from_suppressed: true`・`suppressed_status`・`suppressed_severity` を、Summary の先頭に「(確認済み (ack) だったが重大度が medium → high に上昇)」を付ける。event 型の recurred の条件と重なっても changed。重大度が同じか軽ければ suppressed のまま。Fingerprint の変化 (IP の増減) では解かない
 - 判定に使う時刻は実行時刻 (now)。finding の `first_seen` / `last_changed` もこれで記録する。
 - recurred の境界は `last_seen < 今回の窓の From` (last_seen は前回観測した run の実行時刻)。前回の窓と今回の窓が連続していれば still_open、途切れていれば recurred。

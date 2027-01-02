@@ -259,7 +259,7 @@ func (c AccountSuspension) spike(in *suspensionInput, d, kind string, bds []stri
 		summary += "。同じ日に罠の lock の当たりがある (trap_hit)"
 	}
 	return Observation{Check: accountSuspensionName, Key: "spike|" + kind + "|" + d, Severity: Medium, Summary: summary,
-		Fingerprint: fingerprint(Medium, nil), Data: data}, true
+		Fingerprint: fingerprint(Medium, nil), Data: data, grow: replaceSameDay("date")}, true
 }
 
 // 鍵の判定の理由 (data の reason)。
@@ -337,7 +337,7 @@ func (c AccountSuspension) apiKeys(in *suspensionInput, d string, bds []string) 
 		}
 		summary += ")"
 		out = append(out, Observation{Check: accountSuspensionName, Key: "api_key|" + id + "|" + d, Severity: High, Summary: summary,
-			Fingerprint: fingerprint(High, nil), Data: data})
+			Fingerprint: fingerprint(High, nil), Data: data, grow: replaceSameDay("date")})
 	}
 	return out
 }

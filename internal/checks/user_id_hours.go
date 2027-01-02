@@ -84,18 +84,6 @@ func (s hourlySeverities) without(hits map[string][]enumHit) map[string][]enumHi
 	return out
 }
 
-// replaceSameDay は、未対応の finding の data を今回の観測で置き換える grow (ADR 0164 の 4 節)。
-// 置き換えるのは、同じ日 (data の key) の数を作り直したときか、Fingerprint が変わったとき (今までの書き直しの決まり)。軽い観測では置き換えない
-// (finding の重大度は下がらないので、重大度と data が食い違う)。
-func replaceSameDay(key string) func(store.Finding, Observation) (Observation, bool) {
-	return func(f store.Finding, o Observation) (Observation, bool) {
-		if o.Severity.Rank() < Severity(f.Severity).Rank() {
-			return o, false
-		}
-		return o, evStr(f.Data, key) == evStr(o.Data, key) || o.Fingerprint != f.Fingerprint
-	}
-}
-
 // newUsers は登録の時刻 (<kind>:<id> → 最初の登録) と、記録の分からない日。
 type newUsers struct {
 	at     map[string]time.Time
