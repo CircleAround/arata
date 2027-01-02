@@ -220,6 +220,33 @@ type Coverage struct {
 	// Resets は、user_inactive_access の取り合いの見方 (contention。ADR 0150) で、1 件ずつの指摘にしなかった再設定の、日ごとの数と一覧。
 	// 選んでいない設定と、重大度の下限のあるプロファイル (hourly) では出さない (omitempty)。人が読む 1 行は notes に出る。
 	Resets []ResetCount `json:"resets,omitempty"`
+	// HoursSuspect は、source_hour_gap (ADR 0162) が評価した日の、欠けた部品 (読んだ数が、ふだんの同じ時刻の数より大きく少ない)。
+	// その時間は、ほかのチェックの「0 件」が無事を意味しない (見えていない可能性がある)。判定は止めていない。指摘 (60 分以上の欠け) にならない短い欠けも、
+	// 重大度の下限のあるプロファイルでも出す。このチェックが走らなかった報告と、欠けた部品が無い報告には無い (omitempty)。
+	HoursSuspect []HourSuspect `json:"hours_suspect,omitempty"`
+	// HoursUnjudged は、同じチェックが評価した日の、判定できなかった部品 (今は、行の上限で切れた部品だけ)。数は下限なので、欠けとも無事とも言えない。無ければ出さない。
+	HoursUnjudged []HourUnjudged `json:"hours_unjudged,omitempty"`
+}
+
+// HourSuspect は、欠けた部品 1 つ。
+type HourSuspect struct {
+	Source string `json:"source"`
+	// Hour は部品の始まり (RFC 3339、UTC)。Minutes は部品の長さ (60 か 15)。
+	Hour    string `json:"hour"`
+	Minutes int    `json:"minutes"`
+	// Ratio は、読んだ数の、平常 (直近と同じ曜日の同じ時刻の中央値の小さいほう) に対する割合。
+	Ratio float64 `json:"ratio"`
+	// Basis は数えた物 (lines = ログの行の数、user_requests = 利用者の番号のある要求の数)。
+	Basis string `json:"basis"`
+}
+
+// HourUnjudged は、判定できなかった部品 1 つと理由。
+type HourUnjudged struct {
+	Source  string `json:"source"`
+	Hour    string `json:"hour"`
+	Minutes int    `json:"minutes"`
+	// Reason は理由 (truncated = 行の上限で切れた)。
+	Reason string `json:"reason"`
 }
 
 // ResetCount は、1 日の再設定のあった利用者の数と、1 件ずつの指摘にしなかった利用者の一覧。

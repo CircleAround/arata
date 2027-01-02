@@ -66,6 +66,18 @@ var escalationCases = map[string]map[Severity]func(t *testing.T) (key string, li
 			return "web", light["web"], heavy["web"]
 		},
 	},
+	"source_hour_gap": {
+		Medium: func(t *testing.T) (string, Observation, Observation) {
+			const key = "web|2026-10-21T02:00Z"
+			obs := func(frac float64) Observation {
+				in := gapHistory("web")
+				in.scale("web", gapAt(21, 2, 0), gapAt(21, 3, 0), frac)
+				got, _ := gapEval(t, gapConfig("web"), in)
+				return got[key]
+			}
+			return key, obs(0.2), obs(0) // 平常の 2 割 (欠けた) → 0 (止まった)
+		},
+	},
 	"unused_region_activity": {
 		Medium: func(t *testing.T) (string, Observation, Observation) {
 			key := "eu-west-1|" + secUser

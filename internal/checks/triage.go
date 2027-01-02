@@ -132,6 +132,8 @@ var triageTable = map[string][]TriageRow{
 	"write_repeat": {row(false, noAck, High), row(true, withAck, Medium, Low)},
 	// long_activity (ADR 0152): high だけ。続きが伸びても重大度は変わらない
 	"long_activity": {row(false, noAck, High)},
+	// source_hour_gap (ADR 0162): 欠けが続く・止まると、同じ Key のまま medium から high に上がる
+	"source_hour_gap": {row(false, noAck, High), row(true, withAck, Medium)},
 	// endpoint_denied_spike (ADR 0112 の 4 節): high (送り元の数も増えた) は ack を止める。medium は同じ Key のまま high に上がりうるので ack できる
 	"endpoint_denied_spike": {row(false, noAck, High), row(true, withAck, Medium)},
 	// endpoint_error_spike (ADR 0145): 片付けは endpoint_denied_spike と同じ。medium (件数だけ・新しい種類) は送り元が増えれば同じ Key のまま high に上がる

@@ -37,7 +37,7 @@ type SourceVolumeDrop struct {
 // VolumeSourcesAll は source_volume_drop.sources に書ける、全部の cloudwatch-logs のソースを表す値 (ADR 0135)。
 const VolumeSourcesAll = "all"
 
-// VolumeSources は source_volume_drop.sources の値。ソースの id の一覧か、all の 1 語 (YAML のスカラー)。
+// VolumeSources は source_volume_drop.sources と source_hour_gap.sources (ADR 0162) の値。ソースの id の一覧か、all の 1 語 (YAML のスカラー)。
 // all は読み込みの間だけ [all] で持ち、Config の読み込みが cloudwatch-logs のソースの一覧に広げる。
 type VolumeSources []string
 
@@ -45,7 +45,7 @@ type VolumeSources []string
 func (v *VolumeSources) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode && n.Tag != "!!null" {
 		if n.Value != VolumeSourcesAll {
-			return fmt.Errorf("line %d: source_volume_drop: sources must be a list of source ids or %s (got %q)", n.Line, VolumeSourcesAll, n.Value)
+			return fmt.Errorf("line %d: source_volume_drop / source_hour_gap: sources must be a list of source ids or %s (got %q)", n.Line, VolumeSourcesAll, n.Value)
 		}
 		*v = VolumeSources{VolumeSourcesAll}
 		return nil

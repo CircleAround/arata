@@ -1055,7 +1055,10 @@ type EvalResult struct {
 	// CoverageNotes はチェックが返した注記 (判定しなかった記録など。checks.Noter)。report.json の coverage.notes に出す。
 	CoverageNotes []string
 	// Resets は 1 件ずつの指摘にしなかった再設定の数 (checks.ResetCounter)。report.json の coverage.resets に出す。
-	Resets        []schema.ResetCount
+	Resets []schema.ResetCount
+	// HoursSuspect・HoursUnjudged は、欠けた部品と、判定できなかった部品 (checks.HourCoverer。ADR 0162)。report.json の coverage.hours_suspect・hours_unjudged に出す。
+	HoursSuspect  []schema.HourSuspect
+	HoursUnjudged []schema.HourUnjudged
 	ChecksRun     []string
 	ChecksSkipped []report.SkippedCheck
 	// Inputs は走ったチェックのうち材料を数えられるものの材料の数 (ADR 0118 の 2 節。report.json の coverage.inputs)。
@@ -1141,6 +1144,16 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 					res.CoverageNotes = append(res.CoverageNotes, r.Summary())
 				}
 			}
+		} else if n, ok := c.(checks.HourCoverer); ok {
+			var notes []string
+			var suspect []schema.HourSuspect
+			var unjudged []schema.HourUnjudged
+			obs, notes, suspect, unjudged, err = n.EvaluateWithHours(ctx, q, w, e.al)
+			res.CoverageNotes = append(res.CoverageNotes, notes...)
+			// 決定 (ADR 0162): 欠けた部品・判定できなかった部品は、重大度の下限に関係なく出す。その回のほかのチェックの「0 件」の読み方を変える事実で、
+			// 次の下限なしの run に任せると、その回の報告が「見えていない」と言えない
+			res.HoursSuspect = append(res.HoursSuspect, suspect...)
+			res.HoursUnjudged = append(res.HoursUnjudged, unjudged...)
 		} else if n, ok := c.(checks.Noter); ok {
 			var notes []string
 			obs, notes, err = n.EvaluateWithNotes(ctx, q, w, e.al)
@@ -1905,6 +1918,8 @@ func (e *Engine) buildReport(profileName, runID string, w collect.Window, now ti
 	rep.Coverage.Notes = append(rep.Coverage.Notes, ev.CoverageNotes...)
 	rep.Coverage.SourcesUnjudged = ev.SourcesUnjudged
 	rep.Coverage.Resets = ev.Resets
+	rep.Coverage.HoursSuspect = ev.HoursSuspect
+	rep.Coverage.HoursUnjudged = ev.HoursUnjudged
 	rep.Coverage.IPRanges = e.ipRangesSources()
 	rep.Coverage.IPOrgs = IPOrgsSources(e.orgs)
 	return rep

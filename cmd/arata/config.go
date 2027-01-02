@@ -319,6 +319,11 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 					out.Rows = append(out.Rows, configCheckRow{Status: "ok", Item: "source", Path: abs, Check: "source_volume_drop", Source: u.Source,
 						Message: fmt.Sprintf("source_volume_drop judges %s with %s (same log group; %s is the one that reports)", u.Source, u.SameAs, u.SameAs)})
 				}
+				// 決定 (ADR 0162): source_hour_gap が判定できないソース (sources: all が外した、日に 1 度だけ読むソース) と、比べるソースが無い設定
+				// (続く減りが high にならない) は、ok の行で知らせる (誤りではない)
+				for _, n := range engine.HourGapNotes(cfg, reg) {
+					out.Rows = append(out.Rows, configCheckRow{Status: "ok", Item: "source", Path: abs, Check: "source_hour_gap", Source: n.Source, Message: n.Message})
+				}
 				// 決定 (ADR 0135 の 2 節): どのチェックも読まないソースは warn (ng にしない。CHECK_IDLE と同じ考え)
 				for _, id := range engine.UnreadSources(cfg, reg) {
 					out.Rows = append(out.Rows, configCheckRow{Status: "warn", Item: "source", Path: abs, Code: engine.CodeSourceUnread, Source: id,

@@ -117,8 +117,8 @@ func logsGuideTable(t *testing.T) string {
 			}
 		}
 		if len(needs) == 0 {
-			// 収集させず、ほかのチェックの収集が残した日の値を読むチェック (source_volume_drop。ADR 0109)
-			srcs, kinds = []string{"cloudwatch-logs (どの形式も。ほかのチェックが読んだソース)"}, []string{"(日の値 lines_total・lines_hours を読むだけ)"}
+			// 収集させず、ほかのチェックの収集が残した日の値を読むチェック (source_volume_drop。ADR 0109。source_hour_gap。ADR 0162)
+			srcs, kinds = []string{"cloudwatch-logs (どの形式も。ほかのチェックが読んだソース)"}, []string{"(日の値を読むだけ。source_volume_drop は lines_total・lines_hours、source_hour_gap は collect: hourly か request_lines のソースの部品ごとの数)"}
 		}
 		key := strings.Join(srcs, " + ")
 		if rows[key] == nil {

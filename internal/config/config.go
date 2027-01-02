@@ -377,6 +377,9 @@ func (c *Config) applyDefaults() error {
 	if err := c.expandVolumeSources(); err != nil {
 		return err
 	}
+	if err := c.expandHourGapSources(); err != nil {
+		return err
+	}
 	defaults := []struct {
 		raw *string
 		dst *time.Duration
@@ -568,6 +571,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateVolumeSources(); err != nil {
+		return err
+	}
+	if err := c.validateHourGapSources(); err != nil {
 		return err
 	}
 	if err := c.validateClientSources(); err != nil {

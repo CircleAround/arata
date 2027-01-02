@@ -455,7 +455,8 @@ func TestCollectActivityOldParts(t *testing.T) {
 	}
 	got, w := sink.metrics(), want.metrics()
 	for k, v := range w {
-		if strings.Contains(k, "|inactive_signals|") || strings.Contains(k, "|inactive_dormant_unknown|") || strings.Contains(k, "|user_last_seen_since|") {
+		// 部品ごとの数 (ADR 0162) は部品の形ごとの値なので比べない (旧い形の部品は、残す日数を過ぎて今は無い)
+		if strings.Contains(k, "|inactive_signals|") || strings.Contains(k, "|inactive_dormant_unknown|") || strings.Contains(k, "|user_last_seen_since|") || partFormMetric(k) {
 			continue
 		}
 		if got[k] != v {

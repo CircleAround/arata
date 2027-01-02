@@ -80,6 +80,7 @@
 | signin_session | 対応する公開の事例はまだ無い |
 | signup_burst | 対応する公開の事例はまだ無い |
 | signup_waf_risk | 対応する公開の事例はまだ無い |
+| source_hour_gap | 対応する公開の事例はまだ無い |
 | source_volume_drop | 対応する公開の事例はまだ無い |
 | trap_hit | 対応する公開の事例はまだ無い |
 | unknown_assume_role | wfx-loot-2026-11 |

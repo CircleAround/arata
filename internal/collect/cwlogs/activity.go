@@ -563,6 +563,10 @@ func (c *Collector) collectActivity(ctx context.Context, w collect.Window, sink 
 	if err := c.emitActivity(ctx, from, to, sink); err != nil {
 		return err
 	}
+	// 部品ごとの要求の数 (ADR 0162 の 2 節)
+	if err := c.emitActivityParts(ctx, from, to, sink); err != nil {
+		return err
+	}
 	// 部品ごとのログイン・登録の成功の数 (ADR 0148)
 	if err := c.emitActivityOKParts(ctx, from, to, sink); err != nil {
 		return err
