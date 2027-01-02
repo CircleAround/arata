@@ -589,6 +589,10 @@ checks:
     withdraw_min: 4                              # 同じ送り元の退会の要求がこの数以上なら high (人の数でなく要求の数。1 人の退会でも確認と実行の 2 件になりうる)
     account_update_severity: medium              # アカウントの更新 (after_reset か waf_paths の account_update。メールとパスワードなどを同じ入口で変えるアプリ用) だけが重なったときの重大度 (low・medium・high)
     max_logins_per_day: 5000                     # 1 日に残すログインの成功 (利用者と送り元と分) の数の上限。超えた数は login_ids_dropped に残す
+  login_signup_stop:
+    login_sources: []                            # ログインの成功の数を、部品 (1 時間か 15 分) ごと・手段ごとに残すソースの id。user_inactive_access・user_multi_source・trap_hit のどれかの sources に書いてあり、request.user_id が user_state を、request.auth が auth_kind と auth_id を取り出すものだけ。クエリは増えない。集計条件
+    signup_sources: []                           # 登録の成功の数を、部品ごとに残すソースの id。signup_burst.path_sources に書いたソースか、利用者の要求を読むソース (signup_burst・user_inactive_access・user_multi_source・trap_hit の sources) で request.signup を書いたものだけ。クエリは増えない。集計条件
+    judge: false                                 # 止まり・急な減りを判定して知らせるか。判定はまだ無く、false だけ書ける (値を貯めてから、判定を別に足す)
   user_watch:
     users: []                                    # 見張る利用者 (例 [{ user: 'admin:1001', max_requests: 2000 }])。クエリ A を流すソース (user_inactive_access・user_multi_source・trap_hit の sources で、request.user_id に user_state を書いたもの) が要る。空なら判定しない。集計条件
     severity: high                               # max_requests・max_writes・max_actions・waf_actions の max_total を超えたときの重大度 (medium・high)。上げも下げもしない (同じ送り元にほかの利用者がいても下げない)

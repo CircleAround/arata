@@ -246,3 +246,5 @@ write_repeat_ip_hours_read
 write_repeat_ip_dropped
 long_activity_ip_hours_read
 long_activity_ip_dropped
+login_ok_part
+signup_ok_part

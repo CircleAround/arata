@@ -591,6 +591,9 @@ func (c *Config) Validate() error {
 	if err := c.validateLoginWAFRisk(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
+	if err := c.validateLoginSignupStop(); err != nil {
+		return fmt.Errorf("config: checks: %w", err)
+	}
 	if err := c.validateUserWatch(); err != nil {
 		return fmt.Errorf("config: checks: %w", err)
 	}
