@@ -43,9 +43,9 @@ grep -rnE 'pull_request_target|workflow_run' .github/workflows/
 
 ## OIDC の信頼
 
-実行用ロール (`deploy/github-actions/runner.yaml`) は、OIDC トークンが次に完全に一致するときだけ引き受けられる (勧める形。`GitHubEnvironment=audit`):
+実行用ロール (`deploy/github-actions/runner.yaml`) は、OIDC トークンが次に完全に一致するときだけ引き受けられる:
 `sub` = `repo:OWNER@OWNER_ID/REPO@REPO_ID:environment:audit` と `ref` = `refs/heads/main`。
-environment を使わない構成 (`GitHubEnvironment` が空。非公開のリポジトリで GitHub Free のとき) では、`sub` = `repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main` の 1 つ。
+非公開のリポジトリで environment を使うには、GitHub Team 以上 (個人なら Pro) の契約が要る。使えない契約では、GitHub Actions の形は使えない (代わりは `deploy/ecs` か手元のサーバー)。
 
 ```sh
 gh api repos/OWNER/REPO/actions/oidc/customization/sub
@@ -55,9 +55,9 @@ aws iam get-role --role-name arata-runner --query 'Role.AssumeRolePolicyDocument
 - 1 つ目の応答が `use_default: true`・`use_immutable_subject: true` で、`sub_claim_prefix` が `repo:OWNER@OWNER_ID/REPO@REPO_ID` の形 (ID 入り)。
   `use_immutable_subject` が `false` なら従来の形 (`repo:OWNER/REPO:...`) で、名前だけで決まる。リポジトリや組織を消した後に同じ名前で作り直されると、同じ `sub` になる。
   ID 入りに切り替えるのは人が行い (リポジトリか組織の Actions の OIDC の設定)、切り替えたら `runner.yaml` の `GitHubRepository` も `OWNER@OWNER_ID/REPO@REPO_ID` に変える (揃えないと引き受けに失敗する)
-- 信頼ポリシーは `StringEquals` だけで、`aud` = `sts.amazonaws.com`、`sub` = 上の文字列 (`sub_claim_prefix` + `:environment:audit`。environment を使わない構成では `:ref:refs/heads/main`)。`sub` が `:environment:` の形なら、`token.actions.githubusercontent.com:ref` = `refs/heads/main` の条件もあること (environment の `sub` にはブランチが入らない)。
+- 信頼ポリシーは `StringEquals` だけで、`aud` = `sts.amazonaws.com`、`sub` = 上の文字列 (`sub_claim_prefix` + `:environment:audit`)、`token.actions.githubusercontent.com:ref` = `refs/heads/main` (environment の `sub` にはブランチが入らない)。
   `StringLike`、`*` を含む `sub`、複数のブランチ、`:pull_request`、`ref` の条件の無い `:environment:` の `sub` があれば人に知らせる
-- `sub` に `:environment:audit` と `:ref:refs/heads/main` の 2 つが並んでいたら、移行の期間の許可 (`runner.yaml` の `KeepBranchSubject=true`) が残っている。移行が済んでいるか (ワークフローに `environment: audit` があるか) を確かめ、済んでいれば外すよう人に知らせる
+- `sub` が `:ref:refs/heads/main` の形か、2 つ並んでいたら、古い形。人に知らせ、今の `runner.yaml` を流し直してもらう (ワークフローに `environment: audit` が無ければ、先に arata の ADR 0191 の「移し終えていないとき」)
 - 引き受けられない理由 (確かめるときの見方):
   - fork は別のリポジトリなので、fork で動くワークフローの `sub` は fork 自身の名前と ID になる
   - 同じ名前で作り直したリポジトリは ID が違う (ID 入りの形のとき)
@@ -67,7 +67,7 @@ aws iam get-role --role-name arata-runner --query 'Role.AssumeRolePolicyDocument
 
 ## main の保護と書き込み権限
 
-信頼が main に絞られているので (`ref`。environment を使わない構成では `sub`)、main にコミットを入れられる人が、実行用ロールと秘密で動かす内容を決められる。
+信頼が main に絞られているので (`ref`)、main にコミットを入れられる人が、実行用ロールと秘密で動かす内容を決められる。
 
 ```sh
 gh api repos/OWNER/REPO/rules/branches/main --jq '[.[].type]'
@@ -101,7 +101,6 @@ gh api repos/OWNER/REPO/environments/audit/secrets --jq '[.secrets[].name]'
 - 置いてあるのが、ワークフローが使う 3 つの名前 (`ARATA_RUNNER_ROLE_ARN`、`ARATA_AUDIT_ROLE_ARNS` (アカウントの名前からロールを引く JSON)、`ARATAM_SLACK_BOT_TOKEN`) だけ。足りない名前・余った名前 (Webhook の秘密など) は `arata repo check --github` の `secret`・`secret_unused` の行に出る。長期の AWS のアクセスキーが無い
 - 読み出されて困るのは bot トークン (偽の通知を送れる。bot を招待したすべてのチャンネルに送れるので、会社ごとに Slack アプリを分けているか、招待が通知用のチャンネルだけか、Slack アプリの scope が `chat:write` だけかを人に確かめてもらう)。ロールの ARN は読めても、`sub` が合わないので引き受けられない (分かるのはアカウント ID)
 - 漏れた疑いがあれば、人が bot トークンを取り消して入れ直す (`gh secret set`)。定時の通知が送れなかったことの知らせも同じトークンで送るので、入れ替えたら `arata-notify-test` (`normal`・`urgent`・`alert`) で確かめる。`aws/<アカウント>/aratam.yaml` の `slack.details` が `thread` (ADR 0093) のときは返信も届くかを同じワークフローで見る: `thread` なら、通知の 1 通目に一番伝えたいことと確認推奨の概要、1 通目のスレッドへの返信 (3 通まで) に詳細が届く。書かなければ 1 通 (`inline`)。値は `aratam config check --format json` の `.slack.details` で読む (人向けの出力を読まない)。受け口 (Slack の転送の仕組みなど) がスレッドの返信をどう扱うかは、`arata-notify-test` (`aratam test-notify` は `thread` なら返信も 1 通送る) で人が確かめる。返信だけが届かないときは終了コード 5 で、1 通目は送り直さない
-- environment を使っていない構成 (秘密がリポジトリの secrets、`sub` が `:ref:` の形) なら、守りは「書き込み権限を持つ人を最小に」だけ。environment への移行を勧める (順番は見本の README「既に動いている監査を environment に移す」: environment を作る → スタックを `GitHubEnvironment` と `KeepBranchSubject=true` で更新 → ワークフローに `environment:` を足す → 秘密を移してリポジトリから消す → `KeepBranchSubject=false`)。勧めるときは、非公開のリポジトリでは GitHub の有料プラン (Team など) が要ることを添える。設定を変えるのは人
 
 ## Actions の設定
 

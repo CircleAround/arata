@@ -489,6 +489,8 @@ func toStrings(t *testing.T, v any) []string {
 
 type cfnNoValue struct{}
 
+var cfnVarRe = regexp.MustCompile(`\$\{[^}]+\}`)
+
 type cfnEval struct {
 	t      *testing.T
 	params map[string]string
@@ -515,6 +517,14 @@ func (e cfnEval) eval(n *yaml.Node) any {
 			return e.eval(n.Content[1])
 		}
 		return e.eval(n.Content[2])
+	case "!Sub":
+		return cfnVarRe.ReplaceAllStringFunc(n.Value, func(v string) string {
+			out, ok := e.params[v[2:len(v)-1]]
+			if !ok {
+				e.t.Fatalf("テストが値を渡していない名前: %s", v)
+			}
+			return out
+		})
 	case "!Join":
 		parts := toStrings(e.t, e.eval(n.Content[1]))
 		return strings.Join(parts, n.Content[0].Value)
