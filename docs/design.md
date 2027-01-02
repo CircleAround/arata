@@ -2793,7 +2793,8 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   対象は、その推論プロファイルと、`bedrock:InferenceProfileArn` がそのプロファイルに完全に一致する基盤モデルの呼び出し。振り分け先のリージョンの基盤モデルは列挙しない
   (テンプレートから分からず、AWS が足すこともある)。基盤モデルを直接は呼べない。読み取り専用ロールには足さない (Bedrock を呼ぶのは aratam で、arata は読み取り専用のまま)
 - 決定: バケットとバケットポリシーは `Retain` (監査の状態と原本を失わない)。OIDC プロバイダはアカウントに 1 つなので、既存の ARN を渡せば作らず、作ったものも `Retain` (ほかのロールが後から使い始め得る)
-- 決定: バケットは古い版を既定 90 日で消す (SQLite は run のたびに置き換わり、版が増え続ける)。暗号化は SSE-S3 (鍵の管理と費用を足さない)
+- 決定: バケットは古い版を既定 90 日で消す (SQLite は run のたびに置き換わり、版が増え続ける)。`StoreDatabaseKey` を書けば、SQLite の古い版だけを既定 14 日で消す
+  (書かなければ今までどおり。ひな形を上げただけで古い版を消さない。原本と、変更の記録を古い版に頼るファイルは短くしない)。暗号化は SSE-S3 (鍵の管理と費用を足さない)
 - 決定: 説明に日本語を書けるのはパラメータの `Description` まで。IAM の `Description` と `ConstraintDescription` は ASCII にする (後者は日本語がエラーの表示で `?` に化ける。実機で確かめた)
 - 決定: テンプレートの守りは Go のテスト (`internal/engine/runner_template_test.go`) で固定する。cfn-lint は CI に足さない (Python の依存と待機期間の検査が増えるわりに、守りたい性質 (信頼の条件・権限の範囲) は見ない)
 - 決定 (複数のアカウント): 見本は `arata-audit-multi.yml`。アカウントごとに matrix のジョブ・`aws/<名前>/` の設定・ストアの prefix・`concurrency` の group を分ける。
