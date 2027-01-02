@@ -372,9 +372,8 @@ func newSchemaCmd(d *Deps) *subcmd.Command {
 }
 
 // targets は Slack の送り先。normal / urgent はチャンネル ID (秘密ではない)、token は bot トークン (秘密)。
-// URL とトークンはログにも標準出力にも出さない。
+// トークンはログにも標準出力にも出さない。
 type targets struct {
-	bot            bool
 	normal, urgent string
 	token          string
 }

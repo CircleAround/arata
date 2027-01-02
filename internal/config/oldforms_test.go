@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -74,4 +76,36 @@ func TestLoadRejectsOldForms(t *testing.T) {
 		}
 		at = i
 	}
+}
+
+// FuzzOldForms: 設定 (利用者のファイル) の受けなくなった書き方の見分け (ADR 0153・0188)。守る規則:
+//   - 壊れた YAML・思わぬ形 (並びの代わりの値、別名、入れ子の途中で切れた節) でも止まらない
+//   - 誤りの行の番号は 1 以上で、本文のバイト数を超えず、小さい順に並ぶ
+func FuzzOldForms(f *testing.F) {
+	for _, s := range []string{
+		"audit_account: none\nsources:\n  - {id: app, region: eu-west-1}\n",
+		"audit_account:\nsources: [1, {region: }, {region: [a]}, [{region: x}]]\n",
+		"sources: {region: x}\n",
+		"profiles:\n  a: {overrides: {}}\n  b: 1\n  ? [x]\n  : {overrides: 1}\n",
+		"checks: {signup_burst: {paths: [/a], methods: }, login_bruteforce: 1}\n",
+		"a: &a\n  region: x\nsources: [*a, {<<: *a}]\nchecks: *a\n",
+		"sources: &a [*a]\n", "- 1\n", "x", "", "\x00", "sources:\n  - region", "sources: [{region",
+	} {
+		f.Add([]byte(s))
+	}
+	line := regexp.MustCompile(`(?m)^line (-?[0-9]+): `)
+	f.Fuzz(func(t *testing.T, b []byte) {
+		err := oldForms(b)
+		if err == nil {
+			return
+		}
+		last := 1
+		for _, h := range line.FindAllStringSubmatch(err.Error(), -1) {
+			n, aerr := strconv.Atoi(h[1])
+			if aerr != nil || n < last || n > len(b)+1 {
+				t.Fatalf("line %s after %d in %d bytes: %v", h[1], last, len(b), err)
+			}
+			last = n
+		}
+	})
 }

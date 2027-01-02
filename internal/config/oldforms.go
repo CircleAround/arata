@@ -47,13 +47,13 @@ func oldForms(body []byte) error {
 	}
 	var hits []hit
 	for _, f := range oldFormTable {
-		if n := findKey(root, strings.Split(f.path, ".")); n != nil {
+		if n := findKey(root, f.path); n != nil {
 			hits = append(hits, hit{n.Line, fmt.Errorf("line %d: %s is no longer read: %s (ADR 0153)", n.Line, f.path, f.hint)})
 		}
 	}
 	if sources := mapValue(root, "sources"); sources != nil && sources.Kind == yaml.SequenceNode {
 		for _, src := range sources.Content {
-			n := findKey(src, []string{"region"})
+			n := findKey(src, "region")
 			if n == nil {
 				continue
 			}
@@ -92,20 +92,21 @@ func mapValue(n *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-// findKey は、mapping の中の path の鍵の節 (無ければ nil)。
-func findKey(n *yaml.Node, path []string) *yaml.Node {
-	if n.Kind != yaml.MappingNode || len(path) == 0 {
+// findKey は、mapping の中の path (点でつないだ鍵) の鍵の節 (無ければ nil)。
+func findKey(n *yaml.Node, path string) *yaml.Node {
+	if n.Kind != yaml.MappingNode {
 		return nil
 	}
+	head, rest, deeper := strings.Cut(path, ".")
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := n.Content[i]
-		if path[0] != "*" && k.Value != path[0] {
+		if head != "*" && k.Value != head {
 			continue
 		}
-		if len(path) == 1 {
+		if !deeper {
 			return k
 		}
-		if found := findKey(n.Content[i+1], path[1:]); found != nil {
+		if found := findKey(n.Content[i+1], rest); found != nil {
 			return found
 		}
 	}
