@@ -35,9 +35,13 @@ const (
 	MetricFollowupLight         = "followup_light"          // key = <kind>:<id>|<軽い操作の名前>|<最初の秒>|<最後の秒>。4xx・5xx でない書き込みの数
 	MetricFollowupFails         = "followup_fails"          // key = <kind>:<id>|<最初の秒>|<最後の秒>。その利用者を相手にしたログインの失敗の数
 	MetricFollowupPrev          = "followup_prev"           // key = <kind>:<id>。ログインした利用者の、その日より前の最後の活動の日 (UNIX 秒。記録なしは 0、分からなければ -1)
-	MetricFollowupHours         = "followup_hours"          // key なし。その日のうち、材料 (A の部品) を読んだ時の数
-	MetricFollowupParts         = "followup_parts"          // key = <部品の始まりの UNIX 秒>。値は部品の長さ (分)
-	MetricFollowupTruncated     = "followup_truncated"      // key = <部品の始まりの UNIX 秒>。行の上限で切れた部品 (値 1)
+	// 前の活動の記録が無い利用者を休眠と読むための、その日の 2 つの始まり (UNIX 秒。key なし)。登録の行を読むソースに dormant を書いた時だけ出す
+	MetricFollowupRecordSince = "followup_record_since" // user_last_seen の始まりの日
+	MetricFollowupSignupSince = "followup_signup_since" // 登録の日を全部残し始めた日 (user_signups)
+
+	MetricFollowupHours     = "followup_hours"     // key なし。その日のうち、材料 (A の部品) を読んだ時の数
+	MetricFollowupParts     = "followup_parts"     // key = <部品の始まりの UNIX 秒>。値は部品の長さ (分)
+	MetricFollowupTruncated = "followup_truncated" // key = <部品の始まりの UNIX 秒>。行の上限で切れた部品 (値 1)
 
 	MetricWAFFollowupJA4     = "followup_waf_ja4"     // key = <送り元>|<分の頭の UNIX 秒>|<端末の形>。WAF が通したログインの POST の数
 	MetricWAFFollowupDropped = "followup_waf_dropped" // key なし。followupWAFTop を超えて残さなかった組の数
@@ -107,6 +111,7 @@ func (c *Collector) emitFollowup(ctx context.Context, from, to time.Time, raw []
 		m[day][key] = math.Min(m[day][key]+n, maxRequestCount)
 	}
 	prev := map[dayKey]map[string]string{}
+	since := map[dayKey][2]string{} // user_last_seen と登録の日の始まり
 	hours := map[dayKey]map[time.Time]bool{}
 	parts := map[dayKey]map[string]float64{}
 	cut := map[dayKey]map[string]float64{}
@@ -162,6 +167,9 @@ func (c *Collector) emitFollowup(ctx context.Context, from, to time.Time, raw []
 				}
 			}
 			if r.seen {
+				if s := since[day]; s[0] == "" && r.since != "" && r.regSince != "" {
+					since[day] = [2]string{r.since, r.regSince}
+				}
 				if prev[day] == nil {
 					prev[day] = map[string]string{}
 				}
@@ -170,6 +178,12 @@ func (c *Collector) emitFollowup(ctx context.Context, from, to time.Time, raw []
 					p := r.prev
 					if r.since == "" {
 						p = "?"
+					}
+					// 記録が無ければ、登録の日を前の活動の日と読む。登録の日を書き添える前に読んだ部品では、登録したばかりかが分からない
+					if p == "" && c.keepsSignups() {
+						if p = r.reg; r.regSince == "" {
+							p = "?"
+						}
 					}
 					prev[day][r.user] = p
 				}
@@ -256,6 +270,13 @@ func (c *Collector) emitFollowup(ctx context.Context, from, to time.Time, raw []
 			m := counts[name][day]
 			for _, k := range sortedFloatKeys(m) {
 				if err := emit(day, name, k, m[k]); err != nil {
+					return err
+				}
+			}
+		}
+		for i, name := range []string{MetricFollowupRecordSince, MetricFollowupSignupSince} {
+			if t, err := time.Parse(record.DateLayout, since[day][i]); err == nil {
+				if err := emit(day, name, "", float64(t.Unix())); err != nil {
 					return err
 				}
 			}

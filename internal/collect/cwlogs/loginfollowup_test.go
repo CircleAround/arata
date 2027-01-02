@@ -503,3 +503,83 @@ func TestEmitFollowupLineOrder(t *testing.T) {
 		t.Fatalf("%d 個。表: %v\nwant %v", n, gotSrc.seen, wantSrc.seen)
 	}
 }
+
+type memSignups struct{ calls []string }
+
+func (m *memSignups) TouchSignups(_ context.Context, _, date string, created, lookup []string, keep string) (map[string]string, string, error) {
+	m.calls = append(m.calls, fmt.Sprintf("%s|%s|%s", date, strings.Join(created, ","), keep))
+	return map[string]string{"user:81": "2026-10-02"}, "2026-10-01", nil
+}
+
+// 記録の無い利用者 (#406): 登録の日が残っていれば、それを前の活動の日と読む。書き添える前に読んだ部品は「分からない」。
+// dormant を書かない・登録の行を読まない設定では、何も足さない。
+func TestEmitFollowupSignupDate(t *testing.T) {
+	day := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
+	row := func(kv ...string) map[string]string {
+		r := map[string]string{"t": "2026-10-21 02:00:00.000", "ip": "198.51.100.30", activityHits: "1"}
+		for i := 0; i < len(kv); i += 2 {
+			r[kv[i]] = kv[i+1]
+		}
+		return r
+	}
+	rowsFor := func() []map[string]string {
+		var out []map[string]string
+		for _, id := range []string{"80", "81", "82"} {
+			out = append(out, row("a_akind", "user", "a_aid", id, "a_avia", "password"), row("user_kind", "user", "user_id", id))
+		}
+		return append(out, row("a_skind", "user", "a_sid", "90"))
+	}
+	run := func(edit func(*config.Checks), marks ...string) (map[string]float64, []string) {
+		t.Helper()
+		c := followupChecks(marks...)
+		if edit != nil {
+			edit(&c)
+		}
+		col, err := New(signalSource(), c, &cwlogstest.Fake{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signups := &memSignups{}
+		col.LastSeen = &memLastSeen{since: "2026-01-01", last: map[string]string{"user:80": "2026-09-01"}, prev: map[string]string{}}
+		col.Signups = signups
+		old := []map[string]string{row("a_akind", "user", "a_aid", "83"), row("user_kind", "user", "user_id", "83", activityPrev, "", activitySince, "2026-01-01")}
+		rows := rowsFor()
+		if err := col.annotateActivity(t.Context(), day.Add(2*time.Hour), rows, false); err != nil {
+			t.Fatal(err)
+		}
+		sink := &sinkRecorder{}
+		if err := col.emitFollowup(t.Context(), day, day.AddDate(0, 0, 1), []store.PartSpan{{Start: day.Add(time.Hour), Length: time.Hour, Rows: old}, {Start: day.Add(2 * time.Hour), Length: time.Hour, Rows: rows}}, sink); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]float64{}
+		for k, v := range sink.metrics() {
+			k = strings.TrimPrefix(k, "2026-10-21|")
+			if strings.HasPrefix(k, MetricFollowupPrev) || strings.Contains(k, "_since|") {
+				got[k] = v
+			}
+		}
+		return got, signups.calls
+	}
+	unix := func(m time.Month, d int) float64 { return float64(time.Date(2026, m, d, 0, 0, 0, 0, time.UTC).Unix()) }
+	want := map[string]float64{"followup_prev|user:80": unix(9, 1), "followup_prev|user:81": unix(10, 2), "followup_prev|user:82": 0, "followup_prev|user:83": -1,
+		"followup_record_since|": unix(1, 1), "followup_signup_since|": unix(10, 1)}
+	got, calls := run(nil, config.MarkDormant)
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("%v\nwant %v", got, want)
+	}
+	// 残すのは dormant_days (30) と 7 日
+	if fmt.Sprint(calls) != "[2026-10-21|user:90|2026-09-14]" {
+		t.Errorf("登録の残し方: %v", calls)
+	}
+	plain := map[string]float64{"followup_prev|user:80": unix(9, 1), "followup_prev|user:81": 0, "followup_prev|user:82": 0, "followup_prev|user:83": 0}
+	for name, r := range map[string]func() (map[string]float64, []string){
+		"dormant を書かない": func() (map[string]float64, []string) { return run(nil, config.MarkNewSource) },
+		"登録の行を読まないソース": func() (map[string]float64, []string) {
+			return run(func(c *config.Checks) { c.SignupBurst.Sources = nil }, config.MarkDormant)
+		},
+	} {
+		if got, calls := r(); fmt.Sprint(got) != fmt.Sprint(plain) || len(calls) != 0 {
+			t.Errorf("%s: %v %v", name, got, calls)
+		}
+	}
+}

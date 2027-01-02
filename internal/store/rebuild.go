@@ -81,6 +81,8 @@ var carriedTables = []struct{ name, cols string }{
 	{"user_sources", `source, user, org, device, first_seen, last_seen, clean_from`},
 	// 前に読めた見張りの一覧は raw に書かない (期限で消したものを戻さない。ADR 0166)
 	{"watchlist_rows", `id, body, expires`},
+	// 登録の日は raw から作れない (時の部品から作る派生の表。ADR 0163 の決定の直し)
+	{"user_signups", `source, kind, id, date`},
 }
 
 const maxLineWarnings = 20

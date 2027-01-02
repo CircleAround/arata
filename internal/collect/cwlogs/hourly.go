@@ -42,6 +42,11 @@ type LastSeenStore interface {
 	TouchUsers(ctx context.Context, source, date string, users []string, keepFrom string) (prev map[string]string, since string, err error)
 }
 
+// SignupStore は利用者の登録の日の置き場所 (store.Store.TouchSignups。ADR 0163 の決定の直し)。
+type SignupStore interface {
+	TouchSignups(ctx context.Context, source, date string, created, lookup []string, keepFrom string) (dates map[string]string, since string, err error)
+}
+
 // IPUserStore は IP ごとの利用者の数の置き場所 (store.Store.ReplaceIPUserDay。ADR 0099 の 7 節)。
 type IPUserStore interface {
 	ReplaceIPUserDay(ctx context.Context, source, date string, rows []store.IPUserRow, keepFrom string) error

@@ -833,3 +833,46 @@ func FuzzLoginFollowup(f *testing.F) {
 		}
 	})
 }
+
+// 前の活動の記録が無い人 (#406)。記録の始まりから dormant_days が過ぎていれば休眠と読む。
+func TestLoginFollowupDormantWithoutRecord(t *testing.T) {
+	c := followCheck(t, config.MarkDormant, config.MarkAfterFailures)
+	since := func(name string, days int) seed {
+		return func(m metricSeed) {
+			fput(m, sec(0), "app", name, "", float64(followT0.AddDate(0, 0, -days).Truncate(24*time.Hour).Unix()))
+		}
+	}
+	rec, reg := cwlogs.MetricFollowupRecordSince, cwlogs.MetricFollowupSignupSince
+	const newcomer = "登録しただけの新しい人かもしれない"
+	for _, x := range []struct {
+		name  string
+		seeds []seed
+		want  string
+		maybe bool // 新しい人かもしれない、と出す
+	}{
+		{"記録の始まりから 30 日。登録の日も 30 日残してある", []seed{fprev(0), since(rec, 30), since(reg, 30)}, "marked", false},
+		{"登録の日を残し始めて 29 日", []seed{fprev(0), since(rec, 200), since(reg, 29)}, "marked", true},
+		{"登録の日を残し始めた日", []seed{fprev(0), since(rec, 200), since(reg, 0)}, "marked", true},
+		{"記録の始まりから 29 日", []seed{fprev(0), since(rec, 29), since(reg, 29)}, "unknown", false},
+		{"始まりの日が読めない", []seed{fprev(0)}, "unknown", false},
+		{"登録の行を読まないソース", []seed{fprev(0), since(rec, 200)}, "unknown", false},
+		{"前の活動が分からない", []seed{fprev(-1), since(rec, 200), since(reg, 200)}, "unknown", false},
+		{"前の活動か登録が 29 日前", []seed{fprev(29), since(rec, 200), since(reg, 10)}, "none", false},
+		{"前の活動か登録が 30 日前", []seed{fprev(30), since(rec, 200), since(reg, 10)}, "marked", false},
+	} {
+		obs, _, _ := followRun(t, c, followStore(t, append([]seed{flogin(followUser, homeIP, 0), heavyOp("email_change", 240), fails(-90, -15, 3)}, x.seeds...)...), appWindow, noAllowlist(t))
+		o := obs[followKey]
+		got := "none"
+		if slices.Contains(o.Data["marks"].([]string), config.MarkDormant) {
+			got = "marked"
+		} else if o.Data["unknown"] != nil {
+			got = "unknown"
+		}
+		if got != x.want || (got == "marked") != (o.Severity == High) {
+			t.Errorf("%s: %s %s, want %s", x.name, got, o.Severity, x.want)
+		}
+		if (o.Data["dormant_unrecorded"] == true) != x.maybe || strings.Contains(o.Summary, newcomer) != x.maybe {
+			t.Errorf("%s: 新しい人かもしれない事: %v %s", x.name, o.Data["dormant_unrecorded"], o.Summary)
+		}
+	}
+}

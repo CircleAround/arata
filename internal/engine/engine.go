@@ -957,6 +957,7 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 		if e.cfg.Checks.LoginFollowup.Covers(src.ID) {
 			// いつもの送り元の表 (ADR 0163 の 2 節)。ログイン中の要求を、利用者と回線の会社にまとめて当てる。会社の表を読めない回は当てない
 			c.Sources = e.st
+			c.Signups = e.st
 			c.SourceOrgs, _ = e.orgsTable()
 			c.SourceOptions = e.userSourceOptions()
 		}

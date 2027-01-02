@@ -26,7 +26,7 @@ type LoginFollowup struct {
 	FollowWindow   string `yaml:"follow_window" default:"60m" pattern:"@duration" desc:"ログインの後の操作を見る窓 (分の単位で 1m〜24h)"`
 	KnownAfter     string `yaml:"known_after" default:"24h" pattern:"@duration" desc:"送り元 (回線の会社と端末の形) を、最初に見てから「いつもの」と数えるまでの時間 (時の単位で、follow_window 以上)。乗っ取ったセッションがそのまま使われても、すぐには「いつもの」にしない"`
 	MinHistoryDays int    `yaml:"min_history_days" default:"7" minimum:"1" maximum:"@MaxLoginFollowupHistoryDays" desc:"いつもの送り元の表の始まりからこの日数の間は、new_source・new_device を「分からない」とし、印に数えない (残りの日数を coverage.notes に出す)"`
-	DormantDays    int    `yaml:"dormant_days" default:"30" minimum:"1" maximum:"@MaxDormantDays" desc:"前の活動の日からこの日数以上あいた利用者のログインに dormant を付ける。retention.user_last_seen より長くできない"`
+	DormantDays    int    `yaml:"dormant_days" default:"30" minimum:"1" maximum:"@MaxDormantDays" desc:"前の活動の日からこの日数以上あいた利用者のログインに dormant を付ける。活動の記録が無い利用者は、登録の行 (request.signup) を読むソース (signup_burst.sources) でだけ、記録の始まりから数える。retention.user_last_seen より長くできない"`
 	MinFailures    int    `yaml:"min_failures" unset:"marks に after_failures を書いたら誤り (必須)" minimum:"1" desc:"ログインの前の failure_window の中の、同じ利用者のログインの失敗がこの数以上なら after_failures"`
 	FailureWindow  string `yaml:"failure_window" unset:"marks に after_failures を書いたら誤り (必須)" pattern:"@duration" desc:"after_failures が失敗を数える、ログインの前の時間 (分の単位で 1m〜24h)"`
 	// Heavy は重い操作 (after_reset の種類)。Light は軽い操作 (読み込みが light の行から開く)。

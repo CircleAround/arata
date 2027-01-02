@@ -274,6 +274,17 @@ CREATE TABLE IF NOT EXISTS watchlist_rows (
   expires INTEGER NOT NULL
 ) WITHOUT ROWID;
 
+-- 利用者の登録の日 (schema 19。ADR 0163 の決定の直し)。login_followup が、前の活動の記録が無い人を「登録したばかり」と見分けるためだけに使う。
+-- 持つのは種類・内部の ID・日だけ。残すのは dormant_days と少し (それより前の登録は、休眠と読んでよい)。raw には書かない (rebuild は既存の SQLite から引き継ぐ)。
+CREATE TABLE IF NOT EXISTS user_signups (
+  source TEXT NOT NULL,
+  kind   TEXT NOT NULL,
+  id     TEXT NOT NULL,
+  date   TEXT NOT NULL,
+  PRIMARY KEY (source, kind, id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS user_signups_date ON user_signups(source, date);
+
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL

@@ -119,7 +119,8 @@ type followData struct {
 	heavy   map[string][]followOp // 利用者 →
 	light   map[string][]followOp
 	fails   map[string][]followOp
-	prev    map[string]int64        // <利用者>|<日> → 前の活動の日 (0 は記録なし、-1 は分からない)
+	prev    map[string]int64        // <利用者>|<日> → 前の活動か登録の日 (0 は記録なし、-1 は分からない)
+	since   map[string][2]int64     // <ソース>|<日> → 活動の記録の始まりと、登録の日を残し始めた日 (無ければ 0)
 	parts   map[string][]followSpan // ソース → 読んだ部品 [from, to)
 	cut     map[string][]followSpan // ソース → 行の上限で切れた部品
 	waf     []followSpan            // 読んだ WAF の部品
@@ -239,6 +240,8 @@ type followJudged struct {
 	cut      bool // 後の窓に、行の上限で切れた部品がある
 	upper    bool // 上限でしか決まらなかった
 	complete bool
+	// unrecorded は、dormant を「前の活動の記録が無い」だけで付けた (登録の日を残し始めてから日が浅く、新しい人かもしれない)
+	unrecorded bool
 }
 
 // EvaluateLearning は判定と注記と、表の変わった行を返す (engine が、下限で観測を捨てる回でも書く)。
@@ -445,7 +448,13 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 		set(config.MarkNewDevice, !usual, usual || old && len(devs) == 1 && wafRead && t.hasDevices(l.user, j.org))
 	}
 	if prev, ok := d.prev[l.user+"|"+l.date]; cfg.Has(config.MarkDormant) {
-		set(config.MarkDormant, ok && prev > 0 && (at-prev)/86400 >= int64(cfg.DormantDays), ok && prev > 0)
+		// 決定 (ADR 0163 の決定の直し、#406): 記録の無い利用者は、記録の始まりから数える。いちばん長く来ていない人には記録が無いため。
+		// 登録しただけの新しい人も記録が無いので、登録の行を読むソースだけ (始まりが 2 つとも在る時)。登録の日を残し始めてから dormant_days が過ぎるまでは見分けきれないので、そう出す
+		long := func(from int64) bool { return (at-from)/86400 >= int64(cfg.DormantDays) }
+		s := d.since[l.source+"|"+l.date]
+		none := ok && prev == 0 && s[0] > 0 && s[1] > 0 && long(s[0])
+		set(config.MarkDormant, none || long(prev), none || ok && prev > 0)
+		j.unrecorded = none && !long(s[1])
 	}
 	if cfg.Has(config.MarkAfterFailures) {
 		fw := int64(cfg.FailureWindowDuration() / time.Second)
@@ -618,6 +627,10 @@ func (c LoginFollowup) observe(key string, j *followJudged, logins int) Observat
 		data["country"] = j.country
 	}
 	summary := fmt.Sprintf("怪しいログインの後の重い操作: %s (%s から %s。印: %s。操作: %s)", j.l.user, j.l.ip, data["login_at"], strings.Join(marks, ", "), strings.Join(actions, ", "))
+	if j.unrecorded {
+		data["dormant_unrecorded"] = true
+		summary += "。dormant は、前の活動の記録が無いために付けた (登録しただけの新しい人かもしれない)"
+	}
 	unknown := map[string]any{}
 	if len(j.unknown) > 0 {
 		unknown["marks"] = sortedKeys(j.unknown)
@@ -659,7 +672,7 @@ func followOpOf(m record.Metric, name, from, to string) (followOp, bool) {
 func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last string, own map[string]bool) (*followData, []string, error) {
 	prev, next := addDays(first, -1), addDays(last, 1)
 	d := &followData{byIP: map[string][]followLogin{}, heavy: map[string][]followOp{}, light: map[string][]followOp{}, fails: map[string][]followOp{},
-		prev: map[string]int64{}, parts: map[string][]followSpan{}, cut: map[string][]followSpan{}, posts: map[string][]*loginPost{},
+		prev: map[string]int64{}, since: map[string][2]int64{}, parts: map[string][]followSpan{}, cut: map[string][]followSpan{}, posts: map[string][]*loginPost{},
 		devices: map[string]map[int64][]string{}, missing: map[string]bool{}, dropped: map[string]bool{}}
 	var notes []string
 	note := func(text string) func(record.Metric) {
@@ -672,6 +685,15 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 	part := func(m record.Metric) (followSpan, bool) {
 		s, ok := keySecond(m.Key, m.Date)
 		return followSpan{s, s + int64(m.Value)*60}, ok && m.Value >= 1 && m.Value <= 24*60
+	}
+	sinceOf := func(i int) func(record.Metric) {
+		return func(m record.Metric) {
+			if k := m.Source + "|" + m.Date; m.Key == "" && m.Value > 0 && m.Value <= math.MaxInt32*4 {
+				s := d.since[k]
+				s[i] = int64(m.Value)
+				d.since[k] = s
+			}
+		}
 	}
 	act, waf := c.Config.Covers, c.WAF.Covers
 	needWAF := c.Config.NeedsWAF() && c.Risk.Enabled()
@@ -731,6 +753,8 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 				d.prev[m.Key+"|"+m.Date] = int64(m.Value)
 			}
 		}},
+		{cwlogs.MetricFollowupRecordSince, first, last, act, sinceOf(0)},
+		{cwlogs.MetricFollowupSignupSince, first, last, act, sinceOf(1)},
 		{cwlogs.MetricFollowupParts, first, next, act, func(m record.Metric) {
 			if p, ok := part(m); ok {
 				d.parts[m.Source] = append(d.parts[m.Source], p)

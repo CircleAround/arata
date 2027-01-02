@@ -349,3 +349,67 @@ ip_orgs: ip-orgs.tsv
 		t.Errorf("login_waf_risk が試しの回: %v", got)
 	}
 }
+
+// 前の活動の記録が無い人 (#406): 登録の日を覚えて、「ずっと来ていない人」と「登録したばかりの人」を、判定で読む日の外でも見分ける。
+func TestLoginFollowupDormantUnrecorded(t *testing.T) {
+	day0 := time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)
+	var ev []cwlogstest.Event
+	add := func(at time.Time, lines ...string) {
+		for i, body := range lines {
+			ev = append(ev, cwlogstest.Event{Time: at.Add(time.Duration(i) * time.Millisecond), Fields: map[string]string{"@message": fmt.Sprintf("I, [x] INFO -- : [q%s] %s", at.Format("0102150405"), body)}})
+		}
+	}
+	signup := func(day, id int) {
+		add(day0.AddDate(0, 0, day).Add(3*time.Hour+time.Duration(id)*time.Second), `Started POST "/users" for 10.1.0.9 at x`, fmt.Sprintf("signup result=success kind=user id=%d via=form", id), "Completed 201 Created")
+	}
+	use := func(day, id int) { // 国の外からログインし、メールアドレスを変える
+		at := day0.AddDate(0, 0, day).Add(4*time.Hour + time.Duration(id)*time.Second)
+		add(at, `Started POST "/login" for 10.5.0.9 at x`, fmt.Sprintf("auth result=success kind=user id=%d via=password", id), "Completed 200 OK")
+		add(at.Add(5*time.Minute), `Started PATCH "/account/email" for 10.5.0.9 at x`, fmt.Sprintf("actor kind=user id=%d", id), "Completed 200 OK")
+	}
+	signup(0, 60)
+	signup(0, 61)
+	use(0, 99) // 登録の日を残し始めた日の、記録の無い人
+	use(20, 61)
+	use(20, 50)
+	signup(35, 62)
+	use(35, 60)
+	use(35, 62)
+	use(35, 51)
+	h := followupHarness(t, strings.Replace(followupChecks, "[foreign, new_source]", "[foreign, dormant]", 1), "")
+	h.logs.On("as a_n,", (&cwlogstest.Sim{Events: ev}).Response(nil))
+	// この版より前から、活動の記録だけはある
+	h.now = day0
+	e := h.open(t)
+	if _, _, err := e.st.TouchUsers(t.Context(), "web", "2026-01-01", []string{"user:1"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, d := range []int{0, 20, 35} {
+		h.now = day0.AddDate(0, 0, d+1).Add(time.Hour)
+		r, err := e.Run(t.Context(), "sdaily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range r.Report.Findings.New {
+			if f.Check == "login_followup" {
+				got[fmt.Sprintf("%d:%v", d, f.Data["user"])] = fmt.Sprintf("%v %v %v", f.Data["marks"], f.Data["unknown"], f.Data["dormant_unrecorded"])
+			}
+		}
+	}
+	for k, want := range map[string]string{
+		"0:user:99":  "[foreign dormant] <nil> true",  // 登録の日を残し始めたばかり: 付けるが、新しい人かもしれないと出す
+		"20:user:61": "[foreign] <nil> <nil>",         // 20 日前に登録だけした人: 付けない
+		"20:user:50": "[foreign dormant] <nil> true",  // 何の記録も無い人
+		"35:user:60": "[foreign dormant] <nil> <nil>", // 登録だけして 35 日たった、作り置きのアカウント
+		"35:user:62": "[foreign] <nil> <nil>",         // その日に登録した人
+		"35:user:51": "[foreign dormant] <nil> <nil>", // 登録の日を 30 日残した後は、ふつうの印
+	} {
+		if got[k] != want {
+			t.Errorf("%s: %q, want %q", k, got[k], want)
+		}
+	}
+	if len(got) != 6 {
+		t.Errorf("%v", got)
+	}
+}
