@@ -775,6 +775,43 @@ func TestUserIDHourMissesNothingDailySees(t *testing.T) {
 	}
 }
 
+// 隣の部品でも、実際の要求が 60 分以上離れていれば窓を分ける。data の時刻は実際の要求の時刻 (結果の行の時刻は日時の文字列で返る)。
+func TestUserIDHourUsesRequestTimes(t *testing.T) {
+	at := func(h, m, s int) time.Time { return time.Date(2026, 10, 21, h, m, s, 0, time.UTC) }
+	burst := func(l *idLog, from time.Time, n, id int) {
+		for i := 0; i < n; i++ {
+			l.add(from.Add(time.Duration(i)*5*time.Second), "42", id+i, 403)
+		}
+	}
+	run := func(t *testing.T, l *idLog) map[string]Observation {
+		s := idSeed{metricSeed{newStore(t), t}}
+		got, _ := idCollectJudge(t, s.st, idSource(t, ""), idHourConfig(40), l.ev, at(12, 5, 0))
+		return got
+	}
+	t.Run("60 分以上離れていれば足さない", func(t *testing.T) {
+		l := &idLog{}
+		burst(l, at(10, 0, 0), 25, 5001) // 10:02:00 まで
+		burst(l, at(11, 50, 0), 25, 6001)
+		if got := run(t, l); len(got) != 0 {
+			t.Fatalf("離れた 2 つの部品を足した: %s", idJSON(t, got))
+		}
+	})
+	t.Run("60 分の中なら足し、時刻は実際の要求", func(t *testing.T) {
+		l := &idLog{}
+		burst(l, at(10, 50, 0), 25, 5001)
+		burst(l, at(11, 20, 0), 25, 6001)
+		o, ok := run(t, l)[idKey]
+		if !ok || o.Severity != Medium {
+			t.Fatalf("%+v", o)
+		}
+		w, ps := o.Data["window"].(map[string]any), o.Data["by_part"].([]idHourPart)
+		if w["first_time"] != "2026-10-21T10:50:00Z" || w["last_time"] != "2026-10-21T11:22:00Z" || w["ids_max"] != 50.0 || len(ps) != 2 ||
+			ps[0].Last != "2026-10-21T10:52:00Z" || ps[1].First != "2026-10-21T11:20:00Z" {
+			t.Fatalf("%s", idJSON(t, map[string]Observation{idKey: o}))
+		}
+	})
+}
+
 func idJSON(t *testing.T, m map[string]Observation) string {
 	t.Helper()
 	var b strings.Builder

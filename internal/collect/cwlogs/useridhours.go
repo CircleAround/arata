@@ -194,7 +194,7 @@ func readUserIDSpan(s store.PartSpan, redirects bool) userIDSpan {
 		if redirects {
 			p.Redirects = math.Min(nonNeg(r, MetricUserDeniedRedirects), ids)
 		}
-		p.First, p.Last = userIDMillis(r[userIDFirst]), userIDMillis(r[userIDLast])
+		p.First, p.Last = userIDTime(r[userIDFirst]), userIDTime(r[userIDLast])
 		p.First, p.Last = p.bounds()
 		if q, seen := out.rows[key]; seen {
 			p.IDs, p.OK, p.Denied, p.Redirects, p.Requests = p.IDs+q.IDs, p.OK+q.OK, p.Denied+q.Denied, p.Redirects+q.Redirects, p.Requests+q.Requests
@@ -210,13 +210,12 @@ func readUserIDSpan(s store.PartSpan, redirects bool) userIDSpan {
 	return out
 }
 
-// userIDMillis はエポックのミリ秒の列 (小数・指数の形もありうる) を時刻にする。読めなければゼロ。
-func userIDMillis(s string) time.Time {
-	v := num(s)
-	if !(v > 0) || v > 1e14 {
-		return time.Time{}
-	}
-	return time.UnixMilli(int64(v)).UTC()
+// userIDTime は最後の段の min / max(時刻) の列を時刻にする。読めなければゼロ (bounds が部品の端に倒す)。
+// 結果の行では日時の文字列 (2006-01-02 15:04:05.000) で返る。ミリ秒の数なのは次の段へ渡る間だけ (2027-01-02 に本物の Insights で確かめた)。
+// parseTime はどちらの形も読む。
+func userIDTime(s string) time.Time {
+	t, _ := parseTime(s)
+	return t
 }
 
 // collectUserIDHours は読んでいない部品を読んで部分の行に残し、読んだ日 (とその前の日) の日の値を作り直す。
