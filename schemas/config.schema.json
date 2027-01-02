@@ -2678,6 +2678,11 @@
           },
           "maxItems": 20
         },
+        "reset": {
+          "description": "true なら、パスワードの再設定の成功 (auth の via=reset) も起点にし、ログインとは別の指摘で出す。数える印は foreign・new_source・shared_login・hosting だけ (忘れた本人は、失敗の後に再設定し、久しぶりの人ほど忘れている)",
+          "x-arata-unset": "再設定の成功を起点にしない",
+          "$ref": "#/$defs/flag"
+        },
         "alone": {
           "description": "操作が無くても知らせる、印の組の行 (例 [{ marks: [leaked, dormant], severity: medium }])。組の印が全部付いたログインだけを、操作との組とは別の指摘で出す。印が 1 つだけの行は書けない",
           "x-arata-unset": "操作が続いた時だけ知らせる",

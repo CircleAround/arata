@@ -117,6 +117,14 @@ func TestLoginFollowupErrors(t *testing.T) {
 	if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), "ip_orgs") {
 		t.Errorf("ip_orgs: %v", err)
 	}
+	// 再設定を起点にするには、手段 (auth_via) が要る
+	resetBody := "ip_orgs: orgs.txt\n" + followBody(followAfter+base+"    marks: [new_source]\n    reset: true\n"+heavy)
+	if _, err := Load(write(t, resetBody)); err != nil {
+		t.Errorf("reset: %v", err)
+	}
+	if _, err := Load(write(t, strings.Replace(resetBody, " via=(?P<auth_via>[a-z_]+)", "", 1))); err == nil || !strings.Contains(err.Error(), "login_followup: reset") {
+		t.Errorf("reset と auth_via: %v", err)
+	}
 	// 保持の期間は日の単位で、表の始まりの待ちより短くできない
 	for _, r := range []string{"36h", "3d"} {
 		if _, err := Load(write(t, "retention: { user_sources: "+r+" }\nip_orgs: orgs.txt\n"+body)); err == nil || !strings.Contains(err.Error(), "user_sources") {

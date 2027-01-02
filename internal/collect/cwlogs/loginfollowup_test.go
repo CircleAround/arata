@@ -583,3 +583,61 @@ func TestEmitFollowupSignupDate(t *testing.T) {
 		}
 	}
 }
+
+// 再設定の成功 (login_followup.reset。ADR 0172): ログインとは別の日の値に置き、ほかの日の値は 1 つも変えない。再設定の要求そのものが当たった操作を、別に残す。
+func TestEmitFollowupResets(t *testing.T) {
+	day := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
+	email := AfterCol("email_change")
+	row := func(sec int, kv ...string) map[string]string {
+		ms := strconv.FormatInt(day.Add(2*time.Hour+time.Duration(sec)*time.Second).UnixMilli(), 10)
+		r := map[string]string{"t": "2026-10-21 02:00:00.000", "a_t": ms, "a_t2": ms, "ip": "198.51.100.30", activityHits: "1"}
+		for i := 0; i < len(kv); i += 2 {
+			r[kv[i]] = kv[i+1]
+		}
+		return r
+	}
+	rows := []map[string]string{
+		row(10, "a_akind", "user", "a_aid", "80", "a_avia", "password"),
+		row(20, "a_akind", "user", "a_aid", "81", "a_avia", "reset", "user_kind", "user", "user_id", "81", "a_n_ok", "1", email, "1"),
+		row(30, "a_akind", "user", "a_aid", "82", "a_avia", "reset"),
+		row(40, "user_kind", "user", "user_id", "81", "a_n_ok", "1", email, "1"),
+		row(50, "user_kind", "user", "user_id", "80", "a_n_ok", "1", email, "1"),
+	}
+	run := func(reset bool) map[string]float64 {
+		t.Helper()
+		c := followupChecks(config.MarkNewSource)
+		c.LoginFollowup.Reset, c.LoginFollowup.MaxLoginsPerDay = reset, 1
+		col, err := New(signalSource(), c, &cwlogstest.Fake{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sink := &sinkRecorder{}
+		if err := col.emitFollowup(t.Context(), day, day.AddDate(0, 0, 1), []store.PartSpan{{Start: day.Add(2 * time.Hour), Length: time.Hour, Rows: rows}}, sink); err != nil {
+			t.Fatal(err)
+		}
+		return sink.metrics()
+	}
+	with, without := run(true), run(false)
+	at := func(s int) string {
+		return strconv.FormatInt(day.Add(2*time.Hour+time.Duration(s)*time.Second).Unix(), 10)
+	}
+	added := map[string]float64{}
+	for k, v := range with {
+		if w, ok := without[k]; !ok {
+			added[strings.TrimPrefix(k, "2026-10-21|")] = v
+		} else if w != v {
+			t.Errorf("%s が変わった: %v → %v", k, w, v)
+		}
+	}
+	// ログインの側の上限 (1) は、再設定に使われない
+	if _, ok := with["2026-10-21|followup_logins|user:80|198.51.100.30|"+at(10)]; !ok || with["2026-10-21|followup_logins_dropped|"] != 0 {
+		t.Errorf("再設定がログインを押し出した: %v", with)
+	}
+	resetSec, _ := strconv.ParseFloat(at(20), 64)
+	want := map[string]float64{"followup_resets|user:81|198.51.100.30|" + at(20): resetSec, "followup_resets_dropped|": 1,
+		"followup_reset_self|user:81|email_change|" + at(20) + "|" + at(20): 1, "followup_prev|user:81": -1,
+		"followup_heavy|user:81|email_change|" + at(20) + "|" + at(20): 1, "followup_heavy|user:81|email_change|" + at(40) + "|" + at(40): 1}
+	if fmt.Sprint(added) != fmt.Sprint(want) {
+		t.Errorf("足した日の値\n%v\nwant\n%v", added, want)
+	}
+}

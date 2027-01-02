@@ -961,6 +961,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `watchlist_op` (key = `<行の名札>|<利用者か ->|<送り元か ->|<語>|<最初の秒>|<最後の秒>`、値は通った数) と `watchlist_login` (key = `<行の名札>|<利用者>|<送り元>|<最初の秒>`、値は最後の秒)。行の名札は id・対象・語の要約で、どれかが変われば作り直しになる。
   作った印は `watchlist_built` (行ごとの部品の分の和)、読んだ部品は `watchlist_parts`、見えていない部品は `watchlist_gap` (`truncated`・`no_endpoints`・`no_anonymous`)。全部 `user_ip_metrics` に置く
   例外 (`except`) は日の値にもストアにも残さない (読めない回に効かせないため)。例外の在る検査だけ、同じ日の値から 2 回判定する (ログと S3 の読みは増えない)
+- 決定 (再設定の起点。ADR 0172): `login_followup.reset` を書いた時だけ、`via=reset` の成功を `followup_resets` (形は `followup_logins` と同じ。上限 `max_logins_per_day` は別に数え、超えた数は `followup_resets_dropped`) に、再設定の要求そのものが当たった操作の数を `followup_reset_self` (key = `<kind>:<id>|<操作の名前>|<最初の秒>|<最後の秒>`) に置く。書かない設定の日の値は 1 つも変わらない
 - 決定 (`dormant` と、活動の記録が無い利用者。ADR 0163 の 2 節の「記録の無い利用者は `unknown`」を直す。#406): 記録の無い利用者は、`user_last_seen` の始まりから `dormant_days` が過ぎていれば `dormant` を付ける。
   いちばん長く来ていない人には記録が無く、いつまでも印が付かなかったため。登録しただけで 1 度も使っていない人も記録が無いので、**登録の日を前の活動の日と読む**。登録の行は 2 日ほどしか読まないので、日を表 `user_signups` に残す。
   登録の行を読まないソース (`request.signup` が無い・`signup_burst.sources` に無い) では見分けられないので、今までどおり「分からない」。
@@ -2200,6 +2201,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | source_hour_gap | event | `<ソース>\|<欠けの始まり (UTC。2006-01-02T15:04Z)>` | 重大度・最後の欠けた部品・部品の数 | 材料は上の部品ごとの数。続く欠けは Key が同じまま伸び、未対応の間は知らせずに data を置き換える。証拠は欠けた時 (`hours`)。始まりは評価する日の 7 日前の頭まで遡り、超えたら `start_truncated`。`by_part` は新しい側から 96 個 |
 | login_followup | event | `<利用者>\|<ログインの日 (UTC)>` | 重大度・印 (`marks`)・操作の名前 (`actions`) | 同じ日のログインはまとめ、いちばん重い組を取る。medium は同じ Key のまま high に上がりうる (ack できる)。数 (`counts` の `min`・`max`) は証拠に入れない。指摘にしたログインの会社は、いつもの送り元の表で止める (ADR 0163) |
 | login_followup (印だけの組) | event | `<利用者>\|<ログインの日 (UTC)>\|alone` | 重大度・当たった組 (`alone`) | `alone` に書いた組の印が全部付いたログイン (ADR 0171)。操作との組か login_waf_risk が、同じ利用者・同じ日に同じかそれより重い時は出さない。後で操作が始まれば、上の行の Key でもう 1 件出る |
+| login_followup (再設定) | event | `<利用者>\|<再設定の日 (UTC)>\|reset` | 重大度・印 (`marks`)・操作の名前 (`actions`) | `reset: true` の時だけ (ADR 0172)。再設定の後の窓の中のログインが、その日の指摘として同じかそれより重く出ている時と、user_inactive_access が同じ日に同じかそれより重い時は出さない |
 | payment_probe | event | `<flows か repeats>\|<ソース>\|<利用者>\|<日>\|<登録の口かくり返しの口の名前>` | 重大度・確定に進んだか (`completed`) | 同じ日は 1 つで、日をまたぐ窓は始まりの日。未対応の間は同じ日の新しい観測で data を置き換える。`flows` の medium は同じ Key のまま high に上がりうる (ack できる)。`repeats` は設定の重大度のまま。`direct` の利用者の所は `ip:<送り元>`・`others`・`refused` (口ごと・日ごとに最大 5 件)。回数 (`count_min`・`count_max`) は証拠に入れない。送り元を持つのは `direct` だけ (ADR 0165) |
 | action_surge | event | `<ソース>\|<行の名前>\|<線に届いた日>` | 重大度 | 未対応の間は同じ日の新しい観測で data を置き換える (人が増えただけでは知らせ直さない)。片付けた後は、新しく線に届いた時刻 (`crossed_at`) が在る時だけ出直す |
 | watchlist | event | `<id>\|<日>\|<語>` | 重大度・語 | 語ごとに 1 件。同じ日の同じ語の増加は data を置き換えるだけで知らせない。1 つの要求・1 つのログインは 1 つの語だけに出る。証拠は最後の時刻 (`through`) |

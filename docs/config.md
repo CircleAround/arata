@@ -1040,6 +1040,7 @@ login_followup (ふだんと違うログインの成功の後に、アカウン�
 | `light[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。finding の操作の名前になる |
 | `light[].min_count` | 整数 (1 以上) | **必須** | ログインの後の窓の中の、この行の口への通った書き込みがこの数以上なら、軽い操作として数える |
 | `light[].known_source` | `count` / `skip` | **必須** | いつもの送り元 (new_source も foreign も付かないログイン) の後の扱い。count は数える、skip は数えない (正規の一括の片付けがよくある口) |
+| `reset` | 真偽値 | 再設定の成功を起点にしない | true なら、パスワードの再設定の成功 (auth の via=reset) も起点にし、ログインとは別の指摘で出す。数える印は foreign・new_source・shared_login・hosting だけ (忘れた本人は、失敗の後に再設定し、久しぶりの人ほど忘れている) |
 | `alone` | 節の並び (16 個まで) | 操作が続いた時だけ知らせる | 操作が無くても知らせる、印の組の行 (例 [{ marks: [leaked, dormant], severity: medium }])。組の印が全部付いたログインだけを、操作との組とは別の指摘で出す。印が 1 つだけの行は書けない |
 | `alone[].marks` | `foreign` / `new_source` / `dormant` / `after_failures` / `leaked` / `shared_login` / `new_device` / `hosting` の並び | **必須** | 全部付いたら知らせる印 (2 つ以上。login_followup.marks に書いた物だけ) |
 | `alone[].min_failures` | 整数 (1 以上) | login_followup.min_failures と同じ | この行の after_failures を、失敗が何回から付けるか。操作との組の判定は変えない |
