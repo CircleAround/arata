@@ -365,6 +365,11 @@
         "cause": "idle"
       },
       {
+        "check": "waf_rule_expect",
+        "reason": "checks.waf_rule_expect has no rules and no must_stop (nothing to judge; see `arata help ai playbook waf_rule_expect`)",
+        "cause": "idle"
+      },
+      {
         "check": "waf_rule_shift",
         "reason": "checks.waf_rule_shift.rules is empty (nothing to judge; see `arata help ai playbook waf_rule_shift`)",
         "cause": "idle"

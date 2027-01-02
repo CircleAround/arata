@@ -54,6 +54,7 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"account_suspension_open": "解除されないまま open_days を過ぎた凍結が、種類ごとの max_open を超えた (state 型。low、罠の凍結 system は medium)。設定は account_suspension を読む (ADR 0106)",
 	"waf_label_spike":         "WAF のマネージドのラベル (ATP・ACFP) の時の数が、時間帯の平常帯を超えた (medium)。labels と、waf_managed_labels の collect: hourly のソースが要る。クエリを足さない (ADR 0106)",
 	"waf_rule_shift":          "WAF の終了ルールごとの時の数が、同じ時の平常より増えた・減った (重大度は rules に書いた medium / high)。rules と、collect: hourly の wafv2 のソースが要る。クエリを足さない (ADR 0141)",
+	"waf_rule_expect":         "WAF のルールが、想定と違う要求を止めた (rules。止めてよい形を書く)・止めるはずの形を通した (must_stop)。重大度は行に書いた medium / high。collect: hourly の wafv2 のソースが要る。クエリの本数と読む量は増えない (ADR 0178)",
 	"waf_collateral":          "WAF が止めてはいけない入口・ラベル・ログイン中らしい要求 (セッションの Cookie で推定) を止めた・解けない CAPTCHA や Challenge を出した (重大度は書いた medium / high)。endpoints・labels・session と、collect: hourly の wafv2 のソースが要る。クエリを足さない (session は印の列を 1 つ足す。ADR 0142)",
 	"endpoint_denied_spike":   "入口の束 (ログイン・登録・再設定・API など) への拒否の 60 分の件数が、時間帯の平常帯を超えた (medium)。異なる送り元の数も超えれば high (IP を替える詰め込み・総当たり)。sources・statuses・groups が要る。signup_burst と同じクエリ B に行を足す (ADR 0112)",
 	"endpoint_error_spike":    "同じ入口の束の 5xx の 60 分の件数が、時間帯の平常帯を超えた・平常に無いステータスが出た (medium)。異なる送り元の数も超えれば high (多くの利用者に及ぶ失敗)。多くの束が同時なら 1 つにまとめる。error_statuses と、endpoint_denied_spike の sources・groups が要る。同じクエリ B に行を足す (ADR 0145)",

@@ -51,6 +51,7 @@ posture               posture                    permission  ok      -          
 -                     -                          check       warn    CHECK_IDLE     waf_collateral は skip される: checks.waf_collateral.endpoints, labels and session are empty (nothing to judge; see `arata help ai playbook waf_collateral`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     waf_label_spike は skip される: checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     waf_review は skip される: no waf_config source (profile weekly)
+-                     -                          check       warn    CHECK_IDLE     waf_rule_expect は skip される: checks.waf_rule_expect has no rules and no must_stop (nothing to judge; see `arata help ai playbook waf_rule_expect`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     waf_rule_shift は skip される: checks.waf_rule_shift.rules is empty (nothing to judge; see `arata help ai playbook waf_rule_shift`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     watchlist は skip される: watchlist: is not set in the config (no list to watch; see `arata help ai playbook watchlist`) (profile daily, fast, hourly)
 -                     -                          check       warn    CHECK_IDLE     watchlist_unreadable は skip される: watchlist: is not set in the config (no list to watch; see `arata help ai playbook watchlist`) (profile daily, fast, hourly)
@@ -59,4 +60,4 @@ posture               posture                    permission  ok      -          
 
 必要な IAM action: access-analyzer:ListAnalyzers, access-analyzer:ListFindings, account:ListRegions, cloudtrail:DescribeTrails, cloudtrail:GetTrailStatus, cloudtrail:LookupEvents, elasticloadbalancing:DescribeLoadBalancers, guardduty:GetDetector, guardduty:GetFindings, guardduty:ListDetectors, guardduty:ListFindings, iam:GenerateCredentialReport, iam:GetAccountPasswordPolicy, iam:GetAccountSummary, iam:GetCredentialReport, s3:GetAccountPublicAccessBlock, wafv2:GetWebACLForResource
   (iam:GenerateCredentialReport だけは書き込み系: 認証情報レポートの生成のみ。拒否されても 4 時間以内に生成済みのレポートがあれば使う)
-結果: ng 2 / warn 37
+結果: ng 2 / warn 38

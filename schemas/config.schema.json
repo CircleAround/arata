@@ -734,6 +734,10 @@
           "description": "waf_rule_shift (WAF の終了ルールごとの時の数の増え・減り) の条件と閾値 (ADR 0141)",
           "$ref": "#/$defs/WAFRuleShift"
         },
+        "waf_rule_expect": {
+          "description": "waf_rule_expect (WAF のルールが、想定と違う物を止めた・止めるはずの物を通した) の条件 (ADR 0178)",
+          "$ref": "#/$defs/WAFRuleExpect"
+        },
         "waf_collateral": {
           "description": "waf_collateral (WAF が止めてはいけない要求を止めた・CAPTCHA や Challenge を出して解けなかった) の条件 (ADR 0142)",
           "$ref": "#/$defs/WAFCollateral"
@@ -7548,6 +7552,113 @@
       },
       "additionalProperties": false
     },
+    "WAFExpectIf": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "methods": {
+          "description": "HTTP メソッド (大文字。例 [GET, HEAD])",
+          "x-arata-unset": "メソッドを問わない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "pattern": "^[A-Z]{1,16}$"
+          },
+          "maxItems": 20
+        },
+        "countries": {
+          "description": "WAF のログの国 (httpRequest.country。2 文字の大文字) がこのどれか",
+          "x-arata-unset": "国を問わない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "maxItems": 20
+        },
+        "countries_not": {
+          "description": "国がこのどれでもない (例 [JP] で国外)。国の分からない要求は当たらない。countries と一緒には書けない",
+          "x-arata-unset": "国を問わない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "maxItems": 20
+        },
+        "endpoints": {
+          "description": "口 (endpoints:) か束 (endpoint_groups:) の名前のどれか。WAF のログのメソッド (methods と front_methods) とパスで当てる",
+          "x-arata-unset": "口を問わない",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "ja4": {
+          "description": "JA4 のどれか。全体、a 部と b 部 (\u003ca\u003e_\u003cb\u003e)、b 部だけ ('*_\u003cb\u003e') のどれかで書く",
+          "x-arata-unset": "JA4 を問わない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "maxItems": 20
+        },
+        "clients": {
+          "description": "User-Agent の名乗りのどれか (client_mismatch.families の名前。claim で当てる。本物かは見ない)",
+          "x-arata-unset": "User-Agent を問わない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "boolean"
+            ],
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "maxItems": 20
+        },
+        "labels": {
+          "description": "WAF のラベルの完全な名前 (awswaf: から) のどれかが付いている",
+          "x-arata-unset": "ラベルを問わない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^awswaf:[A-Za-z0-9_:-]{1,200}$"
+          },
+          "maxItems": 20
+        }
+      },
+      "additionalProperties": false
+    },
     "WAFLabelSpike": {
       "type": [
         "object",
@@ -7953,6 +8064,162 @@
           ]
         }
       },
+      "additionalProperties": false
+    },
+    "WAFRuleExpect": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "window": {
+          "description": "数を足す窓の長さ (1h〜24h。1 時間の単位)。1 時間ごとに、その時で終わる窓の数を線と比べる",
+          "x-arata-unset": "誤り (rules か must_stop を書いたら必須)",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\+?([0-9]+d|(([0-9]+\\.?[0-9]*|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        },
+        "rules": {
+          "description": "ルールが止めてよい形 (例 [{ rule: block-tool-example, may_stop: { methods: [GET, HEAD], countries_not: [JP] }, min_count: 5, severity: high }])。このルールが止めた・CAPTCHA や Challenge を出した要求のうち、may_stop に当たらない物が min_count 以上なら知らせる",
+          "x-arata-unset": "巻き添えを見ない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WAFRuleExpectRule"
+          },
+          "maxItems": 20
+        },
+        "must_stop": {
+          "description": "通ってはいけない形 (例 [{ name: tool-a, match: { methods: [POST], labels: ['awswaf:managed:aws:bot-control:signal:automated_browser'] }, min_count: 3, severity: high }])。match に当たる要求が min_count 以上 ALLOW で通ったら知らせる (どのルールが通したかは問わない)",
+          "x-arata-unset": "すり抜けを見ない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WAFRuleExpectMustRow"
+          },
+          "maxItems": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "WAFRuleExpectMustRow": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "形の名前 (報告の Key に出る。1〜64 文字の英数字・_・-)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "pattern": "^[0-9A-Za-z_-]{1,64}$"
+        },
+        "match": {
+          "description": "通ってはいけない形。書いた項目の全部に当たった要求だけを数える",
+          "$ref": "#/$defs/WAFExpectIf"
+        },
+        "min_count": {
+          "description": "窓の中で、この数以上が ALLOW で通ったら知らせる",
+          "type": "integer",
+          "minimum": 1
+        },
+        "severity": {
+          "description": "報告の重大度 (medium・high)。上げも下げもしない",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "expires": {
+          "description": "この行を見る最後の日 (UTC。YYYY-MM-DD)。過ぎた行は判定せず、coverage の注記に出す",
+          "x-arata-unset": "いつまでも見る",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "match",
+        "min_count",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
+    "WAFRuleExpectRule": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "rule": {
+          "description": "終了ルールの名前 (terminatingRuleId)。ルールグループなら、WebACL に置いたグループの名前。1 つのルールに 1 行",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "pattern": "^[0-9A-Za-z_-]{1,128}$"
+        },
+        "may_stop": {
+          "description": "止めてよい形。書いた項目の全部に当たった要求だけを想定の内とする",
+          "$ref": "#/$defs/WAFExpectIf"
+        },
+        "min_count": {
+          "description": "窓の中の、想定の外の要求がこの数以上なら知らせる",
+          "type": "integer",
+          "minimum": 1
+        },
+        "severity": {
+          "description": "報告の重大度 (medium・high)。上げも下げもしない",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        },
+        "expires": {
+          "description": "この行を見る最後の日 (UTC。YYYY-MM-DD)。過ぎた行は判定せず、coverage の注記に出す",
+          "x-arata-unset": "いつまでも見る",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "$ref": "#/$defs/unset_text"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rule",
+        "may_stop",
+        "min_count",
+        "severity"
+      ],
       "additionalProperties": false
     },
     "WAFRuleShift": {

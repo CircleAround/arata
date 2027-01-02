@@ -127,7 +127,7 @@ func NewRegistryFor(c config.Checks) *Registry {
 		UserInactiveAccess{Config: c.UserInactiveAccess, Signup: c.SignupBurst, Multi: c.UserMultiSource}, UserMultiSource{Config: c.UserMultiSource}, ClientMismatch{Config: c.ClientMismatch},
 		TrapHit{Config: c.TrapHit, WAF: c.SignupWAF}, AccountSuspension{Config: c.AccountSuspension}, AccountSuspensionOpen{Config: c.AccountSuspension}, SourceVolumeDrop{Config: c.SourceVolumeDrop},
 		WAFLabelSpike{Config: c.WAFLabelSpike, Managed: c.WAFManagedLabels, Signup: c.SignupBurst},
-		WAFRuleShift{Config: c.WAFRuleShift}, WAFCollateral{Config: c.WAFCollateral},
+		WAFRuleShift{Config: c.WAFRuleShift}, WAFRuleExpect{Config: c.WAFRuleExpect, Families: c.ClientMismatch.Families}, WAFCollateral{Config: c.WAFCollateral},
 		SignupWAFRisk{Config: c.SignupWAFRisk, WAF: c.SignupWAF, Signup: c.SignupBurst, Inactive: legacyInactive(c)},
 		LoginWAFRisk{Config: c.LoginWAFRisk, WAF: c.SignupWAF, After: c.UserInactiveAccess.AfterReset, Activity: c.ActivitySource, Inactive: c.UserInactiveAccess.Covers},
 		UserWatch{Config: c.UserWatch, Activity: c.ActivitySource, WAF: c.SignupWAF.Enabled}, WriteRepeat{Config: c.WriteRepeat}, LongActivity{Config: c.LongActivity},
@@ -156,9 +156,13 @@ func (r *Registry) SetUnusedRegionSources(ids []string) {
 	}
 }
 
-// SetHourlyWAFSources は waf_rule_shift と waf_collateral に、時の単位で読む wafv2 のソースの ID (config.Config.HourlyWAFSources) を渡す。
+// SetHourlyWAFSources は waf_rule_shift・waf_rule_expect・waf_collateral に、時の単位で読む wafv2 のソースの ID (config.Config.HourlyWAFSources) を渡す。
 func (r *Registry) SetHourlyWAFSources(ids []string) {
 	if c, ok := r.byName[wafRuleShiftName].(WAFRuleShift); ok {
+		c.Sources = append([]string(nil), ids...)
+		r.byName[c.Name()] = c
+	}
+	if c, ok := r.byName[wafRuleExpectName].(WAFRuleExpect); ok {
 		c.Sources = append([]string(nil), ids...)
 		r.byName[c.Name()] = c
 	}

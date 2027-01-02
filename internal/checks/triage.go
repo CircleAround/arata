@@ -124,6 +124,8 @@ var triageTable = map[string][]TriageRow{
 	"waf_label_spike": {row(false, noAck, Medium)},
 	// waf_rule_shift (ADR 0141): 重大度は設定に書いた値のままで上がらない (Key にルール・日・向きが入る)
 	"waf_rule_shift": {row(false, noAck, High, Medium)},
+	// waf_rule_expect (ADR 0178): 重大度は設定に書いた値のままで上がらない (Key に種類・名前・日が入る)
+	"waf_rule_expect": {row(false, noAck, High, Medium)},
 	// waf_collateral (ADR 0142): 重大度は設定に書いた値のままで上がらない (Key に種類・名前・日が入る)
 	"waf_collateral": {row(false, noAck, High, Medium, Low)},
 	// user_watch (ADR 0144): 重大度は設定に書いた値のままで上がらない (Key に利用者・日・種類が入る)
