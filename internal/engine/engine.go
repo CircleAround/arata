@@ -2050,7 +2050,7 @@ func contains(l []string, s string) bool {
 //   - endpoint_denied_spike の束を数えるソース (http_access): http_denied (B。ADR 0112)
 //   - user_inactive_access・user_multi_source・trap_hit のソース: http_user_activity (A)
 //   - client_mismatch の wafv2 のソース: waf_client (client_mix。ADR 0100)
-//   - signup_waf の wafv2 のソース: waf_signup (signup_waf。ADR 0106 の 3 節)
+//   - signup_waf の wafv2 のソース: waf_signup (signup_waf。ADR 0106 の 3 節。user_id_enumeration.query_ids も読む。ADR 0169)
 //   - dest_fanout の request_lines のソース: http_dest (D。ADR 0117)
 //   - user_id_enumeration.hourly の、path_ids のあるソース: http_user_ids (時の部品の U2。ADR 0164)
 func partKindsOf(cfg *config.Config, src config.Source) []record.Kind {

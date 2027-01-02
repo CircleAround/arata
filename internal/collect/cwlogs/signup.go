@@ -187,6 +187,9 @@ func (c *Collector) readPartHours(ctx context.Context, w collect.Window, q Merge
 				return err
 			}
 		}
+		if q.fold != nil {
+			rows = q.fold(start, rows, partTruncated)
+		}
 		if stamp := q.stampRow(start, redo); stamp != nil {
 			rows = append(rows, stamp)
 		}

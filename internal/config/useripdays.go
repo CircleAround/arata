@@ -31,7 +31,9 @@ var userIPReaders = map[string]func(Checks) bool{
 	"login_waf_risk":       func(c Checks) bool { return c.LoginWAFRisk.Enabled() && len(c.SignupWAF.Sources) > 0 },
 	"login_followup":       func(c Checks) bool { return c.LoginFollowup.Enabled() },
 	"user_watch":           func(c Checks) bool { return c.UserWatch.CountsWAF() && len(c.SignupWAF.Sources) > 0 },
-	"user_id_enumeration":  func(c Checks) bool { return c.UserIDEnumeration.Hourly.ReadsSignups() },
+	"user_id_enumeration": func(c Checks) bool {
+		return c.UserIDEnumeration.Hourly.ReadsSignups() || c.UserIDEnumeration.CountsQueryIDs()
+	},
 }
 
 // lookbackDays は、窓が d の run の評価がさかのぼる日数 (d を日に切り上げたもの)。
@@ -71,7 +73,7 @@ func (c *Config) UserIPNeed() UserIPNeed {
 				n.Reason += fmt.Sprintf(" + signup_waf_risk.follow_days %d - 1", follow)
 			}
 			// 新しい利用者の線は、評価する日の new_user_within 前までの登録を読む (ADR 0164)
-			if k == "user_id_enumeration" {
+			if k == "user_id_enumeration" && cs.UserIDEnumeration.Hourly.ReadsSignups() {
 				within := lookbackDays(cs.UserIDEnumeration.Hourly.NewUserWithinDuration())
 				n.Days += within
 				n.Reason += fmt.Sprintf(" + user_id_enumeration.hourly.new_user_within %dd", within)

@@ -73,7 +73,11 @@ type UserIDEnumeration struct {
 	// ExcludeTemplates は数えない型 (glob。`*` は 1 区間。だれでも見られる公開の画面など)。
 	ExcludeTemplates []string `yaml:"exclude_templates" unset:"何も外さない" pattern:"^/" desc:"数えない型 (glob。* は 1 区間。例 [/courses/*])。だれでも見られる公開の画面"`
 	// Hourly は時の部品で読んで 60 分の窓でも判定する条件 (ADR 0164)。空 (ゼロ値) なら日次の U2 のまま。
-	Hourly     UserIDHourly `yaml:"hourly" unset:"毎時の判定をしない (日次の U2 のまま)" desc:"(利用者, 型) の異なる ID の数を時の部品で読み、60 分の窓でも判定する (例 { min_distinct: 40 })。日次の U2 の代わりに流し、読む量は 1 日分 + 部品ごとの余白 (max_duration ÷ 部品の長さ。1 時間の部品で約 2%、15 分で約 7%)。書くと日の値は部品の和 (本当の数より大きくなりうる) になり、ゆっくりした試しに鈍くなる。書いた後 min_baseline_days の間は日の判定が止まる。毎時に知らせるには、毎時のプロファイルの checks にも user_id_enumeration を書く。空なら見ない。集計条件 (ADR 0164)"`
+	Hourly UserIDHourly `yaml:"hourly" unset:"毎時の判定をしない (日次の U2 のまま)" desc:"(利用者, 型) の異なる ID の数を時の部品で読み、60 分の窓でも判定する (例 { min_distinct: 40 })。日次の U2 の代わりに流し、読む量は 1 日分 + 部品ごとの余白 (max_duration ÷ 部品の長さ。1 時間の部品で約 2%、15 分で約 7%)。書くと日の値は部品の和 (本当の数より大きくなりうる) になり、ゆっくりした試しに鈍くなる。書いた後 min_baseline_days の間は日の判定が止まる。毎時に知らせるには、毎時のプロファイルの checks にも user_id_enumeration を書く。空なら見ない。集計条件 (ADR 0164)"`
+	// QueryEndpoints は query_ids を開いたもの (読み込みが作る。ADR 0169)。
+	QueryEndpoints []QueryIDEndpoint `yaml:"-" unset:"数えない (クエリ signup_waf の文も変わらない)" maxItems:"@MaxQueryIDs" desc:"query の番号を数える口"`
+	// QueryIDs は query の番号を数える口の行 (ADR 0169)。
+	QueryIDs   []QueryIDRow `yaml:"query_ids" unset:"数えない (クエリ signup_waf の文も変わらない)" maxItems:"@MaxQueryIDs" desc:"番号がパスでなく query にある口 (?recipient_id=42 など) を、WAF のログから送り元ごとに 60 分の窓で数える (例 [{ use: message_new, param: recipient_id, min_distinct: 20 }])。重大度は medium。signup_waf.sources が要る (その問い合わせに列を足すだけで、本数も範囲も増えない。ただし signup_waf を読む検査がほかに 1 つも動いていなければ、WAF のログ 1 日分の読みが始まる)。読むのは書いた口の、書いた名前の値だけで、値は保存も報告もしない。sources と hourly を書かなくても使える。毎時のプロファイルの checks にも user_id_enumeration を書く。集計条件 (ADR 0169)"`
 	UserBands  `yaml:",inline" desc.baseline_days:"平常帯 = 直近 baseline_days 日の日の値の中央値" desc.min_baseline_days:"アプリの記録のある日がこれに満たない間は判定しない" desc.factor:"本人の平常帯の倍率" desc.app_factor:"アプリの平常帯 (その型の、ふだんの日のいちばん多い利用者の値の中央値) の倍率"`
 	UserWindow `yaml:",inline" desc.window:"ゆっくりした試しを見る窓" default.min_count_window:"150" desc.min_count_window:"窓の和の下限 (仮の値)" desc.min_days:"窓の中で値のあった日の数の下限"`
 }

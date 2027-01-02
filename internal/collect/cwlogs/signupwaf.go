@@ -86,7 +86,13 @@ func SignupWAFQuery(p Profile, c config.Checks) (MergedQuery, error) {
 	if len(q) > ListedQueryLen {
 		return MergedQuery{}, fmt.Errorf("signup_waf: the query is %d characters (up to %d); write fewer or shorter paths and labels", len(q), ListedQueryLen)
 	}
-	return MergedQuery{Name: WAFSignupPartsQuery, Query: q, Metrics: []string{MetricWAFSignupPosts}}, nil
+	out := MergedQuery{Name: WAFSignupPartsQuery, Query: q, Metrics: []string{MetricWAFSignupPosts}}
+	if c.UserIDEnumeration.CountsQueryIDs() {
+		out.fold = func(start time.Time, rows []map[string]string, truncated bool) []map[string]string {
+			return foldQueryIDs(c, start, rows, truncated)
+		}
+	}
+	return out, nil
 }
 
 // signupWAFQueryText は signup_waf の文 (長さは確かめない)。login_waf_risk を書いたときは、その列も足す (ADR 0140。loginwaf.go)。
@@ -100,6 +106,14 @@ func signupWAFQueryText(p Profile, c config.Checks) string {
 	login.filter = append(login.filter, watch.filter...)
 	login.fields = append(login.fields, watch.fields...)
 	login.group = append(login.group, watch.group...)
+	// user_id_enumeration.query_ids の列 (書かなければ何も足さない。ADR 0169。queryids.go)
+	queryIDs := c.UserIDEnumeration.CountsQueryIDs()
+	kept := login.filter // 今までも残していた行の条件
+	ids := queryIDParts(c.UserIDEnumeration.QueryEndpoints, len(login.parse) > 0)
+	login.parse = append(login.parse, ids.parse...)
+	login.filter = append(slices.Clip(login.filter), ids.filter...)
+	login.fields = append(login.fields, ids.fields...)
+	login.group = append(login.group, ids.group...)
 	group := append([]string{"bin(1m) as t, ip, ja4Fingerprint as ja4, action, method, cp, tp"}, login.group...)
 	var b strings.Builder
 	b.WriteString(wafHead(p))
@@ -137,25 +151,45 @@ func signupWAFQueryText(p Profile, c config.Checks) string {
 		flags = append(flags, `strcontains(@message, '"name":"`+l+`"') as `+signupWAFField(col))
 		sums = append(sums, "sum("+signupWAFField(col)+") as "+col)
 	}
-	if device {
-		// 今までも残していた行を先に残す (行の上限で落ちるのを、足したログインの行だけにする。loginfollowup.go)
+	if device || queryIDs {
+		// 今までも残していた行を先に残す (行の上限で落ちるのを、足したログインの行と query の番号の行だけにする。loginfollowup.go・queryids.go)
 		captures := []string{"sw_create"}
+		if queryIDs {
+			// 作成のパスへの GET も query の番号で残りうるので、POST だけを今までの行とみなす
+			captures[0] = queryIDPost
+			b.WriteString("\n| parse sw_mp /(?i)^POST (?<" + queryIDPost + ">" + uncaptureGroups(wafPathAlternation(paths)) + `)(?:[?#].*)?$/`)
+		}
 		if trap {
 			captures = append(captures, "sw_trap")
 		}
-		for _, cond := range login.filter {
+		for _, cond := range kept {
 			if name, ok := strings.CutPrefix(cond, "ispresent("); ok && strings.HasSuffix(name, ")") && name != "sw_login)" {
 				captures = append(captures, strings.TrimSuffix(name, ")"))
 			}
 		}
-		parse, old := followupWAFOld(c.LoginWAFRisk.Labels, captures)
-		b.WriteString("\n" + parse)
+		var old string
+		if device {
+			var parse string
+			parse, old = followupWAFOld(c.LoginWAFRisk.Labels, captures)
+			b.WriteString("\n" + parse)
+		} else {
+			if c.LoginWAFRisk.Enabled() {
+				captures = append(captures, "sw_login") // new_device を書かない文では、残るログインの POST は印のラベルの付いたものだけ
+			}
+			old = coalesceAll(captures)
+		}
 		flags = append(flags, old+" as "+followupOld)
 		sums = append(sums, "count("+followupOld+") as "+followupOldCount)
+		if device && queryIDs {
+			sums = append(sums, "count(sw_login) as "+queryIDLoginCount)
+		}
 	}
 	b.WriteString("\n| fields " + strings.Join(flags, ", "))
 	b.WriteString("\n| stats " + strings.Join(sums, ", ") + " by " + strings.Join(group, ", "))
-	if device {
+	switch {
+	case device && queryIDs:
+		b.WriteString("\n| sort " + followupOldCount + " desc, " + queryIDLoginCount + " desc")
+	case device || queryIDs:
 		b.WriteString("\n| sort " + followupOldCount + " desc")
 	}
 	b.WriteString("\n| limit " + fmt.Sprint(MaxRows))
@@ -185,12 +219,20 @@ func (c *Collector) collectSignupWAF(ctx context.Context, w collect.Window, sink
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 	}
 	var truncated bool
-	first, to, err := c.readPartHours(ctx, w, q, &truncated, annotateSignupWAF(followupDevice(c.checks)))
+	annotate := annotateSignupWAF(followupDevice(c.checks))
+	if q.fold != nil {
+		annotate = nil // 切れた印は foldQueryIDs が、どの行が落ちたかを見て付ける
+	}
+	first, to, err := c.readPartHours(ctx, w, q, &truncated, annotate)
 	if err != nil || first.IsZero() {
 		return err
 	}
 	// 日をまたぐ窓は始まりの日に数えるので、前の日も作り直す (signup_burst と同じ)
-	return c.emitSignupWAF(ctx, DayStart(first).AddDate(0, 0, -1), to, sink)
+	from := DayStart(first).AddDate(0, 0, -1)
+	if err := c.emitSignupWAF(ctx, from, to, sink); err != nil {
+		return err
+	}
+	return c.emitQueryIDs(ctx, from, to, sink)
 }
 
 // annotateSignupWAF は、行の上限に当たった部品の行に、切れた印を付ける関数を返す。device は、端末の形を読む文 (login_followup の new_device) を流す設定か。
