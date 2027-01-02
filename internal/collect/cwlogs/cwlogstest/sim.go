@@ -59,10 +59,12 @@ var (
 	captureName = regexp.MustCompile(`\(\?<[A-Za-z_][A-Za-z0-9_]*>`)
 	statsLine   = regexp.MustCompile(`^stats (.*?)(?: by (.*))?$`)
 	binExpr     = regexp.MustCompile(`^bin\((\d+)([dhm])\) as (\S+)$`)
-	aggExpr     = regexp.MustCompile(`^(count_distinct|count|sum|min|max|earliest|latest)\(([^()]*|\w+\+0\*coalesce\(\w+,\w+\))\) as (\S+)$`)
+	aggExpr     = regexp.MustCompile(`^(count_distinct|count|sum|min|max|earliest|latest)\(([^()]*|\(toMillis\(@timestamp\) % 3600000\) < \d+|\w+\+0\*coalesce\(\w+,\w+\))\) as (\S+)$`)
 	// maskedArg は、どちらかの項目のある行だけの時刻 (min の中だけ)。本物は、数の形の文字列に 0 を掛けて時刻に足せ、どちらも無い行は min が飛ばし、
 	// 全部の行で無ければ列を返さない (2027-01-01 に確かめた。ADR 0160)
-	maskedArg   = regexp.MustCompile(`^(\w+)\+0\*coalesce\((\w+),(\w+)\)$`)
+	maskedArg = regexp.MustCompile(`^(\w+)\+0\*coalesce\((\w+),(\w+)\)$`)
+	// hourPart は、時の頭からの経過がこの数 (ミリ秒) 未満の行だけを数える条件 (sum の中だけ)。本物の WAF のログで、この形の sum が bin(5m) の件数と一致した (ADR 0183)
+	hourPart    = regexp.MustCompile(`^\(toMillis\(@timestamp\) % 3600000\) < (\d+)$`)
 	ifExpr      = regexp.MustCompile(`^fields if\((.+), "([^"]*)", ([A-Za-z_]\w*)\) as (\S+)$`)
 	coalesceIf  = regexp.MustCompile(`^fields coalesce\((\S+), if\((\S+) > 0, "([^"]*)", ""\)\) as (\S+)$`)
 	presentExpr = regexp.MustCompile(`^filter ispresent\((\S+)\)$`)
@@ -419,6 +421,15 @@ func statsOp(aggList, byList string, last, later bool, times map[string]bool, de
 						v = ""
 					}
 					present = true
+				}
+				if m := hourPart.FindStringSubmatch(ag.arg); m != nil {
+					if ag.fn != "sum" || later {
+						panic("sim: " + ag.fn + "(" + ag.arg + ") is not confirmed on Insights; only sum() in the first stats is")
+					}
+					v, present = "0", true
+					if limit, _ := strconv.ParseInt(m[1], 10, 64); r.t.UnixMilli()%3600000 < limit {
+						v = "1"
+					}
 				}
 				present = present && v != ""
 				switch {

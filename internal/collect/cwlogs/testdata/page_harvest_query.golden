@@ -1,0 +1,10 @@
+fields action, terminatingRuleId as rule, httpRequest.clientIp as ip, httpRequest.uri as path, httpRequest.httpMethod as method
+| parse webaclId /webacl\/(?<acl>[^\/]+)\//
+| filter action = "ALLOW" and method = "GET" and not isIpInSubnet(ip, "203.0.113.0/24")
+| parse path /(?i)^(?<ph_page>(?:\/items\/?|\/items\/(?:[0-9]+|[0-9a-fA-F-]{36})\/?))([?#].*)?$/
+| filter ispresent(ph_page)
+| parse @message /"labels":\[[^\]]*"name":"(?<x_waf_label>(?:awswaf:managed:aws:bot-control:bot:verified))"/
+| fields ispresent(x_waf_label) as x_label
+| stats count(*) as n, sum((toMillis(@timestamp) % 3600000) < 300000) as c0, sum((toMillis(@timestamp) % 3600000) < 600000) as c1, sum((toMillis(@timestamp) % 3600000) < 900000) as c2, sum((toMillis(@timestamp) % 3600000) < 1200000) as c3, sum((toMillis(@timestamp) % 3600000) < 1500000) as c4, sum((toMillis(@timestamp) % 3600000) < 1800000) as c5, sum((toMillis(@timestamp) % 3600000) < 2100000) as c6, sum((toMillis(@timestamp) % 3600000) < 2400000) as c7, sum((toMillis(@timestamp) % 3600000) < 2700000) as c8, sum((toMillis(@timestamp) % 3600000) < 3000000) as c9, sum((toMillis(@timestamp) % 3600000) < 3300000) as c10, latest(ja4Fingerprint) as ja4, count_distinct(ja4Fingerprint) as ja4s by ip, x_label
+| sort n desc
+| limit 2001

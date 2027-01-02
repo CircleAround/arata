@@ -96,6 +96,7 @@
 | [payment_probe](#payment_probe) | `checks.payment_probe` | payment_probe (カードの登録をくり返して支払いの確定へ進まない・1 人が同じ支払いの口をくり返す動き) の条件 (ADR 0165) |
 | [action_surge](#action_surge) | `checks.action_surge` | action_surge (同じ重い操作をした異なる利用者の数が、窓の中で平常より増えた) の条件 (ADR 0170)。窓・線・重大度に既定は無い |
 | [new_account_activity](#new_account_activity) | `checks.new_account_activity` | new_account_activity (登録したての利用者が、出金・送信・カードの登録などの操作を早すぎる時期にした) の条件 (ADR 0174)。時間・回数・重大度に既定は無い |
+| [page_harvest](#page_harvest) | `checks.page_harvest` | page_harvest (1 つの送り元が、公開の画面を短い間に大量に読んだ) の条件 (ADR 0183)。窓・線・上限に既定は無い |
 | [credential_hygiene](#credential_hygiene) | `checks.credential_hygiene` | credential_hygiene (認証情報の衛生) の閾値 |
 | [posture](#posture) | `checks.posture` | posture (アカウントの設定の不備) の閾値 |
 | [log_hygiene](#log_hygiene) | `checks.log_hygiene` | log_hygiene (アプリのログに残った、載せるべきでない値) の条件 (ADR 0050) |
@@ -1171,6 +1172,25 @@ new_account_activity (登録したての利用者が、出金・送信・カー�
 | `signup_cluster` | 節 | 登録の集まりを見ない | 同じ送り元 (IPv4 は 1 つの番地、IPv6 は /64) からの登録の集まり (ADR 0175)。集まりの人には、actions の行に書いた cluster_min_count を min_count の代わりに使う (行に書かない操作の線は下げない)。中継の出口と allowlist の shared_sources・source_ips では使わない。例 { window: 60m, min_signups: 3 }。集計条件 |
 | `signup_cluster.window` | 期間 | **必須** | 登録の数を数える窓 (分の単位で 10m〜24h)。本人の登録を含む、どこかの窓で数える |
 | `signup_cluster.min_signups` | 整数 (2〜100) | **必須** | 窓の中で登録した異なる利用者が、本人を入れてこの数以上なら集まりとみなす |
+
+## page_harvest
+
+page_harvest (1 つの送り元が、公開の画面を短い間に大量に読んだ) の条件 (ADR 0183)。窓・線・上限に既定は無い。
+
+`checks.page_harvest:` の下。値はどのプロファイルでも同じ (周期ごとの上書きは無い。周期で絞るのは `profiles.<名前>.min_severity`。ADR 0153)。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `sources` | 文字列の並び | 見ない (チェックは skip) | 見るソースの id。collect: hourly の wafv2 のソースだけ。空なら見ない。集計条件 |
+| `endpoints` | 文字列、または節の並び (20 個まで) | 誤り (sources を書いたら必須) | 見る画面の口 (endpoints: の名前。例 [public_pages])。WAF のログで見えるメソッドに GET がある口だけ。パスは大小文字を問わずに当て、通した (ALLOW) GET だけを数える。集計条件 |
+| `endpoints[].use` | 文字列、または文字列の並び | **必須** | 口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、同じ扱いの行を名前ごとに 1 つずつ書いたのと同じ |
+| `window` | 期間 | 誤り (sources を書いたら必須) | 要求を数える窓の長さ (5 分の倍数で 15m〜60m)。窓は 5 分ずつずらすので、時の境目をまたぐ動きも数える。集計条件 |
+| `min_count` | 整数 (1〜1e+07) | 誤り (sources を書いたら必須) | 窓の中の要求がこの数以上で知らせる (平常の記録の無い送り元の線)。小さくすると、引き直す時間が増える。集計条件 |
+| `shared_min_count` | 整数 (0〜1e+07) | min_count × factor | allowlist の shared_sources (人の多い送信元) に使う min_count (min_count 以上) |
+| `factor` | 整数 (1〜100) | 誤り (sources を書いたら必須) | その送り元の、過去の日の窓の数の最大のこの倍以上で知らせる (min_count と大きい方が線)。集計条件 |
+| `baseline_days` | 整数 (2〜35) | 誤り (sources を書いたら必須) | 平常を見る過去の日数。全部の時を読めた日がこの半分に満たない間は low で知らせる |
+| `exclude_waf_labels` | 文字列 (形 `^awswaf:[A-Za-z0-9_:-]{1,200}$`) の並び (20 個まで) | どのラベルも外さない | 外す要求に付くラベルの完全な名前 (awswaf: から。例 ["awswaf:managed:aws:bot-control:bot:verified"]。確かめ済みの検索エンジンなど)。外した数は報告に出す。集計条件 |
+| `max_lookups` | 整数 (1〜24) | 誤り (sources を書いたら必須) | 1 日・1 ソースに引き直す時間の数の上限 (1 回に WAF のログ 1 時間分を読む)。時刻の順に引き、超えた時間の数は coverage.notes に出す。集計条件 |
 
 ## credential_hygiene
 

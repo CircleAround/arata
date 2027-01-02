@@ -210,7 +210,7 @@ func (c *Config) resolveEndpoints() error {
 	ch := &c.Checks
 	steps := []func() error{
 		c.resolveAbuse, c.resolveDenied, c.resolveErrorSpike, c.resolveWriteRepeat, c.resolveLongActivity, c.resolveLoginFollowup, c.resolveSignup, c.resolveLogin,
-		c.resolveLoginWAF, c.resolveUserWatch, c.resolveQueryIDs, c.resolveCollateral, c.resolveWAFRuleExpect, c.resolveInactive, c.resolvePaymentProbe, c.resolveActionSurge, c.resolveNewAccount, c.resolveWatchlist,
+		c.resolveLoginWAF, c.resolveUserWatch, c.resolveQueryIDs, c.resolveCollateral, c.resolveWAFRuleExpect, c.resolveInactive, c.resolvePaymentProbe, c.resolveActionSurge, c.resolveNewAccount, c.resolvePageHarvest, c.resolveWatchlist,
 	}
 	_ = ch
 	for _, f := range steps {
@@ -400,11 +400,20 @@ func (c *Config) resolveLongActivity() error {
 
 // postPaths は、WAF のログの POST だけを数える検査のパス (口のメソッドに、WAF で見える POST が要る)。
 func postPaths(where string, targets []RowTarget) ([]string, error) {
+	return frontPaths(where, targets, "POST")
+}
+
+// frontPaths は、WAF のログのメソッド 1 つだけを数える検査のパス。
+func frontPaths(where string, targets []RowTarget, method string) ([]string, error) {
 	var out []string
 	for _, t := range targets {
 		for _, d := range t.Defs {
-			if m := d.MethodsSeen(true); len(m) > 0 && !slices.Contains(m, "POST") {
-				return nil, fmt.Errorf("%s: %q: this check counts POST in the WAF log, but the endpoint matches %v there (add front_methods: [POST] if the form is sent with POST and _method)", where, t.Name, m)
+			if m := d.MethodsSeen(true); len(m) > 0 && !slices.Contains(m, method) {
+				hint := ""
+				if method == "POST" {
+					hint = " (add front_methods: [POST] if the form is sent with POST and _method)"
+				}
+				return nil, fmt.Errorf("%s: %q: this check counts %s in the WAF log, but the endpoint matches %v there%s", where, t.Name, method, m, hint)
 			}
 			if d.AnyExtension {
 				return nil, fmt.Errorf("%s: %q: any_extension cannot be used by this check", where, t.Name)

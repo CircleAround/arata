@@ -88,6 +88,8 @@ type Checks struct {
 	ActionSurge ActionSurge `yaml:"action_surge" desc:"action_surge (同じ重い操作をした異なる利用者の数が、窓の中で平常より増えた) の条件 (ADR 0170)。窓・線・重大度に既定は無い"`
 	// NewAccountActivity は、登録したての利用者の早すぎる動きを見る hourly のチェック (ADR 0174。newaccount.go)。
 	NewAccountActivity NewAccountActivity `yaml:"new_account_activity" desc:"new_account_activity (登録したての利用者が、出金・送信・カードの登録などの操作を早すぎる時期にした) の条件 (ADR 0174)。時間・回数・重大度に既定は無い"`
+	// PageHarvest は、公開の画面の大量の読み取りを見るチェック (ADR 0183。pageharvest.go)。
+	PageHarvest PageHarvest `yaml:"page_harvest" desc:"page_harvest (1 つの送り元が、公開の画面を短い間に大量に読んだ) の条件 (ADR 0183)。窓・線・上限に既定は無い"`
 	// WatchlistSet は設定に watchlist: を書いたか (ADR 0166)。検査 watchlist・watchlist_unreadable が、書いていない設定で動かないために見る。
 	WatchlistSet bool `yaml:"-"`
 	// 以下は週次チェック (Step 3)。
@@ -908,6 +910,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.NewAccountActivity.validate(); err != nil {
 		return fmt.Errorf("new_account_activity: %w", err)
+	}
+	if err := c.PageHarvest.validate(); err != nil {
+		return fmt.Errorf("page_harvest: %w", err)
 	}
 	if err := c.ActionSurge.validate(); err != nil {
 		return fmt.Errorf("action_surge: %w", err)
