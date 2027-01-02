@@ -154,7 +154,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/pathids` | `FuzzQueryMatchesNormalize` `FuzzTemplateAny` | ログ由来のパス (path_ids。ADR 0071・0087) | Insights の中の組み立て (偽の Insights) と Go の正規化が同じ型・同じ対象 ID になる。型は印・伏せた区間・置いてよい区間だけで、`:id` の数と対象 ID の数が同じ。`:any` の位置の値は型にも対象 ID にも現れない。拡張子は一覧のものだけを最後の区間の末尾から外し、`/` を足さない・消さない |
 | | `FuzzSanitize` | Insights の結果の型 | 置いてよい形 (印・`:x`・32 バイト以下で個人に結び付かない区間) にしかならない。区間の数は `max_segments` まで。`/` で始まらない値は空 |
 | | `FuzzCompile` | 設定の `segments`・`templates`・`formats` | 検証を通れば、組み立てた文の段の数は規則の数だけで決まり (`/.../` と `"..."` を抜け出さない)、Go の正規化と同じ結果になる |
-| `internal/collect/cloudtrail` | `FuzzNormalizeEvent` `FuzzRoleARNFromSession` `FuzzReadTrailFile` | イベントの本文 (JSON)、ARN、trail の S3 のファイル (gzip の JSON) | 取り出す値の型と上限。セッション名を主体に残さない。キーのハッシュは決まった記録 (発行の 3 種類と AssumedRole の記録) にだけ付き、キーそのものは残さない (ADR 0076・0081)。ファイルの誤りは中身の誤りだけで、解いた大きさの上限を超えて読まず、管理イベント以外を管理イベントにしない |
+| `internal/collect/cloudtrail` | `FuzzNormalizeEvent` `FuzzWAFLoggingDetail` `FuzzRoleARNFromSession` `FuzzReadTrailFile` | イベントの本文 (JSON)、ARN、trail の S3 のファイル (gzip の JSON) | 取り出す値の型と上限。WAF のログの設定は鍵の綴り (小文字始まり・大文字始まり) で結果が変わらず、フィルタの中身を残さない。セッション名を主体に残さない。キーのハッシュは決まった記録 (発行の 3 種類と AssumedRole の記録) にだけ付き、キーそのものは残さない (ADR 0076・0081)。ファイルの誤りは中身の誤りだけで、解いた大きさの上限を超えて読まず、管理イベント以外を管理イベントにしない |
 | | `FuzzPublicStatements` | バケットポリシー、CIDR | 公開の判定が見逃す側に倒れない (条件を外す・公開のステートメントを足す・広い CIDR・否定の演算子) |
 | `internal/record` `internal/report` | `FuzzMask` `FuzzFindingMasksIdentity` | 任意の文字列の間に置いたメールアドレス・セッション名 | レポートに元の形で残らない。冪等 |
 | `internal/record` | `FuzzSourceWidePrefix` | 平常帯の送信元 (ストアの集計のキー。元はログの IP) とログの IP (signin_session の `near_prefix`。ADR 0126) | 通すのは `SourcePrefix` の形 (端数の無い /24・/48) だけ。出す帯は /16・/32 で元の範囲を含み、それより広げない。IP として読める値は必ず広い帯にでき、その IP を含む |

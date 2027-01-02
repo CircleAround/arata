@@ -59,12 +59,13 @@ func extractDetail(source, name string, rp map[string]any, d map[string]any) {
 	case "securityhub.amazonaws.com":
 		putList(d, "standards", strs(rp["StandardsSubscriptionArns"]))
 	case "wafv2.amazonaws.com":
-		putStr(d, "resource_arn", rp["ResourceArn"])
-		if lc, ok := rp["LoggingConfiguration"].(map[string]any); ok {
-			putStr(d, "resource_arn", lc["ResourceArn"])
-			if f, ok := lc["LoggingFilter"]; ok && f != nil {
-				d["logging_filter"] = true
-			}
+		// 決定 (#423): 実物の記録の鍵は小文字始まり (loggingConfiguration・resourceArn)。API の文書の綴り (大文字始まり) でも読む。
+		// 前の版は大文字だけを読み、フィルタの設定を 1 度も見つけられなかった (docs/cloudtrail-event-names.md)
+		putStr(d, "resource_arn", eitherCase(rp, "resourceArn"))
+		lc := objectOf(eitherCase(rp, "loggingConfiguration"))
+		putStr(d, "resource_arn", eitherCase(lc, "resourceArn"))
+		if eitherCase(lc, "loggingFilter") != nil {
+			d["logging_filter"] = true
 		}
 	case "s3.amazonaws.com":
 		s3Detail(name, rp, d)
@@ -476,6 +477,14 @@ func portOf(v any) int {
 }
 
 // --- JSON の値の扱い (CloudTrail は 1 件のとき配列ではなくオブジェクトにすることがある) ---
+
+// eitherCase は鍵 k (小文字始まり) の値。無ければ (null も)、頭だけを大文字にした鍵の値。
+func eitherCase(m map[string]any, k string) any {
+	if v := m[k]; v != nil {
+		return v
+	}
+	return m[strings.ToUpper(k[:1])+k[1:]]
+}
 
 func objectOf(v any) map[string]any {
 	m, _ := v.(map[string]any)
