@@ -29,11 +29,16 @@ const newAccountOn = `  new_account_activity:
 type newAccountLog struct {
 	ev []cwlogstest.Event
 	n  int
+	ip string // 空なら、要求ごとに変わる
 }
 
 func (l *newAccountLog) add(at time.Time, path, line string, status int) {
 	l.n++
-	lines := []string{fmt.Sprintf(`Started POST "%s" for 10.0.0.%d at x`, path, 1+l.n%3), line, fmt.Sprintf("Completed %d OK", status)}
+	ip := l.ip
+	if ip == "" {
+		ip = fmt.Sprintf("10.0.0.%d", 1+l.n%3)
+	}
+	lines := []string{fmt.Sprintf(`Started POST "%s" for %s at x`, path, ip), line, fmt.Sprintf("Completed %d OK", status)}
 	if l.n%2 == 0 {
 		lines[0], lines[1] = lines[1], lines[0]
 	}
@@ -258,5 +263,79 @@ func TestNewAccountAfterResolve(t *testing.T) {
 	}
 	if want := "1: 2:new user:41,new user:42 3:new web ほかに1件 4: 5: 6: 7:new web ほかに4件 8: "; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+const newAccountClusterOn = `  new_account_activity:
+    sources: [web]
+    max_findings_per_day: 3
+    signup_cluster: { window: 60m, min_signups: 3 }
+    actions:
+      - { use: message_send, within: 60m, min_count: 5, cluster_min_count: 2, severity: high }
+      - { use: card_register, within: 15m, min_count: 3, cluster_min_count: 1, severity: medium }
+      - { use: payout_request, within: 24h, min_count: 2, severity: high }
+`
+
+// 登録の集まり (ADR 0175)。同じ送り元から 3 人目が来た時に、先に操作した人もさかのぼって出る。
+func newAccountClusterEvents() *newAccountLog {
+	l := &newAccountLog{}
+	send := func(user int, at ...time.Time) {
+		for _, x := range at {
+			l.act(x, "/rooms/3/messages", user, 200)
+		}
+	}
+	l.ip = "203.0.113.1" // 日をまたぐ集まり。43 は 1 回だけ
+	l.signup(surgeTime(20, 23, 50), 42)
+	l.signup(surgeTime(20, 23, 52), 43)
+	send(42, surgeTime(20, 23, 54), surgeTime(20, 23, 56))
+	send(43, surgeTime(20, 23, 55))
+	l.signup(surgeTime(21, 0, 10), 44)
+	send(44, surgeTime(21, 0, 20), surgeTime(21, 0, 25))
+	l.act(surgeTime(21, 0, 30), "/payouts", 44, 200) // 線を下げない操作は 1 回では出ない
+	l.ip = "203.0.113.2"                             // 3 人目は 40 分後 (登録から within の 15 分を過ぎている)
+	l.signup(surgeTime(21, 3, 0), 50)
+	l.signup(surgeTime(21, 3, 2), 51)
+	l.act(surgeTime(21, 3, 5), "/cards", 50, 200)
+	l.signup(surgeTime(21, 3, 40), 52)
+	l.ip = "203.0.113.3" // 2 人だけ
+	l.signup(surgeTime(21, 4, 0), 60)
+	l.signup(surgeTime(21, 4, 1), 61)
+	send(60, surgeTime(21, 4, 5), surgeTime(21, 4, 6))
+	l.ip = "203.0.113.4" // 操作は 80 より早いが、集まりになるのは 80 が届いた後
+	l.signup(surgeTime(21, 5, 0), 70)
+	l.signup(surgeTime(21, 5, 1), 71)
+	send(70, surgeTime(21, 5, 5), surgeTime(21, 5, 6))
+	l.signup(surgeTime(21, 5, 50), 72)
+	l.ip = "203.0.113.5" // 1 人で、ふだんの線に届く
+	l.signup(surgeTime(21, 5, 2), 80)
+	send(80, surgeTime(21, 5, 10), surgeTime(21, 5, 15), surgeTime(21, 5, 20), surgeTime(21, 5, 25), surgeTime(21, 5, 30))
+	return l
+}
+
+func TestNewAccountClusterSameForAnySchedule(t *testing.T) {
+	want := strings.Join([]string{
+		"user:42|2026-10-20|message_send new:high 2回 2026-10-21T00:10:00.000Z",
+		"user:44|2026-10-21|message_send new:high 2回 2026-10-21T00:25:00.000Z",
+		"user:50|2026-10-21|card_register new:medium 1回 2026-10-21T03:40:00.000Z",
+		"user:80|2026-10-21|message_send new:high 5回 2026-10-21T05:30:00.000Z",
+		"web|2026-10-21|more new:high ほかに1件",
+	}, "\n")
+	for _, x := range []struct {
+		name, parts, profile string
+		from, to             time.Time
+		step                 time.Duration
+	}{
+		{"1 時間ごと", "", "s1h", surgeTime(20, 20, 30), surgeTime(21, 17, 30), time.Hour},
+		{"6 時間ごと", "", "s1h", surgeTime(20, 20, 30), surgeTime(21, 20, 30), 6 * time.Hour},
+		{"日次", "", "s24h", surgeTime(20, 20, 30), surgeTime(22, 20, 30), 24 * time.Hour},
+		{"遅れて 1 度", "", "s24h", surgeTime(20, 20, 30), surgeTime(21, 18, 30), 22 * time.Hour},
+		{"15 分の部品を 15 分ごと", "15m", "s1h", surgeTime(20, 21, 0), surgeTime(21, 16, 15), 15 * time.Minute},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			got, last := newAccountRun(t, newAccountHarness(t, x.parts, newAccountClusterOn, newAccountClusterEvents()), x.profile, x.from, x.to, x.step)
+			if got != want {
+				t.Errorf("got\n%s\nwant\n%s\n注記 %v", got, want, last.Report.Coverage.Notes)
+			}
+		})
 	}
 }

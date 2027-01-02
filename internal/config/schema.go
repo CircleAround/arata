@@ -88,7 +88,7 @@ var schemaValues = func() map[string]any {
 		"MaxWriteRepeatExempt": MaxWriteRepeatExempt, "DefaultLongActivityActiveWrites": DefaultLongActivityActiveWrites,
 		"DefaultPaymentCompletedFactor": DefaultPaymentCompletedFactor, "MaxPaymentRows": MaxPaymentRows,
 		"MaxActionSurgeRows": MaxActionSurgeRows, "MaxActionSurgeBaselineDays": MaxActionSurgeBaselineDays,
-		"MaxNewAccountRows": MaxNewAccountRows, "MaxNewAccountCount": MaxNewAccountCount, "DefaultNewAccountFindings": DefaultNewAccountFindings, "MaxNewAccountFindings": MaxNewAccountFindings,
+		"MaxNewAccountRows": MaxNewAccountRows, "MaxNewAccountCount": MaxNewAccountCount, "MaxNewAccountSignups": MaxNewAccountSignups, "DefaultNewAccountFindings": DefaultNewAccountFindings, "MaxNewAccountFindings": MaxNewAccountFindings,
 		"DefaultHourGapMinBaselineDays": DefaultHourGapMinBaselineDays, "MinHourGapBaselineDays": MinHourGapBaselineDays, "DefaultHourGapMinLines": DefaultHourGapMinLines, "DefaultHourGapHighAfter": DefaultHourGapHighAfter,
 		"DefaultLongActivityMinHours": DefaultLongActivityMinHours, "MaxLongActivityMinHours": MaxLongActivityMinHours, "LoginFollowupMarks": LoginFollowupMarks, "MaxFollowupAlone": MaxFollowupAlone, "LoginFollowupKnownSource": LoginFollowupKnownSource, "AfterResetKinds": AfterResetKinds,
 		"MaxLoginFollowupHistoryDays": MaxLoginFollowupHistoryDays, "DefaultLoginFollowupSourcesPerUser": DefaultLoginFollowupSourcesPerUser,

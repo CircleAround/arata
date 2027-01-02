@@ -341,6 +341,7 @@ profile daily (window 24h, max_catchup 7d)
   new_account_activity.sources                         既定値   []
   new_account_activity.actions                         既定値   []
   new_account_activity.max_findings_per_day            既定値   50
+  new_account_activity.signup_cluster                  既定値   <nil>
   source_volume_drop.sources                           既定値   []
   source_volume_drop.baseline_days                     既定値   14
   source_volume_drop.weekday_weeks                     既定値   4

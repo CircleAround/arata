@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/CircleAround/arata/internal/yamlkeys"
 	"net"
+	"net/netip"
 	"os"
 	"regexp"
 	"sort"
@@ -670,6 +671,32 @@ func matchPrincipalFixed(fixed, arn string) bool {
 		}
 	}
 	return true
+}
+
+// TouchesSource は、範囲 p の一部でも、source_ips か、時 at に有効な shared_sources に入るか。
+func (l *List) TouchesSource(p netip.Prefix, at time.Time) bool {
+	touches := func(n *net.IPNet) bool {
+		if n == nil {
+			return false
+		}
+		a, ok := netip.AddrFromSlice(n.IP)
+		ones, bits := n.Mask.Size()
+		if a = a.Unmap(); !ok || a.BitLen() != bits {
+			return false
+		}
+		return netip.PrefixFrom(a, ones).Overlaps(p)
+	}
+	for _, e := range l.SourceIPs {
+		if touches(e.net) {
+			return true
+		}
+	}
+	for i := range l.SharedSources {
+		if e := &l.SharedSources[i]; e.active(at) && touches(e.net) {
+			return true
+		}
+	}
+	return false
 }
 
 // SourceIPAllowed は IP が source_ips のいずれかに含まれるか。
