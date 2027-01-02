@@ -266,6 +266,14 @@ CREATE TABLE IF NOT EXISTS user_sources (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS user_sources_last ON user_sources(last_seen);
 
+-- 前に読めた見張りの一覧 (schema 18。ADR 0166 の 5 節)。ファイルを読めない回に、この内容を期限まで使う。body は行の JSON (対象を含む)。
+-- expires は期限 (UNIX 秒)。期限を過ぎ、もう判定しない行は run のたびに消す。raw には書かない (rebuild は既存の SQLite から引き継ぐ)。
+CREATE TABLE IF NOT EXISTS watchlist_rows (
+  id      TEXT PRIMARY KEY,
+  body    TEXT NOT NULL,
+  expires INTEGER NOT NULL
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL

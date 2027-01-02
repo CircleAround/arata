@@ -63,6 +63,8 @@ type Report struct {
 	// report.md には出さず、aratam は LLM にも通知にも渡さない。
 	DeferredItems        []DeferredItem `json:"deferred_items,omitempty"`
 	DeferredItemsDropped int            `json:"deferred_items_dropped,omitempty"`
+	// Watchlist は、人が置いた見張りの一覧 (ADR 0166) の、この回の状態・もうすぐ来る期限・見えていない所。チェック watchlist の走った報告にだけ付く (omitempty)。
+	Watchlist *Watchlist `json:"watchlist,omitempty"`
 }
 
 // MaxDeferredItems は報告に載せる、下限より下で捨てた観測の数の上限。

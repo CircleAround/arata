@@ -33,6 +33,7 @@
 | `profiles` | 対応表 (名前 → 節) | **必須** | 周期ごとの窓と、実行するチェック。key はプロファイルの名前 (arata run --profile で選ぶ。/ と \\ は使えない)。実行されるのはここに書いたチェックだけ (ADR 0014) |
 | `retention` | 節 | 中の項目による | ストアの保持の期間 |
 | `ip_list` | 節 | 怪しい IP の一覧を作らない | 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ。報告と通知には IP を出さない |
+| `watchlist` | 節 | 見張りの一覧を読まない (チェック watchlist・watchlist_unreadable は skip) | 人が置く見張りの一覧 (ADR 0166)。対象・見る操作・期限を書いたファイルを、ストアの隣から回ごとに読む |
 | `ip_ranges` | 文字列 | 引かない (data に cloud を添えず、クラウド・中継・Tor の出口を見分けない) | クラウドの事業者などの IP の範囲のファイル (arata ipranges build の出力。ADR 0095)。相対パスはこの設定ファイルから |
 | `ip_orgs` | 文字列 | 引かない (user_multi_source は high を絞らない。user_watch は国外を判定できない) | IP の組織 (会社名) と国の表 (arata iporgs build の出力。ADR 0129)。相対パスはこの設定ファイルから |
 | `endpoints` | 対応表 (名前 → 節の並び) | 口を定義しない (口を引く検査は書けない) | 名前付きの口。key は口の名前 (英数字・\_・- の 64 文字まで。検査によっては小文字と \_ だけ)、値は [{ methods, front_methods, paths, any_extension }] (例 { login: [{ methods: [POST], paths: [/sign_in] }] })。口は、扱いを変えうる一番細かい単位で分ける (Web とアプリの口は分ける)。線・単位・除外・重大度・ソースは書けない (検査の行に書く)。同じメソッドとパスを 2 回定義すると誤り。どの検査からも使われない口も誤り |
@@ -50,6 +51,7 @@
 | [profiles](#profiles) | `profiles` | 周期ごとの窓と、実行するチェック。key はプロファイルの名前 (arata run --profile で選ぶ。/ と \\ は使えない)。実行されるのはここに書いたチェックだけ (ADR 0014) |
 | [retention](#retention) | `retention` | ストアの保持の期間 |
 | [ip_list](#ip_list) | `ip_list` | 怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ。報告と通知には IP を出さない |
+| [watchlist](#watchlist) | `watchlist` | 人が置く見張りの一覧 (ADR 0166)。対象・見る操作・期限を書いたファイルを、ストアの隣から回ごとに読む |
 | [endpoints](#endpoints) | `endpoints` | 名前付きの口。key は口の名前 (英数字・\_・- の 64 文字まで。検査によっては小文字と \_ だけ)、値は [{ methods, front_methods, paths, any_extension }] (例 { login: [{ methods: [POST], paths: [/sign_in] }] })。口は、扱いを変えうる一番細かい単位で分ける (Web とアプリの口は分ける)。線・単位・除外・重大度・ソースは書けない (検査の行に書く)。同じメソッドとパスを 2 回定義すると誤り。どの検査からも使われない口も誤り |
 | [login_bruteforce](#login_bruteforce) | `checks.login_bruteforce` | login_bruteforce (sign-in の失敗の急増) の条件と閾値 |
 | [probe_paths](#probe_paths) | `checks.probe_paths` | probe_paths (機密パスの探索) の条件と閾値 |
@@ -231,6 +233,16 @@
 | `ip_list.count_suspect.max_ips` | 整数 (1 以上) | 既定 `1000` | 渡す IP の数の上限 (並べた上位から) |
 | `ip_list.count_suspect.max_queries` | 整数 (1〜10) | 既定 `2` | 1 日に流す問い合わせの本数の上限 |
 | `ip_list.count_suspect.min_block_share` | 数 (0〜1) | 既定 `0.5` | 渡した IP が占める BLOCK の割合がこれより低い日は、下限の意味が弱いと報告に書く |
+
+## watchlist
+
+人が置く見張りの一覧 (ADR 0166)。対象・見る操作・期限を書いたファイルを、ストアの隣から回ごとに読む。
+
+設定ファイルの最上位の `watchlist:`。
+
+| 項目 | 型と範囲 | 書かないとき | 説明 |
+|---|---|---|---|
+| `watchlist.path` | 文字列 | **必須** | 一覧のファイルの場所。ストア (store) の直下からの相対 (例 watchlist.yaml)。.. と先頭の /、ストアが使う名前 (audit.\*・raw/・reports/) は誤り。arata は読むだけで書かない |
 
 ## endpoints
 

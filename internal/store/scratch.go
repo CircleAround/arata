@@ -17,7 +17,8 @@ import (
 // 判定の規則を 2 か所に持たないので、試しの実行と定時の実行の結果がずれない。S3 のストアは元から同じ作りで、Commit しなければ何も送らない。
 type Scratch struct {
 	*Dir
-	work string
+	work   string
+	origin string // 元のストア (隣のファイルを読むだけ。ReadFile)
 }
 
 var _ Store = (*Scratch)(nil)
@@ -53,7 +54,7 @@ func openScratch(dir, work string) (*Scratch, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Scratch{Dir: d, work: work}, nil
+	return &Scratch{Dir: d, work: work, origin: dir}, nil
 }
 
 // copyDatabase はロックを持った状態で dir の SQLite (と残っていれば -wal) を dst へ写す。

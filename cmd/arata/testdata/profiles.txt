@@ -44,6 +44,8 @@ profile daily (window 24h, max_catchup 7d)
   waf_collateral           hourly   event  explicit
   waf_label_spike          hourly   event  explicit
   waf_rule_shift           hourly   event  explicit
+  watchlist                hourly   event  explicit
+  watchlist_unreadable     hourly   state  explicit
   write_repeat             hourly   event  explicit
   PARAM                                                ORIGIN   VALUE
   login_bruteforce.endpoints                           既定値   []

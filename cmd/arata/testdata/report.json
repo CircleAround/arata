@@ -360,6 +360,16 @@
         "cause": "idle"
       },
       {
+        "check": "watchlist",
+        "reason": "watchlist: is not set in the config (no list to watch; see `arata help ai playbook watchlist`)",
+        "cause": "idle"
+      },
+      {
+        "check": "watchlist_unreadable",
+        "reason": "watchlist: is not set in the config (no list to watch; see `arata help ai playbook watchlist`)",
+        "cause": "idle"
+      },
+      {
         "check": "write_repeat",
         "reason": "checks.write_repeat.sources is empty (nothing to count; see `arata help ai playbook write_repeat`)",
         "cause": "idle"

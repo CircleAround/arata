@@ -98,6 +98,8 @@
 | waf_label_spike | 対応する公開の事例はまだ無い |
 | waf_review | 対応する公開の事例はまだ無い |
 | waf_rule_shift | 対応する公開の事例はまだ無い |
+| watchlist | 対応する公開の事例はまだ無い |
+| watchlist_unreadable | 対応する公開の事例はまだ無い |
 | write_repeat | 対応する公開の事例はまだ無い |
 
 ## 保守の決まり

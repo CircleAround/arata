@@ -138,6 +138,9 @@ var triageTable = map[string][]TriageRow{
 	"login_followup": {row(false, noAck, High), row(true, withAck, Medium)},
 	// payment_probe (ADR 0165): repeats と direct は設定に書いた重大度のままで上がらない。flows の medium は、後の部品で登録が増えれば同じ Key のまま high に上がるので ack できる
 	"payment_probe": {keyRow(paymentRepeatKeyPrefix, noAck, High, Medium), keyRow(paymentDirectKeyPrefix, noAck, High, Medium), row(false, noAck, High), row(true, withAck, Medium)},
+	// watchlist (ADR 0166): 重大度は一覧の型に書いた値のままで上がらない (Key に行の id・日・語が入る)。watchlist_unreadable はいつも high
+	"watchlist":            {row(false, noAck, Critical, High, Medium, Low)},
+	"watchlist_unreadable": {row(false, noAck, High)},
 	// endpoint_denied_spike (ADR 0112 の 4 節): high (送り元の数も増えた) は ack を止める。medium は同じ Key のまま high に上がりうるので ack できる
 	"endpoint_denied_spike": {row(false, noAck, High), row(true, withAck, Medium)},
 	// endpoint_error_spike (ADR 0145): 片付けは endpoint_denied_spike と同じ。medium (件数だけ・新しい種類) は送り元が増えれば同じ Key のまま high に上がる

@@ -297,7 +297,7 @@ text の出力は人向けで、文言と並びは版をまたいで変わるの
 			reg := checks.NewRegistryFor(cfg.Checks)
 			// 決定 (ADR 0082): 重大度の下限を書いたプロファイルの state 型のチェックも、run が止まる誤りなので同じ行で出す
 			// 利用者ごとのチェックのクエリの長さも、AWS に繋がずに決まる誤り (ADR 0087 の実装)
-			if unknown := slices.Concat(engine.UnknownChecks(cfg, reg), engine.MinSeverityStateChecks(cfg, reg), engine.TrialProblems(cfg, reg), engine.LongQueries(cfg)); len(unknown) > 0 {
+			if unknown := slices.Concat(engine.UnknownChecks(cfg, reg), engine.MinSeverityStateChecks(cfg, reg), engine.TrialProblems(cfg, reg), engine.WatchlistProblems(cfg, reg), engine.LongQueries(cfg)); len(unknown) > 0 {
 				for _, u := range unknown {
 					row("ng", "config", abs, 0, u)
 				}

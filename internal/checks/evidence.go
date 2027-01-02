@@ -277,6 +277,8 @@ var evidenceSpecs = map[string]evidenceSpec{
 	"payment_probe": {names: []string{"completed"}, noFingerprint: true, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "completed", evStr(d, "completed"))
 	}},
+	// 見張りの対象の動きは、最後の時刻 (through) だけ (ADR 0166)。行の id・日・語は Key に入る。件数は data にだけ置く
+	"watchlist": {noFingerprint: true},
 	// 入口の拒否の急増は平常帯を超えた窓の始まりと理由 (ADR 0112 の 4 節)。件数と送り元の数は data にだけ置く
 	"endpoint_denied_spike": {names: []string{"hours", "reasons"}, extra: func(d map[string]any, e *Evidence) {
 		addSet(e, "hours", evStrings(d["hours"])...)

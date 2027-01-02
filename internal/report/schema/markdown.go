@@ -168,6 +168,7 @@ func (r *Report) Markdown() string {
 			fmt.Fprintf(&b, "  - %s: %s から %d 分 (%s)\n", h.Source, h.Hour, h.Minutes, h.Reason)
 		}
 	}
+	r.Watchlist.markdown(&b)
 	if len(r.Coverage.TruncatedDays) > 0 {
 		b.WriteString("- 行の上限に当たった日 (UTC。そのクエリから作る値は下限):\n")
 		for _, d := range r.Coverage.TruncatedDays {

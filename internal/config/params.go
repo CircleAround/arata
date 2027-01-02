@@ -38,6 +38,9 @@ func paramFields(c *Checks) []paramField {
 	cv := reflect.ValueOf(c).Elem()
 	for i := 0; i < cv.NumField(); i++ {
 		check := yamlName(cv.Type().Field(i))
+		if check == "-" {
+			continue // 読み込みが写す値 (WatchlistSet)。検査の設定ではない
+		}
 		var walk func(v reflect.Value)
 		walk = func(v reflect.Value) {
 			for j := 0; j < v.NumField(); j++ {

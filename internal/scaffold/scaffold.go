@@ -65,6 +65,8 @@ var Descriptions = map[string]string{ // #nosec G101 -- 設定の説明文の表
 	"long_activity":           "1 人の利用者の書き込みが、休みなく何時間も続いた (人には続けられない長さ。機械の操作・乗っ取りの後の自動の操作)。1 時間に active_writes 回以上の通った書き込みが min_hours 以上続いたら high。日をまたいでも 1 つの連続。user_inactive_access の sources で after_reset を書いたソースが要る。クエリを足さず、文も変えない (ADR 0152)",
 	"source_hour_gap":         "cloudwatch-logs のソースの、読んだ部品 (1 時間か 15 分) の数が、ふだんの同じ時刻の数より大きく少ない (ログの一部が欠けた。その時間は、ほかのチェックの 0 件が無事を意味しない)。止まった 60 分と、ほかのソースが平常なのに続く減りは high、ほかは medium。欠けた部品は報告の coverage.hours_suspect にも出す。ログを引かず、読まれた部品の数だけを比べる。sources が空なら skip (all は、部品ごとの数の残るソースを全部。ADR 0162)",
 	"payment_probe":           "カード・支払いの試し。カードの登録を短い窓 (window) の中でくり返して、支払いの確定へ進まない利用者 (high。確かに超えたと言えなければ medium) と、1 人が同じ支払いの口をくり返す動き (medium)、番号の無い書き込みが来てはいけない口に来た要求 (direct)。write_repeat に書いたソースと、flows・repeats・direct の口の名前が要る。クエリを足さず、文も変えない (ADR 0165)",
+	"watchlist":               "人が置いた見張りの一覧 (ストアの隣のファイル。設定の watchlist: が指す) の対象の、書いた操作とログインの印を、期限まで知らせる。同じプロファイルに watchlist_unreadable と、利用者ごとの記録を読む検査 (write_repeat など) が要る。クエリを足さず、文も変えない (ADR 0166)",
+	"watchlist_unreadable":    "見張りの一覧を読めない・壊れている・誤りの行がある (high)。直るまで 1 つの指摘のまま開いておき、読めた回に閉じる (ADR 0166)",
 	"login_followup":          "怪しいログインの後に、重い操作が続いた (乗っ取りの後の、メール・パスワードの変更や、送信・支払い・大量の取り消し)。ログインに付いた印 (国の外・初めての回線の会社・長く動きの無かった利用者・失敗の続き・漏れたパスワードの印・同じ IP からの何人ものログイン・初めての端末の形・クラウドや匿名の出口) と、その後 follow_window の操作の組で重さを決める。印だけ・操作だけでは出さない。中の印 1 つでは high にしない。sources と marks を書いたソースだけ (ADR 0163)",
 	"user_multi_source":       "同じ利用者が 1 時間に多数の広い送り元 (IPv4 の /16・IPv6 の /32) から使われた (ログインの使い回し)。sources が要る。user_inactive_access と同じクエリを使い、クエリを足さない (ADR 0099)",
 	"client_mismatch":         "TLS の指紋 (JA4) と User-Agent の名乗りの食い違い (アプリ・ブラウザのふりをした道具)。sources と families が要る。WAF のログのクエリが 1 本増える (high / medium。ADR 0100)",
