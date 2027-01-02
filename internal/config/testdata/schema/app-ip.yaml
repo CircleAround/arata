@@ -1,6 +1,7 @@
 # スキーマのテスト用 (架空の値): 利用者を読まないアプリのログで、番号の無い書き込みを送り元で数える設定 (ADR 0154)
 name: example
 store: dir:///var/lib/arata/example
+audit_account: none
 sources:
   - id: trail
     kind: cloudtrail-lookup

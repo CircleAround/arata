@@ -20,7 +20,7 @@ import (
 // WAF の改善提案の節 (report.json の proposals。ADR 0023・0024)。
 //
 // 決定 (ADR 0024):
-//   - 本文とは別の 2 通目として、常に通常用の Webhook に送る (proposals だけでは緊急にしない。本文が緊急用でも提案は通常用)。
+//   - 本文とは別の 2 通目として、常に通常用のチャンネルに送る (proposals だけでは緊急にしない。本文が緊急用でも提案は通常用)。
 //   - 提案 (kind が observation 以外) を先に、observation を後ろに。
 //     (ADR 0128 で置き換え: 提案は優先の順の上位 topProposals 件だけを載せ、残りの提案と observation は件数の 1 行ずつ。proposals_rank.go)
 //   - 種類・段階・概要・根拠の数字は report.json の値を規則で書く。LLM の文字列は「何を・なぜ・進め方・設定例」だけ。

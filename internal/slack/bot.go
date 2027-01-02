@@ -1,3 +1,4 @@
+// Package slack は Slack への送信 (bot トークンの chat.postMessage。標準の net/http だけで書く。ADR 0018・0188)。
 package slack
 
 import (
@@ -23,7 +24,7 @@ import (
 //   - Slack は HTTP 200 でも {"ok": false, "error": "..."} を返すので、ok を必ず見る
 //   - 応答は信用しない。エラーの文に写すのは [a-z0-9_] の error コードだけで、本文もトークンも写さない
 //   - ratelimited は Slack が受け取っていないので、Retry-After だけ待って限られた回数だけ送り直す。
-//     接続の失敗や 5xx では送り直さない (受け取られていた場合の二重送信を避ける。Webhook と同じ)
+//     接続の失敗や 5xx では送り直さない (受け取られていた場合の二重送信を避ける)
 
 // APIURL は Slack の Web API の場所。
 const APIURL = "https://slack.com/api"
@@ -290,7 +291,7 @@ func (b *Bot) call(ctx context.Context, method, channel string, body []byte) (Re
 	}
 }
 
-// PostMessage は payload (text と blocks など。Incoming Webhook に送るのと同じ形の JSON のオブジェクト) に channel を足して chat.postMessage で 1 通送る。
+// PostMessage は payload (text と blocks などの JSON のオブジェクト) に channel を足して chat.postMessage で 1 通送る。
 // threadTS が空でなければ、その投稿のスレッドへの返信にする (thread_ts。ADR 0093)。返信はチャンネルに出さない (reply_broadcast は payload にあっても送らない)。
 // 返すのは投稿の ts。応答に ts の形 (ValidTS) の値が無ければ空 (送れてはいるので、エラーにはしない。返信が要るかは呼び出し側が決める)。
 func (b *Bot) PostMessage(ctx context.Context, channel, threadTS string, payload any) (string, error) {

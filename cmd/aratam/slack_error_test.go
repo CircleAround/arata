@@ -25,7 +25,6 @@ func (c *cli) slackErrors() []string {
 // 機械 (GitHub Actions の見本) は、人向けの error の文からコードを切り出さずに、この項目を読む。
 func TestSendFailedCarriesTheSlackErrorCode(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	in := c.inputDir()
 	for _, tc := range []struct {
 		name, body, want string
@@ -45,17 +44,5 @@ func TestSendFailedCarriesTheSlackErrorCode(t *testing.T) {
 				t.Fatalf("slack_error %q, want %q\n%s", got, tc.want, c.stderr)
 			}
 		})
-	}
-}
-
-// Webhook の方式の失敗には、Slack の error コードが無いので付かない。
-func TestSendFailedWithoutSlackErrorOnWebhook(t *testing.T) {
-	c := newCLI(t)
-	c.hook.status = 500
-	if code := c.run("test-notify", "-c", c.cfg); code != 5 {
-		t.Fatalf("exit %d\n%s", code, c.stderr)
-	}
-	if got := c.slackErrors(); len(got) != 1 || got[0] != "" || strings.Contains(c.stderr.String(), "slack_error") {
-		t.Fatalf("slack_error %q\n%s", got, c.stderr)
 	}
 }

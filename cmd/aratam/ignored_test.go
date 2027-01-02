@@ -10,7 +10,6 @@ import (
 func TestConfigCheckIgnored(t *testing.T) {
 	c := newCLI(t)
 	c.offline()
-	c.useBot()
 	b, err := os.ReadFile(c.cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +33,6 @@ func TestConfigCheckIgnored(t *testing.T) {
 // 設定を読む他のコマンド (doctor など) は、止めずに WARN を 1 行出す。Slack は偽物 (newCLI の httptest)。
 func TestLoadWarnsIgnored(t *testing.T) {
 	c := newCLI(t)
-	c.useBot()
 	b, err := os.ReadFile(c.cfg)
 	if err != nil {
 		t.Fatal(err)

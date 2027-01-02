@@ -118,13 +118,9 @@ const (
 	InputMissing         = "INPUT_MISSING"
 	InputInvalid         = "INPUT_INVALID"
 	InputStale           = "INPUT_STALE"
-	WebhookUnset         = "WEBHOOK_UNSET"
-	UrgentWebhookUnset   = "URGENT_WEBHOOK_UNSET"
 	BotTokenUnset        = "BOT_TOKEN_UNSET" // #nosec G101 -- ログの code の名前で、秘密の値ではない
 	SlackAuthFailed      = "SLACK_AUTH_FAILED"
 	SlackScopeMissing    = "SLACK_SCOPE_MISSING"
-	// 非推奨の設定 (動き続ける。設定を直す必要がある)
-	SlackWebhookDeprecated = "SLACK_WEBHOOK_DEPRECATED"
 )
 
 // コマンドの名前。
@@ -237,12 +233,9 @@ var All = []Code{
 	{PlaybooksOmitted, aratamOnly, "上限に入らず、LLM に渡さなかった playbook がある (警告)"},
 	{ContextUnreadable, aratamOnly, "llm.context_file を読めない (前提なしで続ける。警告)"},
 	{ContextTooLarge, aratamOnly, "llm.context_file が 16 KiB を超える (前提なしで続ける。警告)"},
-	{WebhookUnset, aratamOnly, "slack.webhook_env の環境変数が無い (doctor)"},
-	{UrgentWebhookUnset, aratamOnly, "slack.urgent_webhook_env の環境変数が無い (緊急の通知は通常用に送る。警告)"},
 	{BotTokenUnset, aratamOnly, "slack.bot_token_env の環境変数が無い (doctor)"},
 	{SlackAuthFailed, aratamOnly, "bot トークンを確かめられない (doctor の auth.test)"},
 	{SlackScopeMissing, aratamOnly, "bot トークンの scope に chat:write が無い (doctor。警告)"},
-	{SlackWebhookDeprecated, aratamOnly, "Slack への送り方が Incoming Webhook (非推奨。動き続ける。config check と doctor の警告。ADR 0061)"},
 	{LLMUnavailable, aratamOnly, "LLM に繋がらない (doctor)"},
 }
 

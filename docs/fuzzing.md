@@ -39,7 +39,8 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzOneLineAndEscape` | 任意の文字列 | `oneLine` と `Escape` の性質 (冪等、元に戻せる)、切り詰めの上限 |
 | | `FuzzParseDuration` | 設定の長さ | 正の値。日数が桁あふれで別の長さにならない |
 | | `FuzzZone` | 設定の timezone、ログ由来の時刻 | `Local` (実行環境のゾーン) にならない。時刻でない値は 1 文字も変えない。直した時刻は同じ瞬間を指す RFC 3339 で、数字と `T : - + . Z` だけ。書いたオフセットはそのゾーンのその瞬間のオフセットか UTC だけ (秒の端数のあるオフセットを丸めない)。文中の時刻の置き換えは時刻の形の外に触れない |
-| | `FuzzSlackConfig` | aratam.yaml の slack 節 | 送り方は 1 つだけ (Webhook と bot が混ざらない)。通った値は環境変数の名前・チャンネル ID の形。エラーに値を写さない |
+| | `FuzzSlackConfig` | aratam.yaml の slack 節 | 通った値は環境変数の名前・チャンネル ID の形。エラーに値を写さない |
+| | `FuzzOldForms` | aratam.yaml の受けなくなった項目 | 誤りには行の番号が付く。誤りを出した設定は、読み込みも通らない (ADR 0188) |
 | | `FuzzConfigSchema` | aratam.yaml | 読み込みが通す設定は、スキーマ (`schemas/aratam-config.schema.json`) にも合う (ADR 0137) |
 | `internal/slack` | `FuzzParseResponse` | Slack の Web API の応答の本文 | 成功は JSON のオブジェクトで `ok` が `true` のときだけ。error コードは `[a-z0-9_]` で 64 字まで、ID は `[A-Z0-9]`。エラーの文は固定 |
 | | `FuzzRetryAfter` `FuzzParseScopes` | `Retry-After`、`X-OAuth-Scopes` | 待ち時間は 0 以上 24 時間以下の秒。scope は決まった字だけ・100 個まで・重複なし |
@@ -195,6 +196,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/ipranges` | `FuzzParse` `FuzzBuild` | まとめたクラウドの事業者の範囲と中継の出口の一覧 (設定の `ip_ranges`)、事業者の公開の一覧 (利用者が取ったファイル。ADR 0095・0104) | 読めた・作れた一覧の事業者はクラウドの 4 つか中継のどれかで版の行があり、クラウドの引き方は中継を、中継の引き方はクラウドを返さず、リージョンは決まった字だけ、範囲は正規の形 (ホスト部 0、IPv4 に写した IPv6 でない)。書き出して読み直すと同じバイト列。引いた範囲は引いた IP を含み、範囲の先頭を引くとその範囲以下の広さが返る。まとめた範囲は同じ事業者・同じリージョンで重ならず、まとめられる隣どうしが残らない |
 | `internal/iplist` | `FuzzBuild` | 日の値の key (ログ由来の IP。怪しい IP の一覧。ADR 0069) | 一覧の行の IP はすべて正規の形 (`netip.Addr.String()` で読み直した値と同じ) で、既知の送信元を含まない。理由は 3 つのどれか、件数は正、日とソースは渡したもの (後で Logs Insights の問い合わせの文に入れる値) |
 | `internal/config` | `FuzzParseDuration` `FuzzParseStore` `FuzzLoad` | 設定の値、arata.yaml | 受け入れた値は書いたとおりの意味。source の id と profile 名にパスの区切りが無い。`path_ids` を受け入れたソースは検証した規則を持ち、組み立てた文が長さの上限に収まる。ソースの `parts` は `15m` か `1h` だけで、cloudwatch-logs だけ。受け入れた設定・長さは、設定のスキーマ (ADR 0137) とその期間の形にも合う |
+| | `FuzzOldForms` | arata.yaml の受けなくなった書き方 | 壊れた YAML でも止まらない。行の番号は本文の中で、小さい順 (ADR 0153・0188) |
 | | `FuzzRequestValidate` | 設定の `request:` (`request_lines`。LLM が書く) | 受け付けた設定は、鍵のキャプチャが `request_id` だけ、行のキャプチャが決まった名前だけで、どれも RE2 で読め、ip と path が同じ行にあり、同じ項目を 2 つの行が取り出さず、`set` は 100〜599 の status だけ |
 | | `FuzzRequestUserValidate` | 設定の `request.user_id`・`request.auth`・`request.signup` の正規表現 (ADR 0052・0098) | 受け付けた正規表現は RE2 で読め、決まった名前のキャプチャだけを持ち (必須のものがある。by は 2 つとも)、どの入力に対しても一致が入力の終わりで終わる (行の途中の同じ並びを読まない) |
 | `internal/collect/account` | `FuzzParseCredentialReport` | 認証情報レポートの CSV | 行の形 (日時は RFC 3339 の UTC か空、キーは 2 本まで) |
@@ -203,7 +205,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/repoinit` | `FuzzFiles` | `arata repo init` の引数 (YAML・HCL・シェル・Markdown に入る。チャンネル ID の引数を含む) | 形を通らない引数では 1 つも書かない。形を通れば、ワークフローは YAML として読め、参照する秘密は決まった 3 つだけで、値は決まった場所にだけ入る。チャンネル ID が足りなければ、空で書き出さずに足りない引数を返す (ADR 0059・0060) |
 | | `FuzzLineDiff` | 今ある一式のファイル (利用者のもの) | 行の差分に、制御文字と不正な UTF-8 が残らない |
 | | `FuzzWorkflowSecrets` | ワークフローの YAML (利用者のリポジトリ) | 返す秘密の名前は、形の合うものだけ・重複なし・名前の順で、入力に現れるものだけ (ADR 0060) |
-| | `FuzzAratamSlack` | aratam.yaml の slack 節 (利用者が育てるファイル) | 送り方は bot か webhook のどちらか (aratam と同じ判別)。エラーに中身を写さない |
+| | `FuzzAratamSlack` | aratam.yaml の slack 節 (利用者が育てるファイル) | 受けなくなった項目 (ADR 0188) があると答えるのは、その名前が本文にあるときだけ。エラーに中身を写さない |
 | | `FuzzGitHubSecretList` | GitHub の API の応答 (秘密の名前の一覧。偽の API) | 出力とコマンドに運ぶ名前は、秘密の名前の形だけ。出すコマンドは `gh secret set` / `gh secret delete` の決まった形だけ。読めない一覧を「足りない秘密」にしない。応答の本文と鍵を出さない |
 
 新しく信用できない入力を解釈する関数を足したら、ここにファズテストも足す。性質は「パニックしない」だけにせず、その関数が守る規則を書く。

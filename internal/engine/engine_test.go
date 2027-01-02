@@ -63,6 +63,7 @@ func newHarnessWith(t *testing.T, sources, profiles string) *harness {
 	body := fmt.Sprintf(`
 name: acme
 store: dir://%s/store
+audit_account: none
 sources:
   - id: trail
     kind: cloudtrail-lookup

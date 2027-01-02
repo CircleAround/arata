@@ -10,6 +10,7 @@ import (
 const s3Trail = `
 name: acme
 store: dir:///var/lib/arata/acme
+audit_account: none
 aws:
   region: ap-northeast-1
 sources:

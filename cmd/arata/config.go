@@ -221,7 +221,7 @@ AWS にもストアにも繋がず、認証も要らない。PR の CI で allow
 
   - 設定      未知のキー、型、必須項目、値の範囲、profiles に書いたチェックの名前 (run / doctor が起動時にする検証と同じ規則)
   - audit_account  監査する側のアカウント (config init --audit-account の選択)。12 桁の ID を書いたのに、期限内の account: の項目が
-              allowlist に無ければ ng (監査そのものの AssumeRole を unknown_assume_role が high で報告する)。選んでいない設定は warn
+              allowlist に無ければ ng (監査そのものの AssumeRole を unknown_assume_role が high で報告する)。書いていない設定は読めない (ADR 0188)
   - allowlist 未知のキー、主体の指定 (arn / account / arn_pattern のどれか 1 つ)、expires の日付、expected_denied の書式など
               (run / doctor と同じ規則)。同じ主体の項目の重複は warn (run は受け付けるが、expires や tags は片方しか使われない)
               secrets_access の主体 (principal / principal_pattern のどれか 1 つ。principal_pattern はロールの ARN で、

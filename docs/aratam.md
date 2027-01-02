@@ -14,7 +14,7 @@ arata 設計書 9-1 章 (「report.json から通知までの LLM の仕事」) 
 | 配置 | 同じリポジトリの `cmd/aratam`。リリースには arata と aratam のバイナリを並べる。report.json の形と `docs/ai` の版が arata とずれない |
 | 権限 | arata は AWS の読み取りロールだけ、aratam は LLM と通知の鍵だけを持つ。別の OS ユーザーで動かしてもよい |
 | LLM | `bedrock` と `claude-cli` (`claude -p`) に対応する。将来 `openai-api`。`none` (LLM を使わず report.md を整形して送る) も選べる |
-| 通知先 | Slack。送り方は bot トークンとチャンネル ID (`chat.postMessage`)。Incoming Webhook の方式は非推奨で、動き続ける (4-1 章、ADR 0061)。通常用と緊急用の 2 つまで。SNS などは後続 |
+| 通知先 | Slack。送り方は bot トークンとチャンネル ID (`chat.postMessage`)。Incoming Webhook は受けない (4-1 章、ADR 0061・0188)。通常用と緊急用の 2 つまで。SNS などは後続 |
 | 秘密 | 環境変数で受け取る。置き場所 (GitHub の secret、Secrets Manager など) と取り出し方は実行環境に任せる (4-2 章、ADR 0044) |
 | 書式 | Block Kit (`slack.format: blocks`。3-4 章、ADR 0029)。`text` で v0.3.0 までの mrkdwn の本文も選べる |
 | 依存 | 標準の `net/http` で書く。例外は Bedrock で、AWS SDK (`service/bedrockruntime`) を使ってよい (arata が AWS SDK の core を既に持つため増分が小さい) |
@@ -53,7 +53,7 @@ aratam notify --in /var/lib/arata/out/daily
    - LLM が返した分類と説明を、aratam が決まった書式で Slack のメッセージに組み立てる (`slack.format: blocks` のときは 3-4 章の構成と契約)。
    - new / changed / recurred の finding が LLM の出力から漏れていたら、規則で組み立てた行として末尾に足す (LLM が finding を消す経路を作らない)。
    - LLM が使えなかったときは report.md を送る (Slack の上限に合わせて切り詰め、出力ディレクトリのパスを添える)。冒頭に「要約に失敗したため原文を送ります」と書く。
-5. **送信** → 成功したら `.aratam-notified` に run_id を書く。`slack.details: thread` なら、続けて 1 通目のスレッドに詳細を返信する (3 通まで。3-4 章、ADR 0093)。
+5. **送信** → 成功したら `.aratam-notified` に run_id を書く。続けて 1 通目のスレッドに詳細を返信する (3 通まで。3-4 章、ADR 0093)。
 6. **WAF の改善提案** (report.json に `proposals` があるとき。3-2 章) → 2 通目として常に通常用に送る。LLM を使うときは候補だけを渡して書き起こさせる。
 
 期間レポート (`"kind": "period"`) も同じ流れで扱う。違いは 3 の system 文書と、2 の振り分け (期間レポートは常に通常用) だけ。
@@ -72,7 +72,7 @@ aratam notify --in /var/lib/arata/out/daily
   識別子は run の `run_id`。期間レポートは run_id を持たないので `period:<from>/<to>@<generated_at>` にする (作り直したら別の報告として送る)。
   入力の問題 (終了コード 4) は記録しない (次の cron でもう一度知らせる)。`on_quiet: silent` で送らなかったときは記録する。
 - 二重送信の防止: `.aratam-notified` を書けなくても送信は済んでいるので終了コードは変えず、`MARK_FAILED` の警告だけ出す (次回は同じ報告を再送する)。
-- `--dry-run` は `.aratam-notified` を見る (通知済みなら送らない旨をログに出す。中身を見たいときは `--force`) が、書かない。Webhook・bot トークンの環境変数も要らない。
+- `--dry-run` は `.aratam-notified` を見る (通知済みなら送らない旨をログに出す。中身を見たいときは `--force`) が、書かない。bot トークンの環境変数も要らない。
 - 期間レポートは件数が 0 でも「静か」とみなさず送る (月次などの定期の報告は、何も無かったことも伝える)。
 - メッセージ: Slack の mrkdwn の本文だけで送る (8 章の未決は「まずは本文だけ」で進める)。
   → 決定 (ADR 0029): Block Kit にした (3-4 章)。ここから下のメッセージの決定は `slack.format: text` のときのもの。
@@ -99,8 +99,8 @@ aratam notify --in /var/lib/arata/out/daily
 - 入力 (ADR 0023): arata の weekly の report.json に `proposals` (WAF の修正提案の候補と observation) が足された。
   本文の通知は変えず (要約の入力の report.json には含まれる)、「WAF の改善提案」を 2 通目として送る (3-2 章、ADR 0024)
 - 送信: 再送はしない (Slack が受け取ったのに応答が届かなかった場合の二重送信を避ける。失敗は終了コード 5 で cron 側に任せる)。
-  `net/http` のエラーは URL を含むので、中身だけを取り出してから返す (Webhook の URL をログに出さない)。
-  bot トークンの方式 (4-1 章) も同じ規則で送る。例外は Slack が `ratelimited` と返したときだけで、受け取られていないので `Retry-After` だけ待って送り直す。
+  `net/http` のエラーは URL を含むので、中身だけを取り出してから返す。
+  例外は Slack が `ratelimited` と返したときだけで、受け取られていないので `Retry-After` だけ待って送り直す。
 
 ## 3. LLM との契約
 
@@ -198,7 +198,7 @@ LLM に求める出力:
 - system: 出力の契約 (3 章)、「追加の照会はできない。report.json だけで判断する」、続けて `docs/ai/report.md`、その run のチェックの対処手順 (3-3 章)、利用者の前提を埋め込む。
 - `claude-cli`: `claude -p --output-format json --tools "" --strict-mcp-config --no-session-persistence --setting-sources project --system-prompt <system> [--model <model>]`。
   ツールも MCP サーバーも使わせず、セッションをディスクに残さない。作業ディレクトリは空の一時ディレクトリ (終わったら消す)。
-  子プロセスの環境変数は aratam のものから Webhook と bot トークンの環境変数 (`slack.webhook_env` / `urgent_webhook_env` / `bot_token_env`) を除いて渡す。
+  子プロセスの環境変数は aratam のものから bot トークンの環境変数 (`slack.bot_token_env`) を除いて渡す。
   `--output-format json` の `is_error` が真なら失敗。実行ファイルは `llm.command` (空なら PATH の `claude`。cron の PATH が狭い場合に絶対パスで書く)。
 - `bedrock`: SDK の自動再試行は切る (RetryMaxAttempts 1。再試行は共通部分で 1 回までと決めているため重ねない)。maxTokens 4096。
   決定: `temperature` は送らない (モデルの既定に任せる)。以前は 0 を送っていたが、新しいモデル (例: Claude Haiku 5.5) は Converse の `temperature` を「廃止」として ValidationException で拒否し、要約が毎回失敗して原文の送信になった (2026-11-09、実際の Bedrock で確認)。aratam は判定を LLM に任せず、出力は規則で検証するので、ばらつきは通知の振り分けに影響しない
@@ -208,7 +208,7 @@ LLM に求める出力:
 
 経緯は ADR 0024。通知を短くした経緯 (上位 3 件だけを今の形で載せ、残りの提案と観察は件数の 1 行ずつ) は ADR 0128。
 
-- 送り方: 本文とは別の 2 通目として、**常に通常用の Webhook (bot トークンの方式なら通常用のチャンネル)** に送る (proposals だけでは緊急にしない。本文が緊急用でも提案は通常用)。
+- 送り方: 本文とは別の 2 通目として、**常に通常用のチャンネル** に送る (proposals だけでは緊急にしない。本文が緊急用でも提案は通常用)。
   `on_quiet: short` なら静かな 1 行の後に、`silent` なら 2 通目だけを送る。proposals が無い (waf_review が走らない) run では送らない。
   2 通目の送信に失敗したら終了コード 5。1 通目を送れていれば `.aratam-notified` は書く (本文を二重に送らない)。2 通目だけの run で失敗したら書かない
 - 書式 (`internal/notify/proposals.go`):
@@ -371,7 +371,7 @@ LLM に求める出力:
   - ADR 0028 の種類: `challenge_on_app_path` = 「正規の画面に Challenge / CAPTCHA — `ルール` が GET /x で Challenge 160 件 / 7 日・解かれた 80%」、
     「→ このパスを `ルール` の対象から外す (scope-down) か条件を絞る」(BLOCK に変えることは勧めない)。
     `challenge_impact` (observation) は、観察の件数の行に「Challenge / CAPTCHA の状況 N」として数える (ADR 0128。ルールごとの数字は waf-proposals.md)
-- **1 通目とスレッドへの返信 (`slack.details: thread`。ADR 0093)**: 1 通目に一番伝えたいことと「確認推奨」の概要を、1 通目のスレッドへの返信に詳細を送る。組み立ては `internal/notify/thread.go`。
+- **1 通目とスレッドへの返信 (ADR 0093。分け方はこれだけで、選べない。ADR 0188)**: 1 通目に一番伝えたいことと「確認推奨」の概要を、1 通目のスレッドへの返信に詳細を送る。組み立ては `internal/notify/thread.go`。
 
   ```
   ── 1 通目 (チャンネルに出る) ──
@@ -400,7 +400,7 @@ LLM に求める出力:
   - 決定 (ADR 0093 の 2 節): 何をどちらに入れるかは規則で決める (LLM に任せない)。上限 (blocks 50 個など) と切り詰めは 1 通ずつ今と同じ。
     返信が入りきらなければ、続きを同じスレッドに返信する。返信は 3 通まで (`MaxThreadReplies`) で、それでも入らないものは最後の返信で「ほか N 件は `arata review` で確認してください」に縮める
   - 決定 (開発リードの判断): 1 通目の fields から本日報告済みと情報の件数を外し、最後の返信の末尾の context に移す (ADR 0093 の 2 節の「情報の件数、本日報告済みの件数」は返信)。
-    **返信に入れるものが無い日** (確認推奨が 0 件で、まず対応も 1 通目に入りきった) は、返信せず、`inline` と同じ 1 通 (fields に件数、末尾に全文の案内) を送る。
+    **返信に入れるものが無い日** (確認推奨が 0 件で、まず対応も 1 通目に入りきった) は、返信せず、1 通 (fields に件数、末尾に全文の案内) を送る。
     「詳細はスレッド」と書いたのに返信が無い、を作らないため
   - 決定 (開発リードの判断): `slack.format: text` でも、blocks と同じ規則の分け方 (「まず対応」= urgent_severity 以上、「確認推奨」= それ未満を対応表でまとめる) を使い、mrkdwn の行で書く。
     振り分けを規則に寄せ、blocks と text で 1 通目の中身をそろえるため。1 通目は、見出し・件数・要約・取れなかったもの・まず対応 (今の text の 2 行の形と id)・確認推奨の概要・「詳細はスレッド」。
@@ -408,19 +408,19 @@ LLM に求める出力:
     1 通ずつ 3,800 字まで。LLM の要約 (headline) は 1 通目の要約に使い、LLM の分類 (要対処 / 確認依頼 / 情報) と理由の文は使わない。
     却下: text では `thread` を設定エラーにする (ADR 0093 の 1 節の「どちらの書式でも使える」と食い違う)
   - 縮退 (ADR 0093 の 4 節): LLM の失敗で原文を送る (text)・入力の問題・静かな 1 行は、1 通に収まる短い通知なので返信しない。
-    LLM の失敗で規則だけの Block Kit を送るとき (blocks) は、詳細も規則で組めるので `thread` の分け方を使う (先頭の注記は同じ)
+    LLM の失敗で規則だけの Block Kit を送るとき (blocks) は、詳細も規則で組めるので同じ分け方を使う (先頭の注記は同じ)
   - 返信は 1 通目と同じチャンネル (緊急用のチャンネルに送ったなら、そのスレッド)。WAF の改善提案はスレッドにしない (常に通常用に送る別の 2 通目。ADR 0024)
 - 静か (`on_quiet: short`): header `✅ arata <profile> — <name>` と 1 行。入力の問題: header `⚠️ arata の出力が無いか古い — <name>`、理由・code・入力のパス
-- `--dry-run` (ADR 0093 の 5 節): `slack.details: thread` なら、1 通目と返信を、区切りの行 (`--- route: … ---`。返信は末尾に `(1 通目のスレッドへの返信)`) を挟んで出す。
+- `--dry-run` (ADR 0093 の 5 節): 1 通目と返信を、区切りの行 (`--- route: … ---`。返信は末尾に `(1 通目のスレッドへの返信)`) を挟んで出す。
   `--format json` では、返信は `messages[].thread_reply: true` (1 通目と、返信でない通知は `false`。必ず出す)。送るときは `payload` に `channel` と `thread_ts` を足す。
   返信の組み立てを本番と同じに通すため、1 通目の ts の代わりに固定の値を使う (Slack には送らない)
 - `--dry-run`: `--format text` (既定) は人が読む簡易表示 (`[通知] <text>`、header は `# `、divider は `---`、context は `(小) `、fields は ` | ` でつなぐ)。
   `--format json` は、全体が 1 つの JSON (`aratam schema aratam-dry-run`)。送るはずだった通知が `messages` に送る順で並び、Slack に送る payload そのものは
-  `messages[].payload` (bot トークンの方式では、これに `channel` を足して送る)。`--format` は `--dry-run` のときだけ指定できる
+  `messages[].payload` (これに `channel` を足して送る)。`--format` は `--dry-run` のときだけ指定できる
   - 決定 (arata の ADR 0054): v0.13.0 までは「`--- route: … ---`」の行と payload が交互に並び、全体としては JSON ではなかった (jq にそのまま渡せない)。
     機械が読む出力として成り立たせるために形を変えた (**互換を壊す変更**。版 1 はこの形から始める)。`messages[].route` (normal / urgent)、
-    `messages[].destination.kind` (webhook / channel)・`target` (実際に送る先。緊急用の送り先が無ければ normal)・`channel` (bot の方式のチャンネル ID) を出す。
-    Webhook の URL は出さない。送るものが無ければ `messages` は空の配列。入力が無いときも、送るはずだった「実行されていない」の通知を並べる (終了コードは 4 のまま)。
+    `messages[].destination.kind` (いつも channel)・`target` (実際に送る先。緊急用の送り先が無ければ normal)・`channel` (チャンネル ID) を出す。
+    送るものが無ければ `messages` は空の配列。入力が無いときも、送るはずだった「実行されていない」の通知を並べる (終了コードは 4 のまま)。
     `payload` の形は Slack の仕様に従うので、スキーマでは縛らない。text の出力は変えていない
 
 ### 3-5. finding の ID の表示
@@ -477,10 +477,6 @@ slack:
   urgent_channel: ""              # 緊急用のチャンネル ID。空なら channel に送り、冒頭にメンションを付ける
   urgent_mention: "<!channel>"
   format: blocks                  # blocks (Block Kit) | text (mrkdwn の本文。v0.3.0 までの書式)
-  details: thread                 # thread (1 通目のスレッドへの返信に詳細。bot の方式だけ) | inline (1 通にまとめる)。書かなければ inline (ADR 0093)
-  # 非推奨 (ADR 0061): Incoming Webhook の方式。動き続けるが、新しく使わない。bot の項目と両方を書くと設定エラー
-  webhook_env: ""                 # 通常用の Webhook URL を入れる環境変数の名前
-  urgent_webhook_env: ""          # 緊急用。空なら通常用に送り、冒頭にメンションを付ける
 ```
 
 決定 (arata の ADR 0137): 設定の JSON Schema は `aratam schema aratam-config` (`schemas/aratam-config.schema.json`) で出る。`internal/notify` の設定の型のタグから、テストで作る
@@ -488,21 +484,18 @@ slack:
 - 雛形 (`internal/aratamscaffold/scaffold.yaml`) は手で書くファイルのまま残す。各項目のコメントと型のタグの説明が同じ文であること、雛形が書く値がタグの `template` (勧める値) と同じことを、テストが確かめる
 - `llm.timeout` は `provider: none` では検証しない (今の動き) ので、スキーマも形を縛らない。ほかの provider での誤りは `aratam config check` が見つける
 
-- bot トークン (と、非推奨の Webhook の URL) は秘密なので設定ファイルに書かせない (環境変数の名前だけを書く。4-2 章)。チャンネル ID は秘密ではないので値を書く。
+- bot トークンは秘密なので設定ファイルに書かせない (環境変数の名前だけを書く。4-2 章)。チャンネル ID は秘密ではないので値を書く。
 
 決定 (実装順 1):
-- 必須: `name`, `max_age`, `urgent_severity` (critical | high | medium | low), `on_quiet`, `llm.provider`, `slack.bot_token_env` と `slack.channel` (非推奨の Webhook の方式なら `slack.webhook_env`。4-1 章)。
+- 必須: `name`, `max_age`, `urgent_severity` (critical | high | medium | low), `on_quiet`, `llm.provider`, `slack.bot_token_env` と `slack.channel` (4-1 章)。
   `llm.timeout` は provider が `none` 以外なら必須、`bedrock` は `llm.model` と `llm.region` も必須。`claude-cli` の `model` は省略可 (claude 側の既定)。
-  `slack.urgent_webhook_env` と `slack.urgent_mention` は省略可。未知のキーは誤記とみなして設定エラーにする (arata と同じ)。
+  `slack.urgent_channel` と `slack.urgent_mention` は省略可。未知のキーは誤記とみなして設定エラーにする (arata と同じ)。
 - `timezone` は省略可で、無ければ UTC (これまでの表示のまま)。雛形には `timezone: UTC` と明示する (4-3 章)。
 - `slack.format` (ADR 0029): `blocks` | `text`。必須 (暗黙の既定を持たない)。v0.3.0 の設定には無いので、エラー文に「v0.4.0 から必須。従来どおりなら `slack.format: text`」と書く。
-- `slack.details` (ADR 0093): `inline` | `thread`。**書かなければ `inline`** (今の設定は変えずに動く。既定を `thread` にすると、版を上げた日に通知の形が黙って変わるため)。
-  `aratam config init` と `arata repo init` の雛形は `thread` を書き出す (書いた人だけが変わる形にし、雛形で勧める。ADR 0014)。
-  `thread` は bot トークンの方式だけで使える。Webhook の方式と `thread` の組は設定エラー (Webhook は `ts` を返さず返信できないので、詳細を黙って落とさない)。
-  知らない値も設定エラー。受け口 (Slack の転送の仕組みなど) がスレッドの返信をどう扱うかは、`test-notify` で確かめる
-- `*_env` は環境変数の名前 (`[A-Za-z_][A-Za-z0-9_]*`) でなければ設定エラー。URL を貼った誤りを弾き、エラーには値を出さない。
-- `urgent_webhook_env` を書いたのに環境変数が空なら、通常用に送り `urgent_mention` を付ける (`URGENT_WEBHOOK_UNSET` の警告を出す)。緊急の通知を落とさないため。
-  緊急用の Webhook があるときはメンションを付けない (チャンネル自体が緊急用のため)。
+- 受けない項目 (ADR 0188): `slack.webhook_env`・`slack.urgent_webhook_env`・`slack.details`。値が空や null でも、行があれば設定エラーにし、行の番号と、消す行・書く行を 1 度に出す
+  (「知らない鍵」とだけ出さない。値は写さない)。受け口 (Slack の転送の仕組みなど) がスレッドの返信をどう扱うかは、`test-notify` で確かめる
+- `*_env` は環境変数の名前 (`[A-Za-z_][A-Za-z0-9_]*`) でなければ設定エラー。トークンを貼った誤りを弾き、エラーには値を出さない。
+- 緊急用のチャンネルがあるときはメンションを付けない (チャンネル自体が緊急用のため)。
 - `llm.context_file` (ADR 0024): 利用者が書いた「この監査対象の前提」(決済画面はリクエストが多いのが仕様、監視の送信元、ログインのパスなど) の Markdown。
   利用者の環境 (監査の設定を置く非公開のリポジトリなど) に置き、arata のリポジトリには置かない (例は `examples/aratam-context.md`)。
   決定: セットアップの手順の 1 段にする (README の通知の手順、`examples/github-actions/README.md` の手順 7、`arata help ai runtime`)。任意の項目として仕様に書くだけでは使われずに終わる。
@@ -515,7 +508,7 @@ slack:
 - 雛形 (`config init`) の `llm.provider` は `none` にする。LLM の鍵を用意する前でも notify が動き、まず規則だけの通知で流れを確かめられるように。
   `max_age` などの書式は arata の設定と同じ (`time.ParseDuration` と `d` = 日)。
 
-### 4-1. Slack への送り方 (bot トークン。Incoming Webhook は非推奨)
+### 4-1. Slack への送り方 (bot トークン)
 
 送り方は、bot トークンとチャンネル ID (`chat.postMessage`)。秘密はトークン 1 つで、送り先はチャンネル ID (秘密ではない) を設定に書く。
 監査対象ごとに通知先のチャンネルを分けても、秘密は増えない。
@@ -527,46 +520,34 @@ slack:
   urgent_channel: C0123456780             # 緊急用。空なら channel に送り、冒頭に urgent_mention を付ける
   urgent_mention: "<!channel>"
   format: blocks
-  webhook_env: ""                         # 非推奨の Webhook の 2 つは空のまま
-  urgent_webhook_env: ""
 ```
 
-- 決定 (bot にそろえ、Webhook は非推奨にする。ADR 0061。これまでの「両方を残す」を置き換える): 勧める送り方・雛形 (`config init`)・監査を回すリポジトリの一式が書き出す送り方は、
-  bot トークンの方式だけにする。Incoming Webhook の方式 (`webhook_env`・`urgent_webhook_env`) は**非推奨**で、**当面は動くまま残す** (送る中身・振り分け・終了コードは変えない)。
-  - 理由: Webhook は、送り先が URL を作ったときのチャンネルに固定され (チャンネルごとに秘密が要る)、投稿の識別子 (`ts`) が返らないので、自分の投稿を後から消せない・更新できない・
-    スレッドを続けられない。2 つの方式を並べると、一式・文書・雛形が 2 通りになる。**Slack が Webhook を非推奨にしているのではない** (arata としての判断)
-  - `aratam config check` と `aratam doctor` は、Webhook の方式の設定に warn の行 (`slack`。code は `SLACK_WEBHOOK_DEPRECATED`) を出す。動き続けるので、ng にはしない
-    (終了コードは変えない)。doctor は、ほかの warn と同じく標準エラーのログにも出す。機械は、これまでどおり `config check --format json` の `.slack.method` で送り方を読める
-  - `notify` と `test-notify` は、この警告を出さない。定時の実行のたびに同じ行が出ると、ログの「INFO 以外」の行が毎日 1 行増え、ほかの警告が埋もれる。
-    気づく場所は、設定を直すとき (`config check`。PR の検査でも流れる) と、点検のとき (`doctor`)
-  - 外す (動かなくする) 時期は決めていない。外すときは、別の ADR で決め、Release の本文で知らせる
-  - 雛形 (`config init`) は bot の方式で、`channel` は空で書き出す (送り先は利用者にしか決められない)。`channel` を書くまで、`config check` は通らない。
-    bot の項目 (`bot_token_env`・`channel`・`urgent_channel`) は、これまでどおり省略可で、無ければ Webhook の方式として読む (v0.5 までの設定は、変更なしで動く)。
+- 決定 (bot だけにする。ADR 0061・0188): Incoming Webhook は、送り先が URL を作ったときのチャンネルに固定され (チャンネルごとに秘密が要る)、投稿の識別子 (`ts`) が返らないので、
+  スレッドを続けられず、自分の投稿を後から消せない。ADR 0061 で非推奨にし、ADR 0188 で外した。**Slack が Webhook を非推奨にしているのではない** (arata としての判断)
+  - 雛形 (`config init`) の `channel` は空で書き出す (送り先は利用者にしか決められない)。`channel` を書くまで、`config check` は通らない。
     aratam の `config init` に `--diff` は無い (arata だけ)。要るなら別に足す
-- **Webhook から bot トークンへ移す**:
-  1. Slack アプリを manifest (`deploy/slack/app-manifest.yaml`) から作り、ワークスペースに入れる。bot を、通知のチャンネル (通常用と、分けるなら緊急用) に招待する
-  2. トークン (`xoxb-…`) を、実行環境の秘密に入れる (`ARATAM_SLACK_BOT_TOKEN`)
-  3. `aratam.yaml` の `slack` の節を直す: `webhook_env` と `urgent_webhook_env` を `""` に、`bot_token_env: ARATAM_SLACK_BOT_TOKEN` と `channel` (分けるなら `urgent_channel`) を書く
+- **前の版の設定を直す** (`aratam config check` が、当たった行を全部出す):
+  1. `webhook_env` と `urgent_webhook_env` の行を消す。**空の行も消す** (前の雛形が書き出していた)。前の版でも動きは変わらないので、先に直してよい
+  2. Webhook で送っていたなら、Slack アプリを manifest (`deploy/slack/app-manifest.yaml`) から作り、bot を通知のチャンネルに招待し、トークン (`xoxb-…`) を実行環境の秘密に入れ、
+     `bot_token_env: ARATAM_SLACK_BOT_TOKEN` と `channel` (分けるなら `urgent_channel`) を書く。届いたら、Webhook の秘密を消し、Slack の側で URL を取り消す
+  3. `details` の行は、**版を上げるのと同じ PR で消す**。前の版は、行が無ければ 1 通だけの形で送る。版を戻すときは、行も同じ PR で戻す
   4. `aratam config check` → `aratam doctor` → `aratam test-notify` (と `--urgent`) で、届くことを見る
-  5. 届いたら、Webhook の秘密を実行環境から消し、Slack の側で Webhook の URL を取り消す
-- **気をつける点 (トークンで書ける範囲)**: bot のトークンは、bot が入っているどのチャンネルにも書ける。Webhook が 1 つのチャンネルにしか書けないのと比べて、漏れたときに書ける範囲が広い。
+- **気をつける点 (トークンで書ける範囲)**: bot のトークンは、bot が入っているどのチャンネルにも書ける。
   読むことはできない (scope は `chat:write` だけ)。bot が入っていないチャンネルには書けない (`chat:write.public` を使わない)。
   範囲は、会社 (監査を任される組織) ごとにリポジトリと Slack アプリを分けることで閉じる。同じトークンを複数の会社の実行環境に置かない。bot を招待するのは、通知に使うチャンネルだけにする
 - 今後 (ADR 0061): bot にそろえると投稿の `ts` が返るので、日次のまとめへのスレッド (指摘の詳細) と、対応済みになったときの更新 (`chat.update`) が作れる。
-  → 決定 (ADR 0093): スレッド (詳細の返信) は作った (`slack.details: thread`。3-4 章)。`ts` は同じ run の中で 1 通目の応答から受け取るだけで、run をまたぐ状態は持たない。
+  → 決定 (ADR 0093): スレッド (詳細の返信) は作った (3-4 章)。`ts` は同じ run の中で 1 通目の応答から受け取るだけで、run をまたぐ状態は持たない。
   対応済みになったときの更新・削除は作っていない (作るときは、状態の持ち方を別の ADR で決める)
-- 決定 (どちらか 1 つ): Webhook の項目 (`webhook_env`・`urgent_webhook_env`) と bot の項目の両方が書かれていたら設定エラーにする。
-  片方を優先する規則にすると、移行の途中の設定で、意図しないチャンネルに送ったり緊急の通知が古い Webhook に流れたりする。通常用は bot・緊急用は Webhook という混在も受け付けない
 - 決定 (チャンネルは ID で書く): `C0123456789` の形 (`[CGD]` + 英大文字と数字 8〜20 字) だけを受け付け、名前 (`#general`) は設定エラーにする。
   名前は変えられ、別のチャンネルに付け替えられる。ID は変わらず、秘密でもない。エラーには値を出さない (チャンネルの欄にトークンを貼った誤りのため)
 - 決定 (scope は `chat:write` だけ): `chat:write.public` に頼らない。bot がいないチャンネルへは送れない前提にし、`not_in_channel` は
   「bot をチャンネルに招待する (`/invite`)」と分かるエラーにする。トークンが漏れたときに投稿できる範囲を、招待したチャンネルだけにするため。
   チャンネルの一覧・参加の状況を読む scope (`channels:read` など) も使わない。そのため aratam は、bot がチャンネルにいるかを投稿せずには確かめられない
   (`doctor` は確かめず、`test-notify` で確かめる)。`conversations.join` で自分から入ることもしない (`channels:join` が要る)
-- 決定 (送る中身は同じ): `chat.postMessage` に送る JSON は、Webhook に送るもの (`text`・`blocks`・`unfurl_links: false`・`unfurl_media: false`) に `channel` を足しただけ。
-  振り分け・長さの上限と切り詰め・2 通目 (WAF の提案)・LLM が使えないときの原文や規則だけの通知・二重送信の防止は、どちらの方式でも notify の同じ規則で決まる。
+- 決定 (送る中身): `chat.postMessage` に送る JSON は、`text`・`blocks`・`unfurl_links: false`・`unfurl_media: false` に `channel` を足したもの。
+  振り分け・長さの上限と切り詰め・2 通目 (WAF の提案)・LLM が使えないときの原文や規則だけの通知・二重送信の防止は、notify の規則で決まる。
   メッセージの更新や削除はしない (`chat:write` で足りる範囲でも、run をまたぐ状態を持たない方針のため)。
-  決定 (ADR 0093): スレッドへの返信は `slack.details: thread` のときだけする (bot の方式だけ)。同じ `chat.postMessage` に `thread_ts` を付けるだけで、scope は `chat:write` のまま。
+  決定 (ADR 0093): スレッドへの返信は、同じ `chat.postMessage` に `thread_ts` を付けるだけで、scope は `chat:write` のまま。
   返信をチャンネルに出さない (`reply_broadcast` は payload にあっても送らない)
 - 決定 (返信の `ts`。ADR 0093 の 3・4 節): `ts` は 1 通目の `chat.postMessage` の応答から受け取るだけで、ストアにもファイルにも残さない。
   応答は信用しない入力なので、`^[0-9]{1,16}\.[0-9]{1,16}$` の形だけを受け付け、それ以外 (無い・数値・形が違う) は空として扱う (`ParseResponse`。ファズは `FuzzParseResponse`・`FuzzPostMessageResponse`)。
@@ -580,7 +561,7 @@ slack:
   ファズは `internal/slack` の `FuzzParseResponse`・`FuzzRetryAfter`・`FuzzParseScopes`・`FuzzPostMessageResponse` と、`internal/notify` の `FuzzSlackConfig`
 - 決定 (`ratelimited`): HTTP 429 か `error: ratelimited` のときは、`Retry-After` の秒数だけ待って送り直す。**2 回まで**、1 回に待つのは **30 秒まで**。
   `Retry-After` が 30 秒より長ければ、短く待って送り直すことはせずに失敗にする (終了コード 5。Slack の指示を破らない)。ヘッダーが無い・読めないときは 1 秒。
-  `ratelimited` は Slack が受け取っていないので、送り直しても二重にならない。接続の失敗・時間切れ・5xx では、Webhook と同じく送り直さない
+  `ratelimited` は Slack が受け取っていないので、送り直しても二重にならない。接続の失敗・時間切れ・5xx では送り直さない
 - 決定 (トークンの扱い): 環境変数の値の前後の空白 (secret の末尾の改行など) は除く。途中に空白や制御文字があれば設定エラー (ヘッダーに入れない。値は出さない)。
   `xoxb-` で始まるかは見ない (Slack の側が `invalid_auth`・`not_allowed_token_type` で返す)。API の場所 (`https://slack.com/api`) は設定や環境変数から変えられない
   (トークンを別の場所へ送らせないため。テストだけがコードの中で差し替える)。`claude-cli` の子プロセスにはトークンの環境変数を渡さない
@@ -610,7 +591,7 @@ slack: chat.postMessage failed: ratelimited (Retry-After 60 秒) (channel C01234
 
 経緯と却下した案は ADR 0044。
 
-- 決定: **aratam と秘密の境界は環境変数にする**。aratam が知るのは「どの環境変数を読むか」(`webhook_env`・`urgent_webhook_env`・`bot_token_env`) だけで、
+- 決定: **aratam と秘密の境界は環境変数にする**。aratam が知るのは「どの環境変数を読むか」(`bot_token_env`) だけで、
   秘密の置き場所 (GitHub の secret、Secrets Manager、SSM、`.env` など) を知らない。実行環境ごとの分岐を aratam に持たない
 - 決定: 秘密を環境変数に入れるのは実行環境の役目。
   - GitHub Actions: secret を、使う step の `env:` にだけ渡す
@@ -677,31 +658,30 @@ aratam schema [名前]                 # 機械が読む出力の JSON Schema (�
 aratam notify  --in <dir> [-c aratam.yaml] [--dry-run [--format text|json]] [--force]
                # --dry-run は送らずに標準出力へ。LLM は呼ぶ (--llm none で呼ばない)。--format json は全体が 1 つの JSON (送る payload は messages[].payload)
 aratam doctor  [-c aratam.yaml] [--format table|json]
-               # LLM に短い問い合わせを 1 回、Webhook の環境変数の有無 (bot トークンなら auth.test) を確認 (送信はしない)。--format json は機械が読む形
-aratam test-notify [-c aratam.yaml] # Slack に試験メッセージを 1 通送る (slack.details: thread なら、そのスレッドに返信も 1 通)
+               # LLM に短い問い合わせを 1 回、bot トークンの環境変数と auth.test を確認 (送信はしない)。--format json は機械が読む形
+aratam test-notify [-c aratam.yaml] # Slack に試験メッセージを 1 通と、そのスレッドへの返信を 1 通送る
 ```
 
 - 決定: 設定ファイルのパスには既定を持つ。`-c` > 環境変数 `ARATAM_CONFIG` > カレントディレクトリの `aratam.yaml` の順に探す。
   `config init` の書き出し先も既定は `./aratam.yaml` (既存ファイルは `--force` が無ければ上書きしない)。
   `--in` は既定を持たない (監査対象・プロファイルごとに違うデータの場所で、取り違えると別の report を送ってしまうため)。
 - 決定 (arata の ADR 0042): `config check` は notify / doctor が起動時にする検証 (`notify.LoadConfig`) だけを行い、Slack にも LLM にも繋がない。PR の CI で使う。
-  - Webhook・bot トークンの環境変数は見ない (警告も出さない)。Slack への送り方が 1 つだけか、チャンネル ID の形かは見て、ok の行に使う方式 (`slack webhook` / `slack bot`) を出す。PR の CI には秘密を渡さないのが正しい形で、そこで毎回「未設定」と出る警告は読まれなくなる。あるかどうかは `doctor` が見る
+  - bot トークンの環境変数は見ない (警告も出さない)。チャンネル ID の形は見る。受けなくした項目の行があれば ng (ADR 0188)。PR の CI には秘密を渡さないのが正しい形で、そこで毎回「未設定」と出る警告は読まれなくなる。あるかどうかは `doctor` が見る
   - `llm.context_file` は書いてあれば読めるかを見る。リポジトリの中のファイルなのでオフラインで確かめられる。読めない・16 KiB を超えるは `warn`
     (notify が前提なしで続けるのと同じ扱い。ADR 0024)。`provider: none` では使わないので `skip`
   - 出力と終了コードは arata の `config check` と同じ形 (`ok` / `warn` / `ng` / `skip`、`ng` があれば 2)
 - 決定 (arata の ADR 0054): **機械が読む値は `config check --format json` で出す。人向けの出力 (text) を機械で読ませない。**
   text の ok の行に `timezone` を足したとき、行末の `slack bot` を grep して送り方を判別していた仕組みが判別を外し、定時の通知を送れなかった。
   人向けの行は、これからも文言と並びを変える。
-  - 出すもの: `schema` / `schema_version`、`ok` (ng の行が無い)、`config` (検査したファイル)、`name`、`llm.provider`、`slack.method` (`bot` / `webhook`)、
-    `slack.format`、`slack.details` (`inline` / `thread`。設定に無ければ `inline`。必ず出す。ADR 0093)、`slack.urgent_webhook` (緊急用の Webhook を別に持つか。`slack.urgent_webhook_env` が空でなければ `true`。必ず出す。`arata repo init` が書き出すワークフローが、
-    使う秘密だけを通知の段階に渡すために読む。ADR 0059。環境変数の名前は出さない)、`timezone`、`rows` (`status`・`item`・`code`・`message`。text の行と同じ内容)。スキーマは `aratam schema aratam-config-check`
+  - 出すもの: `schema` / `schema_version`、`ok` (ng の行が無い)、`config` (検査したファイル)、`name`、`llm.provider`、    `slack.format`、`timezone`、`rows` (`status`・`item`・`code`・`message`。text の行と同じ内容)。スキーマは `aratam schema aratam-config-check`
     (`schemas/aratam-config-check.schema.json`。型から作り、テストで固定する)
   - **設定を読めなかったときは、設定から決まる値 (`name`・`llm`・`slack`・`timezone`) を出さない** (`ok: false` と ng の行だけ。終了コードは 2 のまま)。
-    `jq -r .slack.method` は `null` になり、「bot / webhook 以外なら止める」と書いた側は止まる。読めない設定から送り方を推し量らない
-  - 閉じた語彙 (値を足すときは `schema_version` を上げる): `slack.method`、`slack.details`、`rows[].status`。読む側は、知らない値を見たら止める。
+    読めない設定から値を推し量らない
+  - 閉じた語彙 (値を足すときは `schema_version` を上げる): `rows[].status`。読む側は、知らない値を見たら止める。
     開いた語彙 (版を上げずに値が足される): `llm.provider`、`slack.format`、`rows[].item`、`rows[].code`
   - 秘密は出さない。秘密ではないが判別に要らない値 (チャンネル ID、環境変数の名前) も出さない (PR の CI のログに出る)
   - text の出力は変えない (同じ行を、同じ内容から書く)
+  - 版 2 (ADR 0188): `slack` から `method`・`details`・`urgent_webhook` を消した。送り方と分け方が 1 つになり、値が決まりきるため
 - 決定 (arata の ADR 0054): `doctor --format json` (`aratam schema aratam-doctor`) は、table と同じ行を `rows` (`status`・`item`・`code`・`detail`) に出し、
   ng の行が無ければ `ok: true`。終了コードと標準エラーの code は table と同じ。設定を読めないときは何も出さずに終了コード 2 (標準エラーに `CONFIG_INVALID`。
   設定の形を機械で確かめるのは `config check --format json`)
@@ -715,20 +695,19 @@ aratam test-notify [-c aratam.yaml] # Slack に試験メッセージを 1 通送
 - 送信に失敗したら標準エラーに出して終了コード 5。cron 側の MAILTO などで拾える。
 - 決定: CLI は arata と同じ標準 `flag` の上のコマンド層 (`internal/subcmd`) を共有する。ヘルプの書式・フラグのエラー文言・未知のコマンドで終了コード 2 も arata と同じ。
   標準エラーのログも arata と同じ JSON (`msg` と固定語彙の `code`)。
-- 決定: `--dry-run` の出力は 1 通ごとに `--- route: <normal|urgent> → <送る Webhook> ---` の行を付けて本文を出す。
+- 決定: `--dry-run` の出力は 1 通ごとに `--- route: <normal|urgent> → <送るチャンネル> ---` の行を付けて本文を出す。
 - 決定: `--llm` で `llm.provider` を上書きしたら、上書き後の設定で検証し直す (`--llm none` なら model などは要らない)。
-- 決定 (`doctor`): config / webhook / llm を表 (STATUS ITEM DETAIL) で出す。Webhook は環境変数の有無だけで URL は表示しない。
-  通常用が無ければ ng (`WEBHOOK_UNSET`)、緊急用の名前を書いたのに無ければ warn (`URGENT_WEBHOOK_UNSET`)。
+- 決定 (`doctor`): config / slack / llm を表 (STATUS ITEM DETAIL) で出す。
   LLM は「疎通確認です。ok とだけ返してください。」を 1 回送り (report のデータは渡さない。再試行しない)、失敗や claude の実行ファイルが無ければ ng (`LLM_UNAVAILABLE`)。
   `llm.context_file` を書いたときは context の行を足す (読めなければ warn。provider: none なら skip)。
   ng が 1 つでもあれば終了コード 2、ng / warn の行は標準エラーにも code 付きで出す。
-- 決定 (`doctor`、bot トークンの方式): webhook の行の代わりに slack の行を出す。トークンの環境変数が無ければ ng (`BOT_TOKEN_UNSET`)。
+- 決定 (`doctor` の slack の行): トークンの環境変数が無ければ ng (`BOT_TOKEN_UNSET`)。
   あれば `auth.test` を 1 回呼び (scope は要らない)、トークンが有効かだけを確かめる。失敗は ng (`SLACK_AUTH_FAILED`)。**投稿はしない** (`chat.postMessage` を呼ばない)。
   応答の `X-OAuth-Scopes` に `chat:write` が無いと分かったら warn (`SLACK_SCOPE_MISSING`。ヘッダーが無ければ判断しない)。
   bot がチャンネルにいるかは確かめられないので (4-1 章)、チャンネル ID を出して `test-notify` を案内する
 - 決定 (`test-notify`): 既定は通常用、`--urgent` で緊急用に送る (緊急用が無ければ notify と同じく通常用にメンション付き)。送信に失敗したら終了コード 5。
-  bot トークンの方式では、届くこと (bot がチャンネルにいること) を確かめる唯一の手段になる。
-  決定 (ADR 0093 の 5 節): `slack.details: thread` なら、試しの 1 通目にスレッドの返信を 1 通付ける。返信が届くこと (受け口の転送を含む) を、本番の前に確かめられるようにする。
+  届くこと (bot がチャンネルにいること) を確かめる唯一の手段になる。
+  決定 (ADR 0093 の 5 節): 試しの 1 通目にスレッドの返信を 1 通付ける。返信が届くこと (受け口の転送を含む) を、本番の前に確かめられるようにする。
   返信の失敗・1 通目の応答に `ts` が無いときも終了コード 5
 
 ### 標準エラーのログと code
@@ -761,18 +740,15 @@ aratam test-notify [-c aratam.yaml] # Slack に試験メッセージを 1 通送
 | `PLAYBOOKS_OMITTED` | 上限に入らず、LLM に渡さなかった playbook がある (警告) |
 | `CONTEXT_UNREADABLE` | llm.context_file を読めない (前提なしで続ける。警告) |
 | `CONTEXT_TOO_LARGE` | llm.context_file が 16 KiB を超える (前提なしで続ける。警告) |
-| `WEBHOOK_UNSET` | slack.webhook_env の環境変数が無い (doctor) |
-| `URGENT_WEBHOOK_UNSET` | slack.urgent_webhook_env の環境変数が無い (緊急の通知は通常用に送る。警告) |
 | `BOT_TOKEN_UNSET` | slack.bot_token_env の環境変数が無い (doctor) |
 | `SLACK_AUTH_FAILED` | bot トークンを確かめられない (doctor の auth.test) |
 | `SLACK_SCOPE_MISSING` | bot トークンの scope に chat:write が無い (doctor。警告) |
-| `SLACK_WEBHOOK_DEPRECATED` | Slack への送り方が Incoming Webhook (非推奨。動き続ける。config check と doctor の警告。ADR 0061) |
 | `LLM_UNAVAILABLE` | LLM に繋がらない (doctor) |
 
 - 決定 (ADR 0093): スレッドへの返信の失敗も `SEND_FAILED` (新しい code は足さない。終了コードも同じ 5)。返信の行には `thread: reply` を付け、送れなかった返信は `reply_index` (1 始まり) / `replies` (返信の数) で出す。
 - 決定 (arata の ADR 0054): `SEND_FAILED` の行には、Slack の Web API が error コードを返したとき、`slack_error` (例 `not_in_channel`) を付ける。
   機械 (GitHub Actions の見本) は、`error` の文からコードを切り出さずに、この項目を読む。値は英小文字・数字・`_` の 64 文字までの形のものだけを出す
-  (Slack の応答の値をそのままログの項目にしない)。Webhook の方式と、HTTP の状態だけで失敗したときは付かない
+  (Slack の応答の値をそのままログの項目にしない)。HTTP の状態だけで失敗したときは付かない
 
 ## 6. パッケージ構成
 
@@ -780,7 +756,7 @@ aratam test-notify [-c aratam.yaml] # Slack に試験メッセージを 1 通送
 cmd/aratam/          # CLI
 internal/notify/     # 設定、入力の検査、振り分け、組み立て、検証 (LLM とネットワークに依存しない。テストの中心)
 internal/llm/        # Summarizer と各プロバイダ (bedrock / claudecli)
-internal/slack/      # Incoming Webhook と bot トークン (chat.postMessage / auth.test) の送信 (net/http)
+internal/slack/      # bot トークン (chat.postMessage / auth.test) での送信 (net/http)
 internal/subcmd/     # arata と共有する、標準 flag の上のコマンド層
 internal/report/schema/  # arata と共有する report.json の型 (標準ライブラリだけに依存)
 docs/ai/             # arata と共有。aratam は report.md を system として埋め込む

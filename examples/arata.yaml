@@ -54,7 +54,7 @@ sources:
     kind: cloudwatch-logs
     log_group: prod-nginx-access
     format: nginx_access             # nginx combined 形式 → http_access
-    # region: ap-northeast-1         # 既定は aws.region (1 つだけ)
+    # regions: [ap-northeast-1]      # 既定は aws.region (1 つだけ)
     # max_scan_gb: 5                 # 1 回の収集でスキャンしてよい量。超えたら QUERY_LIMIT (既定 0 = 無制限)
     # ingest_delay: 5m               # 取り込みの遅れの見込み。run は窓の前をこの分だけ引き直す (既定 5m)
   # アプリのログの中身 → log_hygiene (ADR 0050)。行を解釈しない。下の checks.log_hygiene.sources に書いたソースだけを、

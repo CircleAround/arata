@@ -36,19 +36,11 @@
     },
     "audit_account": {
       "description": "監査する側のアカウント。別のアカウントのロールが読み取り専用ロールを引き受けて監査するなら 12 桁の ID (引用符で囲む)、外から監査しないなら none。判定には使わず、既知リストとの食い違いを config check と doctor が確かめる (ADR 0045)",
-      "x-arata-unset": "選んでいない扱い。run は止まらず、arata config init --diff が選ぶよう知らせる",
-      "anyOf": [
-        {
-          "type": [
-            "string",
-            "number"
-          ],
-          "pattern": "^(none|[0-9]{12})$"
-        },
-        {
-          "$ref": "#/$defs/unset_text"
-        }
-      ]
+      "type": [
+        "string",
+        "number"
+      ],
+      "pattern": "^(none|[0-9]{12})$"
     },
     "aws": {
       "description": "監査対象の AWS への繋ぎ方",
@@ -134,6 +126,7 @@
   "required": [
     "name",
     "store",
+    "audit_account",
     "sources",
     "profiles"
   ],
@@ -5667,11 +5660,6 @@
           "items": {
             "$ref": "#/$defs/text"
           }
-        },
-        "region": {
-          "description": "引くリージョンを 1 つだけ書くときの、regions の別の書き方。regions と一緒には書けない",
-          "x-arata-unset": "regions の書き方に従う",
-          "$ref": "#/$defs/text"
         },
         "log_group": {
           "description": "読むロググループの名前 (例 prod-nginx-access)。cloudwatch-logs 用",

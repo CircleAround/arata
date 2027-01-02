@@ -21,16 +21,16 @@ type payload struct {
 
 func (c *cli) useBlocks() { c.setConfig("format: text", "format: blocks") }
 
-// slack.format: blocks なら Webhook に text (通知用) と blocks を送る。
+// slack.format: blocks なら text (通知用) と blocks を送る。
 func TestNotifyBlocksSendsBlockKit(t *testing.T) {
 	c := newCLI(t)
 	c.useBlocks()
 	if code := c.run("notify", "-c", c.cfg, "--in", c.inputDir()); code != 0 {
 		t.Fatalf("exit %d %s", code, c.stderr)
 	}
-	raw := c.hook.raw[urgentPath]
-	if len(raw) != 1 {
-		t.Fatalf("%v", c.hook.got)
+	raw := c.api.raws(urgentChannel)
+	if len(raw) != 2 { // 1 通目と、スレッドへの返信
+		t.Fatalf("%+v", c.api.posts(urgentChannel))
 	}
 	var p payload
 	if err := json.Unmarshal(raw[0], &p); err != nil {
@@ -53,7 +53,7 @@ func TestNotifyDryRunFormat(t *testing.T) {
 		t.Fatalf("exit %d %s", code, c.stderr)
 	}
 	out := c.stdout.String()
-	if !strings.HasPrefix(out, "--- route: urgent → urgent webhook ---\n[通知] arata daily (acme)") || !strings.Contains(out, "\n# 🚨 arata daily — acme\n") {
+	if !strings.HasPrefix(out, "--- route: urgent → urgent channel "+urgentChannel+" ---\n[通知] arata daily (acme)") || !strings.Contains(out, "\n# 🚨 arata daily — acme\n") {
 		t.Fatalf("%s", out)
 	}
 	if code := c.run("notify", "-c", c.cfg, "--in", in, "--dry-run", "--format", "json"); code != 0 {
@@ -63,7 +63,7 @@ func TestNotifyDryRunFormat(t *testing.T) {
 	var doc struct {
 		Messages []struct{ Payload payload }
 	}
-	if err := json.Unmarshal(c.stdout.Bytes(), &doc); err != nil || len(doc.Messages) != 1 || len(doc.Messages[0].Payload.Blocks) == 0 {
+	if err := json.Unmarshal(c.stdout.Bytes(), &doc); err != nil || len(doc.Messages) != 2 || len(doc.Messages[0].Payload.Blocks) == 0 {
 		t.Fatalf("%v\n%s", err, c.stdout)
 	}
 	if code := c.run("notify", "-c", c.cfg, "--in", in, "--dry-run", "--format", "html"); code != 2 {
@@ -73,7 +73,7 @@ func TestNotifyDryRunFormat(t *testing.T) {
 	if code := c.run("notify", "-c", c.cfg, "--in", in, "--format", "json"); code != 2 {
 		t.Fatalf("--format without --dry-run: exit %d", code)
 	}
-	if len(c.hook.got) != 0 {
+	if len(c.api.all()) != 0 {
 		t.Fatal("dry-run must not send")
 	}
 }
@@ -96,9 +96,9 @@ func TestNotifyBlocksClaudeCLI(t *testing.T) {
 	if code := c.run("notify", "-c", c.cfg, "--in", c.inputDir()); code != 0 {
 		t.Fatalf("exit %d %s", code, c.stderr)
 	}
-	raw := c.hook.raw[urgentPath]
-	if len(raw) != 1 || !strings.Contains(string(raw[0]), "ルートの利用が続いている。") || !strings.Contains(string(raw[0]), "→ 利用した人を確かめる") {
-		t.Fatalf("%v", c.hook.got)
+	raw := c.api.raws(urgentChannel)
+	if len(raw) != 2 || !strings.Contains(string(raw[0]), "ルートの利用が続いている。") || !strings.Contains(string(raw[0]), "→ 利用した人を確かめる") {
+		t.Fatalf("%s", raw)
 	}
 	args, _ := os.ReadFile(filepath.Join(c.rec, "args"))
 	if !strings.Contains(string(args), `"next"`) {

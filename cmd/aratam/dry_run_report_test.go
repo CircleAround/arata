@@ -34,7 +34,7 @@ func TestNotifyDoesNotSendDryRunReport(t *testing.T) {
 		if code := c.run(append([]string{"notify", "-c", c.cfg, "--in", dir}, args...)...); code != notify.ExitOK {
 			t.Fatalf("%v: exit %d\n%s", args, code, c.stderr)
 		}
-		if n := len(c.hook.got[normalPath]) + len(c.hook.got[urgentPath]); n != 0 {
+		if n := len(c.api.all()); n != 0 {
 			t.Fatalf("%v: %d messages reached Slack", args, n)
 		}
 		if !strings.Contains(strings.Join(c.codes(), ","), notify.CodeDryRunReport) {
@@ -60,7 +60,7 @@ func TestNotifyDryRunShowsDryRunReport(t *testing.T) {
 	if !strings.Contains(c.stdout.String(), "試しの実行") {
 		t.Fatalf("the output must say it is a dry-run report:\n%s", c.stdout)
 	}
-	if n := len(c.hook.got[normalPath]) + len(c.hook.got[urgentPath]); n != 0 {
+	if n := len(c.api.all()); n != 0 {
 		t.Fatalf("%d messages reached Slack", n)
 	}
 }

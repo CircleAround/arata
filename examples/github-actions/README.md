@@ -247,8 +247,8 @@ slack:
   urgent_channel: "C0123456780"           # 緊急用 (--urgent-channel の値)。same なら空で、channel に送り、冒頭に urgent_mention を付ける
 ```
 
-送り方は bot トークンだけです。この一式のワークフローは、bot トークンだけを aratam に渡します。Webhook の方式 (`webhook_env`) の `aratam.yaml` は、
-`arata repo check` (と、PR の検査) が ng にし、`slack` の節に書く行を出します (Webhook の方式は非推奨です。arata の `docs/aratam.md` 4-1 章)。
+送り方は bot トークンだけです。この一式のワークフローは、bot トークンだけを aratam に渡します。`webhook_env`・`urgent_webhook_env`・`details` の行が (空でも) 残っている `aratam.yaml` は、
+`arata repo check` (と、PR の検査) が ng にし、`slack` の節に書く行を出します (aratam も、その設定では止まります。arata の `docs/aratam.md` 4-1 章)。
 チャンネルを後から変えるときは、下の「通知のチャンネルを変える」。
 
 LLM で要約するなら `provider: bedrock` にします。実行用ロールに権限が要るので、手順 1 のコマンドに `BedrockInferenceProfileArn` を足してもう一度実行します
@@ -876,7 +876,7 @@ GITHUB_TOKEN="$(gh auth token)" arata repo check … --out . --github
 - 秘密は変わりません (トークンは同じです)。登録し直すものはありません
 - `aratam.yaml` を書き換えるコマンドは、ありません。直すのは 1 行で、形は PR の検査が止め、届くかは `arata-notify-test` が確かめます
 - **知らせのチャンネル** (`--alert-channel`) は、ワークフローに書いてあります。変えるときは、書き出される README.md のコマンドの値を直して `--force` を足して流し、PR で入れます
-- Webhook で送っていた `aratam.yaml` を、この一式に持ち込むとき: `arata repo check` が、`slack` の節に書く行 (`webhook_env: ""`、`bot_token_env: ARATAM_SLACK_BOT_TOKEN`、`channel: "…"`) を出します。
+- Webhook で送っていた `aratam.yaml` を、この一式に持ち込むとき: `arata repo check` が、`slack` の節に書く行 (`bot_token_env: ARATAM_SLACK_BOT_TOKEN`、`channel: "…"`) と、消す行を出します。
   そのとおりに直し、トークンを登録し、`arata-notify-test` で確かめてから、Webhook の秘密を消します (`arata repo check --github` が、消すコマンドを出します)
 
 ## PR で設定を検査する

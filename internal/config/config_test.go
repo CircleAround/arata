@@ -12,6 +12,7 @@ import (
 const minimal = `
 name: acme
 store: dir:///var/lib/arata/acme
+audit_account: none
 sources:
   - id: trail
     kind: cloudtrail-lookup
@@ -74,7 +75,6 @@ func TestSourceRegions(t *testing.T) {
 		err  bool
 	}{
 		{"regions list", strings.Replace(minimal, "    kind: cloudtrail-lookup\n", "    kind: cloudtrail-lookup\n    regions: [us-east-1, ap-northeast-1, us-east-1]\n", 1), "us-east-1,ap-northeast-1", false},
-		{"single region compat", strings.Replace(minimal, "    kind: cloudtrail-lookup\n", "    kind: cloudtrail-lookup\n    region: eu-west-1\n", 1), "eu-west-1", false},
 		{"aws.region is us-east-1", "aws:\n  region: us-east-1\n" + minimal, "us-east-1", false},
 		{"both", strings.Replace(minimal, "    kind: cloudtrail-lookup\n", "    kind: cloudtrail-lookup\n    region: eu-west-1\n    regions: [us-east-1]\n", 1), "", true},
 		{"max_catchup", strings.Replace(minimal, "    window: 24h\n", "    window: 24h\n    max_catchup: 2d\n", 1), "ap-northeast-1,us-east-1", false},
@@ -257,6 +257,7 @@ func TestIngestDelay(t *testing.T) {
 		return `
 name: acme
 store: dir:///var/lib/arata/acme
+audit_account: none
 sources:
   - id: trail
     kind: cloudtrail-lookup
@@ -658,7 +659,7 @@ func TestUnusedRegionAndCostAnomalySources(t *testing.T) {
 	}
 
 	// cloudtrail-lookup が無ければ「ふだん使うリージョン」が分からないので設定の誤り
-	noTrail := "name: acme\nstore: dir:///var/lib/arata/acme\nsources:\n  - id: unused\n    kind: cloudtrail-unused-regions\nprofiles:\n  daily:\n    window: 24h\n    checks: [unused_region_activity]\n"
+	noTrail := "name: acme\nstore: dir:///var/lib/arata/acme\naudit_account: none\nsources:\n  - id: unused\n    kind: cloudtrail-unused-regions\nprofiles:\n  daily:\n    window: 24h\n    checks: [unused_region_activity]\n"
 	if _, err := Load(write(t, noTrail)); err == nil || !strings.Contains(err.Error(), "cloudtrail-lookup (か cloudtrail-s3) の regions") {
 		t.Fatalf("unused-regions without cloudtrail-lookup: %v", err)
 	}

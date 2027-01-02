@@ -520,23 +520,22 @@ func FuzzRunWithReport(f *testing.F) {
 		// timezone を設定した経路 (時刻を直す) でも同じ性質を守る。夏時間があり略称が変わるゾーンで確かめる
 		zoned := fuzzRules
 		zoned.Zone = mustZone(t, "America/New_York")
-		// slack.details: thread (ADR 0093) でも同じ性質を守る。加えて、返信は 3 通まで、返信は 1 通目の ts に付ける (メンションを書かないことは TestThreadBlocksSplit)
+		// 返信 (ADR 0093) は 3 通まで、返信は 1 通目の ts に付ける (メンションを書かないことは TestThreadBlocksSplit)
 		for _, c := range []struct {
-			format  string
-			rules   Rules
-			details string
-		}{{FormatText, fuzzRules, ""}, {FormatBlocks, fuzzRules, ""}, {FormatText, zoned, ""}, {FormatBlocks, zoned, ""}, {FormatText, fuzzRules, DetailsThread}, {FormatBlocks, zoned, DetailsThread}} {
+			format string
+			rules  Rules
+		}{{FormatText, fuzzRules}, {FormatBlocks, fuzzRules}, {FormatText, zoned}, {FormatBlocks, zoned}} {
 			format := c.format
 			s := &fuzzSender{}
-			res := Run(context.Background(), Options{Dir: dir, Now: now, Rules: c.rules, Sender: s, Format: format, Force: true, DryRun: true, Details: c.details})
+			res := Run(context.Background(), Options{Dir: dir, Now: now, Rules: c.rules, Sender: s, Format: format, Force: true, DryRun: true})
 			replies := 0
 			for i, m := range s.got {
 				if m.ThreadTS == "" {
 					continue
 				}
 				replies++
-				if c.details != DetailsThread || m.ThreadTS != "1700000000.000001" || i == 0 {
-					t.Errorf("%s: 返信 %d の ts %q (details %q)", format, i, m.ThreadTS, c.details)
+				if m.ThreadTS != "1700000000.000001" || i == 0 {
+					t.Errorf("%s: 返信 %d の ts %q", format, i, m.ThreadTS)
 				}
 			}
 			if replies > MaxThreadReplies {
@@ -817,52 +816,69 @@ func FuzzParseDuration(f *testing.F) {
 }
 
 // slack 節 (利用者のファイルの値)。守る規則:
-//   - 検証を通るのは、送り方が 1 つだけのとき (Webhook の項目と bot の項目が混ざらない)
-//   - 通った *_env は環境変数の名前、チャンネルはチャンネル ID の形
-//   - エラーの文に値を写さない (URL やトークンを貼った誤りで秘密を出さない)
+//   - 通った bot_token_env は環境変数の名前、チャンネルはチャンネル ID の形で、通常用は必ずある
+//   - エラーの文に値を写さない (トークンを貼った誤りで秘密を出さない)
 func FuzzSlackConfig(f *testing.F) {
-	f.Add("ARATAM_SLACK_WEBHOOK", "ARATAM_SLACK_URGENT_WEBHOOK", "", "", "")
-	f.Add("", "", "ARATAM_SLACK_BOT_TOKEN", "C0123456789", "C0123456780")
-	f.Add("", "", "ARATAM_SLACK_BOT_TOKEN", "C0123456789", "")
-	f.Add("ARATAM_SLACK_WEBHOOK", "", "ARATAM_SLACK_BOT_TOKEN", "C0123456789", "")
-	f.Add("", "ARATAM_SLACK_URGENT_WEBHOOK", "", "C0123456789", "")
-	f.Add("", "", "xoxb-fake-secret-token", "#general", "xoxb-fake-secret-token")
-	f.Add("https://hooks.slack.example/services/T000/B000/secret-token", "", "", "", "")
-	f.Add("", "", "", "", "")
-	f.Add("", "", "TOKEN", "C0123456789\n", "G0123ABCD")
+	f.Add("ARATAM_SLACK_BOT_TOKEN", "C0123456789", "C0123456780")
+	f.Add("ARATAM_SLACK_BOT_TOKEN", "C0123456789", "")
+	f.Add("", "C0123456789", "")
+	f.Add("xoxb-fake-secret-token", "#general", "xoxb-fake-secret-token")
+	f.Add("", "", "")
+	f.Add("TOKEN", "C0123456789\n", "G0123ABCD")
 	env := regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	ch := regexp.MustCompile(`^[CGD][A-Z0-9]{8,20}$`)
-	validate := func(webhook, urgentWebhook, token, channel, urgentChannel string) error {
+	validate := func(token, channel, urgentChannel string) error {
 		c := Config{Name: "acme", MaxAge: "26h", UrgentSeverity: "high", OnQuiet: "short", LLM: LLMConfig{Provider: ProviderNone},
-			Slack: SlackConfig{WebhookEnv: webhook, UrgentWebhookEnv: urgentWebhook, BotTokenEnv: token, Channel: channel, UrgentChannel: urgentChannel, Format: FormatText}}
+			Slack: SlackConfig{BotTokenEnv: token, Channel: channel, UrgentChannel: urgentChannel, Format: FormatText}}
 		return c.Validate()
 	}
 	// fixed は固定のエラー文 (値を含まない入力で出るもの) の全部。ここに元からある文字列 (例示の C0123456789 など) は、写したのかどうか見分けられない
 	fixed := ""
-	for _, in := range [][5]string{{"!", "!", "", "", ""}, {"", "", "!", "!", "!"}, {"A", "", "B", "", ""}, {"", "", "", "", ""}, {"", "", "", "!", ""}} {
-		fixed += fmt.Sprint(validate(in[0], in[1], in[2], in[3], in[4])) + "\n"
+	for _, in := range [][3]string{{"!", "!", "!"}, {"", "", ""}, {"", "!", ""}} {
+		fixed += fmt.Sprint(validate(in[0], in[1], in[2])) + "\n"
 	}
-	f.Fuzz(func(t *testing.T, webhook, urgentWebhook, token, channel, urgentChannel string) {
-		err := validate(webhook, urgentWebhook, token, channel, urgentChannel)
-		c := Config{Slack: SlackConfig{WebhookEnv: webhook, UrgentWebhookEnv: urgentWebhook, BotTokenEnv: token, Channel: channel, UrgentChannel: urgentChannel}}
-		if err != nil {
-			for _, v := range []string{webhook, urgentWebhook, token, channel, urgentChannel} {
+	f.Fuzz(func(t *testing.T, token, channel, urgentChannel string) {
+		if err := validate(token, channel, urgentChannel); err != nil {
+			for _, v := range []string{token, channel, urgentChannel} {
 				if len(v) >= 4 && !strings.Contains(fixed, v) && strings.Contains(err.Error(), v) {
 					t.Fatalf("error echoes the value %q: %v", v, err)
 				}
 			}
 			return
 		}
-		hook := webhook != "" || urgentWebhook != ""
-		bot := token != "" || channel != "" || urgentChannel != ""
-		if hook == bot {
-			t.Fatalf("accepted with webhook=%v bot=%v: %+v", hook, bot, c.Slack)
+		if !env.MatchString(token) || !ch.MatchString(channel) || (urgentChannel != "" && !ch.MatchString(urgentChannel)) {
+			t.Fatalf("accepted %q %q %q", token, channel, urgentChannel)
 		}
-		if hook && (c.Slack.Method() != SlackWebhook || !env.MatchString(webhook) || (urgentWebhook != "" && !env.MatchString(urgentWebhook))) {
-			t.Fatalf("accepted webhook: %+v", c.Slack)
+	})
+}
+
+// FuzzOldForms: aratam.yaml (利用者のファイル) の受けなくなった項目の見分け (ADR 0188)。守る規則:
+//   - 誤りの行の番号は 1 以上で、本文の行の数を超えない
+//   - 読み込みが通る設定には、誤りを出さない (逆に、誤りを出したら読み込みも通らない)
+func FuzzOldForms(f *testing.F) {
+	f.Add([]byte("slack:\n  webhook_env: \"\"\n  details: thread\n"))
+	f.Add([]byte("slack: {urgent_webhook_env: , format: text}\nslack: {details: x}\n"))
+	f.Add([]byte("slack: &a [*a]\n"))
+	f.Add([]byte("details: thread\n"))
+	f.Add(Scaffold())
+	line := regexp.MustCompile(`(?m)^line ([0-9]+): slack\.`)
+	f.Fuzz(func(t *testing.T, b []byte) {
+		err := oldForms(b)
+		if err == nil {
+			return
 		}
-		if bot && (c.Slack.Method() != SlackBot || !env.MatchString(token) || !ch.MatchString(channel) || (urgentChannel != "" && !ch.MatchString(urgentChannel))) {
-			t.Fatalf("accepted bot: %+v", c.Slack)
+		hits := line.FindAllStringSubmatch(err.Error(), -1)
+		if len(hits) == 0 {
+			t.Fatalf("no line number: %v", err)
+		}
+		for _, h := range hits {
+			// 改行の数え方は YAML に合わせる (\r や NEL も改行)。本文のバイト数より大きい番号はあり得ない
+			if n, aerr := strconv.Atoi(h[1]); aerr != nil || n < 1 || n > len(b)+1 {
+				t.Fatalf("line %s in %d bytes", h[1], len(b))
+			}
+		}
+		if _, lerr := loadBody(t, b); lerr == nil {
+			t.Fatalf("LoadConfig accepts what oldForms rejects: %v", err)
 		}
 	})
 }

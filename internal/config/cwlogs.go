@@ -84,7 +84,7 @@ func (s *Source) validateLogs() error {
 		return fmt.Errorf("log_group is required for kind %s", KindCloudWatchLogs)
 	}
 	if len(s.Regions) != 1 {
-		return fmt.Errorf("kind %s takes a single region (region:), got %v", KindCloudWatchLogs, s.Regions)
+		return fmt.Errorf("kind %s takes a single region (regions: [<region>]), got %v", KindCloudWatchLogs, s.Regions)
 	}
 	ys, ok := formatYields[s.Format]
 	if !ok {

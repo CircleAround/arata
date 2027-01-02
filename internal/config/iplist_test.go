@@ -9,6 +9,7 @@ import (
 const ipListBase = `
 name: acme
 store: dir:///var/lib/arata/acme
+audit_account: none
 sources:
   - id: web
     kind: cloudwatch-logs

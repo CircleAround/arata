@@ -68,14 +68,14 @@ type Rules struct {
 	MaxAge         time.Duration
 	UrgentSeverity string
 	OnQuiet        string // short | silent
-	// UrgentMention は緊急用を通常用の送り先 (Webhook かチャンネル) に送るときに冒頭へ付けるメンション (緊急用の送り先があれば空)。
+	// UrgentMention は緊急用を通常用のチャンネルに送るときに冒頭へ付けるメンション (緊急用の送り先があれば空)。
 	UrgentMention string
 	// Zone は通知に出す時刻のタイムゾーン (設定の timezone。ゼロ値は UTC)。表示だけに使い、振り分けには使わない。
 	Zone Zone
 }
 
-// Sender は送信先。aratam は Slack (Webhook か bot トークンの chat.postMessage)、--dry-run は標準出力。
-// 返すのは投稿の ts (bot の方式の chat.postMessage の応答。分からなければ空)。m.ThreadTS があれば、その投稿のスレッドへの返信にする (ADR 0093)。
+// Sender は送信先。aratam は Slack (bot トークンの chat.postMessage)、--dry-run は標準出力。
+// 返すのは投稿の ts (chat.postMessage の応答。分からなければ空)。m.ThreadTS があれば、その投稿のスレッドへの返信にする (ADR 0093)。
 type Sender interface {
 	Send(ctx context.Context, route Route, m Message) (string, error)
 }
@@ -103,8 +103,6 @@ type Options struct {
 	Context string
 	// Format は slack.format (blocks | text)。空なら text (v0.3.0 までの mrkdwn の本文。設定では必須にしている)。
 	Format string
-	// Details は slack.details (inline | thread)。空なら inline (ADR 0093)。
-	Details string
 }
 
 // Result は Run の結果。
@@ -207,29 +205,24 @@ func Run(ctx context.Context, o Options) Result {
 	hasProposals := in.Run != nil && len(in.Run.Proposals) > 0
 	llmOK := o.Summarizer != nil
 	blocks := o.Format == FormatBlocks
-	thread := o.Details == DetailsThread
 	var msg Message
-	// replies は 1 通目のスレッドへの返信 (slack.details: thread。ADR 0093)。縮退 (静か・原文の送信・入力の問題) では作らない
+	// replies は 1 通目のスレッドへの返信 (ADR 0093)。縮退 (静か・原文の送信・入力の問題) では作らない
 	var replies []Message
 	threadBlocks := func(notes *BlockNotes, notice string) Message {
-		if thread {
-			if p, rs := RunThreadBlocks(in, d, o.Rules, warnings, notes, notice); rs != nil {
-				replies = rs
-				return p
-			}
+		if p, rs := RunThreadBlocks(in, d, o.Rules, warnings, notes, notice); rs != nil {
+			replies = rs
+			return p
 		}
 		return RunBlocks(in, d, o.Rules, warnings, notes, notice)
 	}
-	threadText := func(s *Summary, inline func() string) Message {
-		if thread {
-			if p, rs := ThreadText(in, d, o.Rules, warnings, s); rs != nil {
-				for _, r := range rs {
-					replies = append(replies, Message{Text: r})
-				}
-				return Message{Text: p}
+	threadText := func(s *Summary, whole func() string) Message {
+		if p, rs := ThreadText(in, d, o.Rules, warnings, s); rs != nil {
+			for _, r := range rs {
+				replies = append(replies, Message{Text: r})
 			}
+			return Message{Text: p}
 		}
-		return Message{Text: inline()}
+		return Message{Text: whole()}
 	}
 	switch {
 	case d.Quiet && (scoped || o.Rules.OnQuiet == "silent" && !silencedHigh):

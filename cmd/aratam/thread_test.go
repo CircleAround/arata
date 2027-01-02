@@ -10,20 +10,13 @@ import (
 	"github.com/CircleAround/arata/internal/notify"
 )
 
-// slack.details: thread (ADR 0093)。実 Slack には繋がず、偽の Web API (slackAPI) で確かめる。
+// 通知の分け方 (ADR 0093・0188)。実 Slack には繋がず、偽の Web API (slackAPI) で確かめる。
 
 const parentTS = "1700000000.000100"
-
-func (c *cli) useThread() {
-	c.t.Helper()
-	c.useBot()
-	c.editConfig("details: inline", "details: thread")
-}
 
 // 1 通目の応答の ts に thread_ts を付けて、同じチャンネルに返信する。返信はチャンネルに出さない。メンションは 1 通目だけ。
 func TestNotifyThreadRepliesToParent(t *testing.T) {
 	c := newCLI(t)
-	c.useThread()
 	c.api.reply(apiReply{body: `{"ok":true,"ts":"` + parentTS + `"}`})
 	in := c.inputDir()
 	if code := c.run("notify", "-c", c.cfg, "--in", in); code != 0 {
@@ -52,7 +45,6 @@ func TestNotifyThreadRepliesToParent(t *testing.T) {
 // 返信に失敗したら終了コード 5。1 通目は送れているので .aratam-notified は書く。返信だけの送り直しはしない。
 func TestNotifyThreadReplyFailure(t *testing.T) {
 	c := newCLI(t)
-	c.useThread()
 	c.api.reply(apiReply{body: `{"ok":true,"ts":"` + parentTS + `"}`}, apiReply{body: `{"ok":false,"error":"msg_too_long"}`})
 	in := c.inputDir()
 	if code := c.run("notify", "-c", c.cfg, "--in", in); code != notify.ExitSend || !strings.Contains(c.stderr.String(), notify.CodeSendFailed) || !strings.Contains(c.stderr.String(), "msg_too_long") {
@@ -69,7 +61,6 @@ func TestNotifyThreadReplyFailure(t *testing.T) {
 // 1 通目の応答に ts が無い (形が合わない) ときは、返信せず終了コード 5。
 func TestNotifyThreadParentWithoutTS(t *testing.T) {
 	c := newCLI(t)
-	c.useThread()
 	c.api.reply(apiReply{body: `{"ok":true,"ts":"<!channel>"}`})
 	if code := c.run("notify", "-c", c.cfg, "--in", c.inputDir()); code != notify.ExitSend || len(c.api.all()) != 1 {
 		t.Fatalf("exit %d calls %d %s", code, len(c.api.all()), c.stderr)
@@ -79,7 +70,6 @@ func TestNotifyThreadParentWithoutTS(t *testing.T) {
 // --dry-run: 1 通目と返信を、区切りの行を挟んで標準出力に書く。json は messages[].thread_reply で返信を見分ける。
 func TestNotifyThreadDryRun(t *testing.T) {
 	c := newCLI(t)
-	c.useThread()
 	in := c.inputDir()
 	if code := c.run("notify", "-c", c.cfg, "--in", in, "--dry-run"); code != 0 {
 		t.Fatalf("exit %d %s", code, c.stderr)
@@ -112,10 +102,9 @@ func TestNotifyThreadDryRun(t *testing.T) {
 	}
 }
 
-// test-notify: thread のとき、試しの 1 通目にスレッドの返信を 1 通付ける (受け口の転送を含めて、返信が届くことを本番の前に確かめる)。
+// test-notify: 試しの 1 通目にスレッドの返信を 1 通付ける (受け口の転送を含めて、返信が届くことを本番の前に確かめる)。
 func TestTestNotifyThread(t *testing.T) {
 	c := newCLI(t)
-	c.useThread()
 	c.api.reply(apiReply{body: `{"ok":true,"ts":"` + parentTS + `"}`})
 	if code := c.run("test-notify", "-c", c.cfg); code != 0 {
 		t.Fatalf("exit %d %s", code, c.stderr)
@@ -128,23 +117,5 @@ func TestTestNotifyThread(t *testing.T) {
 	c.api.reply(apiReply{body: `{"ok":true,"ts":"` + parentTS + `"}`}, apiReply{body: `{"ok":false,"error":"not_in_channel"}`})
 	if code := c.run("test-notify", "-c", c.cfg); code != notify.ExitSend {
 		t.Fatalf("exit %d %s", code, c.stderr)
-	}
-	// inline なら 1 通
-	c.editConfig("details: thread", "details: inline")
-	n := len(c.api.all())
-	if code := c.run("test-notify", "-c", c.cfg); code != 0 || len(c.api.all()) != n+1 {
-		t.Fatalf("exit %d calls %d", code, len(c.api.all())-n)
-	}
-}
-
-// Webhook の方式と thread の組は設定エラー (終了コード 2)。
-func TestNotifyThreadWithWebhookIsConfigError(t *testing.T) {
-	c := newCLI(t)
-	c.editConfig("details: inline", "details: thread")
-	if code := c.run("notify", "-c", c.cfg, "--in", c.inputDir()); code != notify.ExitConfig || !strings.Contains(c.stderr.String(), "slack.details: thread") {
-		t.Fatalf("exit %d %s", code, c.stderr)
-	}
-	if len(c.hook.got) != 0 {
-		t.Fatal("must not send")
 	}
 }

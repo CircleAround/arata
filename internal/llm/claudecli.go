@@ -153,7 +153,7 @@ var claudeEnvNames = map[string]bool{
 	"CLAUDE_CONFIG_DIR": true, "CLAUDE_CODE_OAUTH_TOKEN": true, "ANTHROPIC_API_KEY": true, "ANTHROPIC_AUTH_TOKEN": true, "ANTHROPIC_BASE_URL": true,
 }
 
-// ClaudeEnv は環境変数の一覧から claude に渡すものだけを残す。exclude (Webhook の環境変数の名前) は一覧にあっても渡さない。
+// ClaudeEnv は環境変数の一覧から claude に渡すものだけを残す。exclude (bot トークンの環境変数の名前) は一覧にあっても渡さない。
 // 決定: 除くものを列挙せず、渡すものを列挙する。AWS の認証情報やトークンの名前は利用者ごとに違い、列挙しきれないため。
 // claude を Bedrock・Vertex で使う設定 (CLAUDE_CODE_USE_BEDROCK など) は渡さない。Bedrock は provider: bedrock を使う。
 func ClaudeEnv(env []string, exclude ...string) []string {

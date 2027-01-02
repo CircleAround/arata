@@ -41,7 +41,7 @@ func TestParseAuditAccount(t *testing.T) {
 }
 
 // TestLoadAuditAccount は設定の audit_account の読み込みを確かめる。
-// 決定 (ADR 0045): 書いていない設定 (この項目より前の版で作ったもの) は読み込める。書いてあれば 12 桁の ID か none だけ。
+// 決定 (ADR 0188): 書いていない設定は誤り。書けるのは 12 桁の ID か none だけ。
 func TestLoadAuditAccount(t *testing.T) {
 	base := "name: acme\nstore: dir:///tmp/arata-test\nsources: [{id: trail, kind: cloudtrail-lookup}]\nprofiles: {daily: {window: 24h, checks: [root_usage]}}\n"
 	for _, tc := range []struct {
@@ -49,7 +49,7 @@ func TestLoadAuditAccount(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		{"", "", true},
+		{"", "", false},
 		{"audit_account: none\n", "none", true},
 		{"audit_account: \"111122223333\"\n", "111122223333", true},
 		{"audit_account: 111122223333\n", "111122223333", true}, // 引用符が無くても同じ

@@ -1,0 +1,12 @@
+# スキーマのテスト用: 要る項目だけ (値は架空。schema_test.go)
+name: example
+max_age: 2d
+urgent_severity: low
+on_quiet: silent
+llm:
+  provider: none
+  timeout: ""
+slack:
+  bot_token_env: ARATAM_SLACK_BOT_TOKEN
+  channel: C0123456789
+  format: text
