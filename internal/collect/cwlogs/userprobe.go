@@ -102,7 +102,7 @@ func (c *Collector) LongQueries() []string {
 	if c.userIDHoursCovered() {
 		qs = append(qs, UserIDHoursQuery(c.prof, c.checks))
 	}
-	if long := c.wafLabelsLong(); long != "" {
+	if long := c.wafLinesLong(); long != "" {
 		out = append(out, long)
 	}
 	if long := c.signupWAFLong(); long != "" {

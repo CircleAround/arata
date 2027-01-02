@@ -360,6 +360,9 @@ func (c *Collector) formatQueriesOf(p Profile) []MergedQuery {
 		if w, ok := c.wafLabels(); ok {
 			qs[0].Query = withWAFLabels(qs[0].Query, w)
 		}
+		if marks := c.expectMarks(); len(marks) > 0 {
+			qs[0] = withWAFExpect(p.StripPrefix, qs[0], marks)
+		}
 		return qs
 	case record.KindHTTPUserActivity:
 		// 決定 (ADR 0154): 番号の無い書き込みの集計だけを出すソースは、形式のクエリ (解釈率・http_access の集計) を 1 本も流さない。
@@ -571,7 +574,7 @@ func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink co
 	from, to := DayStart(w.Start()), w.To
 	c.coveredTo, c.limited = time.Time{}, false
 	qs := c.queries()
-	if long := c.wafLabelsLong(); long != "" {
+	if long := c.wafLinesLong(); long != "" {
 		return errors.New(long)
 	}
 	if c.hourly() {
@@ -690,6 +693,9 @@ func (c *Collector) emitFormat(ctx context.Context, qs []MergedQuery, lines dayC
 	}
 	// 行が 1 本も無いときも、読み終えた時の印は書く (ADR 0141 の 2 節)
 	if err := c.emitWAFRuleHours(ctx, qs[0].Name, linesRows, from, to, sink); err != nil {
+		return err
+	}
+	if err := c.emitWAFExpect(ctx, qs[0].Name, linesRows, from, to, sink); err != nil {
 		return err
 	}
 	// 読み終えた時ごとの行の数と、切れた印 (ADR 0162 の 2 節)

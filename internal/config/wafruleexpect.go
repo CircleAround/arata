@@ -3,7 +3,10 @@ package config
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/CircleAround/arata/internal/ja4"
 	"github.com/CircleAround/arata/internal/record"
@@ -51,6 +54,42 @@ type WAFExpectIf struct {
 
 	// Entries は endpoints を開いた口 (読み込みが作る)。
 	Entries []Endpoint `yaml:"-" json:"-"`
+}
+
+// UnmarshalYAML は条件を読む。値の無い項目 (空・null) は誤りにする: 条件が 1 つ消えると、黙って広い形に当たる。
+// 独自の読み方をすると、読み込み全体の「知らない鍵は誤り」が効かなくなるので、ここで確かめる (unmarshalRow と同じ)。
+func (m *WAFExpectIf) UnmarshalYAML(v *yaml.Node) error {
+	if v.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: must be a mapping of conditions (e.g. { methods: [GET], countries_not: [JP] })", v.Line)
+	}
+	out := WAFExpectIf{}
+	names := (*[]string)(&out.Endpoints)
+	lists := map[string]*[]string{"methods": &out.Methods, "countries": &out.Countries, "countries_not": &out.CountriesNot, "endpoints": names,
+		"ja4": &out.JA4, "clients": &out.Clients, "labels": &out.Labels}
+	for i := 0; i+1 < len(v.Content); i += 2 {
+		k, val := v.Content[i], v.Content[i+1]
+		dst, ok := lists[k.Value]
+		if !ok {
+			return fmt.Errorf("line %d: unknown condition %q (one of %s)", k.Line, k.Value, strings.Join(sortedKeys(lists), ", "))
+		}
+		if *dst != nil {
+			return fmt.Errorf("line %d: %q is written twice", k.Line, k.Value)
+		}
+		var err error
+		if dst == names {
+			err = val.Decode(&out.Endpoints)
+		} else {
+			err = val.Decode(dst)
+		}
+		if err != nil {
+			return fmt.Errorf("line %d: %s: %w", k.Line, k.Value, err)
+		}
+		if len(*dst) == 0 {
+			return fmt.Errorf("line %d: %s: write at least one value (or remove the condition)", k.Line, k.Value)
+		}
+	}
+	*m = out
+	return nil
 }
 
 const (
@@ -206,11 +245,24 @@ func (c *Config) resolveWAFRuleExpect() error {
 				if err != nil {
 					return fmt.Errorf("%s: %w", where, err)
 				}
-				m.Entries = append(m.Entries, eps...)
+				// methods と両方書けば、両方に当たる要求だけ (1 つの「<メソッド> <パス>」の照合にまとめる)
+				for _, e := range eps {
+					if len(m.Methods) > 0 {
+						both := slices.DeleteFunc(e.MethodList(), func(s string) bool { return !slices.Contains(m.Methods, s) })
+						if len(both) == 0 {
+							continue
+						}
+						e.Method, e.Methods = "", both
+					}
+					m.Entries = append(m.Entries, e)
+				}
 				if !slices.ContainsFunc(set.targets, func(x RowTarget) bool { return x.Name == t.Name }) {
 					t.Row = i
 					set.targets = append(set.targets, t)
 				}
+			}
+			if len(m.Entries) == 0 {
+				return fmt.Errorf("%s: methods %v and endpoints %v never match together (the WAF log shows methods and front_methods of an endpoint)", where, m.Methods, m.Endpoints)
 			}
 		}
 		if len(set.targets) > 0 {

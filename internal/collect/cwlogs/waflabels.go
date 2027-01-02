@@ -95,20 +95,25 @@ func withWAFLabels(q string, w config.WAFManagedLabels) string {
 	return q[:i] + "\n| fields " + strings.Join(fields, ", ") + q[i:j] + ", " + strings.Join(sums, ", ") + q[j:]
 }
 
-// wafLabelsLong は、ラベルの列を足した waf_lines が長さの上限を超えたときの説明 (超えなければ "")。
-func (c *Collector) wafLabelsLong() string {
-	if _, ok := c.wafLabels(); !ok {
+// wafLinesLong は、列 (ラベル・waf_rule_expect の印) を足した waf_lines が長さの上限を超えたときの説明 (超えなければ "")。
+func (c *Collector) wafLinesLong() string {
+	_, labels := c.wafLabels()
+	expect := len(c.expectMarks()) > 0
+	if !labels && !expect {
 		return ""
 	}
 	qs := c.formatQueries()
-	if len(qs) == 0 {
+	if len(qs) == 0 || len(qs[0].Query) <= ListedQueryLen {
 		return ""
 	}
-	if n := len(qs[0].Query); n > ListedQueryLen {
-		return fmt.Sprintf("source %s: the Logs Insights query %s with checks.waf_managed_labels is %d characters (at most %d): count fewer or shorter labels",
-			c.src.ID, qs[0].Name, n, ListedQueryLen)
+	with, fix := "checks.waf_managed_labels", "count fewer or shorter labels"
+	if expect {
+		with, fix = "checks.waf_rule_expect", "write fewer or shorter conditions"
+		if labels {
+			with, fix = "checks.waf_managed_labels and checks.waf_rule_expect", "count fewer or shorter labels, or write fewer or shorter conditions"
+		}
 	}
-	return ""
+	return fmt.Sprintf("source %s: the Logs Insights query %s with %s is %d characters (at most %d): %s", c.src.ID, qs[0].Name, with, len(qs[0].Query), ListedQueryLen, fix)
 }
 
 // emitWAFLabels は waf_lines の行 (解釈率を通った行) から、ラベルの日の値・時の値と coverage を作る。

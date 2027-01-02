@@ -204,8 +204,8 @@ func (c *Collector) fetchHour(ctx context.Context, q MergedQuery, h time.Time, r
 	if truncated {
 		extra = append(extra, truncatedMarker(60))
 	}
-	if q.Def != "" {
-		extra = append(extra, q.stampRow(h, redo))
+	if stamp := q.stampRow(h, redo); stamp != nil {
+		extra = append(extra, stamp)
 	}
 	// 流した時の外の行 (時の軸が読めない・別の時) は捨てる (Insights の結果は信用できない入力。ADR 0037)
 	return c.putHours(ctx, q.Name, r, h, h.Add(time.Hour), extra...)
