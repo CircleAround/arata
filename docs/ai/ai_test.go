@@ -167,7 +167,7 @@ func TestRuntimeChecklist(t *testing.T) {
 		"default_workflow_permissions", "sha_pinning_required", "selected-actions", "persist-credentials: false",
 		"aws-actions/configure-aws-credentials@*", "deployment_branch_policy",
 		// sub の形 (ID 入り、1 つのブランチ)
-		"repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main",
+		"古い形", "GitHub Team 以上",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("help ai runtime lacks %q", want)

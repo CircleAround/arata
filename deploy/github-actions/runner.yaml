@@ -3,11 +3,12 @@
 # 作るもの:
 #   - GitHub の OIDC プロバイダ (token.actions.githubusercontent.com)。アカウントに 1 つだけなので、既にあれば OIDCProviderArn に渡す (作らない)
 #   - ストアのバケット (バージョニング・既定の暗号化・パブリックアクセスブロック・TLS 必須)。スタックを消しても残す
-#   - 実行用ロール。信頼は 1 つのリポジトリの 1 つのブランチだけ (sub の完全一致)。
-#     GitHubEnvironment を指定すると、1 つのリポジトリの 1 つの environment の、1 つのブランチだけ (sub と ref の完全一致。ADR 0057)。
+#   - 実行用ロール。信頼は 1 つのリポジトリの 1 つの environment の、1 つのブランチだけ (sub と ref の完全一致。ADR 0057・0191)。
 #     権限はストアの読み書き (s3:GetObject / s3:PutObject / s3:ListBucket) と、監査対象の読み取り専用ロールの引き受けだけ
 #   - (任意) aratam の provider: bedrock 用に、指定した推論プロファイルを通した bedrock:InvokeModel
 #
+# - GitHub の environment が要る。非公開のリポジトリで使うには、GitHub Team 以上 (個人のアカウントなら Pro) の契約が要る。
+#   使えない契約では、このひな形は使えない (代わりは deploy/ecs か、手元のサーバー)
 # - 監査対象と同じアカウントでも別のアカウントでも使える。監査対象には ../iam/readonly-role.yaml を置き、
 #   その TrustedPrincipalArn にこのスタックの出力 RunnerRoleArn を渡す (先にこのスタック、次に読み取り専用ロール)
 # - 実行用ロールが読み取り専用ロールを引き受けた記録は、監査対象の CloudTrail に毎回残る。監査対象の既知リストに書かないと
@@ -22,11 +23,10 @@
 #   aws cloudformation deploy --stack-name arata-runner --template-file runner.yaml \
 #     --capabilities CAPABILITY_NAMED_IAM \
 #     --parameter-overrides GitHubRepository=example-org/security-audit \
+#       GitHubEnvironment=audit \
 #       AuditRoleArns=arn:aws:iam::123456789012:role/arata-readonly
 #
-# 勧める形 (GitHub の environment を使う。秘密を environment に置き、デプロイできるブランチを main だけにする) は、上に次を足す:
-#       GitHubEnvironment=audit
-# 既に動いているスタックを environment に移すときは、KeepBranchSubject=true を足して両方を許す期間を作る (手順は README の「environment に移す」)
+# environment は先に作り、秘密をそこに置いて、デプロイできるブランチを main だけにする
 AWSTemplateFormatVersion: '2010-09-09'
 Description: arata runner for GitHub Actions (OIDC provider, store bucket, runner role)
 
@@ -47,26 +47,17 @@ Parameters:
     ConstraintDescription: must be a single branch name (no wildcards)
     Description: >-
       実行を許すブランチ。定時実行は既定のブランチで動く。
-      GitHubEnvironment が空なら sub (repo:…:ref:refs/heads/<ブランチ>) に使う。
-      GitHubEnvironment を指定したときは sub に入らない (environment の sub にはブランチが無い) ので、ref の条件 (refs/heads/<ブランチ>) に使う
+      ref の条件 (refs/heads/<ブランチ>) に使う (environment の sub にはブランチが入らない)
   GitHubEnvironment:
     Type: String
-    Default: ''
+    # 既定を持たない。書き忘れと空は、スタックを作る前に止まる (ADR 0191)
     # ワイルドカード・コロン・% を受け付けない (sub を広げさせない。GitHub は名前の中の : を %3A に変えて sub に入れる)
-    AllowedPattern: '^$|^[A-Za-z0-9._-]+$'
+    AllowedPattern: '^[A-Za-z0-9._-]+$'
     ConstraintDescription: must be a single GitHub environment name of letters, digits, dot, underscore and hyphen (no wildcards)
     Description: >-
-      (勧める) 実行を許す GitHub の environment の名前 (例 audit)。GitHub の設定の名前と、大文字・小文字まで同じに書く。
-      指定すると sub の条件が repo:<GitHubRepository>:environment:<名前> になり、ジョブに environment: を付けたワークフローだけが引き受けられる。
-      ブランチは ref の条件 (GitHubBranch) で絞る。空なら environment を使わない (sub はブランチの形)
-  KeepBranchSubject:
-    Type: String
-    Default: 'false'
-    AllowedValues: ['false', 'true']
-    Description: >-
-      (移行のときだけ) true にすると、GitHubEnvironment を指定していても、これまでのブランチの sub
-      (repo:…:ref:refs/heads/<GitHubBranch>) も受ける。ワークフローに environment: を足し終えたら false に戻す。
-      GitHubEnvironment が空なら意味を持たない
+      実行を許す GitHub の environment の名前 (例 audit)。GitHub の設定の名前と、大文字・小文字まで同じに書く。
+      sub の条件が repo:<GitHubRepository>:environment:<名前> になり、ジョブに environment: を付けたワークフローだけが引き受けられる。
+      ブランチは ref の条件 (GitHubBranch) で絞る
   GitHubWorkflowRef:
     Type: String
     Default: ''
@@ -75,7 +66,7 @@ Parameters:
     Description: >-
       (任意) 実行を許すワークフローのファイル。OIDC トークンの job_workflow_ref と完全に一致させる
       (例 example-org/security-audit/.github/workflows/arata-audit.yml@refs/heads/main)。空なら条件を足さない。
-      GitHubEnvironment を指定したときにも効く。実行用ロールを使うワークフローが 1 つだけなら、指定を勧める
+      実行用ロールを使うワークフローが 1 つだけなら、指定を勧める
   OIDCProviderArn:
     Type: String
     Default: ''
@@ -169,8 +160,6 @@ Rules:
 
 Conditions:
   CreateOIDCProvider: !Equals [!Ref OIDCProviderArn, '']
-  UseEnvironment: !Not [!Equals [!Ref GitHubEnvironment, '']]
-  AlsoAllowBranchSubject: !Equals [!Ref KeepBranchSubject, 'true']
   HasWorkflowRef: !Not [!Equals [!Ref GitHubWorkflowRef, '']]
   HasStoreBucketName: !Not [!Equals [!Ref StoreBucketName, '']]
   HasStorePrefix: !Not [!Equals [!Ref StorePrefix, '']]
@@ -271,7 +260,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Ref RoleName
-      Description: arata runner for GitHub Actions (store bucket read/write and AssumeRole to the read-only audit roles)
+      Description: arata runner for GitHub Actions (one GitHub environment and branch, store bucket read/write, AssumeRole to the read-only audit roles)
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -284,19 +273,10 @@ Resources:
               # すべて完全一致 (StringLike を使わない)。キーどうしは AND、1 つのキーに並べた値は OR
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                # environment を使わない (既定): ブランチの sub の 1 つだけ
-                # environment を使う: environment の sub の 1 つだけ。移行の期間 (KeepBranchSubject=true) だけ、ブランチの sub も受ける
-                token.actions.githubusercontent.com:sub: !If
-                  - UseEnvironment
-                  - !If
-                    - AlsoAllowBranchSubject
-                    - - !Sub repo:${GitHubRepository}:environment:${GitHubEnvironment}
-                      - !Sub repo:${GitHubRepository}:ref:refs/heads/${GitHubBranch}
-                    - !Sub repo:${GitHubRepository}:environment:${GitHubEnvironment}
-                  - !Sub repo:${GitHubRepository}:ref:refs/heads/${GitHubBranch}
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepository}:environment:${GitHubEnvironment}
                 # environment の sub にはブランチが入らない。GitHub の側の「デプロイできるブランチ」の設定だけに頼らず、
                 # AWS の側でも ref でブランチに絞る (設定を外されても・付け忘れても、ほかのブランチからは引き受けられない)
-                token.actions.githubusercontent.com:ref: !If [UseEnvironment, !Sub 'refs/heads/${GitHubBranch}', !Ref AWS::NoValue]
+                token.actions.githubusercontent.com:ref: !Sub refs/heads/${GitHubBranch}
                 token.actions.githubusercontent.com:job_workflow_ref: !If [HasWorkflowRef, !Ref GitHubWorkflowRef, !Ref AWS::NoValue]
       Policies:
         - PolicyName: arata-runner
