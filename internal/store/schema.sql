@@ -161,7 +161,9 @@ CREATE TABLE IF NOT EXISTS finding_actions (
   snooze_until  TEXT,
   at            TEXT NOT NULL,
   -- 操作したときの証拠の和 (schema 12。ADR 0103 の 9 節)
-  evidence      TEXT NOT NULL DEFAULT ''
+  evidence      TEXT NOT NULL DEFAULT '',
+  -- 操作したときの見出し (schema 20。#435)。空は「記録が無い」
+  summary       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS finding_actions_finding ON finding_actions(finding_id, seq);
 

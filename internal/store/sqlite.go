@@ -21,7 +21,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 19
+const schemaVersion = 20
 
 // Dir は dir:// バックエンド。<dir>/audit.sqlite と <dir>/raw/ を持つ。
 type Dir struct {
@@ -167,6 +167,11 @@ func (s *Dir) migrate() error {
 				return fmt.Errorf("store: migrate: %w", err)
 			}
 		}
+		// schema 20: 片付けた時の見出し (#435)。前の記録は空のまま
+		if err := s.addColumn("finding_actions", "summary", `TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("store: migrate: %w", err)
+		}
+		// 版の番号は最後に上げる。途中で止まっても、次に開いた時に足りない列から足し直す
 		_, err = s.db.Exec(`UPDATE schema_version SET version=?`, schemaVersion)
 	}
 	return err
@@ -875,15 +880,15 @@ func setFindingStatus(ctx context.Context, tx *sql.Tx, f Finding, u StatusUpdate
 		if act.Forced {
 			forced = 1
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO finding_actions(finding_id, "check", key, action, "by", reason, forced, severity, status_before, snooze_until, at, evidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-			f.ID, f.Check, f.Key, act.Name, act.By, act.Reason, forced, f.Severity, f.Status, nullableTime(snoozeUntil), fmtTime(at), f.Evidence); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO finding_actions(finding_id, "check", key, action, "by", reason, forced, severity, status_before, snooze_until, at, evidence, summary) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			f.ID, f.Check, f.Key, act.Name, act.By, act.Reason, forced, f.Severity, f.Status, nullableTime(snoozeUntil), fmtTime(at), f.Evidence, f.Summary); err != nil {
 			return wrap(err)
 		}
 	}
 	return nil
 }
 
-const findingActionCols = `seq, finding_id, "check", key, action, "by", reason, forced, severity, status_before, snooze_until, at, evidence`
+const findingActionCols = `seq, finding_id, "check", key, action, "by", reason, forced, severity, status_before, snooze_until, at, evidence, summary`
 
 // FindingActions は 1 つの finding の操作の記録を古い順に返す。
 func (s *Dir) FindingActions(ctx context.Context, findingID string) ([]FindingAction, error) {
@@ -915,7 +920,7 @@ func (s *Dir) queryFindingActions(ctx context.Context, q string, args ...any) ([
 		var forced int
 		var until sql.NullString
 		var at string
-		if err := rows.Scan(&a.Seq, &a.FindingID, &a.Check, &a.Key, &a.Action, &a.By, &a.Reason, &forced, &a.Severity, &a.StatusBefore, &until, &at, &a.Evidence); err != nil {
+		if err := rows.Scan(&a.Seq, &a.FindingID, &a.Check, &a.Key, &a.Action, &a.By, &a.Reason, &forced, &a.Severity, &a.StatusBefore, &until, &at, &a.Evidence, &a.Summary); err != nil {
 			return nil, wrap(err)
 		}
 		a.Forced, a.At = forced != 0, parseTime(at)

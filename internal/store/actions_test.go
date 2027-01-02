@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -151,5 +153,125 @@ func TestSetFindingStatusesIsAllOrNothing(t *testing.T) {
 	}
 	if f, _ := st.Finding(ctx, "f2"); f.Status != FindingOpen {
 		t.Fatalf("f2 is not in the batch: %+v", f)
+	}
+}
+
+func actionSummaryStore(t *testing.T) (*Dir, string) {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := Finding{ID: "f1", Check: "access_denied", Key: "arn:a", Severity: "medium", Summary: "拒否 10 件", FirstSeen: ts, LastSeen: ts, LastChanged: ts, Status: FindingOpen}
+	if err := st.UpsertFinding(context.Background(), f); err != nil {
+		t.Fatal(err)
+	}
+	return st, dir
+}
+
+func lastSummary(t *testing.T, st *Dir) string {
+	t.Helper()
+	last, err := st.LastFindingActions(context.Background())
+	if err != nil || len(last) != 1 {
+		t.Fatalf("%+v %v", last, err)
+	}
+	return last["f1"].Summary
+}
+
+// 片付けた時の見出しは、後で見出しが変わっても、rebuild しても、記録に残る。片付け直すと、その時の見出しになる (#435)。
+func TestFindingActionKeepsSummary(t *testing.T) {
+	ctx := context.Background()
+	st, dir := actionSummaryStore(t)
+	act := func(status, name string, at time.Time) {
+		t.Helper()
+		if err := st.SetFindingStatus(ctx, "f1", status, at.Add(time.Hour), at, Action{Name: name, By: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	act(FindingAcked, ActionAck, ts)
+	f, err := st.Finding(ctx, "f1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Summary = "拒否 40 件"
+	if err := st.UpsertFinding(ctx, *f); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastSummary(t, st); got != "拒否 10 件" {
+		t.Fatalf("片付けた時の見出し: %q", got)
+	}
+	st.Close()
+	if _, err := Rebuild(ctx, dir, RebuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got := lastSummary(t, st); got != "拒否 10 件" {
+		t.Fatalf("rebuild の後: %q", got)
+	}
+	act(FindingResolved, ActionResolve, ts.Add(time.Hour))
+	if got := lastSummary(t, st); got != "拒否 40 件" {
+		t.Fatalf("片付け直した時: %q", got)
+	}
+	if hist, err := st.FindingActions(ctx, "f1"); err != nil || len(hist) != 2 || hist[0].Summary != "拒否 10 件" {
+		t.Fatalf("%+v %v", hist, err)
+	}
+}
+
+// schema 19 のストア (見出しの列が無い) は、列を足して開ける。古い記録の見出しは空のまま。
+// 移行の途中で失敗したら、版の番号は上がらず、次に開いた時に続きから直る (#435)。
+func TestMigrateAddsActionSummary(t *testing.T) {
+	st, dir := actionSummaryStore(t)
+	if err := st.SetFindingStatus(context.Background(), "f1", FindingAcked, time.Time{}, ts, Action{Name: ActionAck, By: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	// 版の番号を書く所で失敗させる (列を足した後、番号を上げる前に止まった時と同じ)
+	for _, q := range []string{`ALTER TABLE finding_actions DROP COLUMN summary`, `UPDATE schema_version SET version=19`,
+		`CREATE TRIGGER stop BEFORE UPDATE ON schema_version BEGIN SELECT RAISE(ABORT, 'stopped'); END`} {
+		if _, err := st.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	if st, err := Open(dir); err == nil {
+		st.Close()
+		t.Fatal("移行の失敗を黙って通した")
+	}
+	raw := func(q string, out any) {
+		t.Helper()
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "audit.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if out == nil {
+			_, err = db.Exec(q)
+		} else {
+			err = db.QueryRow(q).Scan(out)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var v int
+	if raw(`SELECT version FROM schema_version`, &v); v != 19 {
+		t.Fatalf("失敗したのに版の番号が %d", v)
+	}
+	raw(`DROP TRIGGER stop`, nil)
+	for range 2 { // 2 回目は移行が要らない
+		st, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := lastSummary(t, st); got != "" {
+			t.Fatalf("古い記録の見出し: %q", got)
+		}
+		st.Close()
+		if raw(`SELECT version FROM schema_version`, &v); v != schemaVersion || v < 20 {
+			t.Fatalf("version %d", v)
+		}
 	}
 }
