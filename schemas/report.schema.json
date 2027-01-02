@@ -84,6 +84,9 @@
     },
     "deferred_items_dropped": {
       "type": "integer"
+    },
+    "watchlist": {
+      "$ref": "#/$defs/Watchlist"
     }
   },
   "required": [
@@ -1478,6 +1481,95 @@
         "missing",
         "total",
         "share"
+      ]
+    },
+    "WatchExpiring": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "expires": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "expires"
+      ]
+    },
+    "WatchUnseen": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "description": "ソースの id。no_material では無い (どのソースにも材料が無い)",
+          "type": "string"
+        },
+        "reason": {
+          "description": "not_read = その時のログをまだ読んでいない、not_built = 行を足す前で、対象の分を作っていない、truncated = 行の上限で切れた、no_endpoints = 口を読む前の部品、no_anonymous = 番号の無い書き込みを読んでいない、no_material = 材料を出すソースが設定に無い、mark_unknown = ログインの印を決められない。開いた語彙",
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "ids",
+        "reason"
+      ]
+    },
+    "Watchlist": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "description": "ok = 今のファイルを使った、previous = 読めないので前に読めた内容を使った、none = 前に読めた内容も無く、何も見ていない",
+          "type": "string",
+          "enum": [
+            "ok",
+            "previous",
+            "none"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer"
+        },
+        "expiring": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchExpiring"
+          }
+        },
+        "unseen": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchUnseen"
+          }
+        },
+        "unseen_dropped": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "state",
+        "rows"
       ]
     },
     "Window": {

@@ -69,6 +69,7 @@ endpoints:
   sync_api: [{ paths: ['/api/v1/sync/**'] }]
 endpoint_groups:
   deletes: [member_close, member_delete]
+watchlist: { path: ops/watchlist.yaml }
 checks:
   login_bruteforce: { endpoints: [login], failure_statuses: [401, 403, 422], baseline_days: 14, factor: 3, min_count: 20, min_baseline_days: 7, top_ip_min_count: 5, shared_min_count: 100 }
   probe_paths: { paths: [/.env], exclude_paths: [/admin], statuses: [403, 404], baseline_days: 14, factor: 3, min_count: 10, min_baseline_days: 7, top_ip_min_count: 5 }

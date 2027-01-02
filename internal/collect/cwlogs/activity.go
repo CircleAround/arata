@@ -915,6 +915,9 @@ func (c *Collector) emitActivity(ctx context.Context, from, to time.Time, sink c
 			return err
 		}
 	}
+	if err := c.emitWatchlist(ctx, from, to, raw, sink); err != nil {
+		return err
+	}
 	raw = stripAnonSpans(raw)
 	spans := mergeWriteSpans(raw)
 	if c.activityWrite() {

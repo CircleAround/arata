@@ -82,6 +82,8 @@ type Checks struct {
 	LoginFollowup LoginFollowup `yaml:"login_followup" desc:"login_followup (ふだんと違うログインの成功の後に、アカウントの変更や送信・支払いなどの操作が続いた) の条件 (ADR 0163)"`
 	// PaymentProbe は、カード・支払いの試し (登録をくり返して確定へ進まない動き) を見る hourly のチェック (ADR 0165。paymentprobe.go)。
 	PaymentProbe PaymentProbe `yaml:"payment_probe" desc:"payment_probe (カードの登録をくり返して支払いの確定へ進まない・1 人が同じ支払いの口をくり返す動き) の条件 (ADR 0165)"`
+	// WatchlistSet は設定に watchlist: を書いたか (ADR 0166)。検査 watchlist・watchlist_unreadable が、書いていない設定で動かないために見る。
+	WatchlistSet bool `yaml:"-"`
 	// 以下は週次チェック (Step 3)。
 	CredentialHygiene CredentialHygiene `yaml:"credential_hygiene" desc:"credential_hygiene (認証情報の衛生) の閾値"`
 	Posture           Posture           `yaml:"posture" desc:"posture (アカウントの設定の不備) の閾値"`

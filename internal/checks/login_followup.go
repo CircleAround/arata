@@ -262,22 +262,9 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		}
 		users[l.source][l.user] = true
 	}
-	tables := map[string]*followTable{}
-	for _, src := range sortedMapKeys(users) {
-		rows, since, err := q.UserSources(ctx, src, sortedKeys(users[src]))
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		t := &followTable{source: src, rows: map[string]*store.UserSource{}, since: since, evicted: map[string]bool{}, changed: map[string]bool{}}
-		for i := range rows {
-			r := rows[i]
-			if r.Org == store.UserSourceEvicted {
-				t.evicted[r.User] = true
-				continue
-			}
-			t.rows[tableKey(r.User, r.Org, r.Device)] = &r
-		}
-		tables[src] = t
+	tables, err := loadFollowTables(ctx, q, users)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	if c.Config.Has(config.MarkNewSource) && c.Orgs != nil {
 		// 表が若い間は、どの会社も初めてに見える。new_source を付けない事を、いつまでかと合わせて注記に出す
@@ -355,6 +342,28 @@ func (c LoginFollowup) EvaluateLearning(ctx context.Context, q store.Query, w co
 		}
 	}
 	return obs, notes, rows, nil
+}
+
+// loadFollowTables は、ソースごとの利用者 users の「いつもの送り元」の表を読む。
+func loadFollowTables(ctx context.Context, q store.Query, users map[string]map[string]bool) (map[string]*followTable, error) {
+	tables := map[string]*followTable{}
+	for _, src := range sortedMapKeys(users) {
+		rows, since, err := q.UserSources(ctx, src, sortedKeys(users[src]))
+		if err != nil {
+			return nil, err
+		}
+		t := &followTable{source: src, rows: map[string]*store.UserSource{}, since: since, evicted: map[string]bool{}, changed: map[string]bool{}}
+		for i := range rows {
+			r := rows[i]
+			if r.Org == store.UserSourceEvicted {
+				t.evicted[r.User] = true
+				continue
+			}
+			t.rows[tableKey(r.User, r.Org, r.Device)] = &r
+		}
+		tables[src] = t
+	}
+	return tables, nil
 }
 
 // devicesOf はログイン l の時に、同じ送り元から WAF が通したログインの POST の端末の形。

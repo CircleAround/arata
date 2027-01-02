@@ -37,5 +37,7 @@ warn  <dir>/config.yaml: waf_collateral watches nothing (reports 0 findings with
 warn  <dir>/config.yaml: waf_label_spike watches nothing (reports 0 findings without looking): checks.waf_label_spike.labels is empty (nothing to judge; see `arata help ai playbook waf_label_spike`) (profile daily)
 warn  <dir>/config.yaml: waf_review watches nothing (reports 0 findings without looking): no waf_config source (profile weekly)
 warn  <dir>/config.yaml: waf_rule_shift watches nothing (reports 0 findings without looking): checks.waf_rule_shift.rules is empty (nothing to judge; see `arata help ai playbook waf_rule_shift`) (profile daily)
+warn  <dir>/config.yaml: watchlist watches nothing (reports 0 findings without looking): watchlist: is not set in the config (no list to watch; see `arata help ai playbook watchlist`) (profile daily)
+warn  <dir>/config.yaml: watchlist_unreadable watches nothing (reports 0 findings without looking): watchlist: is not set in the config (no list to watch; see `arata help ai playbook watchlist`) (profile daily)
 warn  <dir>/config.yaml: write_repeat watches nothing (reports 0 findings without looking): checks.write_repeat.sources is empty (nothing to count; see `arata help ai playbook write_repeat`) (profile daily)
 ng    <dir>/allowlist.yaml:5: principals[1]: exactly one of arn, account, arn_pattern is required

@@ -125,6 +125,8 @@ type Collector struct {
 	activityTruncated bool
 	// Write は、番号の無い書き込みを送り元で数えるときの口と線 (ADR 0154。writeip.go)。nil なら数えない (A の文も変わらない)。
 	Write *WritePlan
+	// Watch は見張りの一覧 (ADR 0166) の、このソースで作る材料 (engine が渡す)。nil なら作らない (A の文はどちらでも同じ)。
+	Watch *WatchPlan
 	// writeIPTruncated は write_ip (利用者を読まないソースの書き込み。writeip.go) が行数の上限に当たった時があったか。
 	writeIPTruncated bool
 	// clientTruncated は client_mix (client.go) が行数の上限に当たった時があったか。

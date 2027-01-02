@@ -316,6 +316,15 @@ type Store interface {
 	// PutUserSources は、login_followup が決めた行を丸ごと置き換える。どちらも、期限を過ぎた行を全部のソースから消し、書いた利用者の行を上限まで減らす。
 	TouchUserSources(ctx context.Context, source string, seen []UserSourceSeen, o UserSourceOptions) error
 	PutUserSources(ctx context.Context, rows []UserSource, o UserSourceOptions) error
+	// ReadFile は、ストアの場所の直下からの相対 rel のファイルを読む (見張りの一覧。ADR 0166 の 1 節)。書く操作は無い。version は版
+	// (S3 の版の ID か、中身の sha256 の先頭 12 桁)。無ければ fs.ErrNotExist、max バイトを超えれば ErrObjectTooLarge。
+	ReadFile(ctx context.Context, rel string, max int64) (data []byte, version string, err error)
+	// WatchRows は前に読めた見張りの一覧と、その版を返す (ID の順)。1 度も読めていなければ ok = false (読めた一覧が空なのとは違う)。
+	WatchRows(ctx context.Context) (rows []WatchRow, version string, ok bool, err error)
+	// PutWatchRows は前に読めた一覧を丸ごと置き換える。
+	PutWatchRows(ctx context.Context, rows []WatchRow, version string) error
+	// ExpireWatchRows は期限が before 以前の行を消す。
+	ExpireWatchRows(ctx context.Context, before time.Time) error
 	// PrepareUserIPs は、前の版が metrics に書いた組のうち期限内で、まだ記録の無い日の分を user_ip_metrics へ写し、期限を過ぎた組を
 	// 全部のソースから消す (ADR 0131)。metrics と raw に残る前の版の組は消さない。
 	PrepareUserIPs(ctx context.Context, k UserIPKeep) error

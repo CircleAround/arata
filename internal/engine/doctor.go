@@ -962,7 +962,7 @@ func (d *doctor) pathIDs(ctx context.Context, src config.Source, c *cwlogs.Colle
 // checks は各プロファイルのチェックのうち、設定のせいで何も見ないもの (設定が空・必要なレコードを出すソースが無い) を警告する。
 // 決定 (ADR 0118): 判定は run・config check と同じ IdleChecks。行に CHECK_IDLE の code を付ける。
 func (d *doctor) checks() {
-	for _, u := range slices.Concat(UnknownChecks(d.cfg, d.deps.Registry), MinSeverityStateChecks(d.cfg, d.deps.Registry), TrialProblems(d.cfg, d.deps.Registry)) {
+	for _, u := range slices.Concat(UnknownChecks(d.cfg, d.deps.Registry), MinSeverityStateChecks(d.cfg, d.deps.Registry), TrialProblems(d.cfg, d.deps.Registry), WatchlistProblems(d.cfg, d.deps.Registry)) {
 		d.res.Rows = append(d.res.Rows, DoctorRow{Source: "-", Kind: "-", Item: "check", Status: DoctorNG, Code: CodeConfigInvalid, Detail: u})
 	}
 	if unused := UnusedChecks(d.cfg, d.deps.Registry); len(unused) > 0 {
@@ -1079,7 +1079,7 @@ func MinSeverityStateChecks(cfg *config.Config, reg *checks.Registry) []string {
 			continue
 		}
 		for _, name := range p.ExpandChecks(reg.Defaults()) {
-			if c, ok := reg.Get(name); ok && c.Mode() != checks.ModeEvent {
+			if c, ok := reg.Get(name); ok && !checks.FloorAllows(c, p.MinSeverity) {
 				out = append(out, fmt.Sprintf("profile %s: min_severity: state check %q (only event checks can be used with min_severity)", pname, name))
 			}
 		}

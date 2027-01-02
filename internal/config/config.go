@@ -35,6 +35,10 @@ type Config struct {
 	Retention    Retention          `yaml:"retention" desc:"ストアの保持の期間"`
 	// IPList は怪しい IP の一覧 (ADR 0069)。nil なら一覧を作らない。
 	IPList *IPList `yaml:"ip_list" unset:"怪しい IP の一覧を作らない" desc:"怪しい IP の一覧 (ADR 0069)。日の値から決まった規則で作り、ストアに持つ。報告と通知には IP を出さない"`
+	// Watchlist は人が置く見張りの一覧 (ADR 0166)。nil なら読まない。
+	Watchlist *Watchlist `yaml:"watchlist" unset:"見張りの一覧を読まない (チェック watchlist・watchlist_unreadable は skip)" desc:"人が置く見張りの一覧 (ADR 0166)。対象・見る操作・期限を書いたファイルを、ストアの隣から回ごとに読む"`
+	// watchMatches は、一覧が名前で引ける口 (書き込みに当たる物だけ)。
+	watchMatches []PaymentMatch
 	// IPRanges はクラウドの事業者の IP の範囲をまとめたファイル (`arata ipranges build` の出力。ADR 0095)。設定のファイルからの相対。
 	// 空なら引かない (rate_limited_ip・login_bruteforce の data に cloud を添えない。ADR 0014)。ファイルの形は run の起動時と config check が確かめる。
 	IPRanges string `yaml:"ip_ranges" unset:"引かない (data に cloud を添えず、クラウド・中継・Tor の出口を見分けない)" desc:"クラウドの事業者などの IP の範囲のファイル (arata ipranges build の出力。ADR 0095)。相対パスはこの設定ファイルから"`
@@ -559,6 +563,9 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateUserLastSeen(); err != nil {
 		return err
+	}
+	if err := c.Watchlist.validate(); err != nil {
+		return fmt.Errorf("config: %w", err)
 	}
 	if c.Retention.SuspensionOpen%(24*time.Hour) != 0 {
 		return fmt.Errorf("config: retention.suspension_open must be whole days (got %q)", c.Retention.SuspensionOpenRaw)

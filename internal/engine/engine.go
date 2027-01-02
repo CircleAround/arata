@@ -280,6 +280,8 @@ type Engine struct {
 	diffFrom time.Time
 	// userIPFrom は利用者の ID と IP の組を残す最初の日 (prepareUserIPs が決める。ADR 0131)。
 	userIPFrom string
+	// watch は、この回に使う見張りの一覧 (loadWatchlist。ADR 0166)。回の外では nil。
+	watch *watchState
 	// observe は、チェックの観測を差分判定に渡す前に受け取る (消す前と後の判定の比較。ADR 0131)。ふだんは nil。
 	observe func(check string, obs []checks.Observation)
 }
@@ -987,6 +989,10 @@ func (e *Engine) collector(ctx context.Context, src config.Source) (collect.Coll
 			al := e.al
 			c.Write.Counted = func(ip netip.Addr, _ time.Time) bool { return !al.SourceIPAllowed(ip.Unmap().String()) }
 		}
+		if e.watch != nil && contains(e.cfg.WatchSources(), src.ID) {
+			// 見張りの一覧の対象の材料 (ADR 0166 の 3 節)。一覧を読んだ回だけ
+			c.Watch = e.watchPlan(src.ID)
+		}
 		if e.cfg.Checks.DestFanout.Covers(src.ID) {
 			// 宛先の数の送り元のまとまり (ADR 0117 の 5 節)。source_ips・shared_sources・中継の出口はまとまりにしない
 			c.DestGroup = destGroupKey(e.al, e.ranges)
@@ -1075,6 +1081,8 @@ type EvalResult struct {
 	// Trial は試しの検査 (profiles.<名前>.trial。ADR 0168) の観測の数。TrialChecks は走った試しの検査。
 	Trial       int
 	TrialChecks []string
+	// Watchlist は見張りの一覧の、この回の状態 (ADR 0166。報告の watchlist)。チェック watchlist が走らなければ nil。
+	Watchlist *schema.Watchlist
 	// DeferredItems は捨てた観測の検査・重大度・Key (ADR 0163 の 5 節。report.json の deferred_items)。ストアには書かない。
 	DeferredItems []schema.DeferredItem
 	// SourcesUnjudged は走ったチェックが判定できないソース (ADR 0135。report.json の coverage.sources_unjudged)。
@@ -1109,7 +1117,15 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 	}
 	available, failedKinds := e.availableKinds(cr)
 	configured := configuredKinds(e.cfg)
+	if ps := watchlistProblems(e.cfg, profileName, e.deps.Registry); len(ps) > 0 {
+		return EvalResult{}, e.configErr(errors.New(ps[0]))
+	}
+	watch, err := e.watchInput(ctx, w)
+	if err != nil {
+		return EvalResult{}, err
+	}
 	reg := e.registry(profileName)
+	reg.SetWatchlist(watch)
 	// login_waf_risk が試しの検査 (ADR 0168) なら、二重にならない (知らせないので、login_followup が出す)
 	reg.SetFollowupTwin(slices.Contains(prof.ExpandChecks(reg.Defaults()), "login_waf_risk") && !slices.Contains(prof.Trial, "login_waf_risk"))
 	var noPairs []string // 利用者の ID と IP の組の無い日のあったチェック (ADR 0131)
@@ -1124,7 +1140,8 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 			continue
 		}
 		// 決定 (ADR 0082): 下限を書いたプロファイルには event 型だけを入れる。state 型は観測を捨てると既存の finding を解消してしまう
-		if prof.MinSeverity != "" && c.Mode() != checks.ModeEvent {
+		// (いつも同じ重大度で出す検査は、捨てる観測が無いので入れてよい。ADR 0166)
+		if !checks.FloorAllows(c, prof.MinSeverity) {
 			return EvalResult{}, e.configErr(fmt.Errorf("profile %q: min_severity: check %q is a state check (only event checks can be used with min_severity)", profileName, name))
 		}
 		if reason, cause := skipReason(c, available, failedKinds, unavailableOf(cr), configured); reason != "" {
@@ -1181,6 +1198,10 @@ func (e *Engine) Evaluate(ctx context.Context, profileName string, w collect.Win
 			// 次の下限なしの run に任せると、その回の報告が「見えていない」と言えない
 			res.HoursSuspect = append(res.HoursSuspect, suspect...)
 			res.HoursUnjudged = append(res.HoursUnjudged, unjudged...)
+		} else if n, ok := c.(checks.Watcher); ok {
+			var notes []string
+			obs, notes, res.Watchlist, err = n.EvaluateWatch(ctx, q, w, e.al)
+			res.CoverageNotes = append(res.CoverageNotes, notes...)
 		} else if n, ok := c.(checks.Noter); ok {
 			var notes []string
 			obs, notes, err = n.EvaluateWithNotes(ctx, q, w, e.al)
@@ -1686,6 +1707,11 @@ func (e *Engine) RunWithOptions(ctx context.Context, profileName string, o RunOp
 	if err := e.prepareUserIPs(ctx, now); err != nil {
 		return nil, err
 	}
+	// 見張りの一覧は回の初めに 1 度だけ読み、収集と判定で同じ内容を使う (ADR 0166 の 1 節)
+	if err := e.loadWatchlist(ctx, now); err != nil {
+		return nil, err
+	}
+	defer func() { e.watch = nil }()
 	runID := e.deps.NewID()
 	e.runID, e.runProfile = runID, profileName
 	defer func() { e.runID, e.runProfile = "", "" }()
@@ -1790,6 +1816,11 @@ func (e *Engine) EvaluateWith(ctx context.Context, profileName string, prepare f
 	if err := e.prepareUserIPs(ctx, now); err != nil {
 		return nil, err
 	}
+	// 見張りの一覧は回の初めに 1 度だけ読み、収集と判定で同じ内容を使う (ADR 0166 の 1 節)
+	if err := e.loadWatchlist(ctx, now); err != nil {
+		return nil, err
+	}
+	defer func() { e.watch = nil }()
 	runID := e.deps.NewID()
 	e.runID, e.runProfile = runID, profileName
 	defer func() { e.runID, e.runProfile = "", "" }()
@@ -1965,6 +1996,7 @@ func (e *Engine) buildReport(profileName, runID string, w collect.Window, now ti
 	rep.Coverage.Resets = ev.Resets
 	rep.Coverage.HoursSuspect = ev.HoursSuspect
 	rep.Coverage.HoursUnjudged = ev.HoursUnjudged
+	rep.Watchlist = ev.Watchlist
 	rep.Coverage.IPRanges = e.ipRangesSources()
 	rep.Coverage.IPOrgs = IPOrgsSources(e.orgs)
 	return rep

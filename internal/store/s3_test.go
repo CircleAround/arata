@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -585,5 +586,56 @@ func TestS3KeepsFindingActions(t *testing.T) {
 	last, err := s.LastFindingActions(ctx)
 	if err != nil || last["f1"].By != "alice" || last["f1"].Reason != "known" {
 		t.Fatalf("%+v %v", last, err)
+	}
+}
+
+// 隣のファイルは 1 回の GetObject で読み、どこにも書き戻さない。無い物と、読めない物を分ける (ADR 0166)。
+func TestS3ReadFile(t *testing.T) {
+	ctx := context.Background()
+	f, api := storetest.NewFakeS3(t, bucket)
+	for _, scratch := range []bool{false, true} {
+		open := store.OpenS3
+		if scratch {
+			open = store.OpenS3Scratch
+		}
+		s, err := open(ctx, api, loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Versioning = ""
+		f.Delete("acme/watchlist.yaml")
+		if _, _, err := s.ReadFile(ctx, "watchlist.yaml", 100); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("無い: %v", err)
+		}
+		f.Put("acme/watchlist.yaml", []byte("version: 1\n"))
+		f.ResetRequests()
+		b, v, err := s.ReadFile(ctx, "watchlist.yaml", 100)
+		if err != nil || string(b) != "version: 1\n" || len(v) != 12 {
+			t.Fatalf("%q %q %v", b, v, err)
+		}
+		if n := len(f.Requests("GET")); n != 1 || len(f.Requests("PUT")) != 0 {
+			t.Fatalf("GET %d", n)
+		}
+		f.Versioning = "Enabled"
+		if _, v, err := s.ReadFile(ctx, "watchlist.yaml", 100); err != nil || !strings.HasPrefix(v, "v") {
+			t.Fatalf("版の ID: %q %v", v, err)
+		}
+		if _, _, err := s.ReadFile(ctx, "watchlist.yaml", 3); !errors.Is(err, store.ErrObjectTooLarge) {
+			t.Fatalf("大きすぎる: %v", err)
+		}
+		f.Denied["GET"] = true
+		if _, _, err := s.ReadFile(ctx, "watchlist.yaml", 100); err == nil || errors.Is(err, fs.ErrNotExist) || !errors.Is(err, store.ErrS3Unavailable) {
+			t.Fatalf("権限なし: %v", err)
+		}
+		f.Denied["GET"] = false
+		if err := s.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range f.Requests("PUT") {
+			if strings.Contains(r.Key, "watchlist") {
+				t.Fatalf("書き戻した: %+v", r)
+			}
+		}
+		s.Close()
 	}
 }

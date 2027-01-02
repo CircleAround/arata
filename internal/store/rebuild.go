@@ -79,6 +79,8 @@ var carriedTables = []struct{ name, cols string }{
 	{"suspension_open", `source, id, by_kind, locked_at, last_lock, last_release`},
 	// いつもの送り元は raw から作れない (時の部品と判定から作る派生の表。ADR 0163 の 2 節)
 	{"user_sources", `source, user, org, device, first_seen, last_seen, clean_from`},
+	// 前に読めた見張りの一覧は raw に書かない (期限で消したものを戻さない。ADR 0166)
+	{"watchlist_rows", `id, body, expires`},
 }
 
 const maxLineWarnings = 20

@@ -77,6 +77,11 @@
       "x-arata-unset": "怪しい IP の一覧を作らない",
       "$ref": "#/$defs/IPList"
     },
+    "watchlist": {
+      "description": "人が置く見張りの一覧 (ADR 0166)。対象・見る操作・期限を書いたファイルを、ストアの隣から回ごとに読む",
+      "x-arata-unset": "見張りの一覧を読まない (チェック watchlist・watchlist_unreadable は skip)",
+      "$ref": "#/$defs/Watchlist"
+    },
     "ip_ranges": {
       "description": "クラウドの事業者などの IP の範囲のファイル (arata ipranges build の出力。ADR 0095)。相対パスはこの設定ファイルから",
       "x-arata-unset": "引かない (data に cloud を添えず、クラウド・中継・Tor の出口を見分けない)",
@@ -7732,6 +7737,27 @@
       },
       "required": [
         "use"
+      ],
+      "additionalProperties": false
+    },
+    "Watchlist": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "path": {
+          "description": "一覧のファイルの場所。ストア (store) の直下からの相対 (例 watchlist.yaml)。.. と先頭の /、ストアが使う名前 (audit.*・raw/・reports/) は誤り。arata は読むだけで書かない",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "minLength": 1
+        }
+      },
+      "required": [
+        "path"
       ],
       "additionalProperties": false
     },

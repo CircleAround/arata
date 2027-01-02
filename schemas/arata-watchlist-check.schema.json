@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:arata:schema:arata-watchlist-check:1",
+  "title": "arata-watchlist-check",
+  "description": "arata watchlist check --format json の出力。見張りの一覧の形の検査の結果と、--against の時は今のファイルとの違い。対象と ref の値は出さない。AWS にもストアにも繋がずに出す",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "arata-watchlist-check"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "ok": {
+      "description": "誤りが無い (終了コード 0)。--against の違いは ok に効かない",
+      "type": "boolean"
+    },
+    "path": {
+      "type": "string"
+    },
+    "config_checked": {
+      "description": "設定を読み、any_of の名前と、材料を出すソースが在るかまで確かめた。false なら形だけ",
+      "type": "boolean"
+    },
+    "reason": {
+      "description": "ファイル全体の誤りの種類 (この時は 1 行も使わない)。開いた語彙",
+      "type": "string"
+    },
+    "rows": {
+      "description": "正しい行の数",
+      "type": "integer"
+    },
+    "problems": {
+      "description": "誤りの行 (行の順)",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/watchProblemRow"
+      }
+    },
+    "unchecked_operations": {
+      "description": "設定が無いので確かめていない any_of の語",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "against": {
+      "description": "--against を付けた時だけ",
+      "$ref": "#/$defs/watchAgainst"
+    }
+  },
+  "required": [
+    "schema",
+    "schema_version",
+    "ok",
+    "path",
+    "config_checked",
+    "rows",
+    "problems"
+  ],
+  "$defs": {
+    "watchAgainst": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "今のファイルの全体の誤りの種類。この時は比べていない",
+          "type": "string"
+        },
+        "bad_rows": {
+          "description": "今のファイルの誤りの行の数 (比べていない)",
+          "type": "integer"
+        },
+        "added": {
+          "description": "足した行の id",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "description": "外した行の id (期限を過ぎていた物)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed_active": {
+          "description": "期限の前に消える行の id。誤って正しくない行になった物も入る",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/watchChangeRow"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "bad_rows",
+        "added",
+        "removed",
+        "removed_active",
+        "changed"
+      ]
+    },
+    "watchChangeRow": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "fields": {
+          "description": "変わった項目の名前 (target・type・operations・severity・from・expires・ref)。値は出さない",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "fields"
+      ]
+    },
+    "watchProblemRow": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer"
+        },
+        "reason": {
+          "description": "誤りの種類。開いた語彙",
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "reason"
+      ]
+    }
+  }
+}
