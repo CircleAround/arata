@@ -156,3 +156,16 @@ func TestTrialConfigProblems(t *testing.T) {
 		t.Fatalf("正しい設定で誤りが出た: %v", got)
 	}
 }
+
+// `arata profiles` でも、どの検査が試しかが見える (外し忘れに気づけるように)。
+func TestProfilesShowTrial(t *testing.T) {
+	h := newHarnessWith(t, "", hourlyTrial)
+	v := Profiles(h.cfg, checks.NewRegistryFor(h.cfg.Checks))
+	var b strings.Builder
+	if err := v.WriteTable(&b); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(b.String(), "(trial)"); n != 1 || !strings.Contains(b.String(), "explicit (trial)") {
+		t.Fatalf("(trial) が %d 個:\n%s", n, b.String())
+	}
+}
