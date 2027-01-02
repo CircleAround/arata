@@ -27,7 +27,7 @@ func FuzzEndpointRows(f *testing.F) {
 		if len(defs)+len(groups)+len(rows) > 4000 {
 			return
 		}
-		body := "name: acme\nstore: dir:///var/lib/arata/acme\nsources:\n  - id: trail\n    kind: cloudtrail-lookup\nprofiles:\n  daily:\n    window: 24h\n    checks: [default-daily]\n" +
+		body := "name: acme\nstore: dir:///var/lib/arata/acme\naudit_account: none\nsources:\n  - id: trail\n    kind: cloudtrail-lookup\nprofiles:\n  daily:\n    window: 24h\n    checks: [default-daily]\n" +
 			"endpoints:\n  " + defs + "\nendpoint_groups:\n  " + groups + "\nchecks:\n  write_repeat:\n    endpoints: " + rows + "\n"
 		path := filepath.Join(t.TempDir(), "arata.yaml")
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {

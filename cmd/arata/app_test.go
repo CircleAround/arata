@@ -25,6 +25,7 @@ func (c *cli) appConfig(extra string) {
 	c.writeConfig(fmt.Sprintf(`
 name: acme
 store: dir://%s/store
+audit_account: none
 aws:
   region: ap-northeast-1
 sources:

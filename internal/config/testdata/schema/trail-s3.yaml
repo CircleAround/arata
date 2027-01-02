@@ -17,7 +17,7 @@ sources:
     regions: [ap-northeast-1, us-east-1]
     max_collect: 6h
     ingest_delay: 15m
-  - { id: json, kind: cloudwatch-logs, region: ap-northeast-1, log_group: prod-json-access, stream_prefix: web/, format: json, method_view: front, fields: { ip: remote_ip, path: path, status: status }, expected_match_rate: 0.8, sample_lines: true, max_scan_gb: 5 }
+  - { id: json, kind: cloudwatch-logs, regions: [ap-northeast-1], log_group: prod-json-access, stream_prefix: web/, format: json, method_view: front, fields: { ip: remote_ip, path: path, status: status }, expected_match_rate: 0.8, sample_lines: true, max_scan_gb: 5 }
   - { id: regex, kind: cloudwatch-logs, log_group: prod-regex-access, format: regex, regex: '^(?P<ip>\S+) (?P<path>\S+)$', yields: http_access }
 profiles:
   hourly: { window: 1h, max_catchup: 7d, min_severity: high, checks: [root_usage], trial: [root_usage] }

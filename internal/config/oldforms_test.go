@@ -18,7 +18,7 @@ func loadText(t *testing.T, body string) (*Config, error) {
 
 // 受けなくした書き方 (#438) は、黙って既定に落とさず誤りにし、消す行と書く行を出す。空や null でも、行があれば誤り。
 func TestLoadRejectsOldForms(t *testing.T) {
-	const ok = "name: acme\nstore: dir:///tmp/arata-test\naudit_account: none\nsources:\n  - {id: trail, kind: cloudtrail-lookup}\n  - {id: app, kind: cloudwatch-logs, log_group: prod-app, regions: [eu-west-1]}\nprofiles: {daily: {window: 24h, checks: [root_usage]}}\n"
+	const ok = "name: acme\nstore: dir:///tmp/arata-test\naudit_account: none\nsources:\n  - {id: trail, kind: cloudtrail-lookup}\n  - {id: app, kind: cloudwatch-logs, log_group: prod-app, format: nginx_access, regions: [eu-west-1]}\nprofiles: {daily: {window: 24h, checks: [root_usage]}}\n"
 	if _, err := loadText(t, ok); err != nil {
 		t.Fatal(err)
 	}

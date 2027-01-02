@@ -95,22 +95,22 @@ func FuzzLoad(f *testing.F) {
 		f.Add(b)
 	}
 	for _, s := range []string{
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: t, kind: cloudtrail-s3, bucket: b-1, prefix: x/../y, account_id: '123456789012', regions: [us-east-1]}]\nprofiles: {d: {window: 1h, checks: [root_usage]}}\n",
-		"name: acme\nstore: dir:///tmp/x\n", "name: acme\nstore: s3://example-bucket/p\nsources: [{id: a, kind: cloudtrail-lookup}]\nprofiles: {daily: {checks: [default-daily]}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: t, kind: cloudtrail-s3, bucket: b-1, prefix: x/../y, account_id: '123456789012', regions: [us-east-1]}]\nprofiles: {d: {window: 1h, checks: [root_usage]}}\n",
+		"name: acme\nstore: dir:///tmp/x\naudit_account: none\n", "name: acme\nstore: s3://example-bucket/p\naudit_account: none\nsources: [{id: a, kind: cloudtrail-lookup}]\nprofiles: {daily: {checks: [default-daily]}}\n",
 		"sources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, yields: http_access, ingest_delay: 0d}]\n",
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: app, kind: cloudwatch-logs, log_group: prod-app, region: ap-northeast-1, format: request_lines, yields: http_user, request: {id: '\\[(?P<request_id>\\w+)\\]', lines: [{name: s, regex: 'Started (?P<path>\\S+) for (?P<ip>\\S+)'}], user_id: {from: app_line, regex: 'actor kind=(?P<user_kind>[a-z]+) id=(?P<user_id>\\d+)$'}}}]\nprofiles: {daily: {window: 24h, checks: [probe_paths], records: [http_user]}}\n",
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: high, checks: [root_usage, ecs_exec]}}\n",
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, region: ap-northeast-1, format: nginx_access, path_ids: {segments: ['[0-9]{1,20}'], templates: ['/users/:id/profile', '/billing/charges/:id/:any'], formats: [json], max_segments: 8}}]\nprofiles: {daily: {window: 24h, checks: [probe_paths]}}\n",
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: info, checks: [root_usage]}}\n",
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: '', checks: [root_usage]}}\n",
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: ~, checks: [root_usage]}}\n",
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, parts: 15m}, {id: t, kind: cloudtrail-lookup, parts: 1h}]\nprofiles: {daily: {window: 24h, checks: [probe_paths]}}\n",
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, parts: 15M}]\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: app, kind: cloudwatch-logs, log_group: prod-app, regions: [ap-northeast-1], format: request_lines, yields: http_user, request: {id: '\\[(?P<request_id>\\w+)\\]', lines: [{name: s, regex: 'Started (?P<path>\\S+) for (?P<ip>\\S+)'}], user_id: {from: app_line, regex: 'actor kind=(?P<user_kind>[a-z]+) id=(?P<user_id>\\d+)$'}}}]\nprofiles: {daily: {window: 24h, checks: [probe_paths], records: [http_user]}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: high, checks: [root_usage, ecs_exec]}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, regions: [ap-northeast-1], format: nginx_access, path_ids: {segments: ['[0-9]{1,20}'], templates: ['/users/:id/profile', '/billing/charges/:id/:any'], formats: [json], max_segments: 8}}]\nprofiles: {daily: {window: 24h, checks: [probe_paths]}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: info, checks: [root_usage]}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: '', checks: [root_usage]}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: t, kind: cloudtrail-lookup}]\nprofiles: {hourly: {window: 1h, min_severity: ~, checks: [root_usage]}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, parts: 15m}, {id: t, kind: cloudtrail-lookup, parts: 1h}]\nprofiles: {daily: {window: 24h, checks: [probe_paths]}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, parts: 15M}]\n",
 		// source_volume_drop の sources: all (ADR 0135)
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access}, {id: t, kind: cloudtrail-lookup}]\nprofiles: {daily: {window: 24h, checks: [source_volume_drop]}}\nchecks: {source_volume_drop: {sources: all}}\n",
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: all, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access}]\nchecks: {source_volume_drop: {sources: [all, all]}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access}, {id: t, kind: cloudtrail-lookup}]\nprofiles: {daily: {window: 24h, checks: [source_volume_drop]}}\nchecks: {source_volume_drop: {sources: all}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: all, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access}]\nchecks: {source_volume_drop: {sources: [all, all]}}\n",
 		// waf_collateral.labels の exclude_rules (ADR 0142 の追記)
-		"name: a\nstore: dir:///tmp/x\nsources: [{id: waf, kind: cloudwatch-logs, log_group: aws-waf-logs-example, format: wafv2, collect: hourly}]\nchecks: {waf_managed_labels: {sources: [waf], labels: ['awswaf:managed:aws:bot-control:bot:verified']}, waf_collateral: {labels: [{label: 'awswaf:managed:aws:bot-control:bot:verified', severity: medium, exclude_rules: [crawler-limit-example, 'a|b', crawler-limit-example]}]}}\n",
+		"name: a\nstore: dir:///tmp/x\naudit_account: none\nsources: [{id: waf, kind: cloudwatch-logs, log_group: aws-waf-logs-example, format: wafv2, collect: hourly}]\nchecks: {waf_managed_labels: {sources: [waf], labels: ['awswaf:managed:aws:bot-control:bot:verified']}, waf_collateral: {labels: [{label: 'awswaf:managed:aws:bot-control:bot:verified', severity: medium, exclude_rules: [crawler-limit-example, 'a|b', crawler-limit-example]}]}}\n",
 		"sources: [null]\nprofiles: {x: null}\nchecks: null\n", "profiles: {a: {window: 9223372036854775807d}}\n", "name: [1]\n", "- x\n", "a: &a [*a]\n", "",
 	} {
 		f.Add([]byte(s))

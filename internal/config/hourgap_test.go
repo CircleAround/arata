@@ -9,7 +9,7 @@ import (
 
 // source_hour_gap (読んだ部品ごとの数の欠け。ADR 0162)。値はすべて架空。sources が空なら判定しない (ADR 0014)。
 
-const hourGapHead = "name: a\nstore: dir:///tmp/x\nsources:\n" +
+const hourGapHead = "name: a\nstore: dir:///tmp/x\naudit_account: none\nsources:\n" +
 	"  - { id: web, kind: cloudwatch-logs, log_group: prod-nginx-access, format: nginx_access, collect: hourly }\n" +
 	"  - { id: waf, kind: cloudwatch-logs, log_group: aws-waf-logs-prod, format: wafv2, collect: hourly }\n" +
 	"  - { id: daily-web, kind: cloudwatch-logs, log_group: prod-nginx-access-2, format: nginx_access }\n" +

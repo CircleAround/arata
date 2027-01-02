@@ -167,6 +167,7 @@ func TestConfigCheckUserIPDays(t *testing.T) {
 		return `
 name: acme
 store: dir://` + c.dir + `/store
+audit_account: none
 aws:
   region: ap-northeast-1
 sources:
@@ -222,6 +223,7 @@ func TestConfigCheckVolumeUnjudged(t *testing.T) {
 	c.writeConfig(`
 name: acme
 store: dir://` + c.dir + `/store
+audit_account: none
 aws:
   region: ap-northeast-1
 sources:
@@ -286,6 +288,7 @@ func TestConfigCheckVolumeSameGroup(t *testing.T) {
 	c.writeConfig(`
 name: acme
 store: dir://` + c.dir + `/store
+audit_account: none
 aws:
   region: ap-northeast-1
 sources:

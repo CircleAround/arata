@@ -9,7 +9,7 @@ import (
 // waf_rule_expect (ADR 0178)。値はすべて架空。
 
 func ruleExpectConfig(collect, body string) string {
-	return "name: a\nstore: dir:///tmp/x\nsources:\n  - { id: waf, kind: cloudwatch-logs, log_group: aws-waf-logs-example, region: ap-northeast-1, format: wafv2" + collect + " }\n" +
+	return "name: a\nstore: dir:///tmp/x\naudit_account: none\nsources:\n  - { id: waf, kind: cloudwatch-logs, log_group: aws-waf-logs-example, regions: [ap-northeast-1], format: wafv2" + collect + " }\n" +
 		"profiles: { hourly: { window: 1h, checks: [waf_rule_expect] } }\n" +
 		"endpoints: { login: [{ methods: [POST], paths: [/login] }], profile: [{ methods: [PATCH], front_methods: [POST], paths: [/profile] }], open: [{ paths: [/open] }] }\n" +
 		"checks:\n  write_repeat: { endpoints: [login, profile, open] }\n" +
