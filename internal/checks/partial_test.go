@@ -16,7 +16,7 @@ import (
 
 // partialNames は途中の印を持つ種類。
 func partialName(name string) bool {
-	return strings.HasPrefix(name, "write_repeat") || strings.HasPrefix(name, "user_watch") || name == "signup_burst の方法"
+	return strings.HasPrefix(name, "write_repeat") || strings.HasPrefix(name, "user_watch") || strings.HasPrefix(name, "waf_") || name == "signup_burst の方法"
 }
 
 // partialObs は種類 i の、時 03 を minutes 分読んで n だった時の観測 (60 なら終わった時)。

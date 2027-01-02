@@ -66,6 +66,7 @@ type expectHour struct {
 	Expected   float64            `json:"expected"`              // 窓の中の、想定の内を止めた数・同じ形で止めた数
 	Actions    map[string]float64 `json:"actions,omitempty"`     // count の action ごとの数 (巻き添えだけ。CAPTCHA・CHALLENGE は出した数)
 	LowerBound bool               `json:"lower_bound,omitempty"` // 読み終えていない時を含む (数は下限)
+	hourPart                      // 窓の終わりの時の、途中の印
 }
 
 // expectTarget は、見る行 1 つ。
@@ -102,6 +103,7 @@ type expectInput struct {
 	rows   map[string]map[shiftSlot]bool            // ソース → 行のある (日, 時) (切れた時も入る)
 	last   map[string]shiftSlot                     // ソース → 読んだ最後の (日, 時)
 	rules  map[string]bool                          // ログに出た終了ルール
+	parts  wafHours
 }
 
 func (s shiftSlot) after(o shiftSlot) bool {
@@ -249,6 +251,7 @@ func (c WAFRuleExpect) judge(in *expectInput, t expectTarget, d string) map[stri
 			}
 		}
 		if x := c.window(in, t, at, length); x.Count >= float64(t.min) {
+			x.hourPart = in.parts.of(d, h, c.Sources)
 			over[h] = x
 		}
 	}
@@ -265,6 +268,9 @@ func (c WAFRuleExpect) EvaluateWithNotes(ctx context.Context, q store.Query, w c
 	// 窓は 24 時間までなので、評価する最初の日の 2 日前までで足りる (前の日の側がもう知らせたかを見るのに、その前の日も要る)
 	in, err := c.load(ctx, q, addDays(dates[0], -2), min(addDays(last, 1-expectSeenDays), dates[0]), last)
 	if err != nil {
+		return nil, nil, err
+	}
+	if in.parts, err = loadWAFHours(ctx, q, cwlogs.MinutesWAFLines, dates[0], last); err != nil {
 		return nil, nil, err
 	}
 	var notes []string
@@ -321,8 +327,13 @@ func (c WAFRuleExpect) unknownHours(in *expectInput, t expectTarget, d string) [
 			if at.after(end) || in.marks[src][t.mark][at] {
 				continue
 			}
-			reason := "まだ読んでいない"
+			reason, partial := "まだ読んでいない", in.parts.of(d, h, []string{src}).Partial
+			if partial && at == end {
+				continue // 読んでいる途中の時 (1 時間の部品なら、まだ来ていない)
+			}
 			switch {
+			case partial:
+				reason = "途中までしか読んでいない。数は下限"
 			case in.read[src][at]:
 				reason = "条件を書く前か、変える前に読んだ"
 			case in.rows[src][at]:
@@ -363,7 +374,7 @@ func (c WAFRuleExpect) observe(t expectTarget, date string, over map[string]expe
 	}
 	sev := Severity(t.severity)
 	return Observation{Check: wafRuleExpectName, Key: t.prefix + t.name + "|" + date, Severity: sev,
-		Summary:     fmt.Sprintf("%s: %s の %s (時 %s、%s の窓で最大 %.0f 件)", what, date, t.name, strings.Join(hours, "・"), c.Config.Window, most),
+		Summary:     fmt.Sprintf("%s: %s の %s (時 %s、%s の窓で最大 %.0f 件)", what, date, t.name, strings.Join(hours, "・"), c.Config.Window, most) + partialText(over),
 		Fingerprint: fingerprint(sev, nil), Data: data,
 		grow: growHours(over, nil, func(all map[string]expectHour) Observation { return c.observe(t, date, all) })}
 }

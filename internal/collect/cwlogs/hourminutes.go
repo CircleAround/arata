@@ -6,7 +6,7 @@ import (
 	"github.com/CircleAround/arata/internal/store"
 )
 
-// 時ごとの数を出すチェック (write_repeat・user_watch・signup_burst の方法の偏り) の、その時を何分読んだか (ADR 0187)。
+// 時ごとの数を出すチェック (write_repeat・user_watch・signup_burst の方法の偏り、WAF の時の値のチェック) の、その時を何分読んだか (ADR 0187)。
 //
 // 決定 (ADR 0187):
 //   - 15 分の部品で読んだ時だけ出す。読み終えた時も 60 を出す (出さないと、1 時間の部品と見分けられない)。1 時間の部品では 1 行も足さない
@@ -20,6 +20,9 @@ const (
 	MinutesWatch    = "user_watch"      // A の部品
 	MinutesWatchWAF = "user_watch_waf"  // signup_waf の部品
 	MinutesSignup   = "signup_via"      // 登録の行を読んだ A の部品
+	// 決定 (#384): WAF の 2 つは、まだ収集が出さない (チェックの側だけ先に読めるようにした)
+	MinutesWAFLines  = "waf_lines"  // waf_lines の部品 (waf_rule_shift・waf_rule_expect・waf_label_spike・waf_collateral のラベル)
+	MinutesWAFBlocks = "waf_blocks" // waf_blocks の部品 (waf_collateral の入口と session)
 )
 
 // hourMinutes は、時 → 15 分の部品で読んだ分。
