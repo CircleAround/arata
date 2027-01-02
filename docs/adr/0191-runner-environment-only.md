@@ -30,6 +30,11 @@ Issue #446。例の値はすべて架空。
 ## 既にあるスタックへの当て方
 
 environment に移し終えたスタック (`GitHubEnvironment` に名前があり、`KeepBranchSubject` が `false`) では、変わるのはロールの説明文だけ。
+**先に値を確かめる** (読むだけ)。名前が空か、`KeepBranchSubject` が `true` なら、下の「移し終えていないとき」へ。
+
+```sh
+aws cloudformation describe-stacks --stack-name arata-runner --query 'Stacks[0].Parameters'
+```
 
 1. 変更の中身を、流さずに作る
 
@@ -39,7 +44,8 @@ environment に移し終えたスタック (`GitHubEnvironment` に名前があ�
      --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset
    ```
 
-2. 表示されたコマンド (`describe-change-set`) で、変わるのが実行用ロールの説明文 (`RunnerRole` の `Description`) だけで、`Replacement` が `False` だと確かめる。ほかに変わる物があれば、流さずに調べる
+2. 表示されたコマンド (`describe-change-set`) で、変わる物を 1 つずつ見る。
+   この版で変わるのは、実行用ロールの説明文 (`RunnerRole` の `Description`) だけ。**スタックのひな形が古いと、途中の版の変更も一緒に出る。** どの版の何の変更か分かる物だけなら流し、分からない物か、`Replacement` が `True` の物があれば、流さずに調べる
 3. `--no-execute-changeset` を外して流す。書かなかったパラメータは、前の値のまま
 4. `aws cloudformation get-template-summary --stack-name arata-runner --query 'Parameters[].ParameterKey'` に `KeepBranchSubject` が無ければ、入っている
 
@@ -48,7 +54,7 @@ environment に移し終えたスタック (`GitHubEnvironment` に名前があ�
 ### 移し終えていないとき
 
 `GitHubEnvironment` が空のスタックは、更新が止まる見込み (空を拒むため)。**先に、v0.106.0 の `runner.yaml` と `examples/github-actions/README.md` の「既に動いている監査を environment に移す」の手順で移し終える。**
-今のひな形に `GitHubEnvironment=audit` を足していきなり流すと、ワークフローに `environment: audit` が無い間、監査が実行用ロールを引き受けられずに止まる。
+今のひな形に `GitHubEnvironment=audit` を足していきなり流すか、`KeepBranchSubject=true` のまま流すと、ワークフローに `environment: audit` が無い間、監査が実行用ロールを引き受けられずに止まる。
 
 ## 検討した選択肢
 
