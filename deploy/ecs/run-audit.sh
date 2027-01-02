@@ -320,7 +320,19 @@ else
   done
 fi
 
-# 要るメモリを決めるための実測 (読めるときだけ)
-if [ -r /sys/fs/cgroup/memory.peak ]; then echo "メモリの最大 $(($(cat /sys/fs/cgroup/memory.peak) / 1048576)) MiB"; fi
+# 要るメモリを決めるための実測。cgroup v2 は memory.peak、v1 (Fargate) は memory.max_usage_in_bytes。読めないことも黙らない
+# (ARATA_CGROUP_DIR はテスト用)
+memory_peak() {
+  local dir="${ARATA_CGROUP_DIR:-/sys/fs/cgroup}" file value
+  for file in "$dir/memory.peak" "$dir/memory/memory.max_usage_in_bytes"; do
+    value="$(cat "$file" 2>/dev/null)" || continue
+    if [[ "$value" =~ ^[0-9]{1,18}$ ]]; then
+      echo "$((value / 1048576)) MiB"
+      return 0
+    fi
+  done
+  echo 不明
+}
+echo "メモリの最大 $(memory_peak)"
 echo "時間 ${SECONDS} 秒"
 if [ "$failed" = true ]; then exit 1; fi

@@ -255,6 +255,32 @@ func TestRunOrderAndQuietRun(t *testing.T) {
 	}
 }
 
+// 要るメモリは、この行で決める。cgroup の版でファイルが違い (Fargate は v1)、読めないことも黙らない。
+func TestMemoryPeak(t *testing.T) {
+	const v1, v2 = "memory/memory.max_usage_in_bytes", "memory.peak"
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"v1":      {map[string]string{v1: "64028672\n"}, "メモリの最大 61 MiB\n"},
+		"v2":      {map[string]string{v2: "1073741824\n"}, "メモリの最大 1024 MiB\n"},
+		"無い":      {nil, "メモリの最大 不明\n"},
+		"数字でない":   {map[string]string{v2: "max\n"}, "メモリの最大 不明\n"},
+		"空なら次を見る": {map[string]string{v2: "", v1: "64028672\n"}, "メモリの最大 61 MiB\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for f, body := range c.files {
+				put(t, filepath.Join(dir, f), body)
+			}
+			r := run(t, newS3(t), "ARATA_CGROUP_DIR="+dir, "ARATA_PROFILES=hourly")
+			if r.code != 0 || !strings.Contains(r.out, c.want) {
+				t.Errorf("exit %d, %q が無い\n%s", r.code, c.want, r.out)
+			}
+		})
+	}
+}
+
 // 指摘があれば、件数と重さだけの合図を送る。
 func TestSignalCarriesOnlyCounts(t *testing.T) {
 	r := run(t, newS3(t), "NEW=2", "ARATA_PROFILES=hourly")
