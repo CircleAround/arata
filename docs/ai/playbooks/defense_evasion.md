@@ -22,7 +22,8 @@ CloudTrail・GuardDuty・Access Analyzer・CloudWatch Logs・VPC フローログ
 - WAF の中身の変更 (ADR 0180。設定 `checks.defense_evasion.waf` に書いた種類だけ。重大度も設定の値): Key は `wafv2:<種類>|<主体>|<対象>|<日 (UTC)>` で 1 日 1 件。
   `waf_kind` は `detached` (外した・消した)・`weakened` (前の変更と比べて弱めた)・`changed` (弱めたと言えない・分からない)・`ip_sets` (IP の一覧)。
   data は `weakened`・`changes` (変更の文。20 まで。総数は `_total`)、`unknown` (比べられなかった理由と件数)、`restored` (弱める前より弱くない中身に、同じ日のうちに戻した)。
-  CloudFront の付け外し (`UpdateDistribution`) は**見えない**。サービスにリンクされたロールの変更と、`changed` を書いていない時の比べられない変更は、注記だけに出る
+  CloudFront の配信の付け外し (ADR 0184) も同じ種類に入る: 外れたら `detached`、付けた・別の WebACL に替えたら `changed`。対象は `distribution/<配信の ID>`。`previous_not_adjacent: true` は、すぐ前の変更の記録とつながらず、この変更か間の変更かが分からない印。
+  配信テナントの更新で WebACL を無効 (`disable`) にする操作は**見えない**。サービスにリンクされたロールの変更と、`changed` を書いていない時の比べられない変更は、注記だけに出る
 
 報告の注記に「必ず送られる値を読めませんでした」とあれば、その操作は判定できていない。記録の鍵の形が想定と違うおそれがあるので、`aws cloudtrail lookup-events` で同じ操作の記録を 1 件見て、`requestParameters` の鍵の**名前だけ**を arata の Issue に書く (ADR 0182)。
 
@@ -36,6 +37,7 @@ CloudTrail・GuardDuty・Access Analyzer・CloudWatch Logs・VPC フローログ
    - Config: `aws configservice describe-configuration-recorder-status`。Security Hub: `aws securityhub get-enabled-standards`。WAF: `aws wafv2 get-logging-configuration --resource-arn <ARN>`
    - WAF の中身: 今のルールを `aws wafv2 get-web-acl --name <名前> --scope <REGIONAL か CLOUDFRONT> --id <ID>` で見る (CLOUDFRONT は `--region us-east-1`)。付いている先は `aws wafv2 list-resources-for-web-acl --web-acl-arn <ARN>`。
      正規表現の一覧 (`regex_pattern_set`) の変更は `aws wafv2 get-regex-pattern-set` で今の中身を見て、止めるルールがまだ当たるかを確かめる。弱めていた間に通った要求は、WAF のログの同じ時間帯で見る
+   - CloudFront の配信: 今付いている WebACL を `aws cloudfront get-distribution-config --id <配信の ID> --query DistributionConfig.WebACLId` で見る (空なら付いていない)
 2. 操作した主体と送信元: `arata review --format json` で同じ主体の new_principal・unknown_assume_role・access_denied・iam_changes を探す。
    拒否の急増や IAM 変更の後の無効化は、侵害が進んでいる疑いが強い
 3. 中身を CloudTrail で見る: `aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=<操作> --start-time <first_time> --end-time <last_time> --region <リージョン>`

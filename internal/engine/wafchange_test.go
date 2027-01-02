@@ -87,3 +87,51 @@ func TestWAFChangeNotice(t *testing.T) {
 		}
 	}
 }
+
+// CloudFront の配信から WebACL が外れた事 (ADR 0184): 収集の取り出しから保存・判定までを通す。書いた監査だけが残し、知らせる。
+func TestRunCloudFrontWAF(t *testing.T) {
+	for name, tt := range map[string]struct {
+		waf, want string
+		kept      int
+	}{
+		"書かない":        {"", "", 0},
+		"弱めた物だけ":      {"checks:\n  defense_evasion:\n    waf: { weakened: high }\n", "", 0},
+		"外した物だけ":      {"checks:\n  defense_evasion:\n    waf: { detached: high }\n", "wafv2:detached high", 3},
+		"外した物と付け替えた物": {"checks:\n  defense_evasion:\n    waf: { detached: high, changed: low }\n", "wafv2:changed low;wafv2:detached high", 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarnessWith(t, "", "  security:\n    window: 24h\n    checks: [defense_evasion]\n"+tt.waf)
+			ctx := context.Background()
+			at := h.now.Add(-5 * time.Hour)
+			up := func(id string, after time.Duration, acl, ifMatch, etag string) {
+				conf := map[string]any{"comment": "HIDDEN_DUE_TO_SECURITY_REASONS", "webACLId": acl}
+				h.fake.Add(withResponse(t, cloudtrailtest.Event(id, at.Add(after), cloudtrailtest.User(acct, "alice"), "cloudfront.amazonaws.com", "UpdateDistribution", "us-east-1", "198.51.100.1", false,
+					map[string]any{"id": "E1", "ifMatch": ifMatch, "distributionConfig": conf}), map[string]any{"distribution": map[string]any{"id": "E1", "distributionConfig": conf}, "eTag": etag}))
+			}
+			acl := "arn:aws:wafv2:us-east-1:" + acct + ":global/webacl/"
+			up("c1", 0, acl+"app/1", "V0", "V1")
+			up("c2", time.Minute, acl+"loose/2", "V1", "V2")
+			up("c3", 2*time.Minute, "", "V2", "V3")
+			e := h.open(t)
+			r, err := e.Run(ctx, "security")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var found []string
+			for _, f := range r.Report.Findings.New {
+				found = append(found, fmt.Sprintf("%s %s", strings.SplitN(f.Key, "|", 2)[0], f.Severity))
+			}
+			sort.Strings(found)
+			if got := strings.Join(found, ";"); got != tt.want {
+				t.Fatalf("got %s\nwant %s", got, tt.want)
+			}
+			evs, err := e.Store().Events(ctx, at.Add(-time.Hour), h.now, store.EventFilter{EventSources: []string{"cloudfront.amazonaws.com"}})
+			if err != nil || len(evs) != tt.kept {
+				t.Fatalf("kept %d events, want %d (%v)", len(evs), tt.kept, err)
+			}
+			if r2, err := e.Run(ctx, "security"); err != nil || len(r2.Report.Findings.New) != 0 {
+				t.Fatalf("second run: %v %+v", err, r2.Report.Findings.New)
+			}
+		})
+	}
+}

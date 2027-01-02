@@ -14,9 +14,9 @@ var WAFChangeSeverities = []string{"low", "medium", "high"}
 //
 // 決定: どの項目にも既定は無い。書かない監査は、判定も保存も変わらない (日に何度も直す所で、版を上げただけで high が増えないように)。
 type DefenseEvasionWAF struct {
-	Detached string `yaml:"detached,omitempty" unset:"見ない" template:"high" jsonschema:"enum=@WAFChangeSeverities" desc:"外す・消す操作 (DisassociateWebACL・DeleteWebACL・DeleteRuleGroup) の重大度 (low・medium・high)。CloudFront から外す操作は見えない"`
+	Detached string `yaml:"detached,omitempty" unset:"見ない" template:"high" jsonschema:"enum=@WAFChangeSeverities" desc:"外す・消す操作 (DisassociateWebACL・DeleteWebACL・DeleteRuleGroup と、CloudFront の配信から外す変更) の重大度 (low・medium・high)"`
 	Weakened string `yaml:"weakened,omitempty" unset:"見ない (changed を書いていれば、そちらに入る)" template:"high" jsonschema:"enum=@WAFChangeSeverities" desc:"前の変更と比べて、弱めたと言える変更 (止めるルールが消えた、止める → 数える・通す など) の重大度 (low・medium・high)。比べられない変更は changed に入るので、changed も書く"`
-	Changed  string `yaml:"changed,omitempty" unset:"見ない (比べられなかった変更の数を注記に出す)" template:"low" jsonschema:"enum=@WAFChangeSeverities" desc:"弱めたと言えない・分からない変更 (正規表現の一覧を変えた UpdateRegexPatternSet も) と、WebACL を付けた操作の重大度 (low・medium・high)。日に何度も直す所では low にするか、書かない"`
+	Changed  string `yaml:"changed,omitempty" unset:"見ない (比べられなかった変更の数を注記に出す)" template:"low" jsonschema:"enum=@WAFChangeSeverities" desc:"弱めたと言えない・分からない変更 (正規表現の一覧を変えた UpdateRegexPatternSet も) と、WebACL を付けた・CloudFront の配信で付け替えた操作の重大度 (low・medium・high)。日に何度も直す所では low にするか、書かない"`
 	IPSets   string `yaml:"ip_sets,omitempty" unset:"見ない" template:"low" jsonschema:"enum=@WAFChangeSeverities" desc:"IP の一覧を変えた操作 (UpdateIPSet) の重大度 (low・medium・high)。止める一覧か通す一覧かは分からない。自動で直す仕組みがある所では書かない"`
 }
 
@@ -47,6 +47,22 @@ func (w DefenseEvasionWAF) EventNames() []string {
 	}
 	if w.IPSets != "" {
 		out = append(out, "UpdateIPSet")
+	}
+	return append(out, w.CloudFrontNames()...)
+}
+
+// CloudFrontNames は、配信の WebACL の付け外しの判定に要る CloudFront の操作の名前 (ADR 0184)。作る操作・付ける操作は、次の変更と比べる元としても残す。
+func (w DefenseEvasionWAF) CloudFrontNames() []string {
+	if w.Detached == "" && w.Changed == "" {
+		return nil
+	}
+	out := []string{"CreateDistribution", "CreateDistributionWithTags", "CopyDistribution", "UpdateDistribution", "UpdateDistributionWithStagingConfig",
+		"AssociateDistributionWebACL", "DisassociateDistributionWebACL"}
+	if w.Detached != "" {
+		out = append(out, "DisassociateDistributionTenantWebACL")
+	}
+	if w.Changed != "" {
+		out = append(out, "AssociateDistributionTenantWebACL")
 	}
 	return out
 }

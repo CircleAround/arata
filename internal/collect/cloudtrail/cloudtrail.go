@@ -474,6 +474,7 @@ func normalizeRaw(source string, r rawEvent, id string, t *time.Time) (record.Tr
 	sessionKeyDetail(r, e.Data)
 	signinDetail(r, e.Data)
 	wafChangeDetail(r, e.Data)
+	cfWAFDetail(r, e.Data)
 	return e, true
 }
 
