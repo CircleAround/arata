@@ -12,6 +12,7 @@ import (
 	"github.com/CircleAround/arata/internal/collect"
 	"github.com/CircleAround/arata/internal/collect/cwlogs"
 	"github.com/CircleAround/arata/internal/config"
+	"github.com/CircleAround/arata/internal/ipranges"
 	"github.com/CircleAround/arata/internal/record"
 	"github.com/CircleAround/arata/internal/store"
 )
@@ -30,6 +31,8 @@ type NewAccountActivity struct {
 	Config config.NewAccountActivity
 	// WAFRisk は、signup_waf_risk が動く設定か (同じ人の指摘をつなげて読めるように、data に相手の Key を出す)。
 	WAFRisk bool
+	// Ranges は中継の出口の範囲 (Registry.SetCloudRanges)。中継の出口からの登録には、集まりの線を使わない (ADR 0175)。
+	Ranges *ipranges.Table
 }
 
 const (
@@ -68,9 +71,11 @@ func (c NewAccountActivity) Evaluate(ctx context.Context, q store.Query, w colle
 // newAccountItem は、線に確かに届いた 1 件。
 type newAccountItem struct {
 	cwlogs.NewAccountHit
-	user string
-	line config.NewAccountLine
-	day  string // 登録の日
+	user    string
+	line    config.NewAccountLine
+	day     string // 登録の日
+	at      int64  // 線に届いた時刻
+	cluster bool   // 集まりのために下げた線で届いた
 }
 
 func (i newAccountItem) key() string { return strings.Join([]string{i.user, i.day, i.line.Name}, "|") }
@@ -85,6 +90,7 @@ type newAccountData struct {
 	hits    map[newAccountSlot][]newAccountItem
 	maybe   map[string]map[string]bool // 登録の日 → 確かには言えない人
 	allowed map[string]map[string]bool // 登録の日 → 外した人
+	crowded map[string]map[string]bool // 登録の日 → 人の多い送り元なので、下げた線を使わなかった人
 	cut     map[newAccountSlot]map[string]int
 	cutDays map[string]int // 登録の日 → 残さなかった、確かには言えない人の数
 }
@@ -101,7 +107,7 @@ func (c NewAccountActivity) load(ctx context.Context, q store.Query, al *allowli
 	out := map[string]*newAccountData{}
 	for _, s := range c.Config.Sources {
 		out[s] = &newAccountData{rows: map[string]map[string]bool{}, hits: map[newAccountSlot][]newAccountItem{}, maybe: map[string]map[string]bool{},
-			allowed: map[string]map[string]bool{}, cut: map[newAccountSlot]map[string]int{}, cutDays: map[string]int{}}
+			allowed: map[string]map[string]bool{}, crowded: map[string]map[string]bool{}, cut: map[newAccountSlot]map[string]int{}, cutDays: map[string]int{}}
 	}
 	lines := map[string]config.NewAccountLine{}
 	for _, r := range c.Config.Rows {
@@ -176,25 +182,62 @@ func (c NewAccountActivity) load(ctx context.Context, q store.Query, al *allowli
 		for k, h := range cwlogs.NewAccountHits(day, ms) {
 			r, known := lines[k.Name+"|"+k.Sig]
 			switch {
-			case !known || h.Max < float64(r.MinCount) || h.Reached > 0 && (h.N < float64(r.MinCount) || h.Reached >= h.Signup+r.Within.Milliseconds()):
+			case !known || !newAccountSane(c.Config, r, h):
 			case h.IP != "" && al != nil && al.SourceIPAllowed(h.IP):
 				addMember(p.d.allowed, p.day, k.User)
-			case h.Reached == 0:
-				addMember(p.d.maybe, p.day, k.User)
 			default:
-				slot := newAccountSlot{time.UnixMilli(h.Reached).UTC().Format(record.DateLayout), r.Severity}
-				p.d.hits[slot] = append(p.d.hits[slot], newAccountItem{h, k.User, r, p.day})
+				if r.ClusterMin == 0 {
+					h.Low, h.Group, h.GroupN = 0, 0, 0
+				}
+				at, cluster := h.Effective()
+				if h.Group > 0 && c.crowded(al, h.IP, day) {
+					if cluster {
+						addMember(p.d.crowded, p.day, k.User)
+					}
+					at, cluster, h.Group, h.GroupN = h.Reached, false, 0, 0
+				}
+				switch {
+				case at > 0:
+					slot := newAccountSlot{time.UnixMilli(at).UTC().Format(record.DateLayout), r.Severity}
+					p.d.hits[slot] = append(p.d.hits[slot], newAccountItem{h, k.User, r, p.day, at, cluster})
+				case h.Max >= float64(r.MinCount) || h.Group > 0 && h.Low == 0:
+					addMember(p.d.maybe, p.day, k.User)
+				}
 			}
 		}
 	}
 	for _, d := range out {
 		for _, l := range d.hits {
 			sort.Slice(l, func(i, j int) bool {
-				return l[i].Reached < l[j].Reached || l[i].Reached == l[j].Reached && l[i].key() < l[j].key()
+				return l[i].at < l[j].at || l[i].at == l[j].at && l[i].key() < l[j].key()
 			})
 		}
 	}
 	return out, err
+}
+
+// newAccountSane は、日の値 h が行 r の線で在りうる値か (ストアの値は信用しない)。
+func newAccountSane(cfg config.NewAccountActivity, r config.NewAccountLine, h cwlogs.NewAccountHit) bool {
+	least := r.MinCount
+	if r.ClusterMin == 0 {
+		h.Low, h.Group = 0, 0 // 下げない行では使わない
+	} else if h.Group > 0 {
+		least = r.ClusterMin
+	}
+	within := h.Signup + r.Within.Milliseconds()
+	return h.Max >= float64(least) && (h.Reached == 0 || h.N >= float64(r.MinCount) && h.Reached < within) &&
+		(h.Low == 0 || h.N >= float64(r.ClusterMin) && h.Low < within) && (h.Group == 0 || h.Group < h.Signup+cfg.ClusterWindow().Milliseconds())
+}
+
+// crowded は、正規の人が続けて登録する送り元 (中継の出口・shared_sources) か、社内の送り元 (source_ips) を一部でも含む範囲か。
+// 集まりの人数は収集の側で数えるので、社内の番地の混ざる /64 は、社内の登録を除いた人数が分からない。集まりとは見ない。
+func (c NewAccountActivity) crowded(al *allowlist.List, ip string, day time.Time) bool {
+	p, ok := cwlogs.NewAccountSource(ip)
+	if !ok {
+		return true
+	}
+	_, relay := c.Ranges.LookupRelayString(ip)
+	return relay || al != nil && al.TouchesSource(p, day)
 }
 
 // EvaluateWithNotes は Evaluate と同じ観測に、coverage.notes の注記を添えて返す (Noter)。
@@ -248,6 +291,9 @@ func (c NewAccountActivity) EvaluateWithNotes(ctx context.Context, q store.Query
 				}
 			}
 		}
+		if c.Config.Clusters() && !c.Ranges.HasRelay() {
+			note("中継の出口の一覧 (ip_ranges の icloud_relay) が無いので、中継の出口からの登録の集まりを見分けていない (正規の人が集まって見えることがある)")
+		}
 		if noBy {
 			note("signup の行に「だれが作ったか」(signup_by_id) が無いので、担当が作った登録と本人の登録を見分けていない")
 		}
@@ -278,6 +324,9 @@ func (c NewAccountActivity) dayNotes(d *newAccountData, day string, note func(st
 	}
 	if n := d.cutDays[day]; n > 0 {
 		note("%s に登録した人のうち、線に届いたかもしれない %d 件は、多すぎて残していない", day, n)
+	}
+	if n := len(d.crowded[day]); n > 0 {
+		note("%s に登録した %d 人は、中継の出口か、allowlist の shared_sources・source_ips にかかる送り元なので、登録の集まりの線を使っていない (ふだんの線では見ている)", day, n)
 	}
 	if n := len(d.allowed[day]); n > 0 {
 		note("%s に登録した %d 人は、allowlist の source_ips からの登録なので見ていない", day, n)
@@ -318,11 +367,28 @@ func (m newAccountRest) String() string {
 func (c NewAccountActivity) observe(src string, it newAccountItem, noBy bool) Observation {
 	rfc := func(ms int64) string { return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z07:00") }
 	within := fmt.Sprintf("%dm", int(it.line.Within/time.Minute))
-	after := (it.Reached - it.Signup) / 60_000
+	after, line := (it.at-it.Signup)/60_000, it.line.MinCount
+	if it.cluster {
+		line = it.line.ClusterMin
+	}
 	data := map[string]any{"source": src, "user": it.user, "action": it.line.Name, "date": it.day, "signup_at": rfc(it.Signup), "ip": it.IP, "within": within, "min_count": it.line.MinCount,
-		"reached_at": rfc(it.Reached), "minutes_after_signup": after, "count_min": it.N, "count_max": it.Max}
+		"line": line, "reached_at": rfc(it.at), "minutes_after_signup": after, "count_min": it.N, "count_max": it.Max}
 	if noBy {
 		data["signup_by_unknown"] = true
+	}
+	why := ""
+	if it.cluster {
+		from, _ := cwlogs.NewAccountSource(it.IP)
+		src := from.String()
+		if from.IsSingleIP() {
+			src = from.Addr().String()
+		}
+		w := c.Config.SignupCluster.Window
+		data["by_cluster"], data["cluster_source"], data["cluster_signups"], data["cluster_at"], data["cluster_window"] = true, src, it.GroupN, rfc(it.Group), w
+		if it.Reached > 0 {
+			data["min_count_reached_at"] = rfc(it.Reached) // 後で、ふだんの線にも届いた
+		}
+		why = fmt.Sprintf("。同じ送り元 %s から %s に %d 人が登録した集まりなので、線を %d 回から %d 回に下げた", src, w, it.GroupN, it.line.MinCount, line)
 	}
 	if c.WAFRisk {
 		data["related"] = map[string]any{"check": wafSignupRiskName, "key": it.user + "|" + it.day}
@@ -333,7 +399,7 @@ func (c NewAccountActivity) observe(src string, it newAccountItem, noBy bool) Ob
 	}
 	sev := Severity(it.line.Severity)
 	return Observation{Check: newAccountName, Key: it.key(), Severity: sev, Data: data, Fingerprint: fingerprint(sev, nil), grow: replaceSameDay("date"),
-		Summary: fmt.Sprintf("%s の登録したての利用者 %s が、登録から %s のうちに %s を %s 回した (線 %d 回。登録は %s、%d 分後に線へ届いた)", src, it.user, within, it.line.Name, count, it.line.MinCount, rfc(it.Signup), after)}
+		Summary: fmt.Sprintf("%s の登録したての利用者 %s が、登録から %s のうちに %s を %s 回した (線 %d 回。登録は %s、%d 分後に線へ届いた)%s", src, it.user, within, it.line.Name, count, line, rfc(it.Signup), after, why)}
 }
 
 // observeMore は、high の枠を超えた分のまとめ。利用者の ID は並べない。

@@ -366,8 +366,8 @@ func TestNewAccountKeyIsStable(t *testing.T) {
 	k, day := NewAccountKey{"payout", "ab12", "user:41"}, day21(0, 0, 0)
 	at := day21(5, 0, 0).UnixMilli()
 	stored := map[string]float64{}
-	for _, h := range []NewAccountHit{{IP: "203.0.113.7", Signup: at, N: 0, Max: 2}, {IP: "203.0.113.7", Signup: at, N: 3, Max: 4, Reached: at + 60_000}, {IP: "2001:db8::1", Signup: at - 9, N: 4, Max: 4, Reached: at + 50_000}} {
-		for key, v := range newAccountFields(k, h) {
+	for _, h := range []NewAccountHit{{IP: "203.0.113.7", Signup: at, N: 0, Max: 2}, {IP: "203.0.113.7", Signup: at, N: 3, Max: 4, Reached: at + 60_000}, {IP: "2001:db8::1", Signup: at - 9, N: 4, Max: 4, Reached: at + 50_000, Low: at + 20_000, Group: at + 30_000, GroupN: 3}} {
+		for key, v := range newAccountFields(k, h, true) {
 			stored[key] = v
 		}
 		if got := NewAccountHits(day, stored); len(got) != 1 || got[k] != h {
@@ -381,16 +381,24 @@ func TestNewAccountKeyIsStable(t *testing.T) {
 }
 
 func FuzzNewAccountHit(f *testing.F) {
-	f.Add("user:41", "from=203.0.113.7", 1792562400000.0, 2.0, 2.0, 1792562700000.0)
-	f.Add("user:41", "from=", 1792562400000.0, 0.0, 3.0, 0.0)
-	f.Add("user:41|x", "from=x", -1.0, math.NaN(), math.Inf(1), 1.0)
-	f.Fuzz(func(t *testing.T, user, from string, signup, n, most, reached float64) {
+	f.Add("user:41", "from=203.0.113.7", 1792562400000.0, 2.0, 2.0, 1792562700000.0, 1792562500000.0, 1792562600000.0, 3.0)
+	f.Add("user:41", "from=", 1792562400000.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0)
+	f.Add("user:41|x", "from=x", -1.0, math.NaN(), math.Inf(1), 1.0, 1e300, -5.0, 1.5)
+	f.Fuzz(func(t *testing.T, user, from string, signup, n, most, reached, low, group, people float64) {
 		day, at := day21(0, 0, 0), "payout|ab12|"+user+"|"
-		for k, h := range NewAccountHits(day, map[string]float64{at + from: signup, at + "n": n, at + "max": most, at + "reached": reached}) {
+		for k, h := range NewAccountHits(day, map[string]float64{at + from: signup, at + "n": n, at + "max": most, at + "reached": reached, at + "low": low, at + "group": group, at + "group_n": people}) {
 			if h.Signup < day.UnixMilli() || h.Signup >= day.AddDate(0, 0, 1).UnixMilli() || h.Reached != 0 && (h.Reached < h.Signup || h.Reached >= h.Signup+24*3600_000 || h.N < 1) || !(h.N >= 0 && h.Max >= h.N && h.Max >= 1) {
 				t.Fatalf("範囲の外の値: %+v %+v", k, h)
 			}
-			if again := NewAccountHits(day, newAccountFields(k, h)); len(again) != 1 || again[k] != h {
+			for _, v := range []int64{h.Low, h.Group} {
+				if v != 0 && (v < h.Signup || v >= h.Signup+24*3600_000) {
+					t.Fatalf("集まりの時刻が範囲の外: %+v %+v", k, h)
+				}
+			}
+			if h.Low > 0 && h.N < 1 || h.Group > 0 && h.GroupN < 2 {
+				t.Fatalf("在りえない集まり: %+v %+v", k, h)
+			}
+			if again := NewAccountHits(day, newAccountFields(k, h, true)); len(again) != 1 || again[k] != h {
 				t.Fatalf("書いた物が同じに読めない: %+v %+v → %+v", k, h, again)
 			}
 		}

@@ -25,6 +25,8 @@ import (
 const (
 	// MetricNewAccountHit は key = <名前>|<線の要約>|<利用者>|<欄>。時刻は UNIX ミリ秒。欄は
 	// from=<登録の送り元> (値は登録の時刻。送り元が読めなければ from=)・n (確かな数)・max (在りうる数)・reached (確かな数が線に届いた時刻。0 は届いていない)。
+	// 線を下げる行 (cluster_min_count。ADR 0175) だけ、low (確かな数が下げた線に届いた時刻。0 は届いていない)・group (登録の集まりが成り立った時刻。0 は集まりでない)・
+	// group_n (集まりの登録の人数) も出す。
 	// 日の値は同じ key を上書きするだけで、消えない。後の部品で変わる値を key に入れると、古い値が残って 2 人に見える。
 	MetricNewAccountHit = "new_account_hit"
 	// MetricNewAccountRead は key = <部品の始まり>|<長さ>。口を読んだ部品の印。値は、行の上限で切れた部品が 1、ほかは 0。
@@ -44,15 +46,46 @@ type NewAccountHit struct {
 	Signup  int64  // UNIX ミリ秒
 	Reached int64  // 確かな数が min_count に届いた時刻 (0 は届いていない)
 	N, Max  float64
+	// 登録の集まり (ADR 0175)。線を下げない行では、どれも 0。
+	Low    int64 // 確かな数が下げた線 (cluster_min_count) に届いた時刻
+	Group  int64 // 集まりが成り立った時刻 (本人の登録より前にはならない)
+	GroupN int   // 集まりの窓の中で登録した異なる利用者の数 (本人を入れる)
+}
+
+// Effective は、下げた線も使う時に、線に届いた時刻 (0 は届いていない) と、下げた線のほうで届いたか。
+// 下げた線では、集まりが成り立った時刻と、下げた線に届いた時刻の遅いほう。どちらもその時刻までの記録だけで決まるので、後の記録が増えても早くならない。
+func (h NewAccountHit) Effective() (at int64, cluster bool) {
+	if h.Low > 0 && h.Group > 0 {
+		if at := max(h.Low, h.Group); h.Reached == 0 || at < h.Reached {
+			return at, true
+		}
+	}
+	return h.Reached, false
+}
+
+// NewAccountSource は、登録の集まりを見る単位 (IPv4 は 1 つの番地、IPv6 は /64)。
+// IPv6 は 1 つの回線に /64 が丸ごと配られるのがふつうで、番地では、変えるだけで避けられる。
+func NewAccountSource(ip string) (netip.Prefix, bool) {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Zone() != "" {
+		return netip.Prefix{}, false
+	}
+	a = a.Unmap()
+	p, err := a.Prefix(min(a.BitLen(), 64))
+	return p, err == nil
 }
 
 // NewAccountKey は、1 つの日の NewAccountHit を引く鍵。
 type NewAccountKey struct{ Name, Sig, User string }
 
 // newAccountFields は、h の MetricNewAccountHit の key と値。
-func newAccountFields(k NewAccountKey, h NewAccountHit) map[string]float64 {
+func newAccountFields(k NewAccountKey, h NewAccountHit, cluster bool) map[string]float64 {
 	at := strings.Join([]string{k.Name, k.Sig, k.User}, "|") + "|"
-	return map[string]float64{at + "from=" + h.IP: float64(h.Signup), at + "n": h.N, at + "max": h.Max, at + "reached": float64(h.Reached)}
+	out := map[string]float64{at + "from=" + h.IP: float64(h.Signup), at + "n": h.N, at + "max": h.Max, at + "reached": float64(h.Reached)}
+	if cluster {
+		out[at+"low"], out[at+"group"], out[at+"group_n"] = float64(h.Low), float64(h.Group), float64(h.GroupN)
+	}
+	return out
 }
 
 // NewAccountHits は、日 day の MetricNewAccountHit の値 (key → 値) を読む。形の違う物・欄のそろわない物・日の外の時刻は捨てる (ストアの値は信用しない)。
@@ -93,18 +126,29 @@ func NewAccountHits(day time.Time, ms map[string]float64) map[NewAccountKey]NewA
 			x.max, x.hit.Max = true, v
 		case f[3] == "reached":
 			x.end, x.hit.Reached = true, int64(v)
+		case f[3] == "low":
+			x.hit.Low = int64(v)
+		case f[3] == "group":
+			x.hit.Group = int64(v)
+		case f[3] == "group_n" && v <= maxRequestCount:
+			x.hit.GroupN = int(v)
 		}
 	}
 	out := map[NewAccountKey]NewAccountHit{}
 	for k, x := range got {
 		h := x.hit
 		if !x.from || !x.n || !x.max || !x.end || h.N > maxRequestCount || h.Max < 1 || h.Max < h.N || h.Max > 2*maxRequestCount ||
-			h.Reached != 0 && (h.Reached < h.Signup || h.Reached >= h.Signup+config.MaxNewAccountWithin.Milliseconds() || h.N < 1) {
+			!inDay(h, h.Reached) || !inDay(h, h.Low) || !inDay(h, h.Group) || (h.Reached > 0 || h.Low > 0) && h.N < 1 || h.Group > 0 && h.GroupN < 2 {
 			continue
 		}
 		out[k] = h
 	}
 	return out
+}
+
+// inDay は、時刻 at が登録から 24 時間 (within と集まりの窓の上限) の中か、無い (0) か。
+func inDay(h NewAccountHit, at int64) bool {
+	return at == 0 || at >= h.Signup && at < h.Signup+config.MaxNewAccountWithin.Milliseconds()
 }
 
 // activityNewAccount はこのソースの A の行から new_account_activity の日の値を作るか (登録の行と口の軸の両方があるソースだけ)。
@@ -140,6 +184,70 @@ func readSignups(first, to time.Time, spans []store.PartSpan) map[newAccountDay]
 			k := newAccountDay{a.signup, p.Start.UTC().Format(record.DateLayout)}
 			if old, ok := out[k]; !ok || at.From < old.at.From || at.From == old.at.From && s.ip < old.ip {
 				out[k] = s
+			}
+		}
+	}
+	return out
+}
+
+// newAccountGroup は、登録の集まり。at は成り立った時刻 (0 は集まりでない)、n は窓の中の人数。
+type newAccountGroup struct {
+	at int64
+	n  int
+}
+
+// groupSignups は、長さ w (ミリ秒) の窓の中で、同じ送り元から need 人以上が登録した集まりを、登録ごとに返す (集まりでない登録は入れない)。
+//
+// 登録 x の集まりが成り立つ時刻は、x を含むどれかの窓 [始まり, 始まり+w) で、x を入れて need 人がそろった、いちばん早い時刻。
+// x より前の w の間に need 人いれば x の時刻、いなければ後から来た need 人目の時刻になる。
+func groupSignups(all map[newAccountDay]newAccountSignup, w int64, need int) map[newAccountDay]newAccountGroup {
+	type signup struct {
+		key newAccountDay
+		at  int64
+	}
+	by := map[netip.Prefix][]signup{}
+	for k, s := range all {
+		// 時刻の読めない登録 (幅が部品の全体) は、窓に入ったと言い切れないので数えない
+		if p, ok := NewAccountSource(s.ip); ok && s.at.To-s.at.From < 1000 {
+			by[p] = append(by[p], signup{k, s.at.From})
+		}
+	}
+	out := map[newAccountDay]newAccountGroup{}
+	for _, l := range by {
+		if len(l) < need {
+			continue
+		}
+		sort.Slice(l, func(i, j int) bool {
+			return l[i].at < l[j].at || l[i].at == l[j].at && l[i].key.user < l[j].key.user
+		})
+		// 窓の始まりごとに、need 人目の登録の時刻と、窓の中の人数 (同じ人が日を変えて 2 度登録しても 1 人)
+		full, people := make([]int64, len(l)), make([]int, len(l))
+		for i, end, in := 0, 0, map[string]int{}; i < len(l); i++ {
+			for ; end < len(l) && l[end].at < l[i].at+w; end++ {
+				in[l[end].key.user]++
+			}
+			people[i] = len(in)
+			if len(in) >= need {
+				seen := map[string]bool{}
+				for j := i; len(seen) < need; j++ {
+					seen[l[j].key.user], full[i] = true, l[j].at
+				}
+			}
+			if in[l[i].key.user]--; in[l[i].key.user] == 0 {
+				delete(in, l[i].key.user)
+			}
+		}
+		start := 0
+		for x := range l {
+			for l[start].at <= l[x].at-w {
+				start++
+			}
+			// 始まりが早い窓ほど、need 人目も早い。x を含む窓のうち、need 人のそろう最初の物で決まる
+			for i := start; i <= x; i++ {
+				if full[i] > 0 {
+					out[l[x].key] = newAccountGroup{max(full[i], l[x].at), people[i]}
+					break
+				}
 			}
 		}
 	}
@@ -186,12 +294,31 @@ func countNewAccount(ops []writeAction, at SurgeSpan, w int64, need int) (n, mos
 func (c *Collector) emitNewAccount(ctx context.Context, from, to time.Time, raw []store.PartSpan, sink collect.RecordSink) error {
 	cfg := c.checks.NewAccountActivity
 	first := DayStart(from)
-	end := to.Add(cfg.MaxWithin())
+	// 次の日の操作と、次の日に登録した仲間まで読む (ADR 0175)
+	window := cfg.ClusterWindow()
+	end := to.Add(max(cfg.MaxWithin(), window))
 	ahead, err := c.Parts.PartSpans(ctx, c.src.ID, ActivityPartsQuery, to.UTC(), end.UTC())
 	if err != nil {
 		return err
 	}
 	signups := readSignups(first, to, raw)
+	groups := map[newAccountDay]newAccountGroup{}
+	if cfg.Clusters() {
+		back := first.Add(-window).Truncate(time.Hour)
+		before, err := c.Parts.PartSpans(ctx, c.src.ID, ActivityPartsQuery, back, first)
+		if err != nil {
+			return err
+		}
+		all := readSignups(back, first, before)
+		for _, m := range []map[newAccountDay]newAccountSignup{signups, readSignups(to, end, ahead)} {
+			for k, s := range m {
+				if old, ok := all[k]; !ok || s.at.From < old.at.From {
+					all[k] = s
+				}
+			}
+		}
+		groups = groupSignups(all, window.Milliseconds(), cfg.SignupCluster.MinSignups)
+	}
 	fresh := map[string]bool{}
 	for k := range signups {
 		fresh[k.user] = true
@@ -223,35 +350,47 @@ func (c *Collector) emitNewAccount(ctx context.Context, from, to time.Time, raw 
 	for _, line := range cfg.Rows {
 		type hit struct {
 			user string
+			at   int64 // 線 (集まりの人は、下げた線も) に届いた時刻
 			NewAccountHit
 		}
 		byDay := map[string][]hit{}
 		for k, s := range signups {
-			n, most, reached := countNewAccount(ops[surgeKey{line.Name, k.user}], s.at, line.Within.Milliseconds(), line.MinCount)
-			if days[k.day] && most >= float64(line.MinCount) {
-				byDay[k.day] = append(byDay[k.day], hit{k.user, NewAccountHit{IP: s.ip, Signup: s.at.From, Reached: reached, N: n, Max: most}})
+			if !days[k.day] {
+				continue
+			}
+			did, need := ops[surgeKey{line.Name, k.user}], line.MinCount
+			n, most, reached := countNewAccount(did, s.at, line.Within.Milliseconds(), need)
+			h := NewAccountHit{IP: s.ip, Signup: s.at.From, Reached: reached, N: n, Max: most}
+			if g := groups[k]; line.ClusterMin > 0 && g.at > 0 {
+				need = line.ClusterMin
+				h.Group, h.GroupN = g.at, g.n
+				_, _, h.Low = countNewAccount(did, s.at, line.Within.Milliseconds(), need)
+			}
+			if most >= float64(need) {
+				at, _ := h.Effective()
+				byDay[k.day] = append(byDay[k.day], hit{k.user, at, h})
 			}
 		}
 		for day := range days {
 			l, sure, cut := byDay[day], 0, map[string]int{"": 0, day: 0} // 0 も出す (前の回の値を残さない)
 			sort.Slice(l, func(i, j int) bool {
 				a, b := l[i], l[j]
-				if (a.Reached > 0) != (b.Reached > 0) {
-					return a.Reached > 0
+				if (a.at > 0) != (b.at > 0) {
+					return a.at > 0
 				}
-				return a.Reached < b.Reached || a.Reached == b.Reached && a.user < b.user
+				return a.at < b.at || a.at == b.at && a.user < b.user
 			})
 			for i, h := range l {
 				when := ""
-				if h.Reached > 0 {
+				if h.at > 0 {
 					sure++
-					when = time.UnixMilli(h.Reached).UTC().Format(record.DateLayout)
+					when = time.UnixMilli(h.at).UTC().Format(record.DateLayout)
 				}
 				if i >= newAccountStoreTop/len(cfg.Rows) {
 					cut[when]++
 					continue
 				}
-				for key, v := range newAccountFields(NewAccountKey{line.Name, line.Sig, h.user}, h.NewAccountHit) {
+				for key, v := range newAccountFields(NewAccountKey{line.Name, line.Sig, h.user}, h.NewAccountHit, line.ClusterMin > 0) {
 					if err := emit(day, MetricNewAccountHit, key, v); err != nil {
 						return err
 					}

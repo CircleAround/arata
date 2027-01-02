@@ -15,22 +15,26 @@
 - Key は `<利用者>|<登録の日>|<操作の名前>`。同じ人の別の操作は別の指摘。回数が増えても知らせ直さない
 - data: `signup_at`・`ip` (登録の送り元)・`reached_at` (線に届いた時刻)・`minutes_after_signup`・`within`・`min_count`。回数の多い行は、2 回目からの時刻が行の最後の時刻になるので、`reached_at` は本当より遅いことがある (早いことは無い)
 - `related`: `signup_waf_risk` も動いていれば、同じ人の同じ登録の Key。**そちらにも指摘があれば、1 つの出来事として扱う** (2 件出てよい)
+- **登録の集まり** (`signup_cluster`。書いた時だけ。ADR 0175): 同じ送り元 (IPv4 は 1 つの番地、IPv6 は /64) から `window` の中に `min_signups` 人以上が登録していれば、その人たちには `min_count` の代わりに、行に書いた `cluster_min_count` を使う。**先に操作した人も、後から人数がそろった時にさかのぼって出る**ので、`reached_at` は操作より後になることがある
+  - data: `by_cluster: true`・`cluster_source`・`cluster_signups` (人数)・`cluster_at` (人数がそろった時刻)・`line` (実際に使った線)。`min_count_reached_at` があれば、ふだんの線にも後で届いた
 - **1 日に開く数には上限がある** (`max_findings_per_day`。既定 50)。線に届いた日 (UTC) とソースで数え、**high と medium は別の枠**。早く届いた順に残すので、先に出た人は入れ替わらない
-- **`<ソース>|<日>|more` の指摘**: high が枠を超えた。「ほかに n 件 (m 人)」と、操作ごとの数 (`more_actions`)。利用者の ID は無いので、下の「まず確かめること」の 4 で一覧を作る。medium が超えた分は `coverage.notes` にだけ出る
+- **`<ソース>|<日>|more` の指摘**: high が枠を超えた。「ほかに n 件 (m 人)」と、操作ごとの数 (`more_actions`)。利用者の ID は無いので、下の「まず確かめること」の 5 で一覧を作る。medium が超えた分は `coverage.notes` にだけ出る
 
 ### 見えないもの (coverage.notes に出る)
 - **登録の時間を読んでいない・行の上限で切れた**: その間に登録した人は見ていない。出ないことを「無かった」と読まない
 - 「届いたかもしれないが、確かには言えない」: 行には最初と最後の時刻しか無いので、`within` の終わりが行の途中にかかると決められない。部品を 15 分にすると減る (`within` が 2 時間より短いなら勧める)
 - 「担当が作った登録と本人の登録を見分けていない」: `signup` の行に `by_kind`・`by_id` が無い (data にも `signup_by_unknown`)。有れば、担当が作った登録は初めから数えない
 - `source_ips` (allowlist) からの登録は見ない。外した人数だけが出る。断られた要求・GET も数えない
-- `within` を過ぎるまで待ってから動く形、何人にも分けて 1 人の回数を減らす形は見えない (`signup_burst`・`action_surge` を併せて見る)
+- 「登録の集まりの線を使っていない」: 中継の出口か、allowlist の `shared_sources`・`source_ips` にかかる送り元。ふだんの線では見ている。中継の出口の一覧 (`ip_ranges` の `icloud_relay`) が無ければ、見分けていないと出る
+- `within` を過ぎるまで待ってから動く形、送り元も変えて何人にも分ける形は見えない (`signup_burst`・`action_surge` を併せて見る)
 
 ## まず確かめること
 
-1. `minutes_after_signup` と `count_min` を見る。登録から数分で出金や送信なら、機械の操作を疑う
-2. 同じ `ip` からの登録がほかに無いかを見る: `signup_burst`・`signup_waf_risk` の finding (`arata report --from <日付> --to <日付>`)
-3. その利用者のアプリのログを、`signup_at` から `reached_at` の後 1 時間まで見る: 操作の間隔・送った相手の数・カードの登録の失敗 (Insights はスキャン量で課金されるので、時間と利用者の ID で絞る)
-4. `more` の指摘なら、その日の登録の行とその口の要求を突き合わせて、全員の一覧を作る。キャンペーンや一括の登録が無かったかを、サービスの担当に聞く
+1. `by_cluster: true` なら、`cluster_source` から `cluster_at` の前後に登録した人を全員並べ、名前・メールの形・操作が似ているかを見る。学校・会場・携帯の回線なら、正規の人の集まりのこともある
+2. `minutes_after_signup` と `count_min` を見る。登録から数分で出金や送信なら、機械の操作を疑う
+3. 同じ `ip` からの登録がほかに無いかを見る: `signup_burst`・`signup_waf_risk` の finding (`arata report --from <日付> --to <日付>`)
+4. その利用者のアプリのログを、`signup_at` から `reached_at` の後 1 時間まで見る: 操作の間隔・送った相手の数・カードの登録の失敗 (Insights はスキャン量で課金されるので、時間と利用者の ID で絞る)
+5. `more` の指摘なら、その日の登録の行とその口の要求を突き合わせて、全員の一覧を作る。キャンペーンや一括の登録が無かったかを、サービスの担当に聞く
 
 ## 判断の分かれ目
 
@@ -45,7 +49,7 @@
 2. **被害の確かめ**: 同じ送り元・同じ時間に登録したほかの利用者と、その操作を洗い出す
 3. **続かないようにする**: 登録の後しばらくは、出金・大量の送信・カードの登録に制限や本人の確かめを入れる (アプリの側)。登録の口の WAF の守り
 4. **承認**: 社内の試しの登録は、allowlist の `source_ips` に送り元を書く (**ほかの検査でも、その送り元を見なくなる**)。**expected_denied**: 対象外
-5. **設定の修正**: ふつうの人で鳴るなら `within` を短くするか `min_count` を上げる
+5. **設定の修正**: ふつうの人で鳴るなら `within` を短くするか `min_count` を上げる。人の多い送り元 (学校・会場) の集まりで鳴るなら、allowlist の `shared_sources` に書く (ふだんの線は残る)
 
 ### 設定の書き方
 ```yaml
@@ -57,16 +61,18 @@ checks:
   write_repeat: { sources: [app] }   # 口ごとの行は、ここに書いたソースで集める (必須)
   new_account_activity:
     sources: [app]
+    signup_cluster: { window: 60m, min_signups: 3 }    # 任意。書いたら、下げる行に cluster_min_count が要る
     actions:                         # within (15m〜24h)・min_count・severity は全部書く (既定は無い)
       - { use: payout_request, within: 24h, min_count: 1, severity: high }
-      - { use: message_send, within: 60m, min_count: 5, severity: high }
+      - { use: message_send, within: 60m, min_count: 5, cluster_min_count: 2, severity: high }    # 集まりの人だけ 2 回で知らせる
     max_findings_per_day: 50         # 1〜200。重大度ごと
 profiles:
   hourly: { window: 1h, checks: [new_account_activity], trial: [new_account_activity] }    # 始めは trial にも書く
 ```
 
 - クエリは足さず、文も変えない (読む量は増えない)。どちらかの `sources` に無いソースを書くと `arata config check` が止める。数えるのは書き込み (POST・PUT・PATCH・DELETE) だけで、GET だけの口は誤り
-- 口の中身・`within`・`min_count` を変えると、変える前に読んだ日は新しい線で数えない (注記に出る。次の回から、前の日の分も数え直す)
+- `cluster_min_count` は 1 以上 `min_count` 未満。**登録した人がみんな 1 回はする操作 (最初のあいさつの送信など) では 1 にしない** (正規の集まりが全員鳴る)
+- 口の中身・`within`・`min_count`・集まりの条件を変えると、変える前に読んだ日は新しい線で数えない (注記に出る。次の回から、前の日の分も数え直す)
 - 利用者と登録の送り元は、期限のある表に置く。`retention.user_ip_days` の要る日数が 1 日増える (短い値を書いていれば `arata config check` が止める)。利用者の ID と口のパスは、監査を回すリポジトリの設定にだけ書く
 
 ## 片付け

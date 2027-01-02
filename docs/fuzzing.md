@@ -129,7 +129,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | | `FuzzPaymentRows` | クエリ A の行 (payment_probe の材料。ADR 0165) | 最初と最後は部品の中で、逆転しない。1 <= 下限 <= 上限 <= 件数。確定が必ず在る範囲は、在りうる範囲の中で、通った要求が 1 つ以上の時だけ在る |
 | | `FuzzDirectRows` | クエリ A の番号の無い行 (payment_probe の direct の材料。ADR 0165) | 数えた数と除いた数の和は行の件数を超えない。番号のある行は数えない。時刻は部品の中で、逆転しない |
 | | `FuzzSurgeRows` | クエリ A の行と、ストアの key (action_surge の材料。ADR 0170) | 幅は部品の中で、逆転しない。確かな幅は 2 つまでで、在りうる幅の中に在り、通った要求が 1 つ以上の時だけ在る。書いた key は同じ物に読める |
-| | `FuzzNewAccountHit` | ストアの key と値 (new_account_activity の材料。ADR 0174) | 登録の時刻はその日の中、届いた時刻は登録から 24 時間の中。上限は下限以上。書いた key は同じ物に読める |
+| | `FuzzNewAccountHit` | ストアの key と値 (new_account_activity の材料。ADR 0174・0175) | 登録の時刻はその日の中、届いた時刻と集まりの時刻は登録から 24 時間の中。上限は下限以上。書いた key は同じ物に読める |
 | | `FuzzWatchRows` | クエリ A の行 (watchlist の材料。ADR 0166) | 出るのは一覧の対象だけで、操作は書いた語だけ。数は 1 以上で有限。時刻は部品の中で逆転しない。key は読み直すと同じ |
 | | `FuzzUserWatchWAFRows` | signup_waf の行 (user_watch.waf_actions の材料。ADR 0146) | key は `<正規の形の送り元>\|<分の頭の UNIX 秒>\|<設定の種類>` か `<時>` だけ。ALLOW でない行は数えない。値は有限の 0 以上で、行の数を超えない |
 | | `FuzzSignupPrefixWindows` | 登録の行 (B と A。時刻・送り元・数・方法。ADR 0106 の 4 節) | 束の key は IPv4 の /24 か IPv6 の /48 の正規の形で、その日の送り元はどれも束の中にあり 2 つ以上。窓の最大は 1 以上で窓の始まりはその日、窓の送り元は 1 以上。方法の key は方法の形だけ |

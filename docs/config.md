@@ -1111,8 +1111,12 @@ new_account_activity (登録したての利用者が、出金・送信・カー�
 | `actions[].use` | 文字列、または文字列の並び | **必須** | 書き込みの口 (endpoints:) か束 (endpoint_groups:) の名前。並びで書くと、名前ごとに 1 行ずつ書いたのと同じ (回数は名前ごとに数える) |
 | `actions[].within` | 期間 | **必須** | 登録からこの時間の中の操作を数える (分の単位で 15m〜24h) |
 | `actions[].min_count` | 整数 (1〜10000) | **必須** | 通った要求が確かにこの回数以上なら知らせる |
+| `actions[].cluster_min_count` | 整数 (0〜10000) | この操作の線は下げない | 登録の集まり (signup_cluster) の人に使う、min_count より小さい回数。signup_cluster が要る |
 | `actions[].severity` | `medium` / `high` | **必須** | 報告の重大度 (medium・high) |
 | `max_findings_per_day` | 整数 (1〜200) | 既定 `50` | 1 つのソースで、1 日 (回数に届いた日。UTC) に開く指摘の数の上限。重大度ごとに別に数え、早く届いた順に残す。high が超えた時は、残りの数を 1 件の指摘にまとめて出す。medium の残りの数は coverage.notes に出す |
+| `signup_cluster` | 節 | 登録の集まりを見ない | 同じ送り元 (IPv4 は 1 つの番地、IPv6 は /64) からの登録の集まり (ADR 0175)。集まりの人には、actions の行に書いた cluster_min_count を min_count の代わりに使う (行に書かない操作の線は下げない)。中継の出口と allowlist の shared_sources・source_ips では使わない。例 { window: 60m, min_signups: 3 }。集計条件 |
+| `signup_cluster.window` | 期間 | **必須** | 登録の数を数える窓 (分の単位で 10m〜24h)。本人の登録を含む、どこかの窓で数える |
+| `signup_cluster.min_signups` | 整数 (2〜100) | **必須** | 窓の中で登録した異なる利用者が、本人を入れてこの数以上なら集まりとみなす |
 
 ## credential_hygiene
 

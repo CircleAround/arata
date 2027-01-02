@@ -273,3 +273,65 @@ func FuzzNewAccountRules(f *testing.F) {
 	f.Add(int64(9), uint8(59), uint8(5))
 	f.Fuzz(func(t *testing.T, seed int64, people, limit uint8) { checkNewAccRules(t, seed, people, limit) })
 }
+
+// 登録の集まり (ADR 0175): 下げた線で届いた事・どの集まりかが data と要約に出る。人の多い送り元・社内の送り元にかかる範囲では使わない。
+func TestNewAccountCluster(t *testing.T) {
+	c := newAccCheck(50)
+	c.Config.SignupCluster = &config.NewAccountCluster{Window: "60m", MinSignups: 3}
+	c.Config.Rows[1].ClusterMin = 2 // send: 5 回 → 2 回
+	m := &memNewAcc{}
+	m.day(surgeDate(20), 24)
+	m.day(surgeDate(21), 24)
+	at := surgeAt(21, 5, 0, 0, 0)
+	hit := func(row, ip string, user, low, group, reached int, n float64) {
+		m.hit(row, ip, user, at, reached, n, n)
+		sig := map[string]string{"payout": "p1", "send": "s1"}[row]
+		for f, v := range map[string]int{"low": low, "group": group} {
+			ms := 0.0
+			if v >= 0 {
+				ms = float64(at + int64(v)*surgeMin)
+			}
+			m.put(surgeDate(21), cwlogs.MetricNewAccountHit, fmt.Sprintf("%s|%s|user:%d|%s", row, sig, user, f), ms)
+		}
+		m.put(surgeDate(21), cwlogs.MetricNewAccountHit, fmt.Sprintf("%s|%s|user:%d|group_n", row, sig, user), 4)
+	}
+	hit("send", "10.0.0.1", 41, 5, 30, -1, 3)        // 集まりになって届いた
+	hit("send", "2001:db8:0:1::9", 42, 5, 30, 40, 6) // 後で、ふだんの線にも届いた
+	hit("send", "10.0.0.1", 43, 5, 30, 20, 5)        // 集まりになる前に、ふだんの線に届いた
+	hit("send", "10.0.0.1", 44, 5, 60, -1, 3)        // 集まりの窓の外 (壊れた値)
+	hit("send", "10.0.0.1", 45, -1, 30, -1, 3)       // 下げた線に、確かには届いていない
+	hit("payout", "10.0.0.1", 46, 5, 30, 50, 1)      // 下げない行に付いた、壊れた集まりの値は使わない
+	hit("send", "198.51.100.9", 51, 5, 30, -1, 3)    // 人の多い送り元
+	hit("send", "198.51.100.9", 52, 5, 30, 40, 6)    // 同じ送り元でも、ふだんの線に届けば出る
+	hit("send", "2001:db8:0:5::9", 53, 5, 30, -1, 3) // 同じ /64 に社内の番地がある
+	al, err := allowlist.Parse([]byte("shared_sources:\n  - { cidr: 198.51.100.0/24, note: school }\nsource_ips:\n  - { cidr: '2001:db8:0:5::1/128', note: office }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, obs, notes := newAccEval(t, c, m, 21, 8, al)
+	got := ""
+	for _, o := range obs {
+		got += fmt.Sprintf("%s %v %v %v\n", o.Data["user"], o.Data["minutes_after_signup"], o.Data["line"], o.Data["by_cluster"])
+	}
+	if want := "user:41 30 2 true\nuser:42 30 2 true\nuser:43 20 5 <nil>\nuser:46 50 1 <nil>\nuser:52 40 5 <nil>\n"; got != want {
+		t.Fatalf("got\n%swant\n%s%s", got, want, notes)
+	}
+	for _, want := range []string{"登録した 3 人は、中継の出口か", "登録した 1 人は、回数が線に届いたかもしれない", "icloud_relay"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("注記に %q が無い:\n%s", want, notes)
+		}
+	}
+	a, b := obs[0], obs[1]
+	if a.Data["cluster_source"] != "10.0.0.1" || a.Data["cluster_signups"] != 4 || a.Data["cluster_at"] != "2026-10-21T05:30:00.000Z" || a.Data["min_count"] != 5 || a.Data["min_count_reached_at"] != nil ||
+		b.Data["cluster_source"] != "2001:db8:0:1::/64" || b.Data["min_count_reached_at"] != "2026-10-21T05:40:00.000Z" || obs[2].Data["cluster_at"] != nil {
+		t.Errorf("%v\n%v", a.Data, b.Data)
+	}
+	if !strings.Contains(a.Summary, "同じ送り元 10.0.0.1 から 60m に 4 人が登録した集まりなので、線を 5 回から 2 回に下げた") || strings.Contains(obs[2].Summary, "集まり") {
+		t.Errorf("要約: %s\n%s", a.Summary, obs[2].Summary)
+	}
+	c.Ranges = relayTable(t) // 10.0.0.0/8 が中継の出口
+	keys, _, notes := newAccEval(t, c, m, 21, 8, nil)
+	if strings.Contains(keys, "user:41|") || !strings.Contains(keys, "user:43|") || strings.Contains(notes, "icloud_relay") {
+		t.Errorf("中継の出口: %s\n%s", keys, notes)
+	}
+}
