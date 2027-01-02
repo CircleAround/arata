@@ -172,6 +172,12 @@ func TestActionSurgeKeepsQueriesAndTrial(t *testing.T) {
 	for _, d := range r.Report.DeferredItems {
 		if d.Check == "action_surge" && d.Trial {
 			n++
+			if v := d.Values; v["users_min"] < v["line"] || v["line"] < 1 || v["users_max"] < v["users_min"] {
+				t.Errorf("線を決めるための数: %+v", d)
+			}
+			if _, ok := d.Values["baseline_days"]; !ok {
+				t.Errorf("平常帯の日数が無い: %+v", d)
+			}
 		}
 	}
 	if told != "" || n != 2 { // 前の日の部品を読んでいないので、order_cancel は 2 日目の 01 時の 6 人で始まる

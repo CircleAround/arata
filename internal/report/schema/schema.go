@@ -81,6 +81,8 @@ type DeferredItem struct {
 	// 写すのは印の名前 (config.LoginFollowupMarks) だけで、それ以外の値は落とす。印を持たない観測には付かない (omitempty)。
 	Marks []string `json:"marks,omitempty"`
 	Alone []string `json:"alone,omitempty"`
+	// Values は、試しの検査の線を決めるための数 (#437)。trial の付いた行だけで、検査ごとに決めた項目の数だけを写す。取れなかった項目は無い (0 ではない)。
+	Values map[string]float64 `json:"values,omitempty"`
 }
 
 // Proposal は WAF の修正提案の候補 1 件。arata が決まった規則で作り、根拠の数字を Evidence に持つ。適用は人が判断する。
