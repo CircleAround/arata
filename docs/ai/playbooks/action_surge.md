@@ -18,6 +18,8 @@
 - data: `users` (早い順の 20 人)・`repeat_users` (窓の始まりからその日の終わりまでに 2 回以上した人)・`window_start`・`window_end`・`baseline`・`exempt_users` (その日に除いた人数)・`lower_bound` (材料が欠けた日。人数は下限)。送り元は持たない
 - **`details_unknown: true`**: 人ごとの時刻が 1 日の上限 (5,000 組を行の数で割った数) を超え、届いた時刻と利用者が分からない。人数 (`users_min`) は、落とす前の行から数えた確かな数。前の日の人も含むので、続きの 2 件目が余分に出ることがある。**少ない人が 1 日中くり返して、大勢の操作を隠す形でもこうなる**ので、くり返している人も見る (`write_repeat`・`long_activity`)
 - 上限で落とした日の data には、その日の最大の人数 `day_peak_users` も出る
+- **怪しいログインの印のある人の数** (ADR 0173): `marked_users` (操作の前の `login_followup.follow_window` の中に、重い操作があれば `login_followup` が知らせる印の付き方のログインがある人)・`strongly_marked_users` (そのうち、強い印が 1 つか中の印が 2 つ以上の人)・`unmarked_users`・`unknown_users` (材料が足りず決められない人)。**多ければ乗っ取りを、ほとんど無ければ正規の集中を先に疑う。** `unknown_users` が多い時は、少ない事を根拠にしない。重大度には使わない
+- 数えられない時は、数の代わりに `marked_unknown` が出る: `login_followup_off` (`login_followup` を設定に書いていない)・`source_not_covered` (そのソースが `login_followup.sources` に無い)・`details_unknown` (利用者が分からない)
 - `write_repeat` の `many_subjects` (それぞれがくり返した人の数) と、同じ時間に 2 件出ることがある。`repeat_users` が多ければ、1 つの出来事として扱う
 
 ### 見えないもの (coverage.notes に出る)

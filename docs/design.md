@@ -951,6 +951,7 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
   `action_surge_op` (key = `<名前>|<口の要約>|<利用者>|<HH:MM>|<分>|<確かな幅 1>|<確かな幅 2>|<在りうる幅>`。幅は部品の始まりからのミリ秒、値は通った要求の数)・読んだ部品 `action_surge_read` (値 1 は行の上限で切れた)・
   落とした組の数 `action_surge_cut` (key = `<名前>|<口の要約>`) を `user_ip_metrics` に置く。1 日 5000 組まで (行の名前の間で等しく分け、早い順)。落とした日は、下の `action_surge_peak` (落とす前の行から作る) が線以上なら、時刻と利用者が分からないまま知らせる。送り元は残さない。
   その日に終わる窓の最大の人数 `action_surge_peak` (key = `<名前>|<窓>|<口の要約>`。0 も書く) は利用者を持たないので `metrics` に置く
+- 決定 (印のある人の数。ADR 0173): `action_surge` の指摘が出た時だけ、`login_followup` の日の値といつもの送り元の表を読み、数えた人を印のある人・無い人・分からない人に分けて data に出す。日の値は増やさない。数えられない時は `marked_unknown` に理由を出す
 - 決定 (怪しいログインの後。ADR 0163): `login_followup.sources` に書いたソースの、A の部品の行 (口の軸を足し戻す**前**の行) から、秒の単位の日の値を作る。A の文もクエリの本数も変えない。
   ログインの成功 `followup_logins` (key = `<kind>:<id>|<送り元>|<最初の秒>`、値は最後の秒。日に `max_logins_per_day` まで、早い順)、重い操作 `followup_heavy` (key = `<kind>:<id>|<after_reset の種類>|<最初の秒>|<最後の秒>`)、
   軽い操作 `followup_light` (key = `<kind>:<id>|<名前>|<最初の秒>|<最後の秒>`。値は口の行の件数から 4xx・5xx を引いた数)、失敗 `followup_fails` (key = `<kind>:<id>|<最初の秒>|<最後の秒>`)、

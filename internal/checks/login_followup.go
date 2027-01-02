@@ -251,6 +251,7 @@ type followJudged struct {
 	alone     []config.FollowupAlone
 	undecided []string
 	aside     map[string]bool // 再設定の起点に付いたが、数えない印 (data にだけ出す)
+	mayStage  bool            // 分からない印が全部付いていれば、段 (stage) が付くか
 	acted     bool            // 後の窓に操作があった (重大度に届かない物も)
 }
 
@@ -722,28 +723,16 @@ func (c LoginFollowup) judge(l followLogin, d *followData, t *followTable, al *a
 		j.actions[o.Name] = v
 		lightMin, lightMax = lightMin || v[0] >= float64(o.MinCount), true
 	}
-	strong, mid, weak := 0, 0, 0
-	for m := range j.marks {
-		switch followupStrength[m] {
-		case 3:
-			strong++
-		case 2:
-			mid++
-		default:
-			weak++
-		}
-	}
-	switch {
-	case strong >= 1 || mid >= 2:
-		j.stage = 1
+	j.stage = followStage(j.marks)
+	j.mayStage = followStage(j.marks, j.unknown) > 0
+	switch j.stage {
+	case 1:
 		j.sev, j.upper = followSeverity(heavyMin || lightMin, heavyMax || lightMax, High)
-	case mid == 1 && weak >= 1:
-		j.stage = 2
+	case 2:
 		if j.sev, j.upper = followSeverity(heavyMin, heavyMax, High); j.sev != High && lightMax {
 			j.sev, j.upper = Medium, false
 		}
-	case mid == 1:
-		j.stage = 3
+	case 3:
 		j.sev, _ = followSeverity(heavyMax, heavyMax, Medium)
 	}
 	j.acted = len(j.actions) > 0
@@ -785,6 +774,32 @@ func sharedLogins(ls []followLogin, at int64) int {
 		best = max(best, len(users))
 	}
 	return best
+}
+
+// followStage は、印の付き方の段 (ADR 0163 の 1 節の表): 1 は強が 1 つか中が 2 つ以上、2 は中 1 つと弱、3 は中 1 つ。0 は、重い操作があっても知らせない。
+func followStage(sets ...map[string]bool) int {
+	strong, mid, weak := 0, 0, 0
+	for _, marks := range sets {
+		for m := range marks {
+			switch followupStrength[m] {
+			case 3:
+				strong++
+			case 2:
+				mid++
+			default:
+				weak++
+			}
+		}
+	}
+	switch {
+	case strong >= 1 || mid >= 2:
+		return 1
+	case mid == 1 && weak >= 1:
+		return 2
+	case mid == 1:
+		return 3
+	}
+	return 0
 }
 
 // markNames は付いた印の名前 (LoginFollowupMarks の順)。
@@ -994,7 +1009,7 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 			}
 		}},
 		{cwlogs.MetricFollowupLoginsDropped, first, last, act, func(m record.Metric) {
-			d.dropped[m.Date] = true
+			d.dropped[m.Source+"|"+m.Date] = true
 			note(fmt.Sprintf("ログインの成功が max_logins_per_day を超え、残りを見ていない (%g)", m.Value))(m)
 		}},
 	}
@@ -1015,6 +1030,7 @@ func (c LoginFollowup) load(ctx context.Context, q store.Query, first, last stri
 				}
 			}},
 			reader{cwlogs.MetricFollowupResetsDropped, first, last, act, func(m record.Metric) {
+				d.dropped[m.Source+"|"+m.Date] = true
 				note(fmt.Sprintf("再設定の成功が max_logins_per_day を超え、残りを見ていない (%g)", m.Value))(m)
 			}})
 	}
