@@ -160,6 +160,8 @@ type ProbePaths struct {
 	Statuses      []int    `yaml:"statuses" default:"@DefaultProbeStatuses" desc:"探索とみなすステータス"`
 	Baseline      Baseline `yaml:",inline" desc.baseline_days:"平常帯の日数" desc.factor:"平常帯の倍率" default.min_count:"10" desc.min_count:"平常帯の下限" desc.min_baseline_days:"「初出」判定に要る過去日数"`
 	TopIPMinCount float64  `yaml:"top_ip_min_count" default:"5" desc:"その日の最多 IP が初出なら、この件数以上で報告"`
+	// Hits は成功の応答を返した探索 (ADR 0181)。
+	Hits *ProbeHits `yaml:"hits" unset:"当たり (成功の応答) を見ない" desc:"探索のパスに、アプリが成功の応答を返した事を知らせる (ADR 0181)。1 件でも知らせる。クエリも読む量も増えない。ふだん 200 を返すパスが無いかを確かめてから書く。早く知るには、collect: hourly のソースにして、min_severity: high のある hourly のプロファイルの checks にも probe_paths を足す (書かなければ日次だけ)"`
 }
 
 // WAFBlockTrend は waf_block_trend の設定。
@@ -780,6 +782,9 @@ func (c *Checks) validate() error {
 		return fmt.Errorf("login_bruteforce: shared_min_count >= 0")
 	}
 	if err := c.ProbePaths.Baseline.validate(); err != nil {
+		return fmt.Errorf("probe_paths: %w", err)
+	}
+	if err := c.ProbePaths.Hits.validate(c.ProbePaths.Paths); err != nil {
 		return fmt.Errorf("probe_paths: %w", err)
 	}
 	wb := c.WAFBlockTrend

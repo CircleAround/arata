@@ -240,6 +240,7 @@ checks:
 		"missing_param checks.probe_paths.min_count |10",
 		"missing_param checks.probe_paths.min_baseline_days |7",
 		"missing_param checks.probe_paths.top_ip_min_count |5",
+		"missing_param checks.probe_paths.hits |null",                                                            // 書くまで見ない (ADR 0181)
 		"missing_param checks.defense_evasion.waf |{detached: high, weakened: high, changed: low, ip_sets: low}", // 書くまで見ない (ADR 0180)
 		"missing_param checks.signin_session.session_lookback |3d",                                               // 既定が無いので節ごと無くても出す (ADR 0092)
 		"missing_param checks.signin_session.near_prefix |false",                                                 // 書くまで使わない (ADR 0126)

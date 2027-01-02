@@ -294,6 +294,10 @@ probe_paths (機密パスの探索) の条件と閾値。
 | `min_count` | 数 (0 以上) | 既定 `10` | 平常帯の下限 |
 | `min_baseline_days` | 整数 (0 以上) | 既定 `7` | 「初出」判定に要る過去日数 |
 | `top_ip_min_count` | 数 | 既定 `5` | その日の最多 IP が初出なら、この件数以上で報告 |
+| `hits` | 節 | 当たり (成功の応答) を見ない | 探索のパスに、アプリが成功の応答を返した事を知らせる (ADR 0181)。1 件でも知らせる。クエリも読む量も増えない。ふだん 200 を返すパスが無いかを確かめてから書く。早く知るには、collect: hourly のソースにして、min_severity: high のある hourly のプロファイルの checks にも probe_paths を足す (書かなければ日次だけ) |
+| `hits.statuses` | 整数の並び | **必須** | 当たりとみなすステータス (200〜299 と 304。例 [200, 206]) |
+| `hits.severity` | `low` / `medium` / `high` | **必須** | 当たりの重大度 (low・medium・high) |
+| `hits.paths` | 文字列 (形 `^/`) の並び | probe_paths.paths の全部 | 当たりを見るパスの接頭辞。probe_paths.paths のどれかで始まること。正規に 200 を返すパス (ログインの画面など) を外すために書く |
 
 ## waf_block_trend
 

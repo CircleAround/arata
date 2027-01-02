@@ -699,6 +699,8 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 
 `rate_limited_ip` (7 章) の材料。例の値は架空。
 
+- **`probe_hit_*`** (http_access。ADR 0181): 解釈率のクエリは、もともと探索のパスを全部のステータスで返すので、`probe_paths.hits` を書いた時に 200 などの行を捨てずに使う。クエリの文・本数・読む量は変わらない。
+  鍵の頭に数え方の定義の印を付け、`probe_hit_read` に読んだ日 (1) と行数の上限で切れた日 (2) を残す。`collect: hourly` のソースでは毎時その日の値になるので、`probe_paths` を hourly のプロファイルに書けば毎時で知らせる
 - **`rate_limited`** (http_access、key = ip): `sign_in_failures`・`probe_hits` と同じ http_hits のクエリの `filter` に、3 つ目の選択肢
   `(status in [<rate_limited_ip.statuses>] and path like /^(<paths>)/)` を足して数える (新しいクエリを足さない。ADR 0031。読む量は変わらず、結果の行が 429 の組の分だけ増える)。
   `paths` が空なら全パスで、パスの印 (`rate_path`) も付けない。`statuses` の既定は `[429]`
@@ -2191,6 +2193,7 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 |---|---|---|---|---|
 | login_bruteforce | event | `<ip>` | 重大度 + 理由 (`above_baseline` / `new_top_ip`) | `sign_in_failures` の日次値が「その IP 自身の直近 14 日の中央値 × factor (既定 3)、ただし min_count (既定 20) 以上」を超えた。または閾値未満でもその日の最多 IP が過去 14 日に一度も無く、top_ip_min_count (既定 5) 件以上。allowlist の `shared_sources` の IP は、下限を `shared_min_count` (既定 min_count の 5 倍) にし、初出は報告せず、data に `shared`・`shared_note` を足す (ADR 0094 の 1 節) |
 | probe_paths | event | `<ip>` | 重大度 + 理由 | `probe_hits` について同上 (min_count 既定 10)。Data にその日の多かったパス (全 IP 合計の上位 5) を添える |
+| probe_paths (`hits`) | event | `hit\|<ソース>\|<接頭辞>\|<日>` | 重大度 + 件数 + パス | 探索のパスに、アプリが成功の応答を返した。1 件でも。既定は無い (ADR 0181)。Data に当たったパス (20 まで)・断った数・切れた印 |
 | waf_block_trend | event | `rule\|<ルール ID>` / `top_ip\|<IP>` | 重大度 + 理由 (`new_rule` / `new_top_ip`) | 過去 14 日に BLOCK の無いルールが new_rule_min_count (既定 1) 件以上 BLOCK した / その日の BLOCK 件数 Top N (既定 5、min_count 10 以上) に過去 14 日合計の Top N に居ない IP が入った |
 
 決定 (利用者ごとの総当たり。ADR 0071・0087。実装の判断は PR の本文と `internal/checks/user_probe.go`):
