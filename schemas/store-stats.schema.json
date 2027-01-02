@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:arata:schema:store-stats:1",
+  "title": "store-stats",
+  "description": "arata store stats --format json の出力。ストアの SQLite の大きさを、表と値の名前ごとに分けたもの。行の中身は持たない",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "store-stats"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "database_bytes": {
+      "type": "integer"
+    },
+    "free_bytes": {
+      "type": "integer"
+    },
+    "limit_bytes": {
+      "type": "integer"
+    },
+    "tables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/storeStatsTable"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "schema_version",
+    "database_bytes",
+    "free_bytes",
+    "tables"
+  ],
+  "$defs": {
+    "storeStatsName": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer"
+        },
+        "approx_bytes": {
+          "type": "integer"
+        },
+        "oldest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "rows",
+        "approx_bytes"
+      ]
+    },
+    "storeStatsTable": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/storeStatsName"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "rows",
+        "bytes"
+      ]
+    }
+  }
+}

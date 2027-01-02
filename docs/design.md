@@ -362,6 +362,7 @@ Rails / unicorn / delayed_job は顧客差が大きいので `regex` で対応�
 | `REBUILD_WARNING` / `REBUILT_FROM_SCRATCH` | 決定 (ADR 0054): rebuild の警告 (読み飛ばした行など) / raw だけから作り直した。次の run で未解決の指摘がすべて new として再報告される (影響が別なので code を分ける。警告) |
 | `REBUILD_BACKUP_EXPIRED` | 決定 (ADR 0131): rebuild の残した `audit.sqlite.bak` を、`retention.user_ip_days` の日数を過ぎたので run / evaluate / collect が消した (INFO。`path`)。消せなければ警告 |
 | `USER_IP_PURGE_DIFFERS` / `USER_IP_PURGE_FAILED` / `USER_IP_BACKUP_OVERDUE` | 決定 (ADR 0131): `purge-user-ip` で、消した後の判定が消す前と違う (何も消していない。`--apply` なら終了コード 2、数えるだけなら警告) / 消す・戻すのを断った、または途中で止まった (終了コード 2) / 控えが消す日を過ぎて残っている・途中で止まった控えがある (警告。run / evaluate / collect と doctor が `path` と `delete_after`) |
+| `STORE_LARGE` | S3 のストアの SQLite (展開後) が、開ける上限 (8 GB) の半分を超えた (警告。run / evaluate / collect が `database_bytes` と `limit_bytes`)。上限を超えると `STORE_CORRUPT` で止まる |
 | `REPO_SET_DIFFERS` / `REPO_NOTIFY_MISMATCH` / `REPO_FLASH_PROFILE` | 決定 (ADR 0060): `repo check` のファイルの検査。一式がこの版の一式と揃っていない (生成物の違い・残りもの・ワークフローの使う秘密・アカウントの設定が無い) / `aratam.yaml` が、ワークフローの渡す秘密 (bot トークン) で送る設定でない / 決定 (ADR 0082・0101): `--flash` の一式なのに、`arata.yaml` の `profiles.hourly` (15 分の取得では `profiles.fast`) に `min_severity` が無い |
 | `REPO_ENVIRONMENT_MISSING` / `REPO_ENVIRONMENT_OPEN` / `REPO_ENVIRONMENT_PROTECTED` | 決定 (ADR 0060): `repo check --github`。environment が無い / デプロイできるブランチが既定のブランチだけでない / レビュー担当か待ち時間が付いている (警告) |
 | `REPO_SECRET_MISSING` / `REPO_SECRET_UNUSED` / `REPO_SECRET_OUTSIDE_ENVIRONMENT` | 決定 (ADR 0060): `repo check --github`。使う秘密が environment に無い / 使わない秘密が残っている (警告) / リポジトリの (environment でない) 秘密が残っている (この一式の名前なら ng、ほかは警告) |
@@ -923,6 +924,9 @@ signup result=success kind=user id=43 [via=form] [by=staff:5]           … 登�
 - 決定 (長い連続の、多い口): 稼働した時として残した組には、通った書き込みの多い口を時ごとに 5 つまで `long_activity_top` (key = `<kind>:<id>|<時>|<口>`)・`long_activity_ip_top` (key = `<送り元>|<時>|<口>`。期限のある表) に残し、
   finding の `top_endpoints` に、連続の間の和の多い 3 つを出す。口の列のある部品 (`write_repeat` も書いたソース・送り元の単位) の行をそのまま使うので、クエリの文も読む量も変わらない。
   判定・Key・証拠には使わない (版を上げても、同じ連続が新しい指摘にならない)。時ごとに切った値の和なので、数は下限。却下: チェックが部品の行を直に読む (チェックは日の値だけを読む形を崩す)
+- 決定 (ログイン・登録の成功の数。ADR 0148 の段 1): `checks.login_signup_stop` に書いたソースだけ、A・B の部品の行から、部品ごとの `login_ok_part` (異なる (利用者, 送り元) の組の数) と
+  `signup_ok_part` (異なる作った ID の数。B のソースは成功の要求の数) を残す (key = `<手段>|<HH:MM>|<分>`。全体は `*`、手段の無い成功は `-`)。読み終えた部品には全体の行を 0 でも書き、
+  行の上限で数える行が落ちえた部品には印の行 `!` (値 1) を足す。利用者の番号と IP は残さない。文は変えず、判定もまだ無い (値を貯めるだけ)。読む側は `cwlogs.ReadOKParts` を使う
 - 決定 (送り元の単位。ADR 0154): `write_repeat`・`long_activity` の `subjects` に `ip` を書いたソースだけ、**利用者の番号の無い書き込み**を送り元 (IPv4 はアドレス、IPv6 は /64) で数える。
   書かなければ (`[user]`)、クエリの文も日の値も結果も変わらない。材料は 2 つの形で、部品の行の形は同じ:
   - (a) 利用者を読むソース: A の filter を `ispresent(a_any) or method in ["POST","PUT","PATCH","DELETE"]` に広げる (問い合わせは増やさない。条件はこれより伸ばさない)。
@@ -1622,6 +1626,9 @@ retention:
 **期限で消えるもの**: `ip_list`・`user_last_seen`・`ip_user_days`・`suspension_open`・`user_ip_days` と、時の部品 (`metric_parts`。3 日)、利用者ごとの窓 (`multi_source_windows`。3 日)。書くときか、run のたびに消す。
 
 **まだ消えないもの**: `raw_jsonl`・`events`・`metrics`・`findings`・`runs`。これらを期限で消す `prune` は**まだ無い** (設定の値は読むだけで、何も消さない。`docs/roadmap.md`)。
+
+**大きさの見方**: `arata store stats` が、複製の上で、表と値の名前 (metrics の metric、時の部品のクエリ) ごとの行の数・大きさ・最も古い日を出す。行の中身 (key・ID・IP・ソースの名前) は出さず、決まった形でない名前は `(other)` にまとめる。
+値の名前ごとの大きさは、表の大きさ (索引を含む) を行の文字の量で分けた概算。S3 のストアは展開後 8 GB を超えると開けないので、半分を超えたら run が `STORE_LARGE` を警告する。
 
 決定 (ADR 0131): `user_ip_days` は、要る日数より短くできない (設定の誤り)。要る日数は、組を読むチェックのあるプロファイルの max(`window`, `max_catchup`) に最大の `ingest_delay` を足して日に切り上げ、前の日の 1 日を足した日数 (hourly のチェックはいつも前の日も読む。ADR 0147)。`signup_waf_risk` は `follow_days` − 1 日も足す。
 書かなければ 15d で、要る日数がそれより長ければ、その日数まで延ばす (延ばしたときは `config check` と doctor が、実際の日数と、決めたプロファイルと値を warn で出す)。残すのは「今日 − N 日」の日から。
@@ -2522,6 +2529,7 @@ arata help ai [report|approve|runtime|onboarding|logs|playbook [check]|threats [
 arata schema [名前]            # 機械が読む出力の JSON Schema (引数なしで名前の一覧。arata help schema も同じ。ADR 0054)
 # arata prune   [--dry-run]    まだ無い (5-3)
 arata rebuild   [--from-scratch [--baseline]] [--format text|json]   # raw JSONL から SQLite を再構築 (5-4、ADR 0033)
+arata store stats [--format text|json]   # ストアの SQLite の大きさを、表と値の名前ごとに出す (読むだけ。行の中身は出さない。5-3)
 arata purge-user-ip [--apply] [--restore <控え>] [--format text|json]   # 前の版が溜めた利用者の ID と IP の組を数える / 消す / 控えから戻す (既定は何も書かない。5-3、ADR 0131)
 arata iporgs build --asn dbip-asn-lite-YYYY-MM.csv.gz --country dbip-country-lite-YYYY-MM.csv.gz --out FILE [--force]
                                # 手元に取った DB-IP Lite の 2 つの一覧を、設定の ip_orgs が読む 1 つの表にまとめて確かめる (2-12、ADR 0129。取りには行かない)
@@ -2537,7 +2545,7 @@ arata ipranges build [--aws F] [--gcp F] [--azure ServiceTags_Public_YYYYMMDD.js
   - 最上位に `schema` (名前) と `schema_version` (整数) を出す。項目を足すのは互換 (版はそのまま)。消す・名前や型や意味を変える・閉じた語彙 (`enum`) に値を足すときは
     版を上げ、Release の本文に書く。スキーマは開いた形 (`additionalProperties` を縛らない) で、古いスキーマで新しい出力を確かめても足した項目では落ちない
   - 読む側の決まり: 知らない項目は無視する。`enum` のある項目で知らない値を見たら止める。`schema_version` が知る版より大きければ止める
-  - スキーマで固定している出力 (`arata schema` の一覧): `report`・`report-period` (report.json)、`doctor`・`profiles`・`rebuild`・`purge-user-ip`・`help-ai`・`arata-config-check`・
+  - スキーマで固定している出力 (`arata schema` の一覧): `report`・`report-period` (report.json)、`doctor`・`profiles`・`rebuild`・`purge-user-ip`・`store-stats`・`help-ai`・`arata-config-check`・
     `review`・`config-diff`・`repo-diff` (arata のそれぞれの `--format json`)、`aratam-config-check`・`aratam-doctor`・`aratam-dry-run` (aratam)、`log` (ログの行)。
     `--format json` を持つ出力は、これで全部
   - 決定 (ADR 0137): `config` は出力でなく、設定ファイル (arata.yaml) のスキーマ (`schemas/config.schema.json`)。項目の説明・既定値・範囲は設定の型のタグに書き、雛形のコメントも同じ説明から作る。
@@ -2796,7 +2804,8 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   対象は、その推論プロファイルと、`bedrock:InferenceProfileArn` がそのプロファイルに完全に一致する基盤モデルの呼び出し。振り分け先のリージョンの基盤モデルは列挙しない
   (テンプレートから分からず、AWS が足すこともある)。基盤モデルを直接は呼べない。読み取り専用ロールには足さない (Bedrock を呼ぶのは aratam で、arata は読み取り専用のまま)
 - 決定: バケットとバケットポリシーは `Retain` (監査の状態と原本を失わない)。OIDC プロバイダはアカウントに 1 つなので、既存の ARN を渡せば作らず、作ったものも `Retain` (ほかのロールが後から使い始め得る)
-- 決定: バケットは古い版を既定 90 日で消す (SQLite は run のたびに置き換わり、版が増え続ける)。暗号化は SSE-S3 (鍵の管理と費用を足さない)
+- 決定: バケットは古い版を既定 90 日で消す (SQLite は run のたびに置き換わり、版が増え続ける)。`StoreDatabaseKey` を書けば、SQLite の古い版だけを既定 14 日で消す
+  (書かなければ今までどおり。ひな形を上げただけで古い版を消さない。原本と、変更の記録を古い版に頼るファイルは短くしない)。暗号化は SSE-S3 (鍵の管理と費用を足さない)
 - 決定: 説明に日本語を書けるのはパラメータの `Description` まで。IAM の `Description` と `ConstraintDescription` は ASCII にする (後者は日本語がエラーの表示で `?` に化ける。実機で確かめた)
 - 決定: テンプレートの守りは Go のテスト (`internal/engine/runner_template_test.go`) で固定する。cfn-lint は CI に足さない (Python の依存と待機期間の検査が増えるわりに、守りたい性質 (信頼の条件・権限の範囲) は見ない)
 - 決定 (複数のアカウント): 見本は `arata-audit-multi.yml`。アカウントごとに matrix のジョブ・`aws/<名前>/` の設定・ストアの prefix・`concurrency` の group を分ける。

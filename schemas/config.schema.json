@@ -681,6 +681,10 @@
           "description": "login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140)",
           "$ref": "#/$defs/LoginWAFRisk"
         },
+        "login_signup_stop": {
+          "description": "ログイン・登録の成功の数を、部品 (1 時間か 15 分) ごとに残す条件 (ADR 0148)。今は値を残すだけで、知らせない。チェックではない (プロファイルの checks には書かない)",
+          "$ref": "#/$defs/LoginSignupStop"
+        },
         "user_watch": {
           "description": "user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144)",
           "$ref": "#/$defs/UserWatch"
@@ -2334,6 +2338,43 @@
             "null"
           ],
           "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "LoginSignupStop": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "login_sources": {
+          "description": "ログインの成功の数を、部品 (1 時間か 15 分) ごと・手段ごとに残すソースの id。user_inactive_access・user_multi_source・trap_hit のどれかの sources に書いてあり、request.user_id が user_state を、request.auth が auth_kind と auth_id を取り出すものだけ。クエリは増えない。集計条件",
+          "x-arata-unset": "残さない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "signup_sources": {
+          "description": "登録の成功の数を、部品ごとに残すソースの id。signup_burst.path_sources に書いたソースか、利用者の要求を読むソース (signup_burst・user_inactive_access・user_multi_source・trap_hit の sources) で request.signup を書いたものだけ。クエリは増えない。集計条件",
+          "x-arata-unset": "残さない",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "judge": {
+          "description": "止まり・急な減りを判定して知らせるか。判定はまだ無く、false だけ書ける (値を貯めてから、判定を別に足す)",
+          "x-arata-unset": "値を残すだけ",
+          "x-arata-template": false,
+          "$ref": "#/$defs/flag"
         }
       },
       "additionalProperties": false

@@ -70,6 +70,8 @@ type Checks struct {
 	SignupWAFRisk SignupWAFRisk `yaml:"signup_waf_risk" desc:"signup_waf_risk (危険のラベルの付いた登録の要求と、登録の成功を結ぶ) の条件 (ADR 0106)"`
 	// LoginWAFRisk は漏れたパスワードの印の付いたログインの成功と、その後の書き込みを結ぶ (ADR 0140。loginwaf.go)。
 	LoginWAFRisk LoginWAFRisk `yaml:"login_waf_risk" desc:"login_waf_risk (漏れたパスワードの印の付いたログインの成功と、その後の書き込み) の条件 (ADR 0140)"`
+	// LoginSignupStop は部品ごとのログイン・登録の成功の数を残す (ADR 0148 の段 1。loginstop.go)。まだチェックではない。
+	LoginSignupStop LoginSignupStop `yaml:"login_signup_stop" desc:"ログイン・登録の成功の数を、部品 (1 時間か 15 分) ごとに残す条件 (ADR 0148)。今は値を残すだけで、知らせない。チェックではない (プロファイルの checks には書かない)"`
 	// UserWatch は決めた利用者 (運営の人など) の要求を時ごとに見張る hourly のチェック (ADR 0144。userwatch.go)。
 	UserWatch UserWatch `yaml:"user_watch" desc:"user_watch (決めた利用者の、国外の送り元・要求の数・通った書き込みを時ごとに見張る) の条件 (ADR 0144)"`
 	// WriteRepeat は、ログインした利用者が同じ書き込みの口をくり返す動きを時ごとに見る hourly のチェック (ADR 0151。writerepeat.go)。
@@ -866,6 +868,9 @@ func (c *Checks) validate() error {
 	}
 	if err := c.UserWatch.validate(); err != nil {
 		return fmt.Errorf("user_watch: %w", err)
+	}
+	if err := c.LoginSignupStop.validate(); err != nil {
+		return fmt.Errorf("login_signup_stop: %w", err)
 	}
 	if err := c.WriteRepeat.validate(); err != nil {
 		return fmt.Errorf("write_repeat: %w", err)

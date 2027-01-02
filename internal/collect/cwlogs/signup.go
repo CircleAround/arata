@@ -116,7 +116,7 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 		return &collect.Error{Code: collect.CodeCollectFailed, Source: c.src.ID, Err: err}
 	}
 	var annotate func(context.Context, time.Time, []map[string]string, bool) error
-	if c.deniedCovered() {
+	if c.deniedCovered() || c.signupPathOKCovered() { // 行の上限に当たった部品の印は、登録の成功の数 (ADR 0148) も使う
 		annotate = c.annotateDenied
 	}
 	first, to, err := c.readPartHours(ctx, w, q, &c.signupTruncated, annotate)
@@ -128,6 +128,10 @@ func (c *Collector) collectSignup(ctx context.Context, w collect.Window, sink co
 		if err := c.emitSignup(ctx, from, to, sb.WindowDuration(), sink); err != nil {
 			return err
 		}
+	}
+	// 部品ごとの登録の成功の数 (ADR 0148)
+	if err := c.emitSignupPathOKParts(ctx, from, to, sink); err != nil {
+		return err
 	}
 	if c.deniedSelected() {
 		if err := c.emitDenied(ctx, from, to, sink); err != nil {

@@ -85,6 +85,7 @@ aws cloudformation describe-stacks --stack-name arata-runner --query 'Stacks[0].
 | `KeepBranchSubject` | (移行のときだけ) `true` の間は、environment の `sub` とこれまでのブランチの `sub` の両方を受ける。既定は `false` (下の「既に動いている監査を environment に移す」) |
 | `StoreBucketName` / `StorePrefix` | バケットの名前 (空なら自動) と、実行用ロールが読み書きできる prefix (空ならバケット全体) |
 | `NoncurrentVersionDays` | 古い版のオブジェクトを消すまでの日数 (既定 90)。SQLite は run のたびに置き換わる |
+| `StoreDatabaseKey` / `StoreDatabaseNoncurrentDays` | (勧める) SQLite の key (例 `prod/audit.sqlite.gz`) と、その古い版を消すまでの日数 (既定 14)。毎時の監査では古い版がバケットの大半になり、保存の費用が増え続ける。原本とほかのファイルは `NoncurrentVersionDays` のまま。**日数を過ぎた版には戻せない** |
 | `BedrockInferenceProfileArn` | (任意) aratam の `llm.provider: bedrock` で使う推論プロファイルの ARN。空なら Bedrock の権限を足さない (手順 3) |
 | `RoleName` | 既定は `arata-runner` |
 
