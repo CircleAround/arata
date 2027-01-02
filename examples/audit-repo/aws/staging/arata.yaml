@@ -149,7 +149,7 @@ sources:
 #   user_id_enumeration      daily   event  http_user       ログインした利用者 1 人が、ID を含むパスの型で開いた異なる ID の多さ。拒否に混ざる成功は high。sources と path_ids が要る。hourly を書けば 60 分の窓でも見る (毎時のプロファイルにも入れる)。query_ids を書けば、query の番号を WAF のログから見る (high / medium)
 #   user_path_breadth        daily   event  http_user       ログインした利用者 1 人が触ったパスの型の多さ。sources と path_ids が要る (low)
 #   rate_limited_ip          daily   event  http_access     アプリの回数の制限 (429) が 1 日に集まった IP。user_sources を書けば、同じ IP からログインできた利用者の数を添える (low)
-#   signup_burst             hourly  event  http_signup     同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む
+#   signup_burst             hourly  event  http_signup     同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。total_surge を書けば登録の全体の急な増えも medium (ADR 0176)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む
 #   endpoint_denied_spike    hourly  event  http_denied     入口の束 (ログイン・登録・再設定・API など) への拒否の 60 分の件数が、時間帯の平常帯を超えた (medium)。異なる送り元の数も超えれば high (IP を替える詰め込み・総当たり)。sources・statuses・groups が要る。signup_burst と同じクエリ B に行を足す (ADR 0112)
 #   endpoint_error_spike     hourly  event  http_denied     同じ入口の束の 5xx の 60 分の件数が、時間帯の平常帯を超えた・平常に無いステータスが出た (medium)。異なる送り元の数も超えれば high (多くの利用者に及ぶ失敗)。多くの束が同時なら 1 つにまとめる。error_statuses と、endpoint_denied_spike の sources・groups が要る。同じクエリ B に行を足す (ADR 0145)
 #   dest_fanout              hourly  event  http_dest       1 つの送り元 (IP・/24・/64) が 60 分に多くの別の宛先へ、再設定の申し込み・確認メールの再送・ログインを送った (列挙・乗っ取りの下調べ。medium、多ければ・Tor・怪しい IP の一覧なら high)。アプリの dest の行 (arata help ai dest) と sources・ops が要る。クエリ D が 1 本増える (ADR 0117)
@@ -186,7 +186,7 @@ profiles:
       - ecs_exec                 # 本番のコンテナでシェルを開く操作 (ECS Exec の ExecuteCommand) を、誰が・どこに・何を、で毎回報告する。知らない主体 (high)、既知の主体 (medium)、失敗した試行は 1 段下げる (low / medium)
       - unknown_assume_role      # allowlist に無い呼び出し元の AssumeRole (high。全部が断られた試行は medium)
       - oidc_assume_role         # OIDC でのロールの引き受け (GitHub Actions など) を allowlist の oidc_subjects と比べる。既知のロールに知らない入り口から (high)、知らないロール (medium)、既知の入り口の回数が平常帯超え (low / medium)
-      - signup_burst             # 同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む
+      - signup_burst             # 同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。total_surge を書けば登録の全体の急な増えも medium (ADR 0176)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む
       - endpoint_denied_spike    # 入口の束 (ログイン・登録・再設定・API など) への拒否の 60 分の件数が、時間帯の平常帯を超えた (medium)。異なる送り元の数も超えれば high (IP を替える詰め込み・総当たり)。sources・statuses・groups が要る。signup_burst と同じクエリ B に行を足す (ADR 0112)
       - endpoint_error_spike     # 同じ入口の束の 5xx の 60 分の件数が、時間帯の平常帯を超えた・平常に無いステータスが出た (medium)。異なる送り元の数も超えれば high (多くの利用者に及ぶ失敗)。多くの束が同時なら 1 つにまとめる。error_statuses と、endpoint_denied_spike の sources・groups が要る。同じクエリ B に行を足す (ADR 0145)
       - dest_fanout              # 1 つの送り元 (IP・/24・/64) が 60 分に多くの別の宛先へ、再設定の申し込み・確認メールの再送・ログインを送った (列挙・乗っ取りの下調べ。medium、多ければ・Tor・怪しい IP の一覧なら high)。アプリの dest の行 (arata help ai dest) と sources・ops が要る。クエリ D が 1 本増える (ADR 0117)
@@ -219,7 +219,7 @@ profiles:
       - ecs_exec                 # 本番のコンテナでシェルを開く操作 (ECS Exec の ExecuteCommand) を、誰が・どこに・何を、で毎回報告する。知らない主体 (high)、既知の主体 (medium)、失敗した試行は 1 段下げる (low / medium)
       - unknown_assume_role      # allowlist に無い呼び出し元の AssumeRole (high。全部が断られた試行は medium)
       - oidc_assume_role         # OIDC でのロールの引き受け (GitHub Actions など) を allowlist の oidc_subjects と比べる。既知のロールに知らない入り口から (high)、知らないロール (medium)、既知の入り口の回数が平常帯超え (low / medium)
-      - signup_burst             # 同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む
+      - signup_burst             # 同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。total_surge を書けば登録の全体の急な増えも medium (ADR 0176)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む
       - endpoint_denied_spike    # 入口の束 (ログイン・登録・再設定・API など) への拒否の 60 分の件数が、時間帯の平常帯を超えた (medium)。異なる送り元の数も超えれば high (IP を替える詰め込み・総当たり)。sources・statuses・groups が要る。signup_burst と同じクエリ B に行を足す (ADR 0112)
       - endpoint_error_spike     # 同じ入口の束の 5xx の 60 分の件数が、時間帯の平常帯を超えた・平常に無いステータスが出た (medium)。異なる送り元の数も超えれば high (多くの利用者に及ぶ失敗)。多くの束が同時なら 1 つにまとめる。error_statuses と、endpoint_denied_spike の sources・groups が要る。同じクエリ B に行を足す (ADR 0145)
       - dest_fanout              # 1 つの送り元 (IP・/24・/64) が 60 分に多くの別の宛先へ、再設定の申し込み・確認メールの再送・ログインを送った (列挙・乗っ取りの下調べ。medium、多ければ・Tor・怪しい IP の一覧なら high)。アプリの dest の行 (arata help ai dest) と sources・ops が要る。クエリ D が 1 本増える (ADR 0117)
@@ -251,7 +251,7 @@ profiles:
       - ecs_exec                 # 本番のコンテナでシェルを開く操作 (ECS Exec の ExecuteCommand) を、誰が・どこに・何を、で毎回報告する。知らない主体 (high)、既知の主体 (medium)、失敗した試行は 1 段下げる (low / medium)
       - unknown_assume_role      # allowlist に無い呼び出し元の AssumeRole (high。全部が断られた試行は medium)
       - oidc_assume_role         # OIDC でのロールの引き受け (GitHub Actions など) を allowlist の oidc_subjects と比べる。既知のロールに知らない入り口から (high)、知らないロール (medium)、既知の入り口の回数が平常帯超え (low / medium)
-      - signup_burst             # 同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む
+      - signup_burst             # 同じ送り元から短い時間 (window) に集まった登録の成功 (high)。同じ /24・/48 の束の集中 (medium。方法の偏り・罠が重なれば high) と、登録の方法の時間帯の偏り (medium。ADR 0106)。total_surge を書けば登録の全体の急な増えも medium (ADR 0176)。path_sources・paths・methods・success_statuses が要る。Logs Insights は時の単位で続きから読む
       - endpoint_denied_spike    # 入口の束 (ログイン・登録・再設定・API など) への拒否の 60 分の件数が、時間帯の平常帯を超えた (medium)。異なる送り元の数も超えれば high (IP を替える詰め込み・総当たり)。sources・statuses・groups が要る。signup_burst と同じクエリ B に行を足す (ADR 0112)
       - endpoint_error_spike     # 同じ入口の束の 5xx の 60 分の件数が、時間帯の平常帯を超えた・平常に無いステータスが出た (medium)。異なる送り元の数も超えれば high (多くの利用者に及ぶ失敗)。多くの束が同時なら 1 つにまとめる。error_statuses と、endpoint_denied_spike の sources・groups が要る。同じクエリ B に行を足す (ADR 0145)
       - dest_fanout              # 1 つの送り元 (IP・/24・/64) が 60 分に多くの別の宛先へ、再設定の申し込み・確認メールの再送・ログインを送った (列挙・乗っ取りの下調べ。medium、多ければ・Tor・怪しい IP の一覧なら high)。アプリの dest の行 (arata help ai dest) と sources・ops が要る。クエリ D が 1 本増える (ADR 0117)
@@ -488,6 +488,7 @@ checks:
     via_min_baseline_days: 7                     # 方法の偏りの判定に要る、登録を読んだ過去の日数
     via_factor: 3                                # 方法の平常帯の中央値に掛ける倍率
     via_min_count: 10                            # 方法の平常帯の下限 (時の数がこれ以下なら鳴らさない)
+    total_surge: null                            # 登録の全体の急な増え (ADR 0176)。窓の数が min_count 以上で、平常 (同じ時刻の直近 14 日の中央値と、同じ曜日・同じ時刻の 4 週の中央値の大きいほう) の factor 倍を超えたら medium。login_signup_stop.signup_sources にも書いたソースだけを見る (読む量は増えない)。例 { window: 1h, factor: 3, min_count: 30 }
     ja4_min_count: 5                             # 同じ TLS の指紋 (JA4) の作成の POST の、窓の中の数の下限 (signup_waf を書いたときだけ。medium。ADR 0106)
     ja4_min_ips: 3                               # JA4 の束ねに要る、その窓の異なる送り元の数
     ja4_common_share: 0.05                       # 束ねない JA4 の、平常の作成の POST に占める割合 (これ以上はふつうのブラウザとみなす)

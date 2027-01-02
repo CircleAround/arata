@@ -192,3 +192,4 @@
 | [0173](0173-action-surge-marked-users.md) | `action_surge` の指摘に、数えた人のうち怪しいログインの印のある人・無い人・分からない人の数を添える。印は `login_followup` の判定で決め、重大度・Key・線は変えない。数えられない時は理由を出す | 採用 |
 | [0174](0174-new-account-activity.md) | 登録したての利用者が、出金・送信・カードの登録などを早すぎる時期にした事を知らせる (`new_account_activity`)。時間と回数は操作ごとに書き、既定は無い。1 日に開く数は重大度ごとに上限を置き、high が超えた分は 1 件にまとめて出す。読みは増やさない | 採用 |
 | [0175](0175-new-account-cluster.md) | 同じ送り元 (IPv4 は番地、IPv6 は /64) から短い間に何人も登録した集まりでは、`new_account_activity` の線を、操作ごとに書いた回数 (`cluster_min_count`) まで下げる。届いた時刻は、集まりが成り立った時刻と、下げた線に届いた時刻の遅いほう。中継の出口・`shared_sources`・`source_ips` では使わない | 採用 |
+| [0176](0176-signup-total-surge.md) | 登録の全体の急な増えを知らせる (`signup_burst.total_surge`)。窓の数を、同じ時刻の 14 日と同じ曜日の 4 週の中央値の大きいほうと比べる。medium だけで、既定は無い |

@@ -176,6 +176,7 @@ profile daily (window 24h, max_catchup 7d)
   signup_burst.via_min_baseline_days                   既定値   7
   signup_burst.via_factor                              既定値   3
   signup_burst.via_min_count                           既定値   10
+  signup_burst.total_surge                             既定値   <nil>
   signup_burst.ja4_min_count                           既定値   5
   signup_burst.ja4_min_ips                             既定値   3
   signup_burst.ja4_common_share                        既定値   0.05
