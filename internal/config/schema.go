@@ -89,7 +89,7 @@ var schemaValues = func() map[string]any {
 		"DefaultPaymentCompletedFactor": DefaultPaymentCompletedFactor, "MaxPaymentRows": MaxPaymentRows,
 		"MaxActionSurgeRows": MaxActionSurgeRows, "MaxActionSurgeBaselineDays": MaxActionSurgeBaselineDays,
 		"DefaultHourGapMinBaselineDays": DefaultHourGapMinBaselineDays, "MinHourGapBaselineDays": MinHourGapBaselineDays, "DefaultHourGapMinLines": DefaultHourGapMinLines, "DefaultHourGapHighAfter": DefaultHourGapHighAfter,
-		"DefaultLongActivityMinHours": DefaultLongActivityMinHours, "MaxLongActivityMinHours": MaxLongActivityMinHours, "LoginFollowupMarks": LoginFollowupMarks, "LoginFollowupKnownSource": LoginFollowupKnownSource, "AfterResetKinds": AfterResetKinds,
+		"DefaultLongActivityMinHours": DefaultLongActivityMinHours, "MaxLongActivityMinHours": MaxLongActivityMinHours, "LoginFollowupMarks": LoginFollowupMarks, "MaxFollowupAlone": MaxFollowupAlone, "LoginFollowupKnownSource": LoginFollowupKnownSource, "AfterResetKinds": AfterResetKinds,
 		"MaxLoginFollowupHistoryDays": MaxLoginFollowupHistoryDays, "DefaultLoginFollowupSourcesPerUser": DefaultLoginFollowupSourcesPerUser,
 		"MaxLoginFollowupSourcesPerUser": MaxLoginFollowupSourcesPerUser, "WriteSubjects": WriteSubjects, "DefaultWriteSubjects": DefaultWriteSubjects, "WriteRepeatMethods": WriteRepeatMethods,
 	}

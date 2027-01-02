@@ -1976,6 +1976,57 @@
       ],
       "additionalProperties": false
     },
+    "FollowupAlone": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "marks": {
+          "description": "全部付いたら知らせる印 (2 つ以上。login_followup.marks に書いた物だけ)",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "foreign",
+              "new_source",
+              "dormant",
+              "after_failures",
+              "leaked",
+              "shared_login",
+              "new_device",
+              "hosting"
+            ]
+          }
+        },
+        "min_failures": {
+          "description": "この行の after_failures を、失敗が何回から付けるか。操作との組の判定は変えない",
+          "x-arata-unset": "login_followup.min_failures と同じ",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/$defs/unset_number"
+            }
+          ]
+        },
+        "severity": {
+          "description": "報告の重大度 (medium・high)",
+          "type": "string",
+          "enum": [
+            "medium",
+            "high"
+          ]
+        }
+      },
+      "required": [
+        "marks",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
     "FollowupRow": {
       "type": [
         "object",
@@ -2626,6 +2677,18 @@
             "$ref": "#/$defs/FollowupRow"
           },
           "maxItems": 20
+        },
+        "alone": {
+          "description": "操作が無くても知らせる、印の組の行 (例 [{ marks: [leaked, dormant], severity: medium }])。組の印が全部付いたログインだけを、操作との組とは別の指摘で出す。印が 1 つだけの行は書けない",
+          "x-arata-unset": "操作が続いた時だけ知らせる",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/FollowupAlone"
+          },
+          "maxItems": 16
         },
         "max_logins_per_day": {
           "description": "1 日に残すログインの成功 (利用者と送り元と時刻) の数の上限。超えた数は日の値に残り、coverage.notes に出る。集計条件",
