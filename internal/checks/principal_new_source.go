@@ -29,7 +29,11 @@ import (
 //     過去 baseline_days に活動が無く、その間に初めて現れた主体は「すべてが初めて」なので報告しない (new_principal・承認の流れが扱う)。
 //     それより前から居て、過去 baseline_days に活動の無かった主体 (休眠していたキー) は報告する (active_in_baseline: false)
 //   - 重大度: 新しい送信元だけ → low。新しい送信元からの書き込みが min_writes 以上、または新しいリージョンでの書き込み → medium。
-//     新しい送信元 + 同じ窓で access_denied の観測もある → high
+//     新しい送信元 + その送信元からの拒否が、窓の access_denied の観測に 1 件でもある → high
+//   - 決定 (ADR 0192): 拒否の送信元は access_denied が数えた拒否 (想定済みを除いた後) で見る。IP の分かる拒否が全部いつもの送信元 (過去 baseline_days に有る /24・/48 か、
+//     allowlist の source_ips の内) からなら、拒否では上げない。IP の分かる拒否が 1 件も無ければ、見分けられないので high のまま。
+//     AWS のサービスが代わりに呼んだ記録は、collector が ip を空にするので「IP が分からない」に入る
+//   - 新しい送信元の時刻は、その日に始まったと分かるときだけ data に出す (principal_ips の初出は全期間の値なので、前から居る IP の初出はその日の最初ではない)
 //   - access_denied との相関は、同じ (store, 窓, allowlist) で AccessDenied の Evaluate を呼んで得る (チェックは互いの結果を見られないため)。
 //     access_denied がプロファイルに入っていなくても相関の材料として呼ぶ。access_denied の finding は出さない (ここで返すのは観測だけ)
 //   - allowlist の主体の dynamic_source: true (CI のランナーなど送信元が毎回変わる主体) は low を出さない (medium 以上は出す)。
@@ -174,16 +178,23 @@ func (c PrincipalNewSource) Evaluate(ctx context.Context, q store.Query, w colle
 	if err != nil {
 		return nil, err
 	}
-	denied := map[string]bool{}
+	denied, deniedIPs := map[string]bool{}, map[string][]string{}
 	for _, o := range deniedObs {
 		denied[o.Key] = true
+		deniedIPs[o.Key] = evStrings(o.Data["ips"])
 	}
 	baseStart, _ := time.Parse(record.DateLayout, from)
+	lastDay, _ := time.Parse(record.DateLayout, to)
 	serviceRoles, err := serviceAssumedRoles(ctx, q, baseStart, w.To)
 	if err != nil {
 		return nil, err
 	}
 
+	// 送信元とリージョンは、窓に重なる UTC の日の全部で数える (窓より広い)
+	days := "UTC の " + dates[0]
+	if len(dates) > 1 {
+		days += "〜" + dates[len(dates)-1]
+	}
 	arns := map[string]bool{}
 	for arn := range newSrc {
 		arns[arn] = true
@@ -215,12 +226,14 @@ func (c PrincipalNewSource) Evaluate(ctx context.Context, q store.Query, w colle
 			return nil, err
 		}
 		recent := map[string][]string{} // 送信元 → 窓の日に観測した IP
+		seen := map[string][]store.PrincipalIP{}
 		for _, ip := range ips {
 			if ip.LastSeen.Before(dayOf(w.From)) {
 				continue
 			}
 			if pf, ok := record.SourcePrefix(ip.IP); ok {
 				recent[pf] = append(recent[pf], ip.IP)
+				seen[pf] = append(seen[pf], ip)
 			}
 		}
 		var sources []map[string]any
@@ -244,6 +257,13 @@ func (c PrincipalNewSource) Evaluate(ctx context.Context, q store.Query, w colle
 				sort.Strings(l)
 				m["ips"] = capList(l, maxNewSourceIPs)
 			}
+			first, last := usedTimes(seen[prefix], dayOf(w.From), lastDay.AddDate(0, 0, 1))
+			if !first.IsZero() {
+				m["first_time"] = first.UTC().Format(time.RFC3339)
+			}
+			if !last.IsZero() {
+				m["last_time"] = last.UTC().Format(time.RFC3339)
+			}
 			sources = append(sources, m)
 		}
 		regions := make([]string, 0, len(newReg[arn]))
@@ -266,7 +286,11 @@ func (c PrincipalNewSource) Evaluate(ctx context.Context, q store.Query, w colle
 			sev = maxSev(sev, Medium)
 			reasons = append(reasons, reasonNewRegion)
 		}
+		origin := ""
 		if len(prefixes) > 0 && denied[arn] {
+			origin = deniedOrigin(deniedIPs[arn], pastSrc[arn], al)
+		}
+		if origin == deniedFromNew || origin == deniedFromUnknown {
 			sev = High
 			reasons = append(reasons, reasonAccessDenied)
 		}
@@ -286,6 +310,9 @@ func (c PrincipalNewSource) Evaluate(ctx context.Context, q store.Query, w colle
 			"baseline_days":           b.BaselineDays,
 			"baseline_days_with_data": withData,
 			"min_writes":              b.MinWrites,
+		}
+		if origin == deniedFromKnown {
+			data["access_denied_from_known_sources"] = true
 		}
 		if dynamic {
 			data["dynamic_source"] = true
@@ -310,9 +337,9 @@ func (c PrincipalNewSource) Evaluate(ctx context.Context, q store.Query, w colle
 		var parts []string
 		if len(prefixes) > 0 {
 			if excluded > 0 {
-				parts = append(parts, fmt.Sprintf("初めての送信元 %s から使われた (書き込み %.0f 件。うち実行環境の下回りの %.0f 件は数えない)", strings.Join(prefixes, ", "), writes, excluded))
+				parts = append(parts, fmt.Sprintf("初めての送信元 %s から使われた (%s。書き込み %.0f 件。うち実行環境の下回りの %.0f 件は数えない)", strings.Join(prefixes, ", "), days, writes, excluded))
 			} else {
-				parts = append(parts, fmt.Sprintf("初めての送信元 %s から使われた (書き込み %.0f 件)", strings.Join(prefixes, ", "), writes))
+				parts = append(parts, fmt.Sprintf("初めての送信元 %s から使われた (%s。書き込み %.0f 件)", strings.Join(prefixes, ", "), days, writes))
 			}
 		}
 		if len(regions) > 0 {
@@ -321,14 +348,65 @@ func (c PrincipalNewSource) Evaluate(ctx context.Context, q store.Query, w colle
 		if !active[arn] {
 			parts = append(parts, fmt.Sprintf("過去 %d 日は使われていなかった", b.BaselineDays))
 		}
-		if len(prefixes) > 0 && denied[arn] {
-			parts = append(parts, "同じ窓で拒否された呼び出しの急増 (access_denied) も出ている")
+		span := fmt.Sprintf("UTC の %s〜%s", w.From.UTC().Format("01-02 15:04"), w.To.UTC().Format("01-02 15:04"))
+		switch origin {
+		case deniedFromNew:
+			parts = append(parts, span+" に、拒否された呼び出しの急増 (access_denied) も出ている。新しい送信元からの拒否を含む")
+		case deniedFromUnknown:
+			parts = append(parts, span+" に、拒否された呼び出しの急増 (access_denied) も出ている。拒否の送信元は分からない")
+		case deniedFromKnown:
+			parts = append(parts, span+" の拒否された呼び出しの急増 (access_denied) は、いつもの送信元から")
 		}
 		summary := fmt.Sprintf("既知の主体の新しい送信元: %s が%s", record.PrincipalLabel(arn, p.Kind), strings.Join(parts, "。"))
 		obs[arn] = Observation{Check: c.Name(), Key: arn, Severity: sev, Summary: summary, Data: data,
 			Fingerprint: fingerprint(sev, nil, strings.Join(prefixes, ","), strings.Join(regions, ","))}
 	}
 	return sortedObs(obs), nil
+}
+
+// 拒否の送信元 (deniedOrigin)。
+const (
+	deniedFromNew     = "new"     // 新しい送信元からの拒否が 1 件でもある
+	deniedFromKnown   = "known"   // IP の分かる拒否が、全部いつもの送信元から
+	deniedFromUnknown = "unknown" // 見分けられない
+)
+
+// deniedOrigin は access_denied が数えた拒否の IP (ips。空の IP は入っていない) が、どの送信元からか。
+// いつもの送信元と言えるのは、過去に有った (past) か、allowlist の source_ips の内のときだけ。どちらでもなければ新しい送信元とみなす
+// (日次集計に無い・読めない値でも、下げる側に倒さない)。
+func deniedOrigin(ips []string, past map[string]bool, al *allowlist.List) string {
+	out := deniedFromUnknown
+	for _, ip := range ips {
+		prefix, ok := record.SourcePrefix(ip)
+		if !ok {
+			return deniedFromUnknown
+		}
+		if !past[prefix] && !al.SourceIPAllowed(ip) {
+			return deniedFromNew
+		}
+		out = deniedFromKnown
+	}
+	return out
+}
+
+// usedTimes は、送信元の IP の記録から、[from, to) の日に使われた最初と最後の時刻を返す。分からない側はゼロ。
+// 前から居る IP の初出は、その日の最初の時刻ではない。後の収集が進めた最終観測も、その日の最後ではない。
+func usedTimes(ips []store.PrincipalIP, from, to time.Time) (first, last time.Time) {
+	for i, ip := range ips {
+		if i == 0 || ip.FirstSeen.Before(first) {
+			first = ip.FirstSeen
+		}
+		if i == 0 || ip.LastSeen.After(last) {
+			last = ip.LastSeen
+		}
+	}
+	if first.Before(from) {
+		first = time.Time{}
+	}
+	if !last.Before(to) {
+		last = time.Time{}
+	}
+	return first, last
 }
 
 // serviceAssumedRoles は [from, to) に AWS のサービス (Lambda・ECS・EC2 など) が AssumeRole で引き受けたロール (保存済みの注目イベントの role_arn)。

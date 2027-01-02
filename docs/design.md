@@ -2369,7 +2369,8 @@ approve は allowlist を書き換えるので、組み込み側ではなく人 
 | secret_access | event | `<主体 ARN>` (info の行は `bulk-exempt:<主体 ARN>`、外せない読み取りの medium は `bulk-exempt-unmatched:<主体 ARN>`) | 重大度 + 一括読み出しか + 初めて読む秘匿値の集合 (info の行は固定、medium は重大度 + 理由の集合) | 窓の成功した秘匿値の読み取り (ssm は復号したもの) の初出と異なり数 |
 
 - principal_new_source の重大度: 新しい送信元だけ → low。新しい送信元からの書き込み (窓の日の下限値の和) が `min_writes` (5) 以上、または新しいリージョンでの書き込み → medium。
-  新しい送信元 + 同じ窓で access_denied の観測もある → high
+  新しい送信元 + access_denied の観測に新しい送信元からの拒否が 1 件でもある → high。決定 (ADR 0192): IP の分かる拒否が全部いつもの送信元 (過去に有った /24・/48 か
+  `source_ips` の内) からなら上げない (`access_denied_from_known_sources`)。IP の分かる拒否が無い時は、見分けられないので high
 - 決定 (ADR 0083): サービスが引き受けるロール (`service_assumed`) では、新しい送信元からの書き込みから、実行環境の下回りの書き込み (`record.RuntimeWrite` の固定の一覧。
   今は `logs.amazonaws.com` の `CreateLogGroup`・`CreateLogStream`。設定では足せない) を差し引いてから `min_writes` と比べる。材料は collector の
   `principal_source_runtime_writes` (すべての主体について数える。行の無い日 = 足す前の版で集めた日は 0)。差し引いた件数は data の `runtime_writes_excluded`

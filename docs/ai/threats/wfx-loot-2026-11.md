@@ -35,7 +35,7 @@
 | 権限の昇格: 見つけた別のロールへ乗り移る (セッションタグ付きの `AssumeRole`) | 機能 | `unknown_assume_role`, `new_principal` | CloudTrail: `AssumeRole` | 呼び出し元の CI のロールが承認済みでなければ high (乗り移りが全部断られたなら medium) で、CI のセッションなら 1 段目の GitHub の実行の手がかり (`oidc_origins`。判定には使わない。ADR 0081) が付く。承認済みなら出ない (今の抜け)。乗り移った先のロールが既知でなければ、その初出が medium |
 | 永続化: IAM ユーザーを列挙し、最大 2 人に長期のアクセスキーを作る | 機能 | `iam_changes` | CloudTrail: `CreateAccessKey` | medium。変更した主体が既知デプロイ主体 (`tags: [deploy]`) でも下げない |
 | 永続化: 乗り移った先のロールの信頼ポリシーを、どの AWS アカウントからでも引き受けられる形に書き換える | 機能 | `iam_changes`, `access_analyzer` | CloudTrail: `UpdateAssumeRolePolicy`。Access Analyzer の検出 | iam_changes は、信頼ポリシーが誰でも (`*`) を許す形なら high、外のアカウントを足す形なら medium (どちらも既知デプロイ主体でも下げない。ロールを作るときの信頼ポリシーも同じ)。access_analyzer は公開として high (weekly。Access Analyzer が有効なとき。最大 1 週間遅れる) |
-| 後日の利用: 作ったキーを攻撃者の環境から使う、開いたロールを外のアカウントから引き受ける | 想定 | `principal_new_source`, `unknown_assume_role`, `new_principal` | CloudTrail: その主体の API 呼び出し、`AssumeRole` | 既知の IAM ユーザーが新しい送信元から使われて low、書き込みがあれば medium、拒否の急増が重なれば high。外部アカウントからの引き受けは high (内向き。全部が断られた試行は medium) |
+| 後日の利用: 作ったキーを攻撃者の環境から使う、開いたロールを外のアカウントから引き受ける | 想定 | `principal_new_source`, `unknown_assume_role`, `new_principal` | CloudTrail: その主体の API 呼び出し、`AssumeRole` | 既知の IAM ユーザーが新しい送信元から使われて low、書き込みがあれば medium、その送信元からの拒否の急増が重なれば high。外部アカウントからの引き受けは high (内向き。全部が断られた試行は medium) |
 
 ## arata では見えないもの
 
