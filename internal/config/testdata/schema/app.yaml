@@ -72,7 +72,7 @@ endpoint_groups:
 watchlist: { path: ops/watchlist.yaml }
 checks:
   login_bruteforce: { endpoints: [login], failure_statuses: [401, 403, 422], baseline_days: 14, factor: 3, min_count: 20, min_baseline_days: 7, top_ip_min_count: 5, shared_min_count: 100 }
-  probe_paths: { paths: [/.env], exclude_paths: [/admin], statuses: [403, 404], baseline_days: 14, factor: 3, min_count: 10, min_baseline_days: 7, top_ip_min_count: 5 }
+  probe_paths: { hits: { statuses: [200, 206], severity: high, paths: [/.env] }, paths: [/.env], exclude_paths: [/admin], statuses: [403, 404], baseline_days: 14, factor: 3, min_count: 10, min_baseline_days: 7, top_ip_min_count: 5 }
   waf_block_trend: { top_n: 5, min_count: 10, new_rule_min_count: 1, baseline_days: 14, min_baseline_days: 7 }
   waf_review: { top_paths: 50, rate_path_groups: [/login], trusted_cidrs: [198.51.100.0/24], expected_high_rate_paths: [/checkout/], intended_block_rules: [ExampleGroup/ExampleRule], intended_block_paths: [{ rule: ExampleRule, path: /old/:id, method: GET }], days: 7, min_distinct_ips: 10, finding_distinct_ips: 50, min_count: 10, rate_factor: 10, rate_margin: 3, rate_floor: 100, rate_loose_factor: 10, unused_days: 30, max_proposals: 20, challenge_min_distinct_ips: 10, challenge_solve_ratio: 0.5, challenge_top_rules: 10 }
   access_denied: { error_codes: [AccessDenied], min_distinct_apis: 5, high_distinct_apis: 20, baseline_days: 14, factor: 3, min_count: 50, min_baseline_days: 7 }

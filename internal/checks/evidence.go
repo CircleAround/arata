@@ -353,6 +353,18 @@ var evidenceSpecs = map[string]evidenceSpec{
 			setLevel(e, "write_through", t.Unix())
 		}
 	}},
+	// 成功の応答を返した探索 (ADR 0181) だけ、当たったパスと日で見る (同じパスの件数が増えただけでは出直さない)。ほかは既定のまま
+	"probe_paths": {names: []string{"hit_paths"}, extra: func(d map[string]any, e *Evidence) {
+		if evStr(d, "kind") != "hit" {
+			return
+		}
+		for k := range e.Sets {
+			if k != "dates" {
+				delete(e.Sets, k)
+			}
+		}
+		addSet(e, "hit_paths", evStrings(d["hit_paths"])...)
+	}},
 	// WAF の中身の変更 (ADR 0180) だけ、Fingerprint を使わない。弱めた・外した操作は最後の時刻 (through) と弱めた中身、
 	// ふつうの変更と IP の一覧は日だけ (片付けた後、同じ日には出直さない)。ほかの操作は既定のまま
 	"defense_evasion": {names: []string{"weakened"}, extra: func(d map[string]any, e *Evidence) {

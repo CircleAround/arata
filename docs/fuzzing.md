@@ -86,6 +86,7 @@ CI は `.github/workflows/fuzz.yml` が週 1 回と手動 (`workflow_dispatch`�
 | `internal/checks` (時ごとの数) | `FuzzGrownHours` | ストアから読み戻した data の `by_hour` (`waf_rule_shift`・`waf_rule_expect`・`waf_label_spike`・`signup_burst`・`user_watch`・`write_repeat`。ADR 0161) | 今回の観測の時は data に必ず在る。時は 00〜23 の 2 桁、数は 0 以上の有限の数だけ。見出しにストアの文字をそのまま出さない。重大度は変えない |
 | `internal/checks` (waf_review) | `FuzzLabelMatches` | WAF の設定のラベル・ルール名・LabelMatchStatement の鍵 | 前の名前空間を省いた鍵は、マネージドのグループのラベルにも WebACL の外のラベルにも一致しない (ADR 0070) |
 | `internal/checks` (waf_review) | `FuzzIntendedBlockPath` | 設定の `intended_block_paths` の項目と、日の値の key のルール・メソッド・パス (ログ由来。ADR 0084 の追記) | 設定が空なら当たらない。当たるのは完全一致だけ (パスの前後に足す・削ると当たらない、別のルール・別のメソッドに当たらない)。グループの項目は中のルールに当たり、中のルールの項目はほかに当たらない。検証を通ったパスは候補のパスの形 (`NormalizePath` で変わらない) |
+| `internal/checks` (probe_paths の hits) | `FuzzProbeHits` | 当たり・断り・読んだ日の印の key と値 (ストアの値。ADR 0181) | Key は設定の接頭辞と、窓の日かその前の日だけ。重大度は設定の値だけ。件数は有限の正の数。今の設定で数えた印の無い値は使わない。data は JSON に書ける |
 | `internal/checks` (defense_evasion の waf) | `FuzzCompareWAF` | 前と後の WAF の変更の要約 (ストアの値。ADR 0180) | 読めない側があれば「分からない」だけを返し、弱めたとも変えたとも言わない。同じ中身どうしは、弱めたと言わない |
 | `internal/checks` (defense_evasion) | `FuzzExpectedLogRetention` | 設定の `expected_log_retention` の項目と、CloudTrail の記録のロググループ・主体・日数 (ADR 0026 の追記) | 一覧が空なら判定は決まった規則のまま。監査対象のロググループは必ず critical。low になるのは群・主体・日数が全部合うときだけで、ほかの操作は一覧で変わらない。key の重大度は中の最も重い物 (順番によらない) で、日数・理由・印はその重大度の 1 件の物 |
 | | `FuzzQueryLiterals` | 設定の glob・接頭辞・正規表現 | Insights の `/.../` と `"..."` を抜け出さない。Go の regexp でも同じ意味 |

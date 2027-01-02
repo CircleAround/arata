@@ -3860,6 +3860,47 @@
       },
       "additionalProperties": false
     },
+    "ProbeHits": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "statuses": {
+          "description": "当たりとみなすステータス (200〜299 と 304。例 [200, 206])",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "severity": {
+          "description": "当たりの重大度 (low・medium・high)",
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "paths": {
+          "description": "当たりを見るパスの接頭辞。probe_paths.paths のどれかで始まること。正規に 200 を返すパス (ログインの画面など) を外すために書く",
+          "x-arata-unset": "probe_paths.paths の全部",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        }
+      },
+      "required": [
+        "statuses",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
     "ProbePaths": {
       "type": [
         "object",
@@ -3970,6 +4011,11 @@
             "number",
             "null"
           ]
+        },
+        "hits": {
+          "description": "探索のパスに、アプリが成功の応答を返した事を知らせる (ADR 0181)。1 件でも知らせる。クエリも読む量も増えない。ふだん 200 を返すパスが無いかを確かめてから書く。早く知るには、collect: hourly のソースにして、min_severity: high のある hourly のプロファイルの checks にも probe_paths を足す (書かなければ日次だけ)",
+          "x-arata-unset": "当たり (成功の応答) を見ない",
+          "$ref": "#/$defs/ProbeHits"
         }
       },
       "additionalProperties": false

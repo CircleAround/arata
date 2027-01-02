@@ -82,7 +82,7 @@ var triageTable = map[string][]TriageRow{
 	"cost_anomaly":           {row(false, noAck, High, Medium)},
 	"public_exposure":        {row(false, noAck, High, Medium, Low, Info)}, // info は Public Access Block を締めた操作 (ADR 0086)
 	"login_bruteforce":       {row(false, apNoAck, Medium)},                // approve は --shared だけ (人の多い送信元。ADR 0094 の 1 節)
-	"probe_paths":            {row(false, noAck, Low)},
+	"probe_paths":            {row(false, noAck, High, Medium, Low)},
 	"endpoint_abuse":         {row(false, noAck, Medium), row(true, withAck, Low)},
 	"waf_block_trend":        {row(false, noAck, Low)},
 	"ai_path_usage":          {row(false, noAck, Info)},

@@ -27,6 +27,24 @@ func (ProbePaths) Needs() []record.Kind { return []record.Kind{record.KindHTTPAc
 const probeTopPaths = 5
 
 func (c ProbePaths) Evaluate(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
+	obs, _, err := c.EvaluateWithNotes(ctx, q, w, al)
+	return obs, err
+}
+
+// EvaluateWithNotes は、断った探索 (403/404) の判定に、成功の応答を返した探索 (hits。ADR 0181) を足す。
+func (c ProbePaths) EvaluateWithNotes(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, []string, error) {
+	obs, err := c.evaluateDenied(ctx, q, w, al)
+	if err != nil {
+		return nil, nil, err
+	}
+	hits, notes, err := c.evaluateHits(ctx, q, w)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(obs, sortedObs(obsMap(hits))...), notes, nil
+}
+
+func (c ProbePaths) evaluateDenied(ctx context.Context, q store.Query, w collect.Window, al *allowlist.List) ([]Observation, error) {
 	sps, err := detectSpikes(ctx, q, cwlogs.MetricProbeHits, w, c.Config.Baseline, c.Config.TopIPMinCount, al.SourceIPAllowed, nil, 0) // shared_sources は効かせない (ADR 0094 の 1 節)
 	if err != nil || len(sps) == 0 {
 		return nil, err

@@ -117,6 +117,8 @@ type Collector struct {
 	// coveredTo は時の単位で読んだ終わり (CoveredTo)。limited は max_collect で止めたか (Limited)。
 	coveredTo time.Time
 	limited   bool
+	// cutDays は、日の頭から読む読み方で行数の上限に当たった日 (クエリの名前 → 日。ADR 0181)。
+	cutDays map[string]map[string]bool
 	// signupTruncated は B (signup_burst のパスで数える形。signup.go) が行数の上限に当たった時があったか。
 	signupTruncated bool
 	// resetFlowTruncated は C (再設定の流れの段。resetflow.go) が行数の上限に当たった時があったか。
@@ -572,7 +574,7 @@ func (c *Collector) Collect(ctx context.Context, w collect.Window, sink collect.
 // 日の頭から読み直すソースは今までどおり範囲全体で判定する (ADR 0096 の残す課題)。
 func (c *Collector) collectFormat(ctx context.Context, w collect.Window, sink collect.RecordSink) error {
 	from, to := DayStart(w.Start()), w.To
-	c.coveredTo, c.limited = time.Time{}, false
+	c.coveredTo, c.limited, c.cutDays = time.Time{}, false, nil
 	qs := c.queries()
 	if long := c.wafLinesLong(); long != "" {
 		return errors.New(long)
@@ -875,6 +877,9 @@ func (c *Collector) collectHTTP(ctx context.Context, qs []MergedQuery, linesRows
 			out[MetricProbePaths].add(day, Mask(r["probe_path"]), c.rowCount(r))
 		}
 	}
+	if err := c.emitProbeHits(ctx, qs[0].Name, linesRows, from, to, sink); err != nil {
+		return err
+	}
 	rows, err := c.fetch(ctx, qs[1], from, to, c.dayAlign(), false)
 	if err != nil {
 		return err
@@ -1000,6 +1005,7 @@ func (c *Collector) splitRange(ctx context.Context, q MergedQuery, from, to time
 		return append(a, b...), nil
 	}
 	c.accept(q, from, to, rows)
+	c.markCut(q.Name, from, to)
 	for _, m := range q.Metrics {
 		c.stats.AddTruncated(m)
 	}

@@ -67,6 +67,7 @@ profile daily (window 24h, max_catchup 7d)
   probe_paths.min_count                                既定値   10
   probe_paths.min_baseline_days                        既定値   7
   probe_paths.top_ip_min_count                         既定値   5
+  probe_paths.hits                                     既定値   <nil>
   waf_block_trend.top_n                                既定値   5
   waf_block_trend.min_count                            既定値   10
   waf_block_trend.new_rule_min_count                   既定値   1
