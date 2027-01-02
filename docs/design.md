@@ -2927,11 +2927,10 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
 
 決定 (GitHub Actions の実行の仕組み。ADR 0040): OIDC プロバイダ・ストアのバケット・実行用ロールは、素の CloudFormation (`deploy/github-actions/runner.yaml`) で 1 コマンドで置く。
 監査対象には `deploy/iam/readonly-role.yaml` を置き、`TrustedPrincipalArn` に実行用ロールを渡す (2 つの `aws cloudformation deploy`。同じアカウントでも別のアカウントでも同じ手順)。
-- 決定: 信頼は `StringEquals` だけで、`aud` = `sts.amazonaws.com` と `sub` = `repo:<リポジトリ>:ref:refs/heads/<ブランチ>` の完全一致。パラメータの `AllowedPattern` がワイルドカードとコロンを拒む。
+- 決定: 信頼は `StringEquals` だけで、`aud` = `sts.amazonaws.com`・`sub` = `repo:<リポジトリ>:environment:<名前>`・`ref` = `refs/heads/<ブランチ>` の完全一致。パラメータの `AllowedPattern` がワイルドカードとコロンを拒む。
   リポジトリは `sub` の `repo:` の部分をそのまま受ける (2026-07-15 より後に作ったリポジトリは `owner@ID/repo@ID` の形になるため、両方の形を受け付ける)
-- 決定 (environment。ADR 0057): 任意のパラメータ `GitHubEnvironment` を指定すると、`sub` = `repo:<リポジトリ>:environment:<名前>` と `ref` = `refs/heads/<ブランチ>` の完全一致に変わる
-  (environment の `sub` にはブランチが入らないので、AWS の側でも `ref` でブランチに絞る)。既定は空で、これまでと同じ。見本は environment (`audit`) を前提にする。
-  既に動いているスタックを止めずに移すために、`KeepBranchSubject=true` の間だけ、ブランチの `sub` も並べて受ける
+- 決定 (environment。ADR 0057・0191): `GitHubEnvironment` は必須で、既定を持たない。environment の `sub` にはブランチが入らないので、AWS の側でも `ref` でブランチに絞る。
+  ブランチの `sub` を受ける形 (environment を使わない形と、移行の期間の `KeepBranchSubject`) は持たない。environment を使えない契約の人には、ECS (ADR 0156) か手元のサーバーを案内する
 - 決定: `job_workflow_ref` の条件は任意のパラメータ (`GitHubWorkflowRef`) にし、既定では足さない。AWS は GitHub 固有の条件キーとしてこれを受け付けるが、
   GitHub の文書は値を「再利用ワークフローへの参照」としか定めておらず、ふつうのワークフローでの値が保証されていない。既定で足すと、文書に無い挙動に定時の監査が依存する。
   実際のトークンで値を確かめてから、既定にするかを決め直す
@@ -2958,7 +2957,7 @@ Actions のログには arata / aratam の `level`・`code`・`source` と終了
   読み出されて困るのは Slack の bot トークン (`docs/aratam.md` 4-1 章)。見本は、秘密を GitHub の environment (`audit`) の secrets に置き、
   デプロイできるブランチを main だけにする。秘密か OIDC を使うジョブに `environment: audit` を付け、実行用ロールも同じ environment に絞る (`GitHubEnvironment`)。
   秘密の守りは GitHub の側の設定 (デプロイできるブランチ) だけなので、確かめ方を README と `arata help ai runtime` に書く。
-  非公開のリポジトリで environment を使えないプランのときは、environment を使わない形 (これまでの形。書き込み権限を持つ人を最小にすることで守る) を残す
+  environment を使わない形は持たない (ADR 0191)
 - 決定 (最初の run と Slack の疎通): 最初の run は手元で実行して `aratam notify --dry-run` で中身を見てから、定時の実行に任せる (見本の README の手順 6)。
   run は finding を報告済みとしてストアに確定するので (ADR 0038)、以後の定時の実行は新しく起きたことだけを報せる。
   見本のワークフローに「通知しない」入力や test-notify の入力は足さない: 初回の収集で手元にストアを書ける認証が既にあり、Actions では中身を見る場所が無い

@@ -3,6 +3,9 @@
 サーバーを持たずに arata と aratam を定期実行する形です。監査を回すリポジトリの一式は、**`arata repo init` で書き出し、`arata repo check` で確かめます** (ADR 0059・0060)。
 この文書は、その一式の手順の理由と、設定の点検のしかたを説明します。実行環境は毎回消えるので、ストアは S3 に置きます (README「S3 ストア」、ADR 0034)。ここの値はすべて架空です。
 
+**先に契約を確かめます。** この形は、秘密と実行用ロールを GitHub の environment で守ります。非公開のリポジトリで environment を使うには、**GitHub Team 以上 (個人のアカウントなら Pro) の契約**が要ります。
+使えない契約では、この形は使えません。代わりに、AWS の中の ECS ([deploy/ecs](../../deploy/ecs)) か、手元のサーバーで動かします。
+
 ```sh
 arata repo init --owner example-org --repo security-audit --accounts prod,staging --audit-account 111122223333 \
   --store-bucket example-arata-store --region ap-northeast-1 --alert-channel C0123456782 \
@@ -79,10 +82,9 @@ aws cloudformation describe-stacks --stack-name arata-runner --query 'Stacks[0].
 | `GitHubRepository` (必須) | 設定ファイルを置くリポジトリ。OIDC トークンの `sub` の `repo:` の部分と同じ形で書く (下の注意) |
 | `AuditRoleArns` (必須) | 手順 2 で作る読み取り専用ロールの ARN。まだ無くてよい (名前は既定で `arata-readonly`)。複数ならカンマ区切り |
 | `OIDCProviderArn` | アカウントに GitHub の OIDC プロバイダが既にあれば、その ARN。空なら作る |
-| `GitHubEnvironment` | (勧める) GitHub の environment の名前。書き出す一式は `audit` (固定)。指定すると、ジョブに `environment: audit` を付けたワークフローだけが引き受けられる。空なら environment を使わない (下の注意) |
-| `GitHubBranch` | 既定は `main`。定時実行は既定のブランチでだけ動く。`GitHubEnvironment` が空なら `sub` に、指定したときは `ref` の条件に使う |
+| `GitHubEnvironment` (必須) | GitHub の environment の名前。書き出す一式は `audit` (固定)。ジョブに `environment: audit` を付けたワークフローだけが引き受けられる (下の注意) |
+| `GitHubBranch` | 既定は `main`。定時実行は既定のブランチでだけ動く。`ref` の条件に使う |
 | `GitHubWorkflowRef` | (任意) ワークフローのファイルまで絞る。下の注意 |
-| `KeepBranchSubject` | (移行のときだけ) `true` の間は、environment の `sub` とこれまでのブランチの `sub` の両方を受ける。既定は `false` (下の「既に動いている監査を environment に移す」) |
 | `StoreBucketName` / `StorePrefix` | バケットの名前 (空なら自動) と、実行用ロールが読み書きできる prefix (空ならバケット全体) |
 | `NoncurrentVersionDays` | 古い版のオブジェクトを消すまでの日数 (既定 90)。SQLite は run のたびに置き換わる |
 | `StoreDatabaseKey` / `StoreDatabaseNoncurrentDays` | (勧める) SQLite の key (例 `prod/audit.sqlite.gz`) と、その古い版を消すまでの日数 (既定 14)。毎時の監査では古い版がバケットの大半になり、保存の費用が増え続ける。原本とほかのファイルは `NoncurrentVersionDays` のまま。**日数を過ぎた版には戻せない** |
@@ -90,8 +92,7 @@ aws cloudformation describe-stacks --stack-name arata-runner --query 'Stacks[0].
 | `RoleName` | 既定は `arata-runner` |
 
 - **OIDC プロバイダはアカウントに 1 つ**しか作れません。先に確かめます: `aws iam list-open-id-connect-providers`。`token.actions.githubusercontent.com` があれば `OIDCProviderArn=<その ARN>` を足します
-- **`GitHubRepository` の形**: 信頼は `sub` の完全一致 (environment を使うなら `repo:<GitHubRepository>:environment:<GitHubEnvironment>`、
-  使わないなら `repo:<GitHubRepository>:ref:refs/heads/<GitHubBranch>`) で、ワイルドカードは受け付けません。
+- **`GitHubRepository` の形**: 信頼は `sub` の完全一致 (`repo:<GitHubRepository>:environment:<GitHubEnvironment>`) で、ワイルドカードは受け付けません。
   2026-07-15 より後に作った (または名前を変えた・移した) リポジトリは、`sub` に ID が入ります (`repo:example-org@1234567/security-audit@7654321:environment:audit`)。
   その場合は `GitHubRepository=example-org@1234567/security-audit@7654321` と書きます。値は次で作れます
 
@@ -110,15 +111,13 @@ aws cloudformation describe-stacks --stack-name arata-runner --query 'Stacks[0].
   既定は空です (GitHub の文書は、再利用しないワークフローでのこの値を定めていないため。設計書 9 章)
 - **`GitHubEnvironment`**: 書き出すワークフローは、秘密か OIDC を使うジョブに `environment: audit` を付けています (秘密を environment に置き、main のジョブにだけ渡すため。
   下の「実行するリポジトリと環境を堅くする」の 5)。ジョブに `environment:` を付けると、`sub` は `repo:...:environment:<名前>` に変わり、ブランチは `sub` に入らなくなります。
-  `GitHubEnvironment=audit` を指定すると、信頼の条件は次の 3 つの完全一致になります (ADR 0057)
+  `GitHubEnvironment=audit` を渡すと、信頼の条件は次の 3 つの完全一致になります (ADR 0057)。書かないか空にすると、スタックを作れません (ADR 0191)
   - `sub` = `repo:<GitHubRepository>:environment:audit` (その environment を参照するジョブだけ)
   - `ref` = `refs/heads/<GitHubBranch>` (そのブランチで起動した実行だけ。environment の「デプロイできるブランチ」を付け忘れても・外されても、AWS の側で止まります)
   - `aud` = `sts.amazonaws.com`
 
   名前は GitHub の設定と、大文字・小文字まで同じに書きます (小文字の英数字とハイフンにしておくと取り違えません)。
-  **environment を使えない・使わないとき** (非公開のリポジトリで GitHub Free のとき。environment の secrets と保護は効きません) は、`GitHubEnvironment` を書かず、
-  書き出したワークフローから `environment: audit` の行を消します (生成物を手で直すことになるので、`arata repo init --diff` は差を出し続け、`--force` は行を戻します)。信頼はブランチの `sub` の形になり、秘密はリポジトリの secrets に置きます (5 の「environment を使えないとき」)
-- **environment と `GitHubWorkflowRef`**: `GitHubWorkflowRef` は environment のときにも効きます。実行用ロールを使うワークフローが監査の 1 つだけなら、指定を勧めます
+- **environment と `GitHubWorkflowRef`**: 両方の条件が効きます。実行用ロールを使うワークフローが監査の 1 つだけなら、指定を勧めます
   (environment を参照する、main の別のワークフローからも引き受けられなくなります)
 - **スタックを消しても、バケットと OIDC プロバイダは残ります** (監査の状態を失わないため・プロバイダはアカウントで共有されるため)。作り直すときは `OIDCProviderArn` に残ったプロバイダを渡します
 
@@ -283,7 +282,7 @@ llm:
 4. 「Required reviewers」と「Wait timer」は付けません (定時の実行が、承認を待って止まります)
 
 **environment は必ずワークフローより先に作ります**。無い environment を参照するワークフローが動くと、GitHub は同じ名前の environment を、制限なしで自動で作ります。
-設定は次で確かめます (下の「実行するリポジトリと環境を堅くする」の 5)。非公開のリポジトリで environment を使うには、GitHub の有料プラン (Team など) が要ります。
+設定は次で確かめます (下の「実行するリポジトリと環境を堅くする」の 5)。非公開のリポジトリでは、GitHub Team 以上 (個人なら Pro) の契約が要ります。
 
 ```sh
 gh api repos/example-org/security-audit/environments/audit --jq '{name, deployment_branch_policy}'
@@ -481,7 +480,7 @@ arata のテストは、この Terraform を `terraform fmt` と `validate` に�
 
 下の `gh api` はすべて読み取りです (`example-org/security-audit` は自分のリポジトリに読み替えます)。組織の設定は、組織の所有者でないと読めないものがあります。
 AI (LLM) に点検させるときは `arata help ai runtime` (同じ項目のチェックリスト) を読ませます。設定を変えるのは人です。
-main の保護 (4) と environment (5) は、非公開のリポジトリでは GitHub の有料プラン (Team など) が要ります (使えないときの形は 5 の「environment を使えないとき」)。
+main の保護 (4) と environment (5) は、非公開のリポジトリでは GitHub Team 以上 (個人なら Pro) の契約が要ります。
 
 ### 1. リポジトリは非公開にし、fork を禁止する
 
@@ -517,8 +516,6 @@ sub = repo:OWNER@OWNER_ID/REPO@REPO_ID:environment:audit
 ref = refs/heads/main
 ```
 
-environment を使わない構成 (`GitHubEnvironment` が空) では、`sub` = `repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main` の 1 つです。
-
 - **fork は引き受けられません**。fork は別のリポジトリなので、fork で動くワークフローの `sub` は fork 自身の名前と ID になります
 - **同じ名前で作り直したリポジトリも引き受けられません** (ID 入りの形のとき)。従来の形 (`repo:example-org/security-audit:...`) は名前だけで決まるので、
   リポジトリや組織を消した後に同じ名前が別の人に取られると、同じ `sub` を作られます。ID は使い回されません
@@ -535,11 +532,11 @@ aws iam get-role --role-name arata-runner --query 'Role.AssumeRolePolicyDocument
 - `use_immutable_subject: false` (従来の形) なら、リポジトリか組織の Actions の OIDC の設定で ID 入りに切り替えます。
   切り替えたら、`GitHubRepository` を `sub_claim_prefix` の `repo:` より後ろの値にしてスタックを更新します (揃うまでは引き受けに失敗します。定時の実行の合間に行います)
 - 2 つ目の信頼ポリシーが `StringEquals` だけで、`sub` が上の 1 つだけ、`ref` が `refs/heads/main` であること。手で直して `StringLike` や `*` を足さないでください。
-  `sub` に `...:environment:audit` と `...:ref:refs/heads/main` の 2 つが並んでいたら、移行の期間の許可 (`KeepBranchSubject=true`) が残っています。移行が済んでいれば外します
+  `sub` が `...:ref:refs/heads/main` の形か、2 つ並んでいたら、古い形です。今の `runner.yaml` を流し直します (先に、arata の ADR 0191 の「移し終えていないとき」を読んでください)
 
 ### 4. main を保護し、書き込み権限を持つ人を最小にする
 
-信頼を main に絞っているので (`ref`。environment を使わない構成では `sub`)、**main に入れられる人 = 実行用ロールと秘密を使える人**です。main の保護が、権限の境界になります。
+信頼を main に絞っているので (`ref`)、**main に入れられる人 = 実行用ロールと秘密を使える人**です。main の保護が、権限の境界になります。
 
 ```sh
 gh api repos/example-org/security-audit/rules/branches/main --jq '[.[].type]'
@@ -593,56 +590,6 @@ gh api repos/example-org/security-audit/actions/secrets --jq '[.secrets[].name]'
 - environment を参照するジョブは、実行のたびに GitHub の「Deployments」に記録が 1 件増えます (matrix ならアカウントの数だけ)。動作には影響しません
 - 手動実行 (`workflow_dispatch`) で main 以外のブランチを選ぶと、ジョブは environment の制限で始まる前に失敗します。
   設定を直すブランチで試したいときは、手元で `arata config check` / `aratam config check` を流すか、PR の検査を使います
-
-#### environment を使えないとき
-
-非公開のリポジトリで GitHub Free のときは、environment の secrets と保護が効きません。このときは次の形にします (environment を使う前の見本と同じ守りです)。
-
-- `runner.yaml` に `GitHubEnvironment` を書かない (信頼は `sub` = `repo:...:ref:refs/heads/main` の 1 つ)
-- 書き出したワークフローから `environment: audit` の行を消す (残すと、実行用ロールを引き受けられません)。`github/` の Terraform は当てません (environment を作るため)
-- 秘密はリポジトリの secrets に置く。守りは 4 の「書き込み権限を持つ人を最小に」だけになり、書き込み権限のある人は別のブランチから秘密を読み出せます。
-  ロールの ARN は読めても、`sub` が合わないので引き受けられません (分かるのはアカウント ID です)
-
-#### 既に動いている監査を environment に移す
-
-environment を使う前の見本 (environment なし、リポジトリの secrets) で動いている監査を、定時の実行を止めずに移す順番です。
-`KeepBranchSubject=true` の間は、実行用ロールが environment の `sub` とブランチの `sub` の両方を受けるので、ワークフローを変える前後のどちらでも引き受けられます。
-
-1. **environment を作り、スタックを更新する**。手順 4 の 1・2 のとおり `audit` を作り、デプロイできるブランチを `main` だけにします (秘密はまだ入れなくてかまいません)。
-   次に、スタックを更新します (書かなかったパラメータは前の値のままです)
-
-   ```sh
-   aws cloudformation deploy --stack-name arata-runner \
-     --template-file deploy/github-actions/runner.yaml \
-     --capabilities CAPABILITY_NAMED_IAM \
-     --parameter-overrides GitHubEnvironment=audit KeepBranchSubject=true
-   ```
-
-   この時点では、まだ environment を参照しない今のワークフローが、これまでどおり動きます
-2. **ワークフローに `environment: audit` を足す**。秘密か OIDC を使うジョブ (監査、finding の片付け、送信のテスト) に足す PR を作り、マージします (PR の検査には足しません)。
-   マージしたら、監査のワークフローを手動で実行して (`dry_run` でかまいません) 実行用ロールを引き受けられることを確かめます。
-   秘密は、まだリポジトリの secrets から読まれます (environment を参照するジョブにも、リポジトリの secrets は渡ります)
-3. **秘密を environment に移す**。同じ名前で environment の secrets に入れます (GitHub から値は読み出せないので、ARN はスタックの出力から、bot トークンは Slack の設定から用意します。足りない名前は `arata repo check --github` が出します。
-   この機会にトークンを入れ直すと、これまでに読み出されていた場合にも備えられます)。
-   同じ名前が両方にあるときは environment の値が使われます。[arata-notify-test.yml](../audit-repo/.github/workflows/arata-notify-test.yml) で届くことを確かめてから、**リポジトリの secrets を消します**
-4. **移行の期間の許可を外す**。スタックを `KeepBranchSubject=false` で更新し、もう一度、手動の実行で確かめます
-
-   ```sh
-   aws cloudformation deploy --stack-name arata-runner \
-     --template-file deploy/github-actions/runner.yaml \
-     --capabilities CAPABILITY_NAMED_IAM \
-     --parameter-overrides KeepBranchSubject=false
-   aws iam get-role --role-name arata-runner --query 'Role.AssumeRolePolicyDocument'
-   ```
-
-   `sub` が `...:environment:audit` の 1 つだけになっていれば終わりです。4 を済ませるまでは、environment を参照しない main のワークフローからも実行用ロールを引き受けられます
-
-- 順番を変えないでください。スタックより先にワークフローを変えると、`sub` が合わず、定時の監査が OIDC の引き受けで失敗します (「arata の出力が無いか古い」が緊急用に届きます)
-- 実行の仕組みを置いたアカウントを `oidc_assume_role` で監査していて、既知リストの `oidc_subjects` に実行用ロールを書いているなら、2 の PR より前に
-  その項目へ `environments: ["audit"]` を足します (足さないと、`sub` が変わった最初の引き受けを high で報告します)。4 が済んだら、その項目の `refs` を消します
-- 新しい版の `runner.yaml` に更新しただけ (`GitHubEnvironment` を書かない) なら、信頼は変わりません
-- 戻すとき: ワークフローから `environment: audit` を消してマージし、秘密をリポジトリの secrets に戻してから、スタックを `GitHubEnvironment=` (空) で更新します
-  (`KeepBranchSubject=true` にしてあれば、どちらの順でも止まりません)
 
 ### 6. Actions の設定
 
@@ -1118,7 +1065,7 @@ Actions の artifacts はリポジトリを読める人に見えるので使い�
 
 | 項目 | 目安 |
 |---|---|
-| Actions | 1 回 1〜3 分として月 34 回で 100 分ほど。非公開リポジトリでも GitHub Free の無料枠 (月 2,000 分) に収まる。分単位で切り上げ。取得だけのワークフロー (`--collect-every 1h`) を足すと、アカウントごとに月 720 分以上増える (上の「取得だけを短い間隔で回す」) |
+| Actions | 1 回 1〜3 分として月 34 回で 100 分ほど。GitHub の契約に含まれる分数で足りる量 (分数は契約ごとに GitHub の料金のページで確かめる)。分単位で切り上げ。取得だけのワークフロー (`--collect-every 1h`) を足すと、アカウントごとに月 720 分以上増える (上の「取得だけを短い間隔で回す」) |
 | Logs Insights | 使うときの主な費用。`arata doctor` の `cost` の行に 1 日・30 日の概算が出る (東京 0.0076 USD/GB)。`max_scan_gb` を必ず設定する |
 | Cost Explorer | `cost-anomaly` のソースを使うと 1 リクエスト 0.01 USD。1 回の run で 2 回ほどなので月 1 USD 未満 |
 | S3 | SQLite の gzip と raw の出し入れだけで、ふつうは僅か |

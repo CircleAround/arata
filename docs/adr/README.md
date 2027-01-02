@@ -80,7 +80,7 @@
 | [0054](0054-machine-readable-output-schemas.md) | 機械が読む出力は `--format json` で出し、Go の型から作った JSON Schema とテストで固定する (人向けの出力を機械で読ませない) | 採用 |
 | [0055](0055-oidc-assume-role.md) | OIDC でのロールの引き受けを、(プロバイダ, sub, ロール) の組で既知リストと比べる (`oidc_assume_role`) | 採用 |
 | [0056](0056-deploy-principal-not-lowered.md) | 既知デプロイ主体でも、アクセスキーの作成と、信頼ポリシーを外へ広げる変更は下げない。ロールの作成も信頼ポリシーを読んで報告する (`iam_changes`) | 採用 |
-| [0057](0057-runner-github-environment.md) | 実行の仕組みを GitHub の environment に対応させ、見本は秘密を environment に置く (`sub` は environment、ブランチは `ref` で絞る) | 採用 |
+| [0057](0057-runner-github-environment.md) | 実行の仕組みを GitHub の environment に対応させ、見本は秘密を environment に置く (`sub` は environment、ブランチは `ref` で絞る) | 採用 (environment を使わない形と移行の期間は 0191 で置き換え) |
 | [0058](0058-threat-coverage-table.md) | 公開された攻撃の事例ごとに、arata で見える段階と見えない段階を、出典の URL 付きの対応表として持つ | 採用 |
 | [0059](0059-repo-init.md) | 監査を回すリポジトリの一式を `arata repo init` で書き出し、見本はその出力から作る (GitHub の設定は Terraform。秘密の箱は、既にある秘密を取り込んでから作る) | 採用 (秘密の箱と送り方の判別は 0060 で、fork の禁止の宣言は 0111 で置き換え) |
 | [0060](0060-repo-check-no-secret-boxes.md) | 秘密の箱をやめ、一式の送り方は bot だけにして、足りない秘密は `arata repo check` が登録のコマンドと一緒に出す | 採用 |
@@ -207,3 +207,4 @@
 | [0188](0188-drop-old-config-forms.md) | 古い設定の書き方を受けない (Incoming Webhook・ソースの `region`・`slack.details`・`audit_account` の書き忘れ)。空の行でも誤りにし、消す行と書く行を出す。設定の形を変える時は、今ある監査に当て終えるまでを 1 つの仕事にする | 採用 |
 | [0189](0189-ingest-lag.md) | ログの行が届くまでの遅れの最大を、時の部品ごとに 1 列で測る (`ingest_lag_max`)。報告の `coverage.ingest_lag` に出し、待つ時間 (`ingest_delay`) の半分以上なら注記を書く。拾い直しはしない。読み終えた部品は読み直さない | 採用 |
 | [0190](0190-early-waf-quarters.md) | `parts: 15m` の wafv2 のソースで、終わっていない時の `waf_lines` と (`waf_collateral` に入口か session がある時の) `waf_blocks` を 15 分ずつ先に読む。時が終わったら 1 時間の部品にまとめる。減りと CAPTCHA・Challenge は読み終えるまで待つ | 採用 |
+| [0191](0191-runner-environment-only.md) | 実行用ロールのひな形は GitHub の environment だけを受ける。`GitHubEnvironment` は必須にし、ブランチの `sub` と `KeepBranchSubject` を消す | 採用 |
