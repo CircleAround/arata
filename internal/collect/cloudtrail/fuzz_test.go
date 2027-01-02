@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,7 @@ func FuzzNormalizeEvent(f *testing.F) {
 		`{"eventSource":"guardduty.amazonaws.com","eventName":"UpdateDetector","requestParameters":{"detectorId":"d","enable":false,"features":[{"name":"S3_DATA_EVENTS","status":"DISABLED"},7]}}`,
 		`{"eventSource":"cloudtrail.amazonaws.com","eventName":"PutEventSelectors","requestParameters":{"trailName":"main","eventSelectors":[{"readWriteType":"WriteOnly","includeManagementEvents":true,"excludeManagementEventSources":["kms.amazonaws.com"]}],"advancedEventSelectors":[{"fieldSelectors":[{"field":"eventCategory","equals":["Management"]}]}]}}`,
 		`{"eventSource":"logs.amazonaws.com","eventName":"PutRetentionPolicy","requestParameters":{"logGroupName":"prod-nginx-access","retentionInDays":1}}`,
+		`{"eventSource":"wafv2.amazonaws.com","eventName":"PutLoggingConfiguration","requestParameters":{"loggingConfiguration":{"resourceArn":"arn:x","loggingFilter":{"defaultBehavior":"DROP","filters":[]}},"LoggingConfiguration":"x"}}`,
 		`{"eventSource":"secretsmanager.amazonaws.com","eventName":"BatchGetSecretValue","requestParameters":{"secretIdList":["prod/db",1,null],"filters":[{"key":"name","values":["prod/"]}]}}`,
 		`{"eventSource":"ssm.amazonaws.com","eventName":"GetParameters","requestParameters":{"names":["/example/prod/a"],"withDecryption":"yes"}}`,
 		`{"userIdentity":{"type":"Root","arn":"arn:aws:iam::123456789012:root","accountId":"123456789012","invokedBy":"sso.amazonaws.com"},"sourceIPAddress":"sso.amazonaws.com","eventSource":"sso.amazonaws.com"}`,
@@ -365,6 +367,38 @@ func FuzzNormalizeEvent(f *testing.F) {
 			if role := roleARNFromSession(e.PrincipalARN); role != "" {
 				t.Fatalf("セッションの ARN が主体に残った (ロールに寄せられる形なのに): %q (%s)", e.PrincipalARN, k)
 			}
+		}
+	})
+}
+
+// FuzzWAFLoggingDetail の性質: 鍵の綴り (小文字始まり・大文字始まり) で結果が変わらない。フィルタの値が null でなければ logging_filter が付き、
+// それ以外では付かない。フィルタの中身は残さない。
+func FuzzWAFLoggingDetail(f *testing.F) {
+	for _, s := range []string{`null`, `{}`, `{"defaultBehavior":"DROP","filters":[]}`, `[]`, `"x"`, `0`, `false`} {
+		f.Add("arn:x", s)
+	}
+	f.Add("", `{}`)
+	f.Fuzz(func(t *testing.T, arn, filter string) {
+		var v any
+		if json.Unmarshal([]byte(filter), &v) != nil {
+			return
+		}
+		lower, upper, del := map[string]any{}, map[string]any{}, map[string]any{}
+		extractDetail("wafv2.amazonaws.com", "PutLoggingConfiguration", map[string]any{"loggingConfiguration": map[string]any{"resourceArn": arn, "loggingFilter": v}}, lower)
+		extractDetail("wafv2.amazonaws.com", "PutLoggingConfiguration", map[string]any{"LoggingConfiguration": map[string]any{"ResourceArn": arn, "LoggingFilter": v}}, upper)
+		extractDetail("wafv2.amazonaws.com", "DeleteLoggingConfiguration", map[string]any{"resourceArn": arn}, del)
+		want := map[string]any{}
+		if arn != "" {
+			want["resource_arn"] = arn
+		}
+		if !reflect.DeepEqual(del, want) {
+			t.Fatalf("delete: %v, want %v", del, want)
+		}
+		if v != nil {
+			want["logging_filter"] = true
+		}
+		if !reflect.DeepEqual(lower, want) || !reflect.DeepEqual(upper, want) {
+			t.Fatalf("lower %v, upper %v, want %v", lower, upper, want)
 		}
 	})
 }

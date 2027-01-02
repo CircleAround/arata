@@ -134,3 +134,48 @@ responseElements: { sessionId, tokenValue (30 文字。上の伏せた形と同�
 - ECS Exec では、ECS が代わりに StartSession を呼ぶ。主体は `AssumedRole` で `invokedBy` が `ecs.amazonaws.com` (どのロールかは確かめていない)
 - 同じとき、コンテナの中の SSM のエージェントがタスクロールで ssm の `CreateDataChannel` と、logs の `DescribeLogGroups`・`DescribeLogStreams`・`CreateLogStream` (セッションの記録用) を呼んでいた
 - target は `ecs:` で始まる
+
+### wafv2.amazonaws.com の PutLoggingConfiguration (#423)
+
+出典: 実物の記録で、2027-01-02 に開発リードが確かめた形 (鍵の名前だけ)。`CreateWebACL`・`UpdateWebACL`・`DeleteWebACL` は AWS の文書の記録例とも合う
+(https://docs.aws.amazon.com/waf/latest/developerguide/understanding-waf-entries.html)。
+
+```
+PutLoggingConfiguration  requestParameters: { loggingConfiguration: { logDestinationConfigs, logScope, logType, managedByFirewallManager, redactedFields, resourceArn } }
+UpdateWebACL             requestParameters: { defaultAction, id, lockToken, name, rules, scope, visibilityConfig }
+```
+
+- 鍵は小文字始まり。API の文書の綴り (`LoggingConfiguration`) とは違う
+- フィルタを書いた `PutLoggingConfiguration` と `DeleteLoggingConfiguration` の実物は見ていない。`loggingFilter`・`resourceArn` になるのは推測。arata は大文字始まりでも読む
+
+## 要求の鍵の突き合わせ
+
+`internal/collect/cloudtrail/detail.go` が requestParameters から読む鍵を、AWS の文書の記録例と突き合わせた結果 (2027-01-02)。**API の綴りから記録の綴りは決められない**
+(多くのサービスは頭が小文字になるが、Security Hub は大文字のまま記録される)。鍵を足す時は、記録例か実物で確かめて、この表にも足す。
+
+- 一致: その操作の記録例か、実物の記録で、読む鍵を確かめた
+- 同じ形: 同じサービスのほかの操作の記録例と、頭の大文字・小文字がそろう。その操作の記録例は見つかっていない
+- 例なし: そのサービスの文書に、比べられる記録例が見つかっていない。鍵は推測
+
+| eventSource | 操作 | 読む鍵 | 結果 | 根拠 |
+|---|---|---|---|---|
+| wafv2 | PutLoggingConfiguration | `loggingConfiguration.resourceArn` | **違っていた** (#423 で直した) | 上の節 |
+| wafv2 | PutLoggingConfiguration・DeleteLoggingConfiguration | `loggingConfiguration.loggingFilter`・`resourceArn` | 同じ形 | 上の節 |
+| cloudtrail | UpdateTrail | `name`・`isMultiRegionTrail` | 一致 | [記録例](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-examples.html) |
+| cloudtrail | CreateTrail・UpdateTrail | `enableLogFileValidation`・`s3BucketName` | 同じ形 | 同上 |
+| cloudtrail | PutEventSelectors・PutInsightSelectors | `trailName`・`eventSelectors` (と中の鍵)・`advancedEventSelectors` (と中の鍵)・`insightSelectors` | 同じ形 | 同上 |
+| config | StopConfigurationRecorder・DeleteDeliveryChannel | `configurationRecorderName`・`deliveryChannelName` | 一致 | [記録例](https://docs.aws.amazon.com/config/latest/developerguide/log-api-calls.html) |
+| config | DeleteConfigurationRecorder | `configurationRecorderName` | 同じ形 | 同上 |
+| securityhub | BatchDisableStandards | `StandardsSubscriptionArns` | 同じ形 (大文字始まり。例は CreateInsight の `Filters`・`Name`) | [記録例](https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-ct.html) |
+| access-analyzer | DeleteAnalyzer・CreateArchiveRule | `analyzerName`・`ruleName` | 同じ形 (例は CreateAnalyzer の `analyzerName`) | [記録例](https://docs.aws.amazon.com/IAM/latest/UserGuide/logging-using-cloudtrail.html) |
+| logs | DeleteLogGroup・DeleteLogStream・PutRetentionPolicy・DeleteSubscriptionFilter | `logGroupName`・`retentionInDays`・`filterName` | 同じ形 (例は CreateExportTask の `logGroupName`) | [記録例](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/logging_cw_api_calls_cwl.html) |
+| rds | ModifyDB* | `dBInstanceIdentifier`・`dBClusterIdentifier`・`dBSnapshotIdentifier`・`dBClusterSnapshotIdentifier`・`publiclyAccessible`・`attributeName`・`valuesToAdd` | 同じ形 (例は CreateDBInstance の `dBInstanceIdentifier`) | [記録例](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/logging-using-cloudtrail.html) |
+| lambda | AddPermission | `functionName`・`principal`・`functionUrlAuthType`・`principalOrgID`・`sourceAccount`・`sourceArn` | 同じ形 (例は DeleteFunction の `functionName`) | [記録例](https://docs.aws.amazon.com/lambda/latest/dg/logging-using-cloudtrail.html) |
+| s3 | PutBucketAcl | `bucketName`・`AccessControlPolicy` (と中の `AccessControlList.Grant`・`Permission`・`Grantee`) | 一致 | [記録例](https://docs.aws.amazon.com/AmazonS3/latest/userguide/cloudtrail-logging-understanding-s3-entries.html) |
+| s3 | PutBucketAcl | `Grantee.URI`・`x-amz-acl`・`x-amz-grant-*` | 例なし | 同上の例は `Grantee.ID` だけ |
+| s3 | PutBucketPolicy・PutBucketPublicAccessBlock・PutAccountPublicAccessBlock・PutBucketLifecycle | `bucketPolicy`・`PublicAccessBlockConfiguration`・`LifecycleConfiguration` (と中の鍵) | 同じ形 (要求の本文は大文字始まり) | 同上 |
+| ec2 | AuthorizeSecurityGroupIngress・ModifySnapshotAttribute・ModifyImageAttribute | `groupId`・`ipPermissions.items` (と中の鍵)・`snapshotId`・`createVolumePermission.add.items`・`imageId`・`launchPermission.add.items` | 同じ形 (例は TerminateInstances の `instancesSet.items`) | [記録例](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/monitor-with-cloudtrail.html) |
+| ec2 | ModifySecurityGroupRules・DeleteFlowLogs | `ModifySecurityGroupRulesRequest`・`DeleteFlowLogsRequest` (と中の大文字始まりの鍵) | 例なし | 同上の例には、この形が無い |
+| guardduty | UpdateDetector・CreateFilter など | `detectorId`・`enable`・`features`・`action` | 例なし | [文書](https://docs.aws.amazon.com/guardduty/latest/ug/logging-using-cloudtrail.html) から記録例を読み取れなかった |
+| secretsmanager | GetSecretValue・BatchGetSecretValue | `secretId`・`secretIdList`・`filters` | 例なし | [文書](https://docs.aws.amazon.com/secretsmanager/latest/userguide/cloudtrail_log_entries.html) に requestParameters の例が無い |
+| ssm | GetParameter・GetParameters・GetParametersByPath | `name`・`names`・`path`・`withDecryption`・`recursive` | 同じ形 (例は DeleteDocument の `name`。StartConnection は大文字始まりで、操作で違う) | [記録例](https://docs.aws.amazon.com/systems-manager/latest/userguide/monitoring-cloudtrail-logs.html) |
